@@ -74,6 +74,8 @@ type textCallGW struct {
 	heldTail  [][]byte    // finish 之后、[DONE] 之前的事件（usage 等）
 	dsml      *dsmlRepair // DSML 标记还原器（DeepSeek 系工具调用文本）
 	dsmlCalls []dsmlCall  // 本次流从 DSML 还原出的调用
+	xml       *xmlRepair  // XML 标记还原器（llama/nemotron 系工具调用文本）
+	xmlCalls  []xmlCall   // 本次流从 XML 标记还原出的调用
 }
 
 // newTextCallGateway 包装引擎可见的 ResponseWriter。names 为请求声明的工具名
@@ -87,6 +89,7 @@ func newTextCallGateway(w http.ResponseWriter, names []string, model string) *te
 		ResponseWriter: w,
 		filter:         textcall.New(names, textcallMaxPerResponse()),
 		dsml:           newDSMLRepair(allowed, false), // 严格判定：工具名须在声明的 tools 里
+		xml:            newXMLRepair(allowed),         // 同上：XML 族只做严格判定
 		names:          names,
 		model:          model,
 	}
@@ -217,9 +220,15 @@ func (g *textCallGW) handleSSEEvent(evt []byte) {
 		return
 	}
 	// DSML 标记先还原：DeepSeek 系模型把工具调用写成 <｜｜DSML｜｜ ...> 文本时，
-	// 这里转成结构化调用；剥离后的正文再交给 textcall 过滤器处理。
+	// 这里转成结构化调用；剥离后的正文再交给 XML 还原器（llama/nemotron 系
+	// <function=...> 标记），再交给 textcall 过滤器处理。
 	prose, dsCalls := g.dsml.feed(content)
 	g.dsmlCalls = append(g.dsmlCalls, dsCalls...)
+	if prose == "" {
+		return // 全部被还原/暂扣：该块不下发
+	}
+	prose, xmlCalls := g.xml.feed(prose)
+	g.xmlCalls = append(g.xmlCalls, xmlCalls...)
 	if prose == "" {
 		return // 全部被还原/暂扣：该块不下发
 	}
@@ -288,6 +297,25 @@ func (g *textCallGW) emitDSMLToolCallChunk(index int, c dsmlCall) {
 	g.emitChunkObj(env)
 }
 
+// emitXMLToolCallChunk 以 finish 块信封下发一个从 XML 标记还原出的工具调用块。
+func (g *textCallGW) emitXMLToolCallChunk(index int, c xmlCall) {
+	env := g.chunkEnvelope()
+	env["choices"] = []any{map[string]any{
+		"index": 0,
+		"delta": map[string]any{"tool_calls": []any{map[string]any{
+			"index": index,
+			"id":    dsmlCallID(index),
+			"type":  "function",
+			"function": map[string]any{
+				"name":      c.Name,
+				"arguments": c.Arguments,
+			},
+		}}},
+		"finish_reason": nil,
+	}}
+	g.emitChunkObj(env)
+}
+
 // emitContentChunk 以 finish 块信封下发一段收尾正文（DSML/textcall 收尾冲刷用）。
 func (g *textCallGW) emitContentChunk(s string) {
 	env := g.chunkEnvelope()
@@ -332,14 +360,24 @@ func (g *textCallGW) finalize() {
 			g.emitContentChunk(released)
 		}
 	}
+	// XML 收尾：未闭合/未判定的块原文回吐，继续喂 textcall 过滤器。
+	if xtail := g.xml.flush(); xtail != "" {
+		if released := g.filter.Feed(xtail); released != "" {
+			g.emitContentChunk(released)
+		}
+	}
 	tail, calls := g.filter.Finish()
 	if tail != "" {
 		g.emitContentChunk(tail)
 	}
-	// DSML 还原的调用按出现顺序先发，textcall 转换的调用接其后；index 连续。
+	// 还原出的调用按出现顺序先发：DSML → XML → textcall；index 连续。
 	idx := g.nextIdx
 	for _, c := range g.dsmlCalls {
 		g.emitDSMLToolCallChunk(idx, c)
+		idx++
+	}
+	for _, c := range g.xmlCalls {
+		g.emitXMLToolCallChunk(idx, c)
 		idx++
 	}
 	for i, c := range calls {
@@ -347,7 +385,7 @@ func (g *textCallGW) finalize() {
 	}
 	g.nextIdx = idx + len(calls)
 	if g.haveFin {
-		if len(calls) > 0 || len(g.dsmlCalls) > 0 {
+		if len(calls) > 0 || len(g.dsmlCalls) > 0 || len(g.xmlCalls) > 0 {
 			// 有转换出的调用：finish_reason 为 stop 时必须改写，否则客户端
 			// 不会执行工具（上游引擎逐层透传时常见 stop）
 			if chs, ok := g.finishObj["choices"].([]any); ok && len(chs) > 0 {
@@ -377,6 +415,12 @@ func (g *textCallGW) finalize() {
 	}
 	if r := g.dsml; r != nil && r.rejectedBlocks() > 0 {
 		log.Printf("[dsml] WARN: %d 个 DSML 块识别到但判定失败、原文透出（model=%s）", r.rejectedBlocks(), g.model)
+	}
+	if n := len(g.xmlCalls); n > 0 {
+		log.Printf("[xmlcall] 网关层还原 %d 个 llama/nemotron XML 工具调用为原生 tool_calls（model=%s）", n, g.model)
+	}
+	if r := g.xml; r != nil && r.rejectedBlocks() > 0 {
+		log.Printf("[xmlcall] WARN: %d 个 XML 块识别到但判定失败、原文透出（model=%s）", r.rejectedBlocks(), g.model)
 	}
 	if n := g.filter.Calls(); n > 0 {
 		log.Printf("[textcall] 网关层转换 %d 个文本形式工具调用为原生 tool_calls（model=%s）", n, g.model)
@@ -418,6 +462,11 @@ func (g *textCallGW) handleJSONWrite(p []byte) (int, error) {
 				}
 				if dr := dsmlRepairAggregated(obj, allowed, false); dr.convertedCalls() > 0 {
 					log.Printf("[dsml] 网关层还原 %d 个 DSML 工具调用（非流式，model=%s）", dr.convertedCalls(), g.model)
+				}
+				// XML 族还原（非流式）：DSML 之后、textcall 之前；DSML 一旦
+				// 改写，这里自动跳过（已有结构化 tool_calls 的条件）。
+				if xr := xmlRepairAggregated(obj, allowed); xr.convertedCalls() > 0 {
+					log.Printf("[xmlcall] 网关层还原 %d 个 llama/nemotron XML 工具调用（非流式，model=%s）", xr.convertedCalls(), g.model)
 				}
 				if content, _ := msg["content"].(string); content != "" {
 					prose, calls, changed, capped := textcall.ExtractTextToolCalls(
