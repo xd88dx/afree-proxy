@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-11-28T16:02:24Z",
+  "updated_at": "2026-11-28T18:12:43Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "376b89e81df350a610cf4a3d3bc60f9b1213a7b03d3a4102993bbf6d57775a20",
-      "size": 270609,
-      "normalized_sha256": "376b89e81df350a610cf4a3d3bc60f9b1213a7b03d3a4102993bbf6d57775a20"
+      "sha256": "a1d9b86e58120e0b71df99635f2f2ac251cd521dc892ea6a9bc7898b89e7d061",
+      "size": 271717,
+      "normalized_sha256": "a1d9b86e58120e0b71df99635f2f2ac251cd521dc892ea6a9bc7898b89e7d061"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1973,10 +1973,10 @@
     },
     "internal/gateway/textcall_gateway.go": {
       "role": "index",
-      "sha256": "819867c4725e6546100625d99011964ed45f9702eff2c9f31f7cbd374617dced",
-      "size": 15719,
-      "normalized_sha256": "819867c4725e6546100625d99011964ed45f9702eff2c9f31f7cbd374617dced",
-      "format_sha256": "819867c4725e6546100625d99011964ed45f9702eff2c9f31f7cbd374617dced",
+      "sha256": "d8d9bd390601273328ae257dfa6891c90ef2711e31d8de2b3656a5874ae92340",
+      "size": 17776,
+      "normalized_sha256": "d8d9bd390601273328ae257dfa6891c90ef2711e31d8de2b3656a5874ae92340",
+      "format_sha256": "d8d9bd390601273328ae257dfa6891c90ef2711e31d8de2b3656a5874ae92340",
       "format_kind": "gofmt"
     },
     "internal/gateway/toolrename_gateway.go": {
@@ -2009,6 +2009,22 @@
       "size": 13919,
       "normalized_sha256": "0471287db7d184169537095a0558b8a6cf151d8da563a257cf372e10288aac0d",
       "format_sha256": "0471287db7d184169537095a0558b8a6cf151d8da563a257cf372e10288aac0d",
+      "format_kind": "gofmt"
+    },
+    "internal/gateway/xmlcall.go": {
+      "role": "index",
+      "sha256": "bddd09d52669139c2a7fe818ee834f84cedfeae090dc2c7dd0d2b48f494721da",
+      "size": 9548,
+      "normalized_sha256": "bddd09d52669139c2a7fe818ee834f84cedfeae090dc2c7dd0d2b48f494721da",
+      "format_sha256": "bddd09d52669139c2a7fe818ee834f84cedfeae090dc2c7dd0d2b48f494721da",
+      "format_kind": "gofmt"
+    },
+    "internal/gateway/xmlcall_test.go": {
+      "role": "observe",
+      "sha256": "016a9f34b5f55dadff621592db3386b9a5e8aa74e16e6c71309cea9627d24d47",
+      "size": 8294,
+      "normalized_sha256": "016a9f34b5f55dadff621592db3386b9a5e8aa74e16e6c71309cea9627d24d47",
+      "format_sha256": "016a9f34b5f55dadff621592db3386b9a5e8aa74e16e6c71309cea9627d24d47",
       "format_kind": "gofmt"
     },
     "internal/gwconfig/env.go": {
