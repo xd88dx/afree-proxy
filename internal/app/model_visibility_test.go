@@ -260,7 +260,6 @@ func TestModelRoutePlatformKeyResolvesCombo(t *testing.T) {
 
 }
 
-
 // servedModelEntries 条目归一化（2026-11-28 用户定）：全平台统一基础 7 字段
 // （id/object/created/status/cost/context/output），缺失置 nil 不给假信息；
 // cline 的 context_length/max_output_tokens 映射到 context/output，feed 原生
@@ -276,7 +275,7 @@ func TestServedModelEntriesNormalizedShape(t *testing.T) {
 
 	*zenModels = map[string]*ZenModel{
 
-		"big-pickle":    {ID: "big-pickle", Source: "live", Context: 200000, Output: 32000},
+		"big-pickle": {ID: "big-pickle", Source: "live", Context: 200000, Output: 32000},
 
 		"mystery-model": {ID: "mystery-model", Source: "live"},
 	}

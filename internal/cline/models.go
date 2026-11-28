@@ -765,8 +765,8 @@ func ClineListLookupLocked(id string) (string, bool) {
 	return "", false
 }
 
-// ModelInClineList 判断（带/不带 cline-free/ 前缀两种请求形态都认）模型 ID
-// 是否在 Cline 免费模型表内。
+// ModelInClineList 判断（cline: / cline-free/ / 裸名三种请求形态都认，
+// canonicalClineModelID 统一剥前缀）模型 ID 是否在 Cline 免费模型表内。
 func ModelInClineList(id string) bool {
 	if strings.TrimSpace(id) == "" {
 		return false

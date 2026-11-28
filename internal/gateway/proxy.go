@@ -3265,8 +3265,9 @@ func servedModelGate(model string) (int, string) {
 }
 
 // modelIsServed 模型是否在对外目录（/v1/models 同口径）。对外 ID 天然带
-// 平台前缀（cline-free/ zen: wbcn: wbgb: trae: other-*:、
-// combo 别名），请求侧精确匹配即可（2026-10-31 用户定：不做裸名拼写兼容，
+// 平台前缀（cline: opcd: wbcn: wbgb: tacn:/tagb: other-*:、
+// combo 别名；2026-11-28 前缀硬切，旧 zen:/cline-free/ 不在目录即拒），
+// 请求侧精确匹配即可（2026-10-31 用户定：不做裸名拼写兼容，
 // 不在 models api 输出里的形态一律拒）。
 func modelIsServed(model string) bool {
 	model = strings.TrimSpace(model)

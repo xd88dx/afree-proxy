@@ -64,7 +64,7 @@ description: 在 afree-proxy 中新增一个上游平台的完整迁移配方—
 | 平台设置 | /admin/api/config | /admin/api/opencode/config | wbConfigForm→vendor API | `/trae/config{,/update}` | `/other/config{,/update}` + `/other/platforms`（子平台增删） |  `/freepi/config{,/update}` |
 | 前端 tbody | `accountTableBody` | `ocKeysBody` | `wbAccountsBody` | `traeAccountsBody` | `otherKeysBody` + `otherPlatformBody` |  `freepiKeysBody` |
 | 快照变量 | `accSnapshot` | `keySnapshot` | `wbSnapshot` | `traeAccSnapshot` | `otherKeySnapshot` |  `freepiKeySnapshot` |
-| 网关前缀 | `cline-free/` | `zen:` | `wbcn:`/`wbgb:` | `tacn:`/`tagb:`（合并域，tagb 随 intl.enabled），bare 合并去重、交集以 trae 为主 | 子平台自定前缀（如 `acme:`） |  `freepi:` |
+| 网关前缀 | `cline:`（2026-11-28 由 `cline-free/` 改名） | `opcd:`（同批由 `zen:` 改名） | `wbcn:`/`wbgb:` | `tacn:`/`tagb:`（合并域，tagb 随 intl.enabled），bare 合并去重、交集以 trae 为主 | 子平台自定前缀（如 `acme:`） |  `freepi:` |
 | 添加入口弹窗 | `accAddDialog` | `zenKeyAddDialog` | `wbAddDialog` | `traeAddDialog` | `otherKeyAddDialog`/`otherPlatformDialog` |  `freepiKeyAddDialog` |
 | 走池下拉 | `ppCline` | `ppZen` | `ppWb` | `ppTrae` | `ppOther` |  `ppFreepi` |
 | 仪表盘卡/统计桶 | dashCline/reqCline | dashOc/reqZen | dashWb/reqWb | dashTrae/reqTrae | dashOther/reqOther |  dashFreepi/reqFreepi |
