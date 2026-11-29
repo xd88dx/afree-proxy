@@ -211,9 +211,11 @@ func reorderKeepSec() float64 {
 func proxyConfigPath() string { return exitpool.ConfigPath() }
 
 // setProxyPool 替换并落盘代理池配置，并承担代理清理链：列表变化时冷却全部
-// 失效、在线率统计清零、被移除出口的钉定客户端驱逐。数据层委托 exitpool
-// （ActivatePool = 换单例 + 落盘；ResetCooldownsForPoolEdit/EvictPoolClients
-// 为清理原语），编排链依赖各消费域故留在本包。
+// 失效、在线率统计清零、被移除出口的钉定客户端驱逐；纯重排（集合不变仅
+// 顺序变化）则改为冷却按 URL 重锚定（2026-11-30 用户定）。数据层委托
+// exitpool（ActivatePool = 换单例 + 落盘；ResetCooldownsForPoolEdit/
+// ReanchorCooldownsByURL/EvictPoolClients 为清理原语），编排链依赖各消费域
+// 故留在本包。
 func setProxyPool(c *proxyPoolConfigData) {
 	exitpool.NormalizePool(c)
 	old := exitpool.GetPool()
@@ -222,17 +224,26 @@ func setProxyPool(c *proxyPoolConfigData) {
 	manualKept := snapshotProxyManualCooled()
 	exitpool.ActivatePool(c)
 	if proxiesChanged(old.Proxies, c.Proxies) {
-		exitpool.ResetCooldownsForPoolEdit()
-		// 健康统计按备注名剪除（2026-11-26 用户定，替代旧"编辑池即清零"）：
-		// 别名仍在池 → 统计保留（订阅换端口连续）；真被删除 → 条目剪除。
-		exitpool.PruneHealthForPool(c.Proxies)
-		// 手动冷却按 URL/别名保留仍在新池的条目（2026-11-18 修复）：池编辑
-		// 一律清零会让订阅同步（顺序变化即触发整池替换）丢掉手动封禁——
-		// 同一代理仍在池中时封禁意图应延续。重置后按新池重锚定恢复（消失
-		// 的 URL 由 RestoreManualCooled 丢弃），再把保留后的表同步落盘。
-		restoreProxyManualCooled(manualKept)
-		flushProxyHealthManual()
-		exitpool.EvictPoolClients(validProxySet(c.Proxies))
+		// 纯重排（集合不变仅顺序变，2026-11-30 用户定）：索引键的冷却状态
+		// 按 URL 重锚定而非清零——同一代理的失败退避与平台冷却意图应跨重排
+		// 延续。剪除/驱逐按别名/集合判据在纯重排下必为 no-op，无需执行。
+		if exitpool.SameProxySet(old.Proxies, c.Proxies) {
+			exitpool.ReanchorCooldownsByURL(old.Proxies, c.Proxies)
+			restoreProxyManualCooled(manualKept)
+			flushProxyHealthManual()
+		} else {
+			exitpool.ResetCooldownsForPoolEdit()
+			// 健康统计按备注名剪除（2026-11-26 用户定，替代旧"编辑池即清零"）：
+			// 别名仍在池 → 统计保留（订阅换端口连续）；真被删除 → 条目剪除。
+			exitpool.PruneHealthForPool(c.Proxies)
+			// 手动冷却按 URL/别名保留仍在新池的条目（2026-11-18 修复）：池编辑
+			// 一律清零会让订阅同步（顺序变化即触发整池替换）丢掉手动封禁——
+			// 同一代理仍在池中时封禁意图应延续。重置后按新池重锚定恢复（消失
+			// 的 URL 由 RestoreManualCooled 丢弃），再把保留后的表同步落盘。
+			restoreProxyManualCooled(manualKept)
+			flushProxyHealthManual()
+			exitpool.EvictPoolClients(validProxySet(c.Proxies))
+		}
 	}
 	// 池列表变化重算 egress 自动绑定：新代理分给空闲 key、被移除代理的绑定
 	// 作废（key 变回"无出口"从而被 pickZenKey 过滤）。key 列表变化侧的挂钩

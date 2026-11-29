@@ -118,6 +118,25 @@ func ProxiesChanged(a, b []string) bool {
 	return false
 }
 
+// SameProxySet 集合级比较（与顺序无关）：纯重排判据（2026-11-30 用户定），
+// 供装配根区分"仅顺序变化"与"增删/换 URL"。池内 URL 已规范化且唯一
+// （面板保存与订阅合并两条入口都有重复防御），按精确 URL 集合比较成立。
+func SameProxySet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, p := range a {
+		set[p] = true
+	}
+	for _, p := range b {
+		if !set[p] {
+			return false
+		}
+	}
+	return true
+}
+
 // GetPool 返回池活配置（只读语义：调用方要改就整体复制后走装配根的
 // setProxyPool 编排，与 zen 配置的写时复制一致）。
 func GetPool() *PoolConfig {

@@ -707,6 +707,48 @@ func ResetCooldownsForPoolEdit() {
 	cooldownsMu.Unlock()
 }
 
+// ReanchorCooldownsByURL 纯重排（代理集合不变仅顺序变化，2026-11-30 用户定）
+// 时把索引键的冷却状态按 URL 重锚定到新池索引，替代清零——同一代理的失败
+// 退避与平台冷却意图应跨重排延续（与手动冷却的 URL 快照恢复同口径）。
+// 新池没有的 URL 条目丢弃；manualCooled 重锚定后与装配根的
+// RestoreManualCooled 恢复叠加为幂等。
+func ReanchorCooldownsByURL(oldList, newList []string) {
+	newIdx := make(map[string]int, len(newList))
+	for i, p := range newList {
+		newIdx[p] = i
+	}
+	oldURL := func(i int) string {
+		if i >= 0 && i < len(oldList) {
+			return oldList[i]
+		}
+		return ""
+	}
+	remap := func(m map[int]time.Time) map[int]time.Time {
+		out := make(map[int]time.Time, len(m))
+		for i, t := range m {
+			if j, ok := newIdx[oldURL(i)]; ok {
+				out[j] = t
+			}
+		}
+		return out
+	}
+	cooldownsMu.Lock()
+	defer cooldownsMu.Unlock()
+	cooldowns = remap(cooldowns)
+	pc := make(map[string]map[int]time.Time, len(platformCooldowns))
+	for kind, m := range platformCooldowns {
+		pc[kind] = remap(m)
+	}
+	platformCooldowns = pc
+	mc := make(map[int]bool, len(manualCooled))
+	for i := range manualCooled {
+		if j, ok := newIdx[oldURL(i)]; ok {
+			mc[j] = true
+		}
+	}
+	manualCooled = mc
+}
+
 // EvictPoolClients 驱逐不在新池列表里的钉定客户端（索引位移后旧客户端
 // 连接泄漏）。
 func EvictPoolClients(valid map[string]bool) {

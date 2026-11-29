@@ -183,35 +183,26 @@ func refreshProxySubscription() (int, error) {
 	if skipped > 0 {
 		log.Printf("proxy subscription: skipped %d invalid line(s) (unparsable/no-alias/dup-alias)", skipped)
 	}
-	// 按备注名合并（2026-11-26 用户定，替代整池替换）：订阅可用时永远以
-	// 订阅为主——已存在别名 → 更新 URL（端口跟订阅走，规则/统计按备注名
-	// 保留，绑定行经 RebindAllEverywhere 跟随改写）；新别名 → 追加；订阅中
-	// 消失的别名 = 代理被删除 → 移除（其规则随池清理链剪除）。
+	// 按备注名合并，池序对齐订阅源当前顺序（2026-11-30 用户定，替代
+	// 2026-11-26 的"旧池序保留 + 新别名追加尾部"）：merged 直接取订阅序
+	// canonical——已存在别名 → 用订阅当前 URL（端口跟订阅走，规则/统计按
+	// 备注名保留，绑定行经 RebindAllEverywhere 跟随改写）；新别名 → 落在
+	// 订阅位置；订阅中消失的别名 = 代理被删除 → 自然剔除（其规则随池清理
+	// 链剪除）。内容与顺序完全一致时仍走下方 skip 不落盘。
 	old := getProxyPool()
-	subByAlias := make(map[string]string, len(canonical))
-	for _, p := range canonical {
-		subByAlias[proxyAliasOf(p)] = p
-	}
-	merged := make([]string, 0, len(canonical))
-	changed := map[string]string{} // 旧URL -> 新URL（同备注名换端口）
-	seenMerge := map[string]bool{}
+	oldByAlias := make(map[string]string, len(old.Proxies))
 	for _, p := range old.Proxies {
-		np, inSub := subByAlias[proxyAliasOf(p)]
-		if !inSub {
-			continue // 订阅中消失 = 删除
+		a := proxyAliasOf(p)
+		if _, dup := oldByAlias[a]; dup {
+			continue // 存量重复防御：同别名只记首个（2026-11-26 用户定不允许重复）
 		}
-		if seenMerge[proxyAliasOf(p)] {
-			continue // 存量重复防御：同别名只保留首个（2026-11-26 用户定不允许重复）
-		}
-		if np != p {
-			changed[p] = np
-		}
-		merged = append(merged, np)
-		seenMerge[proxyAliasOf(p)] = true
+		oldByAlias[a] = p
 	}
+	merged := canonical
+	changed := map[string]string{} // 旧URL -> 新URL（同备注名换端口）
 	for _, p := range canonical {
-		if !seenMerge[proxyAliasOf(p)] {
-			merged = append(merged, p)
+		if op, inOld := oldByAlias[proxyAliasOf(p)]; inOld && op != p {
+			changed[op] = p
 		}
 	}
 	if err := validateProxyList(merged); err != nil {
