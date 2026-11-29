@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +26,7 @@ import (
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
 // 与同步日期；基线 misakano/main 2a72e8ac（2026-11-28 同步）。
-const WorkbuddyVersion = "2026.11.28-misakano+afree"
+const WorkbuddyVersion = "2026.11.29-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -320,6 +322,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		ThinkingClientPriority: cfg.Thinking.ClientPriority,
 		ThinkingOverrideScope:  cfg.Thinking.OverrideScope,
 		ThinkingModelDefaults:  cfg.Thinking.ModelDefaults,
+		// 入站 IP 黑名单（上游 #244）：vendor handler.ipBlocked 走 loadLive()
+		// 读本快照——装配点漏填即保存/启动后黑名单静默清零（Thinking 五镜像同款事故）。
+		IPBlacklist: wbbridge.LivecfgNormalizeIPBlacklist(cfg.Security.IPBlacklist),
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
 	// vendor 子目录 workbuddy/usage.json 到 data 根，与 trae2api/tokens.json 同（README 曾误记 trae-state.json，2026-11-27 勘误）
@@ -348,6 +353,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 要求变量先声明）；SaveWorkbuddyConfig 里 gw/pn 为 nil 时跳过对应热应用段。
 	var gwRef *wbbridge.Handler
 	var pnRef *wbbridge.Panel
+	modelLimits := newModelLimitsTracker(p, up, rec, live, stateFile)
 	pn := wbbridge.PanelNew(wbbridge.PanelConfig{
 		Pool:        p,
 		Usage:       rec,
@@ -364,8 +370,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 同语义：改动在重启后生效。
 		PollIntervalSec: cfg.Panel.PollIntervalSec,
 		Live:            live,
-		ProbeFile:       filepath.Join(dir, "output_probes.json"),
-		ConfigPath:      cfgPath,
+		// 模型限流映射 tracker（上游 PR #300，与网关共用同一实例）。
+		ModelLimits: modelLimits,
+		ProbeFile:   filepath.Join(dir, "output_probes.json"),
+		ConfigPath:  cfgPath,
 		LoadConfig: func() (any, error) {
 			c, err := EnsureWorkbuddyConfig(cfgPath, authDir, stateFile)
 			if err != nil {
@@ -400,8 +408,11 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		Live:         live,
 		Usage:        rec,
 		RequestLog:   requestLog,
-		PromptMode:   cfg.Prompt.Mode,
-		PromptText:   cfg.PromptText,
+		// 模型限流映射 tracker：本地强制（选号前判定）与 6004 降级链都走它
+		//（nil = 未启用）。与 Panel 共用同一实例。
+		ModelLimits: modelLimits,
+		PromptMode:  cfg.Prompt.Mode,
+		PromptText:  cfg.PromptText,
 		// 来源记录开关经 livecfg 热生效；此处同时填静态字段，供 Live 为 nil 的
 		// 裸用/测试路径拿到同一缺省值。
 		RecordClientInfo: cfg.Logging.RequestClientInfo,
@@ -741,4 +752,132 @@ func (w *WorkbuddySubsystem) ServeWorkBuddyChat(rw http.ResponseWriter, r *http.
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	w.Server.ServeHTTP(rw, r)
+}
+
+// newModelLimitsTracker 模型限流映射 tracker（上游 PR #300，cmd/server/wiring.go
+// newModelLimitsTracker 的 afree 装配）：策略文件与 state.json 同目录，面板与网关
+// 注入同一实例——面板改完策略，请求路径立即按新策略判定。闭包全是活读：每次
+// Refresh 重读池状态/倍率表/降级表，快照喂进去会把刷新间隔固化成装配时刻。
+func newModelLimitsTracker(p *wbbridge.Pool, up *wbbridge.UpClient, rec *wbbridge.UsageRecorder, live *wbbridge.LivecfgHolder, stateFile string) *wbbridge.RatelimitTracker {
+	path := filepath.Join(filepath.Dir(stateFile), "model_limits.json")
+	return wbbridge.RatelimitNewTracker(wbbridge.RatelimitTrackerConfig{
+		Path: path,
+		Deps: wbbridge.RatelimitDeps{
+			// 窗口内 (域, 账号, 模型) 的消耗：配额按账号发，必须保留账号维度。
+			Usage: func(d time.Duration) []wbbridge.RatelimitUsageRow {
+				var w wbbridge.UsageWindow
+				if d > 0 {
+					w.Hours = int(math.Ceil(d.Hours()))
+					if w.Hours < 1 {
+						w.Hours = 1
+					}
+				}
+				rows := rec.ModelWindow(w)
+				out := make([]wbbridge.RatelimitUsageRow, 0, len(rows))
+				for _, r := range rows {
+					out = append(out, wbbridge.RatelimitUsageRow{
+						Realm: r.Realm, UID: r.UID, Model: r.Model,
+						Tokens: r.Tokens, Requests: r.Requests, Errors: r.Errors, Credits: r.Credits,
+						FirstAt: r.FirstAt,
+					})
+				}
+				return out
+			},
+			// 账号状态：额度分摊与「可路由账号数」都按它算（禁用/暂停/冷却的号不摊）。
+			Accounts: func() []wbbridge.RatelimitAccount {
+				list := p.List()
+				out := make([]wbbridge.RatelimitAccount, 0, len(list))
+				for _, s := range list {
+					a := wbbridge.RatelimitAccount{
+						UID: s.UID, Nickname: s.Nickname, Realm: s.Realm,
+						Credits:  float64(s.Credits),
+						Cooling:  s.Cooling,
+						Disabled: s.Disabled,
+						Paused:   s.Paused,
+					}
+					if n := len(s.RateLimitedModels); n > 0 {
+						a.RateLimited = make([]wbbridge.RatelimitRateLimit, 0, n)
+						for _, rl := range s.RateLimitedModels {
+							a.RateLimited = append(a.RateLimited, wbbridge.RatelimitRateLimit{
+								Model: rl.Model, Kind: rl.Kind, Reason: rl.Reason,
+								Until: rl.Until, ResetAt: rl.ResetAt,
+							})
+						}
+					}
+					out = append(out, a)
+				}
+				return out
+			},
+			// 域集合：静态两域 + 池里实际出现过的域（企业号/未来新域自动纳入）。
+			Realms: func() []string {
+				seen := map[string]bool{"cn": true, "global": true}
+				for _, s := range p.List() {
+					if s.Realm != "" {
+						seen[s.Realm] = true
+					}
+				}
+				out := make([]string, 0, len(seen))
+				for r := range seen {
+					out = append(out, r)
+				}
+				sort.Strings(out)
+				return out
+			},
+			// 倍率表：与请求路径 ModelRate 同一来源（upstream 的实时快照）。
+			Rates: func(realm string) map[string]string {
+				if up == nil {
+					return nil
+				}
+				return up.ModelRatesSnapshot(realm)
+			},
+			// 可用模型：取该域倍率表的键（上游实际报过价的模型 = 该域真的能跑）。
+			Models: func(realm string) []string {
+				if up == nil {
+					return nil
+				}
+				snap := up.ModelRatesSnapshot(realm)
+				if len(snap) == 0 {
+					return nil
+				}
+				out := make([]string, 0, len(snap))
+				for m := range snap {
+					out = append(out, m)
+				}
+				sort.Strings(out)
+				return out
+			},
+			// 老降级表：view 里与策略链并排显示，方便核对两条来源是否打架。
+			Fallback: func() map[string]string {
+				if live == nil {
+					return nil
+				}
+				return live.Load().ModelFallback
+			},
+			// 模型黑名单：与网关 hiddenModel() 读同一份 livecfg.HiddenModels，
+			// 拉黑的模型不出现在限流页、不进降级链、不参与请求路径判定。
+			Hidden: func(realm string) map[string]bool {
+				if live == nil {
+					return nil
+				}
+				liveSnap := live.Load()
+				if len(liveSnap.HiddenModels) == 0 {
+					return nil
+				}
+				out := make(map[string]bool)
+				for key := range liveSnap.HiddenModels {
+					r, bare, ok := strings.Cut(key, ":")
+					if !ok || r != realm {
+						continue
+					}
+					out[bare] = true
+				}
+				if len(out) == 0 {
+					return nil
+				}
+				return out
+			},
+			Now: time.Now,
+		},
+		Logf: log.Printf,
+	})
 }

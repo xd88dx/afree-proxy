@@ -51,6 +51,7 @@ PACKAGES = (
     "media",       # 2026-11-05 上游新增：水印裁切（server/watermark.go 引用；PR #162/#168）
     "debugcap",    # 2026-11-10 上游新增：调试抓包（server/responses.go 引用）
     "jsonscan",    # 2026-11-10 上游新增：JSON 扫描件（prompt/session/upstream/kimi_tools 引用）
+    "ratelimit",   # 2026-11-29 上游新增：模型限流映射页与请求路径限流（PR #300，server/handler 引用）
 )
 
 ASSET_SUFFIXES = (".go", ".md", ".json", ".html", ".js", ".css", ".txt")

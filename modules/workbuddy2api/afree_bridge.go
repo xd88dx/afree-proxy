@@ -19,6 +19,7 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/panel"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
+	"github.com/misakano7545/workbuddy2api-panel/internal/ratelimit"
 	"github.com/misakano7545/workbuddy2api-panel/internal/redisstore"
 	"github.com/misakano7545/workbuddy2api-panel/internal/reqlog"
 	"github.com/misakano7545/workbuddy2api-panel/internal/scheduler"
@@ -45,8 +46,17 @@ type (
 	SessionRouter = session.Router
 	SessionConfig = session.Config
 	// usage 域
-	UsageRecorder = usage.Recorder
-	UsageDelta    = usage.Delta
+	UsageRecorder   = usage.Recorder
+	UsageDelta      = usage.Delta
+	UsageWindow     = usage.Window
+	UsageModelUsage = usage.ModelUsage
+	// ratelimit 域（2026-11-29 上游 PR #300：模型限流映射页与请求路径限流）
+	RatelimitTracker       = ratelimit.Tracker
+	RatelimitTrackerConfig = ratelimit.TrackerConfig
+	RatelimitDeps          = ratelimit.Deps
+	RatelimitUsageRow      = ratelimit.UsageRow
+	RatelimitAccount       = ratelimit.Account
+	RatelimitRateLimit     = ratelimit.RateLimit
 	// livecfg 域
 	LivecfgHolder   = livecfg.Holder
 	LivecfgSnapshot = livecfg.Snapshot
@@ -81,8 +91,10 @@ var (
 	SessionNew                    = session.New
 	UsageNew                      = usage.New
 	LivecfgNew                    = livecfg.New
+	RatelimitNewTracker           = ratelimit.NewTracker
 	LivecfgNormalizeAllowedModels = livecfg.NormalizeAllowedModels
 	LivecfgNormalizeHiddenModels  = livecfg.NormalizeHiddenModels
+	LivecfgNormalizeIPBlacklist   = livecfg.NormalizeIPBlacklist
 	LivecfgNormalizeModelAliases  = livecfg.NormalizeModelAliases
 	RedisNew                      = redisstore.New
 	ReqlogNew                     = reqlog.New

@@ -101,6 +101,9 @@ func SaveWorkbuddyConfig(
 		ThinkingClientPriority: newCfg.Thinking.ClientPriority,
 		ThinkingOverrideScope:  newCfg.Thinking.OverrideScope,
 		ThinkingModelDefaults:  newCfg.Thinking.ModelDefaults,
+		// 入站 IP 黑名单（上游 #244）热应用：面板保存后立即按新表拦截，
+		// 漏填即保存后黑名单静默清零（装配点契约同 Thinking 五镜像）。
+		IPBlacklist: wbbridge.LivecfgNormalizeIPBlacklist(newCfg.Security.IPBlacklist),
 	})
 	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
 	up.SanitizeBrandScope.Store(newCfg.Features.SanitizeBrandScope)

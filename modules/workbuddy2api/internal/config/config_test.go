@@ -1165,10 +1165,11 @@ func TestConfigExampleParses(t *testing.T) {
 	if err := cfg.normalizeThinking(); err != nil {
 		t.Fatalf("normalize example thinking: %v", err)
 	}
-	// default_effort 期望 max：上游默认就是 max（取模型支持的最高档）；
-	// normalizeThinking 空值回落 max。曾为 high（hub #508），上游又改回 max，
-	// 以 config.go 字面量为准（2026-11-08 vendor 同步时校准）。
-	if !cfg.Thinking.Enabled || !cfg.Thinking.ClientPriority || cfg.Thinking.OverrideScope != "level" || cfg.Thinking.DefaultEffort != "max" {
+	// default_effort 期望 high：上游 b8c466db 把缺省从 max 改回 high——思考与正文
+	// 共用一份输出额度，max 会把预算烧在思考上（实测 max 正文 1906 token vs high
+	// 3236 token）；normalizeThinking 空值回落 upstream.DefaultGatewayEffort=high。
+	// （2026-11-29 vendor 同步时校准，随上游 cmd/server/config_test.go 同口径。）
+	if !cfg.Thinking.Enabled || !cfg.Thinking.ClientPriority || cfg.Thinking.OverrideScope != "level" || cfg.Thinking.DefaultEffort != "high" {
 		t.Fatalf("unexpected example thinking defaults: %+v", cfg.Thinking)
 	}
 }

@@ -19,10 +19,10 @@ var sanitizeFeatures = []string{
 	// 挂错门控等于规则永远不执行。
 	"identify yourself as",
 	"model_identity",
-	"cc_entrypoint=",      // 尾随裸键值（截断前缀即可命中）
-	"You are Claude Code", // 身份句（截断前缀即可命中）
-	"You are an interactive agent in TraeCode", // Trae 自述句（同上，前缀即可命中）
-	"Main branch (",       // 注入指令句（截断前缀即可命中）
+	"cc_entrypoint=",                                  // 尾随裸键值（截断前缀即可命中）
+	"You are Claude Code",                             // 身份句（截断前缀即可命中）
+	"You are an interactive agent in TraeCode",        // Trae 自述句（同上，前缀即可命中）
+	"Main branch (",                                   // 注入指令句（截断前缀即可命中）
 	"You are a coding agent running in the Codex CLI", // Codex instructions 首段（截断前缀即可命中）
 	"github.com/anthropics/",                          // 反馈句里的 Anthropic 仓库链接
 	"11128",                                           // 上游反探测：裸数字错误码

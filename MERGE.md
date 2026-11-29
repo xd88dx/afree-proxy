@@ -505,6 +505,19 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 验证：build/vet（./... + 两 vendor 子 module）全绿；全量 `go test -count=1` 无失败；`go test -race ./internal/app/` ok（39.5s）；容器构建 `afree-proxy:test-20261128-1509` 成功并已更新本机测试容器（/health 200，19 账号 active，zen live catalog 同步正常）。
 
+### 2026-11-29 — 2a72e8ac → b8c466db（8 提交；新子包 internal/ratelimit + 上游删 3 文件跟随 + afree 装配面 3 处）
+
+上游 misakano/main 8 提交吸收：PR #300 模型限流映射页与请求路径限流（**新子包 `internal/ratelimit`** 14 文件：policy/tracker/chain（6004 逐级降级）/view/export + `panel/modellimits.go` 页面 + `usage/modelwindow.go` 窗口聚合 + handler 接线「本地强制（选号前判定）+ 降级链」）、PR #297 视频提交缺省改异步、PR #301 内容抢救记忆（`server/rescue.go`：记忆成功内容避免每轮重复触发 11-128）、#244 入站 IP 黑名单（`config security.ip_blacklist` + `livecfg.IPBlacklist` + `handler.ipBlocked` mux 层豁免 /healthz 与 /panel/）、b8c466d 抢救记忆表空跳过 key 计算。
+
+- **新子包登记**：`vendor_workbuddy.py` PACKAGES 补 `"ratelimit"`（首跑 dry-run 发现整包漏收——新子包是 PACKAGES 扩展点，skill 既有约定）。
+- **上游删除 3 文件跟随**：`server/degrade.go`/`degrade_test.go`（#300 用 ratelimit 降级链替代降级状态机）与 `server/zz_probe_270_test.go`。判据：活树 git diff 零差异（零本地定制）+ REWRITES/PRESERVE 无登记 + 替代实现已进 vendor 树；wafip.go 注释提及 degradeGate 与上游逐字一致（上游自留，跟随）。
+- **冲突 4 文件 6 块并集**：config/config.go（import netip 纳入 + normalize 插入位：上游 IPBlacklist 校验与本地 Pool.Strategy.Normalize 共存）、livecfg/livecfg.go（Snapshot 本地 ModelRateFilter 分域字段 + 上游 IPBlacklist 类型族并存）、server/handler.go（Snapshot 构造两字段并集）、upstream/client.go（上游 ModelRatesSnapshot 新方法与本地 ModelRatesEmpty 并存）。
+- **afree 装配面**：IP 黑名单 vendor 树内自洽（mux 层自调），afree 侧两处 LivecfgSnapshot（启动 `LivecfgNew` + 保存热应用 `live.Store`）补 `IPBlacklist` 字段——漏填即保存后黑名单静默清零（Thinking 五镜像同款事故）；afree_bridge.go 补 ratelimit/usage 类型与构造别名族 + `LivecfgNormalizeIPBlacklist`；新增 `newModelLimitsTracker`（对照上游 cmd/server/wiring.go，闭包全部活读：`usage.ModelWindow` 窗口消耗/`pool.List` 账号状态/`ModelRatesSnapshot` 倍率表/live 快照降级表与 hidden 黑名单），同实例注入 PanelConfig.ModelLimits 与 ServerConfig.ModelLimits（面板页从 503 未启用变为可用）。
+- **default_effort 缺省变更跟随**：上游 `DefaultGatewayEffort` max→high（实测 max 正文 1906 token vs high 3236），normalizeThinking 空值回落随 vendor 常量自动变；`config.example.json` module 根快照**整份吸收上游 HEAD 版**（此前多版落后为历史累积：max_payload_bytes/update.proxy/accounts 节/panel_log/720h/restriction_hold/busy_retry/three_d 族/security 节），config_test.go TestConfigExampleParses 断言 max→high 同步（PRESERVE 活树字节为准，re-vendor 不覆盖）。
+- 丢弃：无。`net/url` import 从 vendor config.go 摘除（上游服务 alerting 校验段，本仓该节已死配置清理——下次合并该冲突块按同判重解）。
+- 验证：go build/vet 三模块全绿 + gofmt 清零；全量 `go test -count=1` 38 包 ok 零失败；`go test -race ./internal/app/` ok（40.8s）。
+- 基线 seal `b8c466db`。
+
 ## OpenCode
 
 ### 2026-11-28 本地特性 — zen 对外前缀 `zen:` → `opcd:`（与 Cline 节 cline: 改名同批）
@@ -886,6 +899,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 ## magpie（全平台参考线，2026-11-06 立项）
 
 **定位（用户 2026-11-06 定）**：`yetone/magpie`（30k stars，Go + Bun 插件的本地 AI 网关）几乎覆盖所有平台的反代/协议互译/配额 failover，计入**所有平台**的副线——纯参考不合并，按需单点吸纳，每次排查在本节记基线（排查到哪条 commit、吸纳什么、丢弃什么），方便下回增量回溯。排查方法与评估口径见 `.agents/skills/sync-upstream/SKILL.md` §2.5。
+
+### 2026-11-29 — 2c5e4e9e → 706ccf80（约 287 提交/11-28~11-29 两日，零吸纳 + 2 取证）
+
+- 绝大多数为 magpie 自有形态（gui / plugins / library / usage / agents / site / codex / sessions / claudetui / alerts / coderun / davsync / openmausbot / provider mover）。API 三页逐条过目，平台相邻取证 2 条，均零吸纳：
+  - `35a31bb6` side request 的 effort budget 反解歧义：max 与 xhigh 的 Anthropic thinking budget 同为 32000，把请求读回档位（effortOfBudget）时误读 xhigh——修复在 withFixedEffort 输出侧并置 `output_config.effort`（levelBeside）先行读取。取证：effort budget↔level 双向映射存在歧义是真实坑；本仓 effort_policy（wb 线）是「档位→出站改写」单向，无 budget 反解形态，不适用。
+  - `0c9492f7` WorkBuddy 400 11133 换下一个成员且不罚任何人（#8096，引官方 FAQ：14003/11133/1001「多与模型侧状态有关，优先切换模型重试」）。本仓 vendor 把 11133 归 ErrModelParamInvalid 请求级（不罚号不轮转末端 400，#280 系列）——本仓一手实测成因是参数型（max_tokens<16 → 11133，换号必拒），magpie 案例 A 是状态型（同模型同会话分钟前可答）。两类成因并存：本仓口径防「参数型换号烧遍全池」，magpie 口径救「状态型白卡单号」。零吸纳留档：若生产再遇 11133 且 max_tokens 等参数合法，按「模型侧状态」归因复核（官方错误码表引证留此）。
+- WorkBuddy 插件 mover 版本推进 0.2.46/0.2.47（cc97d7d9/6f9f1509：错误保留 extError 原文、续登仅存 token 成功时）——插件形态，本仓 vendor 线不适用。
+- 基线推进至 `706ccf80`。
 
 ### 2026-11-07 — 增量排查：498b6419 → e9bde25（15 提交，零吸纳）
 
