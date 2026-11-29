@@ -3887,8 +3887,8 @@ function stageProxiesByOrder(kind) {
 // 按各表行序从上到下依次回填。重选后逐平台自动调用既有保存函数落盘。
 // 注意：懒加载 —— 各平台表格仅在访问过对应页后渲染，重排前先逐类加载；
 // 自动保存会连带保存所选平台各表所有未落盘的暂存改动。
-const REORDER_KINDS = ['acc', 'trae', 'wb', 'key', 'other', 'freepi']; // 与左侧菜单同序
-// 弹窗平台行（顺序 = REORDER_KINDS = 左侧菜单序）
+const REORDER_KINDS = ['acc', 'trae', 'wb', 'key', 'other', 'freepi']; // 逐平台处理序（历史序，非展示序；平台间互不依赖）
+// 弹窗平台行展示序 = REORDER_PLATFORMS（下方，菜单单一口径序），与本数组无关。
 // 平台展示顺序单一口径：Cline → FreePI → OpenCode → TraeWork → WorkBuddy →
 // Other（2026-11-21 用户定）。排除规则卡片与批量追加排除共用。
 const REORDER_PLATFORMS = [
@@ -5308,7 +5308,7 @@ async function loadModels() {
 // 手动封禁：各模型展示区的「封禁」按钮。两类均已从 /v1/models 移除。
 // Test = 用该平台第一个启用凭据发一次真实请求；Unblock = 只移出名单，
 // 后续同样的上游错误会再次自动封禁（手动封禁解禁后不会自动恢复）。
-// 顺序与左侧导航菜单一致（Cline → TraeWork → WorkBuddy → OpenCode → …）。
+// 顺序与左侧导航菜单一致（Cline → FreePI → OpenCode → TraeWork → WorkBuddy → Other）。
 const BLACKLIST_PLATFORM_LABEL = {
   cline: 'Cline', freepi: 'FreePI', zen: 'OpenCode',
   trae: 'TraeWork', workbuddy: 'WorkBuddy',
@@ -6810,13 +6810,15 @@ let ppBulkQuery = '';
 // 是凭据有效域的唯一来源（declaredRowRealm），未声明 = 无域 = 国内出口当
 // 普通出口用。点选/去选只改暂存集，「保存」整表下发落盘。
 let zoneRealmsStaged = new Set();
+// 组序 = 平台展示顺序单一口径（2026-11-21 用户定）：Cline → FreePI → OpenCode
+// → TraeWork → WorkBuddy → Other（此前曾按 acc/key/freepi/wb/trae 序，2026-11-29 对齐）。
 function zoneRealmGroups() {
   return [
     { key: 'acc', label: 'Cline' },
-    { key: 'key', label: 'OpenCode' },
     { key: 'freepi', label: 'FreePI' },
-    { group: 'WorkBuddy', children: [{ key: 'wb:cn', label: '国内', chip: 'WorkBuddy国内' }, { key: 'wb:gb', label: '国际', chip: 'WorkBuddy国际' }] },
+    { key: 'key', label: 'OpenCode' },
     { group: 'TraeWork', children: [{ key: 'trae:cn', label: '国内', chip: 'TraeWork国内' }, { key: 'trae:gb', label: '国际', chip: 'TraeWork国际' }] },
+    { group: 'WorkBuddy', children: [{ key: 'wb:cn', label: '国内', chip: 'WorkBuddy国内' }, { key: 'wb:gb', label: '国际', chip: 'WorkBuddy国际' }] },
     { group: 'Other', children: ((otherConfig && otherConfig.platforms) || []).map(p => ({ key: 'other:' + p.slug, label: p.name || p.slug })) }
   ];
 }
