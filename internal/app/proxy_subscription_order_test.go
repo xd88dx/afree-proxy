@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/zen"
 )
 
 // TestRefreshProxySubscriptionOrderAlign 订阅刷新口径（2026-11-30 用户定）：
@@ -100,4 +101,36 @@ func TestRefreshProxySubscriptionOrderAlign(t *testing.T) {
 			t.Fatalf("池应含新端口 A' 且不含旧 A, got %v", poolList())
 		}
 	})
+}
+
+// TestSetProxyPoolReanchorsEgressBindings 池换端口/换 URL 但备注名不变时，
+// zen egress 自动绑定跟着改写而不是被 Reconcile 判失效删除（换 IP）。
+func TestSetProxyPoolReanchorsEgressBindings(t *testing.T) {
+	setupBindingTest(t, nil)
+	oldA := "socks5://10.9.9.9:1080#node-a"
+	oldB := "socks5://10.9.9.8:1080#node-b"
+	newA := "socks5://10.9.9.9:9999#node-a"
+
+	zen.EgressMu.Lock()
+	saved := zen.EgressBindings
+	savedLoaded := zen.EgressLoaded
+	zen.EgressBindings = map[string]zen.EgressBinding{"zen:key1": {Proxy: oldA, Since: 7}}
+	zen.EgressLoaded = true // 避免 LoadEgressBindings 用磁盘覆盖测试写入
+	zen.EgressMu.Unlock()
+	t.Cleanup(func() {
+		zen.EgressMu.Lock()
+		zen.EgressBindings = saved
+		zen.EgressLoaded = savedLoaded
+		zen.EgressMu.Unlock()
+	})
+
+	setProxyPool(&proxyPoolConfigData{Proxies: []string{oldA, oldB}, Strategy: "round_robin"})
+	setProxyPool(&proxyPoolConfigData{Proxies: []string{newA, oldB}, Strategy: "round_robin"})
+
+	zen.EgressMu.Lock()
+	got := zen.EgressBindings["zen:key1"]
+	zen.EgressMu.Unlock()
+	if got.Proxy != newA || got.Since != 7 {
+		t.Fatalf("egress 绑定应随换端口重锚定且 Since 保留, got %+v", got)
+	}
 }

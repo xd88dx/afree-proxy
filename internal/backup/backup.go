@@ -77,6 +77,10 @@ type WorkbuddyBackup struct {
 	// charge_variants。归统计层（2026-11-03 用户定）——勾选「Import statistics」
 	// 时整体替换，不勾选保留本机现值。见 wbbridge.UsageRecorder.ImportRaw。
 	Usage json.RawMessage `json:"usage,omitempty"`
+	// ModelLimits 模型限流映射策略原文（model_limits.json 同形态，配置态）：
+	// 默认口径 + 覆盖项 + 预设名。导入经 ratelimit.Tracker.Save 校验+落盘+刷新
+	// 快照；策略文件自带 version，高于本程序支持版本时 Save 拒绝并保留本机现值。
+	ModelLimits json.RawMessage `json:"modelLimits,omitempty"`
 }
 
 // ZenBackupSnapshot 取一份 zen 配置的拷贝用于备份。绑定表（keyBindings）的键
@@ -289,6 +293,12 @@ func ExportWorkbuddyBackup() *WorkbuddyBackup {
 	if sub.Usage != nil {
 		wb.Usage = sub.Usage.SnapshotRaw()
 	}
+	// 模型限流映射策略（model_limits.json 原文，配置态）。
+	if sub.ModelLimitsPath != "" {
+		if raw, err := os.ReadFile(sub.ModelLimitsPath); err == nil {
+			wb.ModelLimits = json.RawMessage(raw)
+		}
+	}
 	files, _ := filepath.Glob(filepath.Join(sub.Cfg.AuthDir, "workbuddy*.json"))
 	if len(files) > 0 {
 		wb.AuthFiles = make(map[string]string, len(files))
@@ -459,6 +469,23 @@ func ImportWorkbuddyBackup(wb *WorkbuddyBackup, keepWbEnabled, includeStats bool
 	if includeStats && len(wb.Usage) > 0 && sub.Usage != nil {
 		if err := sub.Usage.ImportRaw(wb.Usage); err != nil {
 			log.Printf("  config import: workbuddy usage apply failed: %v", err)
+		}
+	}
+	// 模型限流映射策略（配置态）：经 tracker.Save 校验+落盘+刷新快照。Save 内部
+	// Normalize+Validate，坏文件/未知版本拒绝并保留本机现值，不阻断其余段。
+	if len(wb.ModelLimits) > 0 {
+		if sub.ModelLimits == nil {
+			log.Printf("  config import: workbuddy model limits tracker not enabled, segment skipped")
+		} else {
+			var f struct {
+				Version int `json:"version"`
+				wbbridge.RatelimitPolicy
+			}
+			if err := json.Unmarshal(wb.ModelLimits, &f); err != nil {
+				log.Printf("  config import: workbuddy model limits parse failed: %v", err)
+			} else if _, err := sub.ModelLimits.Save(f.RatelimitPolicy); err != nil {
+				log.Printf("  config import: workbuddy model limits apply failed: %v", err)
+			}
 		}
 	}
 	// 展示顺序随 state 快照走（ImportStateBackupJSON 内部套用，排在 SyncToDir

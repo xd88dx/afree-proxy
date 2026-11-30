@@ -104,6 +104,47 @@ func ReconcileEgressBindings() {
 	}
 }
 
+// ReanchorEgressBindingsByURL 池换端口/换 URL 但备注名不变时，把绑定的
+// Proxy 从旧 URL 改写到新 URL——否则 AssignEgressLocked 按精确 URL 判有效会
+// 把这些绑定判失效删除，key 随后可能被分配到别的出口，等于换了 IP（正是
+// egress 绑定要避免的）。仅改写"当前 Proxy 仍在旧池里"的绑定；被删除的代理
+// （别名不在新池）保持原样，交给后续 Reconcile 的失效剪除。须在
+// ReconcileEgressBindings 之前调用。幂等：URL 未变不写盘。
+func ReanchorEgressBindingsByURL(oldList, newList []string) {
+	oldSet := make(map[string]bool, len(oldList))
+	for _, p := range oldList {
+		oldSet[p] = true
+	}
+	newByAlias := make(map[string]string, len(newList))
+	for _, p := range newList {
+		if a := exitpool.AliasOf(p); a != "" {
+			newByAlias[a] = p
+		}
+	}
+	LoadEgressBindings()
+	EgressMu.Lock()
+	defer EgressMu.Unlock()
+	changed := 0
+	for k, b := range EgressBindings {
+		if !oldSet[b.Proxy] {
+			continue
+		}
+		a := exitpool.AliasOf(b.Proxy)
+		if a == "" {
+			continue
+		}
+		if next, ok := newByAlias[a]; ok && next != b.Proxy {
+			nb := b
+			nb.Proxy = next
+			EgressBindings[k] = nb
+			changed++
+		}
+	}
+	if changed > 0 {
+		SaveEgressLocked()
+	}
+}
+
 // AssignEgressLocked 为一个 namespace 重算绑定，返回 (新分配, 失效丢弃) 数量。
 //
 // 分配顺序：先按配置顺序为已绑定身份登记代理占用，再把未绑定身份依次填入

@@ -57,6 +57,7 @@ type (
 	RatelimitUsageRow      = ratelimit.UsageRow
 	RatelimitAccount       = ratelimit.Account
 	RatelimitRateLimit     = ratelimit.RateLimit
+	RatelimitPolicy        = ratelimit.Policy
 	// livecfg 域
 	LivecfgHolder   = livecfg.Holder
 	LivecfgSnapshot = livecfg.Snapshot

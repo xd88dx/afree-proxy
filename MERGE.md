@@ -1063,3 +1063,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 根因（三处，均为上一会话 or→oprt 消歧/th 清理的删除操作留下，非本次 OpenRouter 删除引入——39e56e7 之前 dabe004 就已有其中一处）：①`BIND_TBODY` 对象字面量删除 `or:` 行时连闭合 `};` 一起丢失；②`banModel` 的 refresh 分支链丢 `if` 行留孤儿 `else`（dabe004 时已是孤儿 `else if`，or→oprt 消歧引入）；③loadProxyPool 里 `ppOr` 块删除后残留三重 `try {`。
 - 修复：补全 `BIND_TBODY`（含 other）、`banModel` 改 `if (btn.dataset.refresh === 'zen') loadOcConfig(); else loadModels();`、三重 try 合一；顺带清理 loadStats 两个空壳 try 残骸。
 - 验证判据（新增）：改 admin_html.go 的 JS 后用 `node --check` 对提取的 script 块做语法检查（提取脚本见台账历史）；浏览器端到端——登录后 10 tab 逐个切换、dashboard 四卡数据加载、零 JS 错误。
+
+### 2026-11-30 — 审计修复（vendor 树）：本地配额降级链耗尽的放行漏洞
+
+本节不属于上游同步，记录 vendor 树（misakano 线）上的 afree 本地修复，供下次 sync_workbuddy 核对保留清单。
+
+- 背景（d46c53b..HEAD 复审发现 A）：`internal/server/handler.go` 的模型限流本地强制（`h.cfg.ModelLimits`）中，ActionDegrade 分支的降级循环在 `break` 退出后直接落回选号派发，未复查最终 `d.Action`。三种退出路径会让超额的 `curModel` 被静默放行：①降级目标自身也超限且无可用降级链（`ratelimit.DecisionOf` 已返回 `ActionHold`）；②目标被黑白名单挡/已试过（`break` 时 `d.Action` 仍是 `ActionDegrade`）；③级数用尽仍是 `ActionDegrade`。与 `internal/ratelimit/view.go` 的 `DecisionOf` 注释「degrade 但没有任何可用降级链时降级为 hold：宁可明确报错，也不让设了限流却照旧放行把预算悄悄烧穿」直接矛盾。
+- 修复：把 hold 的 429 响应抽成 `hold := func(d ratelimit.Decision)` 闭包（初判 hold 与循环后复查共用同一输出，Retry-After/文案不变）；ActionDegrade 分支在 for 循环后追加 `if d.Action != "" { hold(d); return }`——任何非空残留动作（hold 或仍 degrade）一律按 hold 拒绝。`curModel` 由 `applyFallback` 在循环内更新，闭包按引用捕获，拒绝时命中的是最后一个超额模型。
+- 文件：`internal/server/handler.go`（PRESERVE_RELATIVE 登记项，re-vendor 按活树字节保留）。`afree_bridge.go`（EXTRA_ROOT_PRESERVE）新增 `RatelimitPolicy = ratelimit.Policy` 类型别名，供主 module 备份段（`internal/backup/backup.go`）反序列化 `model_limits.json` 原文后经 `Tracker.Save` 校验落盘。
+- 无新增配置键、无上游 API 变化。验证：`modules/workbuddy2api` `go build ./...`/`go vet ./...` 全绿（详见本节所属审计报告）。

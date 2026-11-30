@@ -27,6 +27,7 @@ import (
 //   - 数据目录顶层 *-config.json（各平台配置态）
 //   - workbuddy/config.json（vendor 子系统配置）
 //   - workbuddy/auths/*.json（wb 凭据文件，token 刷新会回写）
+//   - workbuddy/model_limits.json（模型限流映射策略，配置态）
 //   - trae2api/config.json（vendor 子系统配置，2026-11-05 迁入子系统目录）
 //   - trae2api/accounts/*.json（trae 凭据快照）
 // 状态态文件（*-state.json 等）不进清单——它们随请求高频变化，不属监测对象。
@@ -104,6 +105,9 @@ func CollectConfigManifestEntries() []ConfigManifestEntry {
 		}
 	}
 	add(filepath.Join("workbuddy", "config.json"), filepath.Join(dir, "workbuddy", "config.json"))
+	// 模型限流映射策略（model_limits.json）是配置态：运营改预算/降级链即配置
+	// 变更，须纳管；不存在时 add 静默跳过。
+	add(filepath.Join("workbuddy", "model_limits.json"), filepath.Join(dir, "workbuddy", "model_limits.json"))
 	if authEntries, err := os.ReadDir(filepath.Join(dir, "workbuddy", "auths")); err == nil {
 		for _, e := range authEntries {
 			if e.IsDir() {

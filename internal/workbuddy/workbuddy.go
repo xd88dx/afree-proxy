@@ -25,7 +25,7 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 2a72e8ac（2026-11-28 同步）。
+// 与同步日期；基线 misakano/main b8c466db（2026-11-29 同步）。
 const WorkbuddyVersion = "2026.11.29-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
@@ -46,6 +46,12 @@ type WorkbuddySubsystem struct {
 	Session    *wbbridge.SessionRouter
 	Live       *wbbridge.LivecfgHolder
 	Store      wbbridge.RedisStore
+
+	// ModelLimits 模型限流映射 tracker（上游 PR #300）；ModelLimitsPath 是其
+	// 落盘策略文件（与 state.json 同目录）。备份导出/导入读它（model_limits.json
+	// 属配置态，导出 = 容器全部数据）。
+	ModelLimits     *wbbridge.RatelimitTracker
+	ModelLimitsPath string
 
 	// saveConfig 与面板 SaveConfig 同源（SaveWorkbuddyConfig 闭包，workbuddy.go
 	// 构造时赋值）：权重优化写入 account_share 复用同一条落盘+热更新链，
@@ -468,6 +474,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		Live:       live,
 		Store:      store,
 		Cancel:     cancel,
+		// 模型限流映射 tracker 与其落盘路径（备份段读）。
+		ModelLimits:     modelLimits,
+		ModelLimitsPath: modelLimitsPath(stateFile),
 		// 与面板 SaveConfig 同源闭包：权重优化写入 account_share 复用同一条
 		// 落盘+热更新链（SaveWorkbuddyConfig），两处保存口径不会漂移。
 		SaveConfig: func(raw []byte) ([]string, error) {
@@ -754,12 +763,17 @@ func (w *WorkbuddySubsystem) ServeWorkBuddyChat(rw http.ResponseWriter, r *http.
 	w.Server.ServeHTTP(rw, r)
 }
 
+// modelLimitsPath 模型限流映射策略文件路径：与 state.json 同目录。
+func modelLimitsPath(stateFile string) string {
+	return filepath.Join(filepath.Dir(stateFile), "model_limits.json")
+}
+
 // newModelLimitsTracker 模型限流映射 tracker（上游 PR #300，cmd/server/wiring.go
 // newModelLimitsTracker 的 afree 装配）：策略文件与 state.json 同目录，面板与网关
 // 注入同一实例——面板改完策略，请求路径立即按新策略判定。闭包全是活读：每次
 // Refresh 重读池状态/倍率表/降级表，快照喂进去会把刷新间隔固化成装配时刻。
 func newModelLimitsTracker(p *wbbridge.Pool, up *wbbridge.UpClient, rec *wbbridge.UsageRecorder, live *wbbridge.LivecfgHolder, stateFile string) *wbbridge.RatelimitTracker {
-	path := filepath.Join(filepath.Dir(stateFile), "model_limits.json")
+	path := modelLimitsPath(stateFile)
 	return wbbridge.RatelimitNewTracker(wbbridge.RatelimitTrackerConfig{
 		Path: path,
 		Deps: wbbridge.RatelimitDeps{

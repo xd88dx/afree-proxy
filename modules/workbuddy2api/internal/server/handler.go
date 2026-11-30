@@ -1402,23 +1402,28 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 上游调用，还可能把账号推进冷却，反而更慢更贵。
 	// tracker 为 nil（未装配）时整段跳过 —— 未启用该功能时行为逐字节不变。
 	if tr := h.cfg.ModelLimits; tr != nil {
+		// hold 响应抽成闭包：初始判定为 hold、以及降级链耗尽仍无可用模型时共用
+		// 同一 429 输出（后者见 ActionDegrade 分支尾部）。
+		hold := func(d ratelimit.Decision) {
+			msg := fmt.Sprintf("model %s hit its token/credit quota on realm %s", curModel, realm)
+			if d.Reason != "" {
+				msg = fmt.Sprintf("model %s hit its token/credit quota on realm %s: %s", curModel, realm, d.Reason)
+			}
+			// Retry-After：给客户端一个「最早什么时候有额度滚出窗口」的提示（近似值，
+			// 口径见 internal/ratelimit/README.md）。不给重试时刻的 429 会让客户端按指数退避
+			// 空转，不如直接告诉它窗口什么时候翻篇。
+			if d.RetryAfterSec > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(d.RetryAfterSec))
+			}
+			writeOpenAIErrorHint(w, http.StatusTooManyRequests, "model_limit_hold", msg,
+				"this is a local quota policy, not an upstream rate limit: retrying the same model keeps failing until the window rolls over; pick another model or ask the operator to raise the quota")
+			st.status = http.StatusTooManyRequests
+			st.outcome = reqlog.OutcomeHTTPError
+		}
 		if d := tr.Decide(realm, curModel); d.Action != "" {
 			switch d.Action {
 			case ratelimit.ActionHold:
-				msg := fmt.Sprintf("model %s hit its token/credit quota on realm %s", curModel, realm)
-				if d.Reason != "" {
-					msg = fmt.Sprintf("model %s hit its token/credit quota on realm %s: %s", curModel, realm, d.Reason)
-				}
-				// Retry-After：给客户端一个「最早什么时候有额度滚出窗口」的提示（近似值，
-				// 口径见 internal/ratelimit/README.md）。不给重试时刻的 429 会让客户端按指数退避
-				// 空转，不如直接告诉它窗口什么时候翻篇。
-				if d.RetryAfterSec > 0 {
-					w.Header().Set("Retry-After", strconv.Itoa(d.RetryAfterSec))
-				}
-				writeOpenAIErrorHint(w, http.StatusTooManyRequests, "model_limit_hold", msg,
-					"this is a local quota policy, not an upstream rate limit: retrying the same model keeps failing until the window rolls over; pick another model or ask the operator to raise the quota")
-				st.status = http.StatusTooManyRequests
-				st.outcome = reqlog.OutcomeHTTPError
+				hold(d)
 				return
 			case ratelimit.ActionDegrade:
 				// 降级目标仍要过白/黑名单：策略链是运维建议，禁用的是运维决定，后者更硬。
@@ -1441,6 +1446,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					if d.Action != ratelimit.ActionDegrade {
 						break
 					}
+				}
+				// 循环退出仍非空 = 没落到「有额度」的模型：目标自身超限且无降级链
+				// （DecisionOf 已降为 hold）、目标被黑白名单挡、或级数用尽仍是
+				// degrade。curModel 此刻仍超额，按 hold 拒绝——绝不静默放行（与
+				// view.go DecisionOf「无可用链降为 hold」口径一致）。
+				if d.Action != "" {
+					hold(d)
+					return
 				}
 			}
 		}

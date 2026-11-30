@@ -19,7 +19,7 @@ Cursor / ZCode / Cline / Claude Code ──►  afree-proxy  ──►  Cline �
 
 ## 核心特性
 
-- **一个端点，全部上游。** 网关按请求的 `model` 前缀路由：`wbcn:`/`wbgb:` → WorkBuddy，`tacn:`/`tagb:` → TraeWork（合并域：tacn=CN Trae+SOLO、tagb=Intl，随 intl.enabled），`opcd:` → opencode zen，`cline:` → Cline 账号池，Other 子平台自定前缀 → 对应子平台，`freepi:` → FreePI 免费日额度池，zen 付费模型明确 400，其余（裸名）走 Cline 账号池。**2026-11-28 前缀硬切**：目录只含 `cline:`/`opcd:` 等新形态，旧前缀 `zen:`/`cline-free/` 与裸 zen ID 按未知模型 404（无特判）；存量 combo target / summaryModel 经内部归一化继续解析。Combos 可自定义别名模型 ID。
+- **一个端点，全部上游。** 网关按请求的 `model` 前缀路由：`wbcn:`/`wbgb:` → WorkBuddy，`tacn:`/`tagb:` → TraeWork（合并域：tacn=CN Trae+SOLO、tagb=Intl，随 intl.enabled），`opcd:` → opencode zen，`cline:` → Cline 账号池，Other 子平台自定前缀 → 对应子平台，`freepi:` → FreePI 免费日额度池，zen 付费模型明确 400，其余无前缀的裸名不在目录内（仅 combo 自定义别名可为裸名，按其声明平台路由）。**2026-11-28 前缀硬切**：目录只含 `cline:`/`opcd:` 等带前缀形态，请求侧按目录精确匹配，不在目录的裸名与旧前缀 `zen:`/`cline-free/` 一样按未知模型 404（无特判）；存量 combo target / summaryModel 经内部归一化继续解析。Combos 可自定义别名模型 ID。
 - **三种客户端方言，一种上游语言。** `/v1/chat/completions` 近直通；`/v1/responses` 与 `/v1/messages`（Anthropic）双向翻译，含流式事件、工具调用与 usage。
 - **代理隔离第一优先。** 每个账号/key 可绑定主/备出口代理，请求永远从绑定出口发出；两个出口都不可用时该身份整体跳过——**绝不回退其他出口或直连**。未绑定身份沿用面板的每平台走池开关。
 - **凭据启用/禁用语义全平台一致。** 「启用」列 = 是否参与请求轮转。新增身份默认禁用（存量缺字段仍按启用，升级不停服）。**任何平台没有任何启用凭据（含反代开关全关）时整平台 503 拒路由**，与封禁平台同闸；模型目录只对可服务配置展示——无启用凭据时面板目录显示引导空态、`/v1/models` 摘除该平台模型。
@@ -59,7 +59,7 @@ docker run -d --name afree-proxy \
 
 > 镜像名跟随 GitHub 仓库名；仓库名不同请替换。
 
-所有状态都在 `/app/data` 卷里，备份 = 复制该卷。面板「网关设置 → 配置导入导出」是**全量备份**（2026-11-03 三层口径：导出 = 容器全部数据，目标「全新容器导入 → 一模一样」）：配置态 + 账号事实 + 本机统计都在内，含 WorkBuddy 的池状态（余额/冷却/限额/实测成本）与实测台账。导入分层：配置态与账号事实**总是导入**；本机统计受「导入统计数据」勾选控制（默认勾选=随备份还原，取消=保留本机现值）。`config-manifest.json` 是程序自维护的配置指纹清单，供外部监测配置变更（盯它一个文件即可）。
+所有状态都在 `/app/data` 卷里，备份 = 复制该卷。面板「网关设置 → 配置导入导出」是**全量备份**（2026-11-03 三层口径：导出 = 容器全部数据，目标「全新容器导入 → 一模一样」）：配置态 + 账号事实 + 本机统计都在内，含 WorkBuddy 的池状态（余额/冷却/限额/实测成本）、实测台账与模型限流映射策略（`workbuddy/model_limits.json`）。导入分层：配置态与账号事实**总是导入**；本机统计受「导入统计数据」勾选控制（默认勾选=随备份还原，取消=保留本机现值）。`config-manifest.json` 是程序自维护的配置指纹清单，供外部监测配置变更（盯它一个文件即可）。
 
 ## 关键环境变量
 
@@ -157,7 +157,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `trae-config.json`                                                                                       | TraeWork afree 增量：出口绑定、反代路由开关表、分域倍率、展示顺序、走池开关                                             |
 | `wkbd-config.json`                                                                                       | WorkBuddy afree 增量：出口绑定、账号意志（反代开关/账号总开关/昵称锁）、权重优化定时任务、走池开关                      |
 | `freepi-config.json`                                                                                    | FreePI key 池与配置：模型路由白名单 routedModels、权重优化开关/间隔、会话粘性、并发/重试（2026-11-20 接入） |
-| `trae2api/config.json` + `trae2api/accounts/` / `workbuddy/config.json` + `workbuddy/auths/`             | vendor 子系统自管：TraeWork 引擎配置与便携快照（2026-11-05 迁入子系统目录）、WorkBuddy 部署配置与授权凭据（纯凭据）     |
+| `trae2api/config.json` + `trae2api/accounts/` / `workbuddy/config.json` + `workbuddy/auths/` + `workbuddy/model_limits.json`             | vendor 子系统自管：TraeWork 引擎配置与便携快照（2026-11-05 迁入子系统目录）、WorkBuddy 部署配置与授权凭据（纯凭据）、模型限流映射策略（预算/命中动作/降级链）     |
 
 | 状态态（`*-state.json`，随请求/后台任务高频变化——外部监测配置变更时忽略这批文件）                        | 内容                                                                                                                    |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |

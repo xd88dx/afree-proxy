@@ -16,6 +16,7 @@ import (
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/zen"
 )
 
 // ---- kind 常量（出口冷却/记账的平台维度，历史小写名）----
@@ -248,6 +249,12 @@ func setProxyPool(c *proxyPoolConfigData) {
 	// 池列表变化重算 egress 自动绑定：新代理分给空闲 key、被移除代理的绑定
 	// 作废（key 变回"无出口"从而被 pickZenKey 过滤）。key 列表变化侧的挂钩
 	// 在 setZenConfig。幂等：分配没变时不写盘。
+	// 换端口/换 URL 但备注名不变的代理，先把既有 egress 绑定从旧 URL 改写到
+	// 新 URL——否则 Reconcile 会按精确 URL 判失效删掉，key 换到别的出口即换 IP
+	// （订阅/手工编辑池都走这里，2026-11-30 审计）。
+	if proxiesChanged(old.Proxies, c.Proxies) {
+		zen.ReanchorEgressBindingsByURL(old.Proxies, c.Proxies)
+	}
 	reconcileEgressBindings()
 }
 
