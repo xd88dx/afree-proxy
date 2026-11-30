@@ -292,7 +292,9 @@ func TestServedModelEntriesNormalizedShape(t *testing.T) {
 
 	})
 
-	cfg := *getZenConfig()
+	savedCfg := getZenConfig()
+
+	cfg := *savedCfg
 
 	cfg.Keys = []string{"sk-test"}
 
@@ -300,7 +302,9 @@ func TestServedModelEntriesNormalizedShape(t *testing.T) {
 
 	setZenConfig(&cfg)
 
-	t.Cleanup(func() { c := *getZenConfig(); setZenConfig(&c) })
+	// 还原进入时的快照（此前写的是 *修改后* 的活配置，等于没还原：
+	// 测试结束后 zen key 池与路由表残留，-shuffle 顺序下串味）。
+	t.Cleanup(func() { setZenConfig(savedCfg) })
 
 	// cline 段夹具：feed 原生 cline-free/ 前缀条目 + 带元数据的裸条目。
 	savedPool := cline.RawPool()

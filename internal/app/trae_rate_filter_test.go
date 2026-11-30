@@ -51,3 +51,19 @@ func TestTrae2apiRateFilterPatchNilIsNoop(t *testing.T) {
 		t.Fatalf("CN after nil patch = %v, want 0.3 (nil patch is a no-op)", got)
 	}
 }
+
+// 配置缓存必须跟随配置文件路径：切换 DATA_DIR 后读新目录，不得复用上一
+// 目录的缓存值（2026-11-30 CI -shuffle 顺序依赖的根因回归）。
+func TestTrae2apiRateFilterCacheFollowsDataDir(t *testing.T) {
+	dirA, dirB := testDataDir(t), testDataDir(t)
+	t.Setenv("DATA_DIR", dirA)
+	cn := 0.4
+	traeApplyRateFilterPatch(traeRateFilterPatch{RateFilterCN: &cn})
+	if got := trae2apiRateFilterThresholdCN(); got != 0.4 {
+		t.Fatalf("CN in dirA = %v, want 0.4", got)
+	}
+	t.Setenv("DATA_DIR", dirB)
+	if got := trae2apiRateFilterThresholdCN(); got != 0 {
+		t.Fatalf("CN after DATA_DIR switch = %v, want 0 (cache must follow config path)", got)
+	}
+}

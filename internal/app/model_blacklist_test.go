@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/gwconfig"
 )
 
 // 模型黑名单行为回归：
@@ -20,16 +21,20 @@ import (
 
 func resetModelBlacklistForTest(t *testing.T) {
 	t.Helper()
-	modelBlacklistMu.Lock()
-	*modelBlacklistItems = map[string]*modelBlacklistEntry{}
-	*modelBlacklistLoaded = true
-	modelBlacklistMu.Unlock()
-	t.Cleanup(func() {
+	reset := func(loaded bool) {
 		modelBlacklistMu.Lock()
 		*modelBlacklistItems = map[string]*modelBlacklistEntry{}
-		*modelBlacklistLoaded = false
+		*modelBlacklistLoaded = loaded
 		modelBlacklistMu.Unlock()
-	})
+		// 全局配置里的黑名单段同样要清：FlushModelBlacklist 把名单写进
+		// gwconfig 全局配置（进程级单例，不随 DATA_DIR 切换重载）。只清内存
+		// Items 的话，残留名单会被后续任意一次 MutateGlobalConfig 落盘写回
+		// 新的 DATA_DIR，-shuffle 顺序下污染后续测试（2026-11-30 CI 复现：
+		// TestServedModelEntriesNormalizedShape 的 zen 条目被残留名单过滤）。
+		gwconfig.MutateGlobalConfig(func(g *gwconfig.GlobalConfigData) { g.ModelBlacklist = nil })
+	}
+	reset(true)
+	t.Cleanup(func() { reset(false) })
 }
 
 func TestIsModelPermissionDenied(t *testing.T) {

@@ -54,6 +54,10 @@ var (
 	TraeCfgMu     sync.Mutex
 	TraeCfg       *TraeConfigData
 	TraeCfgLoaded bool
+	// traeCfgPath 是 TraeCfg 对应的配置文件路径：路径变了必须重载。
+	// 只缓存布尔会跨 DATA_DIR 复用上一份配置（测试切换数据目录即串味，
+	// -shuffle 下前序用例写过的阈值会污染后续用例，2026-11-30 CI 复现）。
+	traeCfgPath string
 )
 
 // TraeAfreeConfigPathOverride 测试钩子：非空时覆盖配置文件路径。
@@ -69,22 +73,24 @@ func TraeAfreeConfigPath() string {
 // LoadTraeConfigLocked 读取（并缓存）trae 平台配置；文件不存在用零值起步
 // （无兼容迁移代码——配置重组后旧键靠 JSON 未知字段忽略，不读旧位置）。
 func LoadTraeConfigLocked() *TraeConfigData {
-	if TraeCfgLoaded {
+	path := TraeAfreeConfigPath()
+	if TraeCfgLoaded && traeCfgPath == path {
 		return TraeCfg
 	}
 	TraeCfgLoaded = true
+	traeCfgPath = path
 	TraeCfg = &TraeConfigData{}
-	raw, err := os.ReadFile(TraeAfreeConfigPath())
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			log.Printf("trae config: read %s: %v", TraeAfreeConfigPath(), err)
+			log.Printf("trae config: read %s: %v", path, err)
 		}
 		return TraeCfg
 	}
 	if json.Unmarshal(raw, TraeCfg) != nil {
 		stamp := TimeNowStamp()
-		if renErr := os.Rename(TraeAfreeConfigPath(), TraeAfreeConfigPath()+".corrupt-"+stamp); renErr == nil {
-			log.Printf("SEVERE: trae config is corrupt JSON; moved to %s.corrupt-%s for manual recovery; starting clean", TraeAfreeConfigPath(), stamp)
+		if renErr := os.Rename(path, path+".corrupt-"+stamp); renErr == nil {
+			log.Printf("SEVERE: trae config is corrupt JSON; moved to %s.corrupt-%s for manual recovery; starting clean", path, stamp)
 		} else {
 			log.Printf("SEVERE: trae config is corrupt JSON (quarantine rename failed: %v); starting clean", renErr)
 		}
