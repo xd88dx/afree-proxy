@@ -25,8 +25,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main b8c466db（2026-11-29 同步）。
-const WorkbuddyVersion = "2026.11.29-misakano+afree"
+// 与同步日期；基线 misakano/main 833fee87（2026-11-30 同步）。
+const WorkbuddyVersion = "2026.11.30-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -180,6 +180,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	p.SetAccountPriority(cfg.Pool.AccountPriority)
 	p.SetAccountShare(cfg.Pool.AccountShare)
 	p.SetCreditFloorMaxRate(cfg.Pool.CreditFloorMaxRate)
+	// 模型 24h 窗口已用百分比阈值（上游 833fee87 / #305）：上游下发 usage.quota
+	// 的模型（免费/促销档）达到阈值即停该 (账号, 模型) 到窗口重置，不必先撞 6004。
+	// 0 = 关闭（与旧版同行为）；面板保存热应用同键（workbuddy_config.go）。
+	p.SetModelQuotaSkipPercent(cfg.Pool.ModelQuotaSkipPercent)
 	// 窗口用量调度（上游 40d98f9 / issue #112）：按 (账号, 模型) 窗口消费 token
 	// 反比降权打散热点；缺省 1h，"0" 关停。热路径同键。
 	p.SetBalanceWindow(cfg.BalanceWindowDur)

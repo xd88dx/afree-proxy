@@ -169,7 +169,8 @@ func SaveWorkbuddyConfig(
 		}
 	}
 	p.SetCreditFloorMaxRate(newCfg.Pool.CreditFloorMaxRate)
-	p.SetBalanceWindow(newCfg.BalanceWindowDur) // 窗口用量调度热生效（0 关停）
+	p.SetModelQuotaSkipPercent(newCfg.Pool.ModelQuotaSkipPercent) // 模型 24h 窗口百分比阈值热生效（#305，0 关）
+	p.SetBalanceWindow(newCfg.BalanceWindowDur)                   // 窗口用量调度热生效（0 关停）
 	sch.SetTaskSweepInterval(newCfg.TaskSweepInterval)
 	if pn != nil {
 		pn.SetGrowthConcurrency(newCfg.Schedule.GrowthConcurrency) // 排程轮次并发热生效

@@ -518,6 +518,19 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：go build/vet 三模块全绿 + gofmt 清零；全量 `go test -count=1` 38 包 ok 零失败；`go test -race ./internal/app/` ok（40.8s）。
 - 基线 seal `b8c466db`。
 
+### 2026-11-30 — b8c466db → 833fee87（3 提交，0 冲突）
+
+- 上游 misakano/main 3 提交（#304 + #305 + 误提交清理），vendor 三方合并干净落库、冲突 0；新增 2 个测试文件（`pool/quota_window_test.go`、`server/quota_window_test.go`）。源树 fetch `misakano/main` 后快进 b8c466d→833fee8。
+- `eb036ce`（#304）规则拒绝不再算冷却 + no_pick 日志按最终错误码打：`NoPick` 新增 `RulesBlocked` 判据，单列在 `!healthy` 之前（规则是运维自己的意图、不会自愈，与冷却处置相反，混进 `Cooling` 会把「我把这个模型拉黑了」显示成「号全挂了」）；`logNoSelectable` 签名改为在错误码定稿后打（带真实 status/code），全量被 `model_rules` 拒绝时点明「不是池子故障」，`model_blocked=` 字段消失改由 code 表达（model_busy/model_quota/model_not_allowed）。改动全在 vendor 树内（handler/noselect/nopick/modelblocked_test 四文件），afree 无装配面。
+- `96afee8`（#305）按上游窗口额度百分比提前避让：上游在流式末帧 `usage.quota` 下发该 (账号,模型) 24h 窗口**已用** percent + `reset_at`（仅免费/促销档模型下发）。`server/logging.go` 解析并暴露 `Quota()`（reset_at 字符串/数字两形态都接，解析失败等于没观测）；`pool.NoteModelQuota` 达 `pool.model_quota_skip_percent` 即把该组合停车到 reset_at（复用 6004 的模型冷却表：选号跳过、面板模型锁可见、到点自动恢复、同号其它模型不受影响）并打 INFO；全池都被这样停住时回 429 `insufficient_quota` + gateway_hint `model_quota_window`（不冒充上游业务码 6004）。config 键 0=关闭（默认，行为同旧版），负数钳 0、>100 钳 100。
+  - afree 装配：启动 `p.SetModelQuotaSkipPercent(cfg.Pool.ModelQuotaSkipPercent)`（workbuddy.go）+ 面板保存热应用同键（workbuddy_config.go）——启动与热路径必须成对，漏填即「面板改了不生效」同款事故面。
+  - 已知边界（上游注释在案，非本仓缺陷）：percent 是整数粒度（1% 一步），阈值以下仍会烧到接近耗尽；`shared_models` 非空时只停当前模型，兄弟模型照烧同一份额度。
+- `833fee8` 删除误提交的 `msg-305.txt`（上游 96afee8 夹带的提交信息文件），vendor 面零影响。
+- 配置快照：`modules/workbuddy2api/config.example.json` 手工补 `pool.model_quota_skip_percent: 0`（与上游 HEAD 逐字一致；`TestConfigExampleParses` 读此文件）。
+- 版本号：`WorkbuddyVersion` 2026.11.29-misakano+afree → 2026.11.30-misakano+afree（基线注释同步 833fee87）。
+- 验证：go build/vet 三模块全绿；全量 `go test -count=1` 无失败；`go test -race ./internal/app/` ok（39.9s）。
+- 基线 seal `833fee87d7ea`（上游 main）。
+
 ## OpenCode
 
 ### 2026-11-28 本地特性 — zen 对外前缀 `zen:` → `opcd:`（与 Cline 节 cline: 改名同批）
@@ -738,6 +751,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 ## FreePI
 
 
+### 2026-11-30 — 上游协议取证（生产只读诊断）：/me 的 `lane` 字段与额度耗尽的三种形态（零代码改动）
+
+- 生产（iStore afree）只读探针：7 把 key 逐一 `/me`（带 `x-client-version: 0.6.28`）+ 真实 chat 实测。确认 `/me` 除 `remaining_usd_today`/`cap_usd_today` 外还返回 `lane`：5 把 `remaining=4000` = `standard`；key#3（servxd）0/4000 = **fallback**；key#7（ziyousvs）0/4000 = **wait**。
+- 三种形态语义（实测）：`standard` 正常；`fallback` 日额度耗尽后**仍照常服务**（key#3 实测 deepseek-v4.1-flash 200 真实补全）；`wait` 才被拒（key#7 实测 429 `daily_cap`，retry_after≈55838s，clears_at 次日 00:00Z）。
+- 本仓缺口（面板层，非路由缺陷）：`internal/freepi/client.go` 的 `Me()` 只解析 `remaining_credits_today`/`allowance_credits`/`refill_at`，**未解析 `lane`** → 面板把「可服务但透支」与「今日封顶」都显示成 0/4000，用户无法从面板区分，这是「额度用尽却仍能正常调用」的解释缺口。
+- 零代码改动（本次只要求诊断）。若日后要在面板消除歧义，最小改动=把 `lane` 落 `KeyUsage` 并在凭据行显示三态；**不建议**按 lane 调选号权重（会改变现网路由行为，且现权重「剩余额度，未知/0 → 1」已保证耗尽 key 只在全池冷却时兜底）。
+
 ### 2026-11-28 — 复核（零新提交）
 
 - pingmike2/freepi-magpie-plugin HEAD 仍为 `bddad619`（0.6.28，2026-11-25），无新提交，本次未涉及；ClientVersion 面板覆盖本地特性不受影响。
@@ -788,6 +808,22 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-11-30 — 副线复核（opencode2api 79277140→fc7744a509 6 提交零吸纳；Trae2api-cn / cline-proxy / trae vendor / freepi 插件零新提交）
+
+- opencode2api（`jasonxu114514/opencode2api`）：`79277140 → fc7744a509`（6 提交，全部 2026-11-30 凌晨），逐条评估，**零吸纳**：
+  - `9b44a031` feat(models): collision-safe aliases and model echoes——本仓 combo 别名体系（`resolveCombo`/`validateCombo`，跨 cline/zen/workbuddy/trae/freepi 的别名冲突与遮蔽校验）+ `finishZenChatNonStream` 回写 `chat.model=zm.ID` 已覆盖同等语义，且校验面更完整（上游只在本项目内做冲突消歧）。
+  - `fac8dd3d` feat(stream): safely continue interrupted anonymous chat——SSE 断流续接（保留已发事件状态 + 断点重放，~1000 行 + 会话状态机）。本仓 `handleStreamBufferedGeneric` 的 StreamMaxAttempts 缓冲重试方向不同但覆盖主场景：未向客户端吐字节前整体重放上游请求；「已部分输出后无法续接」是两仓共有边界。零吸纳留档。
+  - `30d6c08a` feat(logging): safe hot-reloadable rotating file sink——本仓 `newRotatingLogWriter`（internal/app/proxy.go）+ `logFileMaxBytes` 已实现同语义，零吸纳。
+  - `a0fbd6b6` feat(proxy): pin manual keys to direct routes (#113)——前提是上游「手动 key 可被自动代理池接管」的形态；本仓 key 绑定是 `KeyBindings`/`pinProxyPerKey`（fail-closed，绑定即钉定），不存在「手动 key 被自动漂移」的问题域，零吸纳。
+  - `a256090eab` feat(proxy): support IPv4 and IPv6 direct routes (#193)——上游引入 `DirectNetwork(raw)` 返回 tcp/tcp4/tcp6 哨兵。本仓单 `DirectSentinel` 语义够用（本仓出口是订阅池 + 域名/URL 绑定，不是 per-key IP 族选择），零吸纳；「direct4:/direct6: 分族」留档为将来需强制 IP 族时的参照。
+  - `fc7744a509` fix(warp): opt-in anonymous proxy fallback and retirement——WARP 出口池，本仓出口=订阅池+exitpool，形态不同，零吸纳（与 2026-11-21 对 WARP 的判定一致）。
+  - **副线基线推进：`79277140` → `fc7744a509`。**
+- Trae2api-cn：HEAD 仍 `f6eeeba`，零新提交；helper 比对基线沿用（上游未动 `web_login.py`）。
+- fork cline-proxy：仍 `ecee2d04`，零新提交，Cline/OpenCode 两线本次未涉及合并。
+- XCool-603/trae2api：仍 `b63408d`，零新提交。
+- freepi-magpie-plugin（`pingmike2/freepi-magpie-plugin`）：仍 `bddad619`，零新提交。
+- magpie 增量见「## magpie」节 2026-11-30 条目。
 
 ### 2026-11-28 — 副线复核（opencode2api 1 提交纯 docs 零吸纳；Trae2api-cn 零新提交；magpie 63f724e1→2c5e4e9e 约 85 提交，零吸纳+3 取证）
 
@@ -907,6 +943,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   - `0c9492f7` WorkBuddy 400 11133 换下一个成员且不罚任何人（#8096，引官方 FAQ：14003/11133/1001「多与模型侧状态有关，优先切换模型重试」）。本仓 vendor 把 11133 归 ErrModelParamInvalid 请求级（不罚号不轮转末端 400，#280 系列）——本仓一手实测成因是参数型（max_tokens<16 → 11133，换号必拒），magpie 案例 A 是状态型（同模型同会话分钟前可答）。两类成因并存：本仓口径防「参数型换号烧遍全池」，magpie 口径救「状态型白卡单号」。零吸纳留档：若生产再遇 11133 且 max_tokens 等参数合法，按「模型侧状态」归因复核（官方错误码表引证留此）。
 - WorkBuddy 插件 mover 版本推进 0.2.46/0.2.47（cc97d7d9/6f9f1509：错误保留 extError 原文、续登仅存 token 成功时）——插件形态，本仓 vendor 线不适用。
 - 基线推进至 `706ccf80`。
+
+### 2026-11-30 — 706ccf80 → 6be5a8ff（159 提交，零吸纳 + 4 取证）
+
+- 绝大多数为 magpie 自有形态（gui / library / plugins / routing groups / accounts / sessions / site / speed 统计 / Codex·Gemini provider）。平台相邻细读 4 条，均零吸纳：
+  - `27767bcf` + `70efdd79` WorkBuddy 卡片额度语义（插件 0.2.48/0.2.49）：0.2.48 起「Total credits」表示**超出 plan 重置周期的部分**（outlasts the plan's reset）；0.2.49 把中国版 `deepseek-v4.1-flash token (est.)` 卡片改为实测 2e8 上限的账本和（此前两账号各显示 40% 剩余、实际积分已花光），CN 版该卡片自此只由 WorkBuddy 自身拒绝生成。取证：WorkBuddy 积分存在「跨重置周期余额」语义 + CN 构建下 deepseek 卡片是拒绝形态。本仓 vendor 线账本/窗口由 misakano 实现（`balance_window`、本日 #305 模型窗口百分比），无卡片形态，零吸纳。
+  - `6479b229` 会话回到某账号时保留该账号封存的 reasoning：上游修「跨账号搬运 seal → 账号拒收他人 sealed reasoning（invalid_encrypted_content）→ 重试把本账号自己的 seal 也一并清掉 → 该账号前缀缓存每轮重吃」。取证：seal/reasoning 归属应跟随回答它的账号——与 freepi 会话粘性同构；本仓 freepi 把会话**永久钉在单 key**（粘住 key 冷却=快速失败、绝不换 key），reasoning 无跨账号搬运问题域，零吸纳。
+  - `adf5625b` a 429 hours away ends the agent's turn instead of a days-long wait。取证：与本仓 freepi 24h 冷却上限 + 粘性 fail-fast 同向（会话内等不到的额度立即失败），可作对照。
+  - `236a346b` 对流挂死的 relay 可整体索要非流式回复。本仓形态已覆盖：`handleStreamBufferedGeneric` 先缓冲聚合、上游挂死按超时重试/502，零吸纳。
+  - 其余不适用：`95fe1246`（Gemini text signature→reasoning_details）、`d1614fae`（无 google 字段后端不给 thought signatures）——本仓无 Gemini/Codex 平台；`c93b241c`（429 视频状态=仍在生成）——无视频状态轮询；`59c094c0`（Test/Detect 问每个端点最便宜模型）——本仓 Test 语义是连通性验证。
+- 基线推进至 `6be5a8ff`。落笔前复核 HEAD 又前进 8 提交（8a6bf8c6→6be5a8ff：site/gui/library/usage/cli/agent 形态，标题面无本仓 8 平台相邻项），一并计入。
 
 ### 2026-11-07 — 增量排查：498b6419 → e9bde25（15 提交，零吸纳）
 
