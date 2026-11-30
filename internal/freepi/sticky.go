@@ -28,6 +28,12 @@ import (
 // token，必然再撞上游风控，且白费一次调用）。失败仍按原规则 Cooldown 该 key
 // （让其他会话避开），但本次请求立即返回错误。非粘性会话保持原轮转语义。
 //
+// 唯一例外（2026-11-30）——首轮解绑重抽：请求历史里没有 assistant 条时换 key
+// 不会触发上游归属校验（实测首轮跨 key 6/6 200），而续轮必须留在原 key。指纹
+// 撞车（ZCode 新任务与旧对话 system + 首条 user 相同）会让新任务白继承一条
+// 指向长期冷却 key 的绑定，此后每个新任务都原样 502；此时若剩余冷却超过
+// stickyDetachCooling 就解绑重抽，让新任务自愈。冷却很短则仍快速失败。
+//
 // 映射落盘在 freepi-state.json 的 stickySessions 段，与 Cool/KeyTokens 同域
 // （keyMu 保护），重启沿用。条数上限 500 LRU（按 LastSeen 最旧淘汰）。
 // 2026-11-25 用户定：不再按空闲时长淘汰——实测同一会话隔一天换 key 仍报
@@ -35,6 +41,11 @@ import (
 
 const (
 	stickyMaxEntries = 500
+	// stickyDetachCooling 首轮解绑重抽的冷却阈值（2026-11-30）：粘住的 key
+	// 剩余冷却超过它才解绑重抽。短冷却（限流 RetryAfter/1 分钟）等一等就能
+	// 续上，解绑会让共用同一指纹的另一条活会话再也换不回来；配额耗尽这类
+	// 冷却持续到次日补充时刻（数小时），复用完全无望，解绑是唯一出路。
+	stickyDetachCooling = 5 * time.Minute
 )
 
 // StickyEntry 一条会话映射（落盘形态）。Key 为 key 明文，与 Cool/KeyTokens
@@ -160,6 +171,39 @@ func stickyBind(convKey, key string) {
 		delete(usage.StickySessions, item.k)
 	}
 	markTokensDirty() // 合并到既有 flusher（10 秒合批落盘）
+}
+
+// stickyUnbind 删除一条会话映射（首轮冷却解绑重抽用）。自持 keyMu，
+// Mark 在锁外——saveUsage 锁序为 saveMu → keyMu，持锁 Mark 有重入风险。
+func stickyUnbind(convKey string) {
+	if convKey == "" {
+		return
+	}
+	keyMu.Lock()
+	_, ok := usage.StickySessions[convKey]
+	if ok {
+		delete(usage.StickySessions, convKey)
+	}
+	keyMu.Unlock()
+	if ok {
+		markTokensDirty()
+	}
+}
+
+// hasAssistantTurn 判断历史里是否已含 assistant 条（=续轮）。首轮（无
+// assistant）跨 key 不会触发上游归属校验，是唯一可安全解绑重抽的时机。
+// messages 缺失或形态异常按续轮处理（保守：宁可快速失败也不乱换 key）。
+func hasAssistantTurn(params map[string]any) bool {
+	msgs, ok := params["messages"].([]any)
+	if !ok || len(msgs) == 0 {
+		return true
+	}
+	for _, m := range msgs {
+		if mm, ok := m.(map[string]any); ok && mm["role"] == "assistant" {
+			return true
+		}
+	}
+	return false
 }
 
 // stickyForgetKey key 从池中移除时清掉所有指向它的映射（PruneUsage 调用）。

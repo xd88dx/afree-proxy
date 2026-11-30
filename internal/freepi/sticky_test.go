@@ -183,8 +183,9 @@ func TestChatStickyLocksKeyNoRetry(t *testing.T) {
 	}
 }
 
-// TestChatStickyCoolingFailsWithoutUpstream 粘住的 key 冷却时立即失败，
-// 一次上游都不打（换 key 只会再撞风控，白费调用）。
+// TestChatStickyCoolingFailsWithoutUpstream 粘住的 key 冷却时续轮立即失败，
+// 一次上游都不打（换 key 只会再撞风控，白费调用）。首轮是唯一例外——见
+// TestChatStickyFirstTurnDetachesOnLongCooling。
 func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
 	t.Cleanup(func() {
@@ -207,21 +208,96 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 			return stickyResp(200, `{"choices":[]}`), nil
 		})}
 	}
-	params := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
+	first := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
+	cont := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "task"},
+		map[string]any{"role": "assistant", "content": "ok"},
+		map[string]any{"role": "user", "content": "more"},
+	}}
 	ctx := WithStickySession(context.Background(), "agent-run-2")
-	resp, _, err := Chat(ctx, params, "glm-5.3-flash", false, "round_robin", nil, nil)
+	resp, _, err := Chat(ctx, first, "glm-5.3-flash", false, "round_robin", nil, nil)
 	if err != nil || resp == nil {
 		t.Fatalf("first chat must succeed: err=%v", err)
 	}
 	resp.Body.Close()
 	Cooldown(boundKey, time.Hour)
 
-	_, _, err = Chat(ctx, params, "glm-5.3-flash", false, "round_robin", nil, nil)
+	_, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "round_robin", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "fail fast") {
 		t.Fatalf("want fail-fast error for cooling sticky key, got %v", err)
 	}
 	if calls != 1 {
 		t.Fatalf("cooling sticky key must not touch upstream: calls=%d, want 1", calls)
+	}
+	if got := stickyLookup("id:agent-run-2", map[string]bool{"k1": true}); got != "k1" {
+		t.Fatalf("continuation turn must keep binding, got %q", got)
+	}
+}
+
+// TestChatStickyFirstTurnDetachesOnLongCooling 首轮（无 assistant）撞上粘住
+// key 的长期冷却时解绑重抽（2026-11-30）：指纹撞车让 ZCode 新任务继承旧
+// 对话的失效绑定，不解绑就会一直 502；首轮跨 key 上游不判归属，可安全换。
+func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
+	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	t.Cleanup(func() {
+		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+	})
+	UsagePath = ""
+	usage = &usageData{}
+	off := false
+	cfg = &Config{Keys: []string{"k1"}, MaxConcurrency: 8, WeightOptimize: &off}
+
+	calls := 0
+	var keys []string
+	clientProvider = func(string) *http.Client {
+		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
+			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+				return stickyResp(200, "{}"), nil
+			}
+			calls++
+			keys = append(keys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			return stickyResp(200, `{"choices":[]}`), nil
+		})}
+	}
+	params := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
+	ctx := WithStickySession(context.Background(), "agent-run-3")
+	resp, _, err := Chat(ctx, params, "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("first chat must succeed: err=%v", err)
+	}
+	resp.Body.Close()
+
+	// 长期冷却（配额耗尽形态）+ 新 key 上线：首轮应解绑并重抽到 k2。
+	Cooldown("k1", time.Hour)
+	cfg.Keys = []string{"k1", "k2"}
+	resp, _, err = Chat(ctx, params, "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("first turn must detach and redraw instead of fail fast: err=%v", err)
+	}
+	resp.Body.Close()
+	if calls != 2 || len(keys) != 2 || keys[0] != "k1" || keys[1] != "k2" {
+		t.Fatalf("want redraw onto k2, calls=%d keys=%v", calls, keys)
+	}
+	if got := stickyLookup("id:agent-run-3", map[string]bool{"k1": true, "k2": true}); got != "k2" {
+		t.Fatalf("binding must move to redrawn key, got %q", got)
+	}
+
+	// 短冷却（1 分钟）不解绑：等一等就能续上，解绑会连累共用指纹的活会话。
+	Uncool("k1")
+	cfg.Keys = []string{"k1"}
+	ctx2 := WithStickySession(context.Background(), "agent-run-4")
+	resp, _, err = Chat(ctx2, params, "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("bind chat for short-cooling case must succeed: err=%v", err)
+	}
+	resp.Body.Close()
+	Cooldown("k1", time.Minute)
+	if _, _, err = Chat(ctx2, params, "glm-5.3-flash", false, "fill", nil, nil); err == nil ||
+		!strings.Contains(err.Error(), "fail fast") {
+		t.Fatalf("short cooling must still fail fast, got %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("short cooling must not touch upstream: calls=%d, want 3", calls)
 	}
 }
 

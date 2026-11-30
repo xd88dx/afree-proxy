@@ -467,9 +467,19 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		stuckKey = stickyLookup(convKey, valid)
 		// 粘住的 key 正在冷却：本次立即失败，不打上游也不换 key——换 key
 		// 只会再撞上游风控，白费一次调用（2026-11-25 用户定）。
+		//
+		// 首轮例外（2026-11-30）：历史里没有 assistant 条时换 key 上游不判
+		// 归属（首轮跨 key 实测 200），所以冷却足够长就解绑重抽——否则指纹
+		// 撞车会让 ZCode 每个新任务都继承一条指向配额耗尽 key（冷却到次日
+		// 补充）的绑定，原样 502 且无从恢复。短冷却仍快速失败。
 		if stuckKey != "" {
 			if until, cooling := CooldownUntil(stuckKey); cooling && time.Now().Before(until) {
-				return nil, rateLimited, fmt.Errorf("freepi sticky session key#%d cooling until %s; fail fast without switching key", KeyIndex(stuckKey), until.Format(time.RFC3339))
+				if until.Sub(time.Now()) > stickyDetachCooling && !hasAssistantTurn(params) {
+					stickyUnbind(convKey)
+					stuckKey = ""
+				} else {
+					return nil, rateLimited, fmt.Errorf("freepi sticky session key#%d cooling until %s; fail fast without switching key", KeyIndex(stuckKey), until.Format(time.RFC3339))
+				}
 			}
 		}
 	}
