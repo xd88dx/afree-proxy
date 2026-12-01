@@ -100,6 +100,13 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 			ProxyHealth: proxyHealthBackupSnapshot(),
 		},
 	}
+	// misakano 三平台（traework/xhxwork/loomy）：引擎 config/auths/意志文件与
+	// 走池开关（2026-12-02 审计补接线——此前结构字段与导入辅助已存在，但
+	// 导出/导入两端都未接线，勾选导入被静默忽略）。
+	exportMisakano(&cb)
+	cb.TraeworkUseProxies = gateway.PlatformUseProxies("traework")
+	cb.XhxworkUseProxies = gateway.PlatformUseProxies("xhxwork")
+	cb.LoomyUseProxies = gateway.PlatformUseProxies("loomy")
 	data, err := json.MarshalIndent(cb, "", "  ")
 	if err != nil {
 		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "marshal: " + err.Error()})
@@ -396,6 +403,20 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		gateway.SetPlatformUseProxies("workbuddy", cb.WorkBuddyUseProxies)
 		imported["workbuddyUseProxies"] = 1
 	}
+	// misakano 三平台走池开关（2026-12-02 审计补接线）。
+	for _, kv := range []struct {
+		key string
+		v   *bool
+	}{
+		{"traework", cb.TraeworkUseProxies},
+		{"xhxwork", cb.XhxworkUseProxies},
+		{"loomy", cb.LoomyUseProxies},
+	} {
+		if kv.v != nil {
+			gateway.SetPlatformUseProxies(kv.key, kv.v)
+			imported[kv.key+"UseProxies"] = 1
+		}
+	}
 
 	// ---- state 段（2026-11-03 三层口径）：全量快照按层分流。账号事实（冷却表/
 	// cline 状态 / trae 的 credits·签到）**无论勾选与否都应用**；本机统计（token
@@ -496,6 +517,16 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		if sub := workbuddy.WorkbuddySub; sub != nil && (*sub).Pool != nil {
 			(*sub).Pool.SetOrder(cb.WorkBuddyDisplayOrder)
 		}
+	}
+
+	// ---- misakano 三平台（2026-12-02 审计补接线）：config/auths/意志文件落盘
+	// 恢复，引擎重启后自重建（内存池不自动吸收新凭据，wb 同语义）；意志文件
+	// 仅在 KeepEnabled 勾选时回放（不勾 = 恢复后 routing 交由 accountAdded
+	// 钩子在池重建时按「无记录即禁用」铁律兜底）。
+	if cb.TraeworkConfig != nil || cb.XhxworkConfig != nil || cb.LoomyConfig != nil ||
+		len(cb.TraeworkAccounts) > 0 || len(cb.XhxworkAccounts) > 0 || len(cb.LoomyAccounts) > 0 ||
+		cb.TraeworkXConfig != nil || cb.XhxworkXConfig != nil || cb.LoomyXConfig != nil {
+		importMisakanoAccounts(&cb, imported)
 	}
 
 	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"imported": imported}})

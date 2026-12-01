@@ -105,23 +105,12 @@ python scripts/vendor_misakano_panels.py traework2api # 只重建单树
 - 上游更新这些树时：重跑本脚本即从源树 HEAD 重建；桥接层需要的符号新增时先在门面补导出
   （上游重构漂移在编译期暴露），再改桥接层。
 
-- **改写锚点随上游漂移时**：vendor 脚本对计数不匹配直接 RuntimeError 报锚点失效——修 `scripts/vendor_trae2api.py` 的 REWRITES（计数支持元组，写法参照 `vendor_workbuddy.py` 的 EGRESS_REWRITES）。
+- **改写锚点随上游漂移时**：vendor 脚本对计数不匹配直接 RuntimeError 报锚点失效——misakano 线修 `scripts/vendor_misakano_panels.py` 的对应锚点常量（写法参照其 TRAE_RATE_* / TRAE_TEST_FIXTURE_* 系列），WorkBuddy 线修 `scripts/vendor_workbuddy.py` 的 REWRITES。
 - 源树 WIP 白名单：`internal/server/{chat,server}.go` 修改 + `textcall{,_test}.go` 新增是**合法**（与补丁同源）；`internal/` 下出现清单外未提交内容会被拒绝同步。
 - 上游若自行合并了 textcall 修复：补丁 `git apply --check` 失败 → 从 vendor 脚本移除补丁引用并记录台账。
 - 版本号：上游 `internal/server/server.go` 的 `Version` var ↔ 本地 `internal/app/trae_bridge.go` 的 `trae2apiVersion`，sync 尾部会提醒对齐。
 
-**Trae 比对线**（不合并，只核对内嵌脚本）：
-
-```bash
-# 上游是 Python 项目,tar 包比 git clone 稳(该代理链上 clone 常被 TLS 中断)
-curl -sSL -x socks5h://127.0.0.1:10808 -o /tmp/trae-up.tar.gz \
-  https://codeload.github.com/autumnsentiment/Trae2api-cn/tar.gz/refs/heads/main
-mkdir -p /tmp/trae-up && tar xzf /tmp/trae-up.tar.gz -C /tmp/trae-up --strip-components=1
-# 注意:python 是原生程序,不认 /tmp,要传 Windows 路径
-python scripts/check_trae_helper.py --upstream-dir "$(cygpath -w /tmp/trae-up)"
-```
-
-exit 0 = `internal/trae/trae2api_helper_script.go` 内嵌的 `web_login.py` 与上游逐行一致（仅 `__RELAY_URL__` 占位符差异）；exit 1 打印 unified diff，处理方式是**以上游文件重建内嵌模板**（只替换 `DEFAULT_RELAY_URL` 为 `__RELAY_URL__`、按 Go raw string 规则把反引号转义成 `` ` + "`" + ` ``），不要手工逐行改。升级后同步更新 `scripts/trae-helper-baseline.json` 的 version / commit / date。
+**Trae 比对线已随 2026-11-30 换线退役**：`check_trae_helper.py`、`internal/trae/trae2api_helper_script.go`、`scripts/trae-helper-baseline.json` 均已删除，本流程不再存在（misakano traework2api 线无内嵌 helper 比对面）。
 
 Go 侧旧引擎（原 `internal/trae/`，Trae2api-cn 的 Go 重写）已于 2026-11-04 整体删除——TraeWork 行为面由 TraeWork vendor 线（XCool-603/trae2api）承接，本线只剩 helper 脚本模板的比对职责。历史差异结论见 `MERGE.md` TraeWork 节（已随引擎退役归档）。
 
@@ -146,4 +135,4 @@ docker build -t afree-proxy:test-$(date +%Y%m%d-%H%M) .
 
 - fork 线：merge commit 双父（本地 HEAD + 上游哈希）已推送 origin；GitHub 仓库页不再显示 behind；`MERGE.md` 的**对应平台节**（Cline 或 OpenCode，按改动文件归属判定）已追加本次记录。
 - vendor 线：`workbuddy-vendor-baseline.json` 的 commit = 上游 HEAD；脚本手工步骤清单（装配/版本号）已完成；容器验证全绿；`MERGE.md` 的 WorkBuddy 节已追加本次记录。
-- Trae 线：`scripts/trae-helper-baseline.json` 已登记上游最新 tag / commit；`check_trae_helper.py` exit 0；Go 侧按上游 release notes 的核对结论（已具备 / 已知差异 / 未逐条核对）已写入 `MERGE.md` 的 TraeWork 节。
+- Trae 线：已随 2026-11-30 换线退役（helper 比对面与基线文件已删除）；Go 侧按上游 release notes 的核对结论（已具备 / 已知差异 / 未逐条核对）已写入 `MERGE.md` 的 TraeWork 节。

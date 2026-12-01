@@ -1,0 +1,90 @@
+package gwconfig
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// manifestTestEntries 在临时 DATA_DIR 构造文件树并收集清单。
+func manifestTestEntries(t *testing.T, layout map[string]string) map[string]ConfigManifestEntry {
+	t.Helper()
+	dir := t.TempDir()
+	for rel, content := range layout {
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(abs, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	t.Setenv("DATA_DIR", dir)
+	out := map[string]ConfigManifestEntry{}
+	for _, e := range CollectConfigManifestEntries() {
+		out[e.File] = e
+	}
+	return out
+}
+
+// misakano 三平台（2026-11-30 换线）配置态纳管：引擎 config.json、afree 意志
+// 文件（tw-config/xhx-config/loomy-config.json）与 auths/ 凭据都必须进清单；
+// 运行态（state.json / usage.jsonl）不进。
+func TestCollectConfigManifestMisakanoPlatforms(t *testing.T) {
+	entries := manifestTestEntries(t, map[string]string{
+		"traework/config.json":        `{"api_key":""}`,
+		"traework/tw-config.json":     `{"routing":{"u1":true}}`,
+		"traework/auths/u1.json":      `{"refreshToken":"r"}`,
+		"traework/data/state.json":    `{"pool":"runtime"}`,
+		"traework/usage.jsonl":        "{}\n",
+		"xhxwork/config.json":         `{"api_key":""}`,
+		"xhxwork/xhx-config.json":     `{"useProxies":true}`,
+		"xhxwork/auths/u2.json":       `{}`,
+		"loomy/config.json":           `{"strip_model_prefix":true}`,
+		"loomy/loomy-config.json":     `{"routing":{}}`,
+		"loomy/auths/a.json":          `{}`,
+		"freepi-config.json":          `{}`,
+		"workbuddy/config.json":       `{}`,
+		"workbuddy/model_limits.json": `{"version":1}`,
+	})
+	for _, want := range []string{
+		filepath.FromSlash("traework/config.json"),
+		filepath.FromSlash("traework/tw-config.json"),
+		filepath.FromSlash("traework/auths/u1.json"),
+		filepath.FromSlash("xhxwork/config.json"),
+		filepath.FromSlash("xhxwork/xhx-config.json"),
+		filepath.FromSlash("xhxwork/auths/u2.json"),
+		filepath.FromSlash("loomy/config.json"),
+		filepath.FromSlash("loomy/loomy-config.json"),
+		filepath.FromSlash("loomy/auths/a.json"),
+		filepath.FromSlash("freepi-config.json"),
+		filepath.FromSlash("workbuddy/model_limits.json"),
+	} {
+		if _, ok := entries[want]; !ok {
+			t.Fatalf("manifest missing %q (got %d entries)", want, len(entries))
+		}
+	}
+	for _, banned := range []string{
+		filepath.FromSlash("traework/data/state.json"),
+		filepath.FromSlash("traework/usage.jsonl"),
+		// 旧 TraeWork 路径随 2026-11-30 换线移除，不得再登记。
+		filepath.FromSlash("trae2api/config.json"),
+	} {
+		if _, ok := entries[banned]; ok {
+			t.Fatalf("manifest must not contain %q", banned)
+		}
+	}
+}
+
+// 平台子目录缺文件（未装配/未登录）时静默跳过，不产生空条目也不报错。
+func TestCollectConfigManifestMissingPlatformDirsSkipped(t *testing.T) {
+	entries := manifestTestEntries(t, map[string]string{
+		"zen-config.json": `{}`,
+	})
+	if _, ok := entries["zen-config.json"]; !ok {
+		t.Fatalf("top-level glob entry missing")
+	}
+	if len(entries) != 1 {
+		t.Fatalf("want only 1 entry, got %d: %+v", len(entries), entries)
+	}
+}

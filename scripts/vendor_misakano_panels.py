@@ -563,6 +563,40 @@ TRAE_RATE_POOL_APPLY_REWRITE = (
     '\tp.lim = cur'
 )
 
+# traework2api 测试夹具补丁（2026-12-01）：server 包既有测试的 installCatalog
+# 夹具灌 Rate==nil 模型，倍率筛选（同批注入）会把它们全隐藏、20 个测试报
+# unknown model——夹具统一补 Rate=0（免费）。不做成锚点的话 re-vendor 全量
+# 重拷会把夹具打回上游原版、测试复红（2026-12-02 审计 F2）。
+TRAE_TEST_FIXTURE_ANCHOR = (
+    '\tt.Helper()\n'
+    '\trealmByModel := map[string]string{}\n'
+)
+TRAE_TEST_FIXTURE_REWRITE = (
+    '\tt.Helper()\n'
+    '\t// 倍率筛选（2026-12-01 afree 集成）对 Rate==nil 一律隐藏——假夹具不关心倍率，\n'
+    '\t// 统一补 0（免费）让测试模型对该过滤不可见；显式设了 Rate 的夹具保留原值。\n'
+    '\tfor i := range models {\n'
+    '\t\tif models[i].Rate == nil {\n'
+    '\t\t\tzero := 0.0\n'
+    '\t\t\tmodels[i].Rate = &zero\n'
+    '\t\t}\n'
+    '\t}\n'
+    '\trealmByModel := map[string]string{}\n'
+)
+
+
+def apply_traework_test_fixture(pkg: Path) -> None:
+    fx = pkg / "server" / "max_context_test.go"
+    if not fx.is_file():
+        return  # 上游重构删了夹具文件时静默跳过，不阻塞 vendor
+    text = fx.read_text(encoding="utf-8")
+    if "Rate == nil" in text:
+        return  # 幂等：活树已注入
+    if text.count(TRAE_TEST_FIXTURE_ANCHOR) != 1:
+        raise RuntimeError("traework max_context_test.go fixture anchor not unique")
+    text = text.replace(TRAE_TEST_FIXTURE_ANCHOR, TRAE_TEST_FIXTURE_REWRITE, 1)
+    fx.write_text(text, encoding="utf-8", newline=chr(10))
+
 
 def apply_traework_rate_rewrites(pkg: Path) -> None:
     # 1) config.go（cmd/server/config.go 拷贝件，拷贝动作在调用点之后完成）
@@ -737,6 +771,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
             copied += 1
         # 倍率筛选注入须在 config.go 拷贝完成后执行（锚点在拷贝件上）。
         apply_traework_rate_rewrites(pkg)
+        # 测试夹具补丁（倍率筛选的测试面配套，见 TRAE_TEST_FIXTURE_ANCHOR 注释）。
+        apply_traework_test_fixture(pkg)
     if name == "xhx2api":
         # cmd/server/config.go 同款拷贝（xhx 无独立测试文件）。
         cfg_dir = pkg / "config"

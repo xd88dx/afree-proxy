@@ -40,17 +40,21 @@ type (
 // ---- 函数（var 别名保持签名逐字节精确）----
 
 var (
-	ConfigDefaults  = config.Defaults
-	ConfigLoad      = config.Load
-	PoolNew         = pool.New
-	PoolLoadAccs    = pool.LoadAccounts
-	PoolSaveAccount = pool.SaveAccount
-	PoolOptions     = panel.PoolOptions
-	PanelNew        = panel.New
-	ServerNew       = server.New
-	UpstreamNew     = upstream.NewClient
-	AccountNew      = account.NewClient
-	UsageNew        = usage.New
+	ConfigDefaults = config.Defaults
+	ConfigLoad     = config.Load
+	// ConfigSaveRestart (*Config).Save 的方法表达式：cfg.Save(patch) →
+	// (restartKeys 中真正变更的键, err)——afree 侧保存补丁后透传重启提示
+	// （2026-12-02 审计补：此前 SaveConfigPatch 绕过 vendor Save，重启语义丢失）。
+	ConfigSaveRestart = (*config.Config).Save
+	PoolNew           = pool.New
+	PoolLoadAccs      = pool.LoadAccounts
+	PoolSaveAccount   = pool.SaveAccount
+	PoolOptions       = panel.PoolOptions
+	PanelNew          = panel.New
+	ServerNew         = server.New
+	UpstreamNew       = upstream.NewClient
+	AccountNew        = account.NewClient
+	UsageNew          = usage.New
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

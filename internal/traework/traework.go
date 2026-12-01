@@ -129,6 +129,18 @@ var (
 
 func twConfigPath() string { return filepath.Join(DataDir(), "tw-config.json") }
 
+// XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
+func XConfigPath() string { return twConfigPath() }
+
+// ResetRoutingForDataDelete 清空内存 routing 表（清空数据端点专用）：盘上
+// routing 段被删除后内存表同步清零，防后续 SetRouting* 把缓存旧表整体回写。
+func ResetRoutingForDataDelete() {
+	twCfgMu.Lock()
+	defer twCfgMu.Unlock()
+	twCfg = twConfigData{}
+	twCfgLoaded = true
+}
+
 func loadTwConfigLocked() {
 	if twCfgLoaded {
 		return
@@ -171,20 +183,27 @@ func SetRoutingEnabled(uid string, enabled bool) {
 }
 
 // SetRoutingAll 批量设置并落盘，返回受影响 uid 数。
+// 锁序铁律：先取池快照、再锁配置锁——vendor 选号路径持 p.mu 回调 RoutingAllowed
+// （抢 twCfgMu），若这里先持 twCfgMu 再走 Pool.List()（抢 p.mu）会构成 ABBA
+// 环，chat 在途 + 管理端点并发即死锁（2026-12-02 审计修复）。
 func SetRoutingAll(enabled bool) int {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
 	s := Current()
 	if s == nil {
 		return 0
 	}
-	n := 0
+	uids := make([]string, 0)
 	for _, st := range s.Pool.List() {
-		if twCfg.Routing[st.UID] != enabled {
+		uids = append(uids, st.UID)
+	}
+	twCfgMu.Lock()
+	defer twCfgMu.Unlock()
+	loadTwConfigLocked()
+	n := 0
+	for _, uid := range uids {
+		if twCfg.Routing[uid] != enabled {
 			n++
 		}
-		twCfg.Routing[st.UID] = enabled
+		twCfg.Routing[uid] = enabled
 	}
 	saveTwConfigLocked()
 	return n

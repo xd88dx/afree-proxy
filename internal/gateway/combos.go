@@ -96,10 +96,10 @@ func validateCombo(id, platform, target string) error {
 	if target == "" {
 		return fmt.Errorf("target model is required")
 	}
-	// ID 不得与真实模型冲突。comboIDRe 的语法不含 ':'，因此带前缀平台
-	// （zen:/tacn:/tagb:）的 ID 在函数入口就被拒，永远不会走到
-	// 这里——只保留真正可达的两类：Cline 目录（裸名与 cline-free/ 形态）与 zen
-	// 裸名别名（存量配置仍认裸 ID，见 resolveZenModel）。
+	// ID 不得与真实模型冲突。comboIDRe 的语法不含 ':'，因此带前缀平台的
+	// ID（opcd:/twcn:/stxhx:/loomy: 等所有内置前缀形态）在函数入口就被拒，
+	// 永远不会走到这里——下面只做裸名冲突检查：Cline 目录裸名、zen 裸名
+	// 别名（存量配置仍认裸 ID，见 resolveZenModel）。
 	if modelInClineList(id) {
 		return fmt.Errorf("combo id %q conflicts with a real cline model", id)
 	}

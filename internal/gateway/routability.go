@@ -15,7 +15,8 @@ import (
 //
 // 判定口径按平台各自的"凭据启用"语义：
 //   - cline：账号池存在 Status=active 且 PoolEnabled 的账号
-//   - trae：trae2apiRoutableCount()>0（账号总闸开且反代开关开）
+//   - traework/xhxwork/loomy（misakano 三平台）：RoutableCount()>0
+//     （账号总闸开且反代开关开；2026-11-30 换线，旧 trae 线随线移除）
 //   - workbuddy：vendor 池存在可用账号（AvailableUIDs 非空，含总闸+反代
 //     开关+健康判定）
 //   - zen（OpenCode）：存在参与路由的 key（空池 = 不可路由；匿名 "public"

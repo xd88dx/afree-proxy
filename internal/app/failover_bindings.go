@@ -359,8 +359,9 @@ func (freepiFailoverBindings) RebindAll(from, to string) int {
 }
 
 // ---- misakano 面板族三平台（traework/xhxwork/loomy）：配置住各自
-// <x>-config.json 的 useProxies/routing 段，绑定面与 freepi 同构（无 per-key
-// 绑定表，Failover Pairs 恒空——绑定操作走 egCombo 暂存语义时暂不覆盖）----
+// 意志文件（tw-config/xhx-config/loomy-config.json）的 useProxies/routing 段。
+// 出口语义只有平台级走池开关，无 per-key 绑定表——占位适配器让 failover 修复
+// 段跳过三平台而不是误报"无适配器"（2026-12-02 审计勘正：面板绑定列已摘除）。----
 
 // passthroughFailoverBindings misakano 三平台占位适配器：绑定住引擎内部
 // （vendor upstream client 字段按平台级动态出口解析），差分改绑面不覆盖。

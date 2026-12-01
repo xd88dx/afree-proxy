@@ -97,23 +97,6 @@ func rejectPlatformChat(w http.ResponseWriter, msg string) {
 
 // ============ 跨端点调用器（anthropic/responses 路径）============
 
-// misakanoCaller 三平台统一调用器工厂：进程内进引擎 /v1/chat/completions
-// （引擎吐 OpenAI SSE/JSON，由外层缓冲/翻译层统一处理，与 wb 同构）。
-func misakanoCaller(kind string, isModel func(string) bool, routable func() int,
-	current func() bool, serve func(http.ResponseWriter, *http.Request, map[string]any),
-	unavailableMsg, noAccountMsg string) (platformChatCall, bool) {
-	if !isModel(kind) {
-		// isModel 语义：入参是完整模型 ID 判定。这里由闭包自己判前缀。
-		return nil, false
-	}
-	_ = routable
-	_ = current
-	_ = serve
-	_ = unavailableMsg
-	_ = noAccountMsg
-	return nil, false
-}
-
 // traeworkCaller / xhxworkCaller / loomyCaller 跨端点路径的平台调用器。
 func traeworkCaller(model string) (platformChatCall, bool) {
 	if !traework.IsPlatformModel(model) {
@@ -127,6 +110,12 @@ func traeworkCaller(model string) (platformChatCall, bool) {
 	}
 	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
 		params["stream"] = stream
+		// 探测直发引擎，不经 ServeChat：对外前缀必须先翻译成引擎 realm 形态
+		// （twcn:→cn:、twgb:→intl:），与 ServeChat 主路径同口径。否则引擎
+		// resolveModel 把整串按裸名落 cn 域，上游必拒，Test 面恒误报。
+		if eng, ok := traework.ToEngineModel(model); ok {
+			params["model"] = eng
+		}
 		return callInprocess(traeworkInprocessHTTP, traeworkInprocessBase, params)
 	}), true
 }
@@ -143,6 +132,10 @@ func xhxworkCaller(model string) (platformChatCall, bool) {
 	}
 	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
 		params["stream"] = stream
+		// 同 traework：stxhx: → 引擎 cn:（见 ServeChat 主路径同口径）。
+		if eng, ok := xhxwork.ToEngineModel(model); ok {
+			params["model"] = eng
+		}
 		return callInprocess(xhxworkInprocessHTTP, xhxworkInprocessBase, params)
 	}), true
 }
@@ -159,6 +152,11 @@ func loomyCaller(model string) (platformChatCall, bool) {
 	}
 	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
 		params["stream"] = stream
+		// 同 traework：loomy: → 引擎裸名（引擎 StripPrefix 缺省开，裸名才与
+		// knownModel 目录匹配；带前缀会被补 imodel/ 静默回落默认模型）。
+		if bare, ok := loomy.StripModel(model); ok {
+			params["model"] = bare
+		}
 		return callInprocess(loomyInprocessHTTP, loomyInprocessBase, params)
 	}), true
 }

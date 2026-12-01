@@ -4,7 +4,7 @@
 
 ## 1. 这是什么
 
-单一 Go 二进制网关（`module afree-proxy`），一个服务同时承载多个平台的反代与账号池：Cline、OpenCode（zen）、TraeWork、xhxwork、WorkBuddy、loomy，以及 Other 等 OpenAI 兼容上游。（OpenRouter 已随 2026-11-16 平台删除移除）生产容器名 `afree`（跑在 iStore 上，见 §6），端口 3457。
+单一 Go 二进制网关（`module afree-proxy`），一个服务同时承载多个平台的反代与账号池：Cline、OpenCode（zen）、TraeWork、xhxwork、WorkBuddy、loomy、FreePI，以及 Other 等 OpenAI 兼容上游。（OpenRouter 已随 2026-11-16 平台删除移除）生产容器名 `afree`（跑在 iStore 上，见 §6），端口 3457。
 
 ## 2. 先判平台归属，再动手
 

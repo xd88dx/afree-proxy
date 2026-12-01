@@ -419,8 +419,9 @@ func (c *ModelErrorCapture) finish() {
 		// cline 上游对免费目录已移除的模型（官方 feed 缩水后目录残留）固定回
 		// 404 {"error":"model not found"}；网关错误信封是 500 内嵌 "API 404: ..."，
 		// 状态码不可用，只认文案。不放进 IsModelPermissionDenied 全局判据：
-		// trae 的封禁按合并域（tacn/tagb）查询（TraeModelBannedIn），全局文案若
-		// 对 trae 也按全档拉黑会破坏合并域语义（合并域条目或全档条目才算命中）。
+		// 旧 TraeWork 线按合并域（tacn/tagb）查询（TraeModelBannedIn，随
+		// 2026-11-30 换线移除），全局文案若对 trae 也按全档拉黑会破坏合并域
+		// 语义。保留 cline 专属判据即可。
 		// 原因用 blacklist.BanReasonFeedRemoved：这不是账号档位问题，是官方免费 feed
 		// 已把模型移走（2026-10-31 实测移入付费 clinePass 档）。
 		if !strings.Contains(strings.ToLower(body), "model not found") {

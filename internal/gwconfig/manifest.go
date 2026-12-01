@@ -89,18 +89,28 @@ func CollectConfigManifestEntries() []ConfigManifestEntry {
 			}
 		}
 	}
-	// TraeWork（vendored trae2api）子系统：config.json 是配置态（与
-	// workbuddy/config.json 同构，须显式登记——顶层 glob 只认 <x>-config.json）；
-	// 账号快照是配置态（含凭据，换号=配置变更），与 workbuddy auths 同口径纳管；
-	// state.json 是运行态不进清单（冷却/额度随请求高频变化，2026-11-01 命名铁律）。
-	add(filepath.Join("trae2api", "config.json"), filepath.Join(dir, "trae2api", "config.json"))
-	if accEntries, err := os.ReadDir(filepath.Join(dir, "trae2api", "accounts")); err == nil {
-		for _, e := range accEntries {
-			if e.IsDir() {
-				continue
-			}
-			if name := e.Name(); strings.HasSuffix(name, ".json") {
-				add(filepath.Join("trae2api", "accounts", name), filepath.Join(dir, "trae2api", "accounts", name))
+	// misakano 面板族三平台（traework/xhxwork/loomy，2026-11-30 换线）：
+	// 引擎 config.json（配置态）、auths/*.json（凭据，换号=配置变更）、
+	// afree 意志文件（tw-config/xhx-config/loomy-config.json 的 useProxies/
+	// routing 段）都纳管——三者都在平台子目录，顶层 glob 收不到，须显式登记
+	// （与 workbuddy/config.json 同口径）；state.json / usage.jsonl 是运行态
+	// 不进清单（2026-11-01 命名铁律）。
+	// 旧 TraeWork（trae2api/）随 2026-11-30 平台下线移除，目录已不存在。
+	for _, sub := range []struct{ dir, xcfg string }{
+		{"traework", "tw-config.json"},
+		{"xhxwork", "xhx-config.json"},
+		{"loomy", "loomy-config.json"},
+	} {
+		add(filepath.Join(sub.dir, "config.json"), filepath.Join(dir, sub.dir, "config.json"))
+		add(filepath.Join(sub.dir, sub.xcfg), filepath.Join(dir, sub.dir, sub.xcfg))
+		if accEntries, err := os.ReadDir(filepath.Join(dir, sub.dir, "auths")); err == nil {
+			for _, e := range accEntries {
+				if e.IsDir() {
+					continue
+				}
+				if name := e.Name(); strings.HasSuffix(name, ".json") {
+					add(filepath.Join(sub.dir, "auths", name), filepath.Join(dir, sub.dir, "auths", name))
+				}
 			}
 		}
 	}

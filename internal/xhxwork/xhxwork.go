@@ -105,6 +105,18 @@ var (
 
 func xhConfigPath() string { return filepath.Join(DataDir(), "xhx-config.json") }
 
+// XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
+func XConfigPath() string { return xhConfigPath() }
+
+// ResetRoutingForDataDelete 清空内存 routing 表（清空数据端点专用）：盘上
+// routing 段被删除后内存表同步清零，防后续 SetRouting* 把缓存旧表整体回写。
+func ResetRoutingForDataDelete() {
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	xhCfg = xhxConfigData{}
+	xhCfgLoaded = true
+}
+
 func loadXhConfigLocked() {
 	if xhCfgLoaded {
 		return
@@ -147,20 +159,27 @@ func SetRoutingEnabled(uid string, enabled bool) {
 }
 
 // SetRoutingAll 批量设置并落盘，返回受影响 uid 数。
+// 锁序铁律：先取池快照、再锁配置锁——vendor 选号路径持池锁回调 RoutingAllowed
+// （抢 xhCfgMu），反向持配置锁再走池遍历（抢池锁）构成 ABBA 环，chat 在途 +
+// 管理端点并发即死锁（2026-12-02 审计修复）。
 func SetRoutingAll(enabled bool) int {
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
 	s := Current()
 	if s == nil {
 		return 0
 	}
-	n := 0
+	uids := make([]string, 0)
 	for _, st := range s.Pool.List() {
-		if xhCfg.Routing[st.UID] != enabled {
+		uids = append(uids, st.UID)
+	}
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	n := 0
+	for _, uid := range uids {
+		if xhCfg.Routing[uid] != enabled {
 			n++
 		}
-		xhCfg.Routing[st.UID] = enabled
+		xhCfg.Routing[uid] = enabled
 	}
 	saveXhConfigLocked()
 	return n

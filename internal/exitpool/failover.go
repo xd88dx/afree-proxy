@@ -178,6 +178,11 @@ func ruleKindsFor(cooldownKind string) ([]string, bool) {
 		return []string{"wb"}, true
 	case KindFreepi:
 		return []string{"freepi"}, true
+	case KindTraework, KindXhxwork, KindLoomy:
+		// misakano 三平台（2026-12-02 审计补）：出口差分判定放行到统一链路，
+		// 占位适配器（Pairs 恒空/Rebind no-op）按既有语义跳过修复段、保留
+		// 排除段消费；此前 kind 无映射直接返回，三平台出口故障不进判定。
+		return []string{cooldownKind}, true
 	case KindOther:
 		failoverMu.Lock()
 		fn := otherRuleKindsFn

@@ -19,6 +19,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"afree-proxy/internal/loomy"
@@ -527,8 +528,15 @@ func handleLoomyDelete(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
 		return
 	}
+	// 先校验池成员再删：vendor Remove 无返回值，未命中也 200 会把任意输入当
+	// 成功；同时把凭据文件名约束到池内既有名（防路径段注入逃出 auths 目录，
+	// 2026-12-02 审计修复）。traework/xhxwork 版经 Pool.Remove 的 ok 判定同效。
+	if s.Pool.Get(body.Name) == nil {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
 	s.Pool.Remove(body.Name)
-	_ = os.Remove(loomy.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.Name + ".json")
+	_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", body.Name+".json"))
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
 
@@ -566,11 +574,13 @@ func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 		return
 	}
-	if err := loomy.SaveConfigPatch(raw); err != nil {
+	restart, err := loomy.SaveConfigPatch(raw)
+	if err != nil {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	// traework/xhxwork 同构：透传 vendor RestartFields 语义的重启提示。
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
 }
 
 // readJSONBody 限长 JSON 解码（1MB；管理 API 无更大合法体）。

@@ -122,8 +122,18 @@ class P(HTMLParser):
         self.stack[-1].texts.append(data)
 
 
-p = P()
-p.feed(html_part)
+# HTML 节点检查（第四/五遍）作用面：html.go 截到首个 <script>（其后是 JS），
+# 加上每个平台 tab/nav 片段文件全文——平台片段在真实拼装里注入 HTML 段中部，
+# 追加模拟会把它们落到 <script> 之后，单树版本会静默漏检整个 panel_tab.html
+# （2026-12-02 审计实测：misakano 三 tab 的裸英文 title 全部逃检）。
+html_trees = []
+for part_name, part_text in (
+    [("html.go", html_part)]
+    + [(p, io.open(p, encoding="utf-8").read()) for p in _paths[1:]]
+):
+    parser = P()
+    parser.feed(part_text)
+    html_trees.append((part_name, part_text, parser))
 
 
 def full_text(n):
@@ -164,7 +174,8 @@ def walk(n):
         walk(c)
 
 
-walk(p.root)
+for part_name, _text, tree in html_trees:
+    walk(tree.root)
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +203,8 @@ def attr_is_translatable(v):
 
 
 attr_gaps = []
-for mm in re.finditer(r'<([a-z][a-z0-9]*)\b[^>]*?((?:title|placeholder)="[^"]*")[^>]*>', html_part):
+for part_name, part_src, _parser in html_trees:
+  for mm in re.finditer(r'<([a-z][a-z0-9]*)\b[^>]*?((?:title|placeholder)="[^"]*")[^>]*>', part_src):
     tag, attr = mm.group(1), mm.group(2)
     if tag in SKIP or tag in VOID:
         continue
@@ -208,7 +220,7 @@ for mm in re.finditer(r'<([a-z][a-z0-9]*)\b[^>]*?((?:title|placeholder)="[^"]*")
     v = norm(htmlmod.unescape(val))
     if v in norm_keys or v in ALLOWED:
         continue
-    attr_gaps.append((name, v))
+    attr_gaps.append((part_name, name, v))
 
 
 # ---------------------------------------------------------------------------
@@ -227,8 +239,8 @@ print("--- 含内联标签的文本块缺显式键 (%d) ---  [必须加 data-i18
 for s in gaps:
     print(repr(s[:160]))
 print("--- title/placeholder 裸英文未命中词典 (%d) ---  [需 data-i18n-title/placeholder 或加词条]" % len(attr_gaps))
-for name, v in attr_gaps:
-    print(name + ": " + repr(v[:160]))
+for part_name, name, v in attr_gaps:
+    print(part_name + " " + name + ": " + repr(v[:160]))
 print("--- 静态纯文本节点裸英文未命中词典 (%d) ---  [需 data-i18n 或加词条]" % len(text_gaps))
 for t in text_gaps:
     print(repr(t[:160]))

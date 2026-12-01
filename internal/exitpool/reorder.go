@@ -292,10 +292,12 @@ func manualCooledAtURL(proxyURL string) bool {
 }
 
 // RunReorderAll 全平台重排一轮：基础平台 + 逐 other 子平台（cap/排除按
-// other:<slug> 粒度）。返回改动条目总数。
+// other:<slug> 粒度）。返回改动条目总数。misakano 三平台适配器 Pairs 恒空
+// （绑定住引擎内部），列入清单保持全平台枚举一致、实际改动为 0；旧 "trae"
+// 适配器未注册，是死迭代（2026-11-30 平台下线遗留，2026-12-02 审计清除）。
 func RunReorderAll() int {
 	total := 0
-	for _, kind := range []string{"acc", "trae", "key", "wb", "freepi"} {
+	for _, kind := range []string{"acc", "key", "wb", "freepi", "traework", "xhxwork", "loomy"} {
 		total += RunReorderForKind(kind)
 	}
 	failoverMu.Lock()

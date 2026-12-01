@@ -9,10 +9,12 @@ package app
 // 每请求在 RoundTrip 里按平台语义解析出口（绑定/走池/DISABLE_DIRECT
 // fail-closed），再委托给该出口缓存的 *http.Transport。
 //
-// 语义对齐 wb 的 WorkbuddyProxyFor/WorkbuddyGlobalExit：
+// 语义对齐 wb 的 WorkbuddyProxyFor/WorkbuddyGlobalExit 的平台级部分：
 //   - 隔离关：按全局走池开关轮转（关 = 直连；DISABLE_DIRECT 时直连不放行）；
-//   - 隔离开：无绑定账号沿用走池开关；绑定了的账号主→备 fail-closed。
-//   - traework 平台另支持 per-account 绑定（tw-config.json bindings 段）。
+//   - 隔离开：沿用走池开关。
+// 注意：misakano 三引擎没有 per-request 的 ProxyFor 钩子（wb 有），per-账号
+// 出口绑定在当前架构下无法实现——平台级走池开关是唯一出口意志面（2026-12-02
+// 审计勘正：此前注释声称的 tw-config.json bindings 段不存在）。
 //
 // 出口观测走 recordProxyOutcome（与 wb/trae 旧引擎同款 recordProxyOutcome
 // 面板健康表口径）。
@@ -91,7 +93,12 @@ type egressError struct{ msg string }
 func (e *egressError) Error() string { return e.msg }
 
 // applyPlatformEgress 把三引擎的出站客户端整体替换为 afree 动态出口客户端。
-// 短 JSON 客户端保留 120s 总超时；SSE 客户端无总超时。
+// 短 JSON 客户端总超时从引擎配置读；SSE 客户端无总超时。
+// 时序约束：只在 StartProxy 早期（initMisakanoPanels，HTTP 尚未监听）调用
+// 一次——vendor upstream client 的字段替换不走其 timeoutMu 读写锁协议，
+// 运行期重挂会与在途请求竞态（2026-12-02 审计备忘；header_timeout 热改对
+// afree 包装层不生效、重启生效——动态出口 Transport 是共享缓存，改字段会
+// 跨平台竞态，不做）。
 func applyPlatformEgress() {
 	applyTraeworkEgress()
 	applyXhxworkEgress()
@@ -107,7 +114,13 @@ func applyTraeworkEgress() {
 	// traework upstream 有 HTTP/StreamHTTP/BalanceCli 三个公开客户端字段。
 	// StreamHTTP nil 时 ChatStream 回落 HTTP——只给 HTTP 挂动态出口、StreamHTTP
 	// 也挂；BalanceCli 短超时语义保留（15s），同样走动态出口。
-	s.Up.HTTP = &http.Client{Timeout: egressShortTimeout, Transport: egressRoundTripper{kind: exitpool.KindTraework}}
+	// 短超时从引擎配置读（timeout_seconds，<=0 回落 120 与引擎缺省一致）——
+	// 硬编码 120 会让配置值在启动后失效到下次保存（2026-12-02 审计修复）。
+	short := time.Duration(s.Cfg.Upstream.TimeoutSeconds) * time.Second
+	if short <= 0 {
+		short = egressShortTimeout
+	}
+	s.Up.HTTP = &http.Client{Timeout: short, Transport: egressRoundTripper{kind: exitpool.KindTraework}}
 	s.Up.StreamHTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindTraework}}
 	if s.Up.BalanceCli != nil {
 		s.Up.BalanceCli.Transport = egressRoundTripper{kind: exitpool.KindTraework}
@@ -123,7 +136,12 @@ func applyXhxworkEgress() {
 	if s == nil || s.Up == nil {
 		return
 	}
-	s.Up.HTTP = &http.Client{Timeout: egressShortTimeout, Transport: egressRoundTripper{kind: exitpool.KindXhxwork}}
+	// 同 traework：短超时从引擎配置读（2026-12-02 审计修复）。
+	short := time.Duration(s.Cfg.Upstream.TimeoutSeconds) * time.Second
+	if short <= 0 {
+		short = egressShortTimeout
+	}
+	s.Up.HTTP = &http.Client{Timeout: short, Transport: egressRoundTripper{kind: exitpool.KindXhxwork}}
 	s.Up.StreamHTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindXhxwork}}
 }
 

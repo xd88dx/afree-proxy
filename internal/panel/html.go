@@ -1102,6 +1102,10 @@ const I18N = {
   'Task center': { en: 'Task center', zh: '任务中心' },
   'Refresh all': { en: 'Refresh all', zh: '全部刷新' },
   'Refresh all account balances': { en: 'Refresh all account balances', zh: '刷新全部账号的余额' },
+  'Refresh all account balances and pool status': { en: 'Refresh all account balances and pool status', zh: '刷新全部账号余额与池状态' },
+  'Opens the source panel, where batch check-in is run for every account whose account switch is on (the upstream scheduled job also applies)': { en: 'Opens the source panel, where batch check-in is run for every account whose account switch is on (the upstream scheduled job also applies)', zh: '打开源面板，在源面板对账号总闸开启的账号执行批量签到（上游定时任务同样生效）' },
+  'Opens the source panel, where the 8 newbie tasks (10000 points total) can be claimed on every enabled account': { en: 'Opens the source panel, where the 8 newbie tasks (10000 points total) can be claimed on every enabled account', zh: '打开源面板，在源面板为每个启用账号领取 8 个新手任务（共 10000 积分）' },
+  'Counted locally by this proxy': { en: 'Counted locally by this proxy', zh: '由本代理本地统计' },
   'Check in all': { en: 'Check in all', zh: '全部签到' },
   'Pet patrol': { en: 'Pet patrol', zh: '宠物巡检' },
   'Activity all': { en: 'Activity all', zh: '连登活跃' },
@@ -1763,6 +1767,8 @@ const I18N = {
   'auth_page_login_tab': { en: 'Authorization page', zh: '授权页登录' },
   'refresh_token_tab': { en: 'refreshToken', zh: 'refreshToken' },
   'sms_login_tab': { en: 'SMS code login', zh: '验证码登录' },
+  'SMS code': { en: 'SMS code', zh: '短信验证码' },
+  'mk_routable_local': { en: 'Routable (local state only — no upstream probe)', zh: '可路由（仅本地状态，未发上游探测）' },
   'import_json_tab': { en: 'Import JSON', zh: '导入 JSON' },
   'realm': { en: 'Realm', zh: '地区' },
   'realm_cn': { en: 'CN (China)', zh: '国内版' },
@@ -1813,6 +1819,12 @@ const I18N = {
   'clear_session_bindings_confirm': { en: 'Clear every thread binding, migration chain and lock? Active threads are re-assigned on their next request.', zh: '清空全部线程绑定、迁移链与锁？活跃线程将在下一次请求时重新分配。' },
   'session_bindings_cleared': { en: 'Session bindings cleared', zh: '会话绑定已清空' },
   'freepi_weight_hint': { en: 'When on, keys are picked weighted-randomly by remaining credits; when off, the global rotation strategy applies, and the background credit refresh stops too.', zh: '开启后按各凭据剩余额度加权随机选号；关闭则使用全局轮转策略，关闭时后台刷新一并停止。' },
+  'Remaining / daily allowance from the /me snapshot (free). Refills at UTC midnight.': { en: 'Remaining / daily allowance from the /me snapshot (free). Refills at UTC midnight.', zh: '来自 /me 快照的剩余/每日额度（免费）。UTC 零点补充。' },
+  'Scheduling weight = remaining credits (unknown = 1). Higher balance serves more traffic — credits level out.': { en: 'Scheduling weight = remaining credits (unknown = 1). Higher balance serves more traffic — credits level out.', zh: '调度权重 = 剩余额度（未知按 1）。余额越高分到流量越多——额度趋于拉平。' },
+  'Threads bound to this key with activity in the last 10 minutes.': { en: 'Threads bound to this key with activity in the last 10 minutes.', zh: '最近 10 分钟内有活动、绑定到此 key 的线程数。' },
+  'Run the Test probe on every row (queries /me — free, does not spend credits).': { en: 'Run the Test probe on every row (queries /me — free, does not spend credits).', zh: '对每一行执行测试探测（查询 /me——免费，不消耗额度）。' },
+  "Refresh every account's daily credit balance from /me (free).": { en: "Refresh every account's daily credit balance from /me (free).", zh: '从 /me 刷新全部账号的每日额度余额（免费）。' },
+  'Clear every thread binding, migration chain and lock. Threads are re-assigned on their next request.': { en: 'Clear every thread binding, migration chain and lock. Threads are re-assigned on their next request.', zh: '清空全部线程绑定、迁移链与锁。线程下次请求时重新分配。' },
   'freepi_jwt_shape': { en: 'That does not look like a JWT (expected 3 dot-separated segments).', zh: '看起来不是合法 JWT（应为三段、以点分隔）。' },
   'refresh_credits': { en: 'Refresh credits', zh: '刷新额度' },
   'credits_refreshed': { en: 'Credits refreshed: ', zh: '已刷新额度：' },
@@ -3041,7 +3053,7 @@ async function pollWorkbuddyOAuth(oauthId) {
 function copyWorkbuddyOAuthUrl() {
   const value = _('wbOAuthUrl').value;
   if (!value) return;
-  copyText(value, 'Authorization link copied', _('wbOAuthUrl'));
+  copyText(value, T('Authorization link copied'), _('wbOAuthUrl'));
 }
 function openWorkbuddyOAuthUrl() {
   const value = _('wbOAuthUrl').value;
@@ -8124,14 +8136,17 @@ async function loadMisakanoAccounts(p) {
   renderMisakanoModels(p);
 }
 
-// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/绑定/操作/网关开关/总闸）。
+// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/操作/网关开关/总闸）。
+// 出口语义 = 平台级走池开关（代理池页 ppTraework/ppXhxwork/ppLoomy）；引擎无
+// per-request 出站钩子，per-账号绑定不可实现——此前的「绑定」列是保存即丢弃
+// 的死控件，2026-12-02 审计摘除（AGENTS.md 禁止死配置）。
 function renderMisakanoKeys(p, accs) {
   const cfg = MK_PLATFORMS[p];
   const tb = _(cfg.tbody);
   if (!tb) return;
   mkSnapshot[p] = {};
   if (!accs.length) {
-    tb.innerHTML = '<tr><td colspan="10" class="empty">' + T('no_keys_configured') + '</td></tr>';
+    tb.innerHTML = '<tr><td colspan="9" class="empty">' + T('no_keys_configured') + '</td></tr>';
     return;
   }
   tb.innerHTML = accs.map((a, i) => {
@@ -8145,19 +8160,9 @@ function renderMisakanoKeys(p, accs) {
       ? '<td style="text-align:center;white-space:nowrap" title="' + esc(a.detail.credit_unit === 'usd' ? 'USD' : 'credits') + '"><span class="mono">' +
         esc(a.detail.credit_unit === 'usd' ? ('$' + fmtNum(a.detail.used_usd) + '/' + fmtNum(a.detail.limit_usd)) : fmtNum(a.detail.credits)) + '</span></td>'
       : '<td style="text-align:center">—</td>';
-    const pMain = (a.detail && a.detail.proxy_main) || '';
-    const pBackup = (a.detail && a.detail.proxy_backup) || '';
-    const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-    const backupVal = backupLocked ? pMain : pBackup;
-    const stale = proxyStale;
-    const bind = '<td style="white-space:nowrap">' +
-      egComboHTML(p, id, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-      (backupProxyOn ? egComboHTML(p, id, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-      (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-      '</td>';
     const routing = a.routing !== false;
     const accEnabled = a.disabled !== true;
-    mkSnapshot[p][id] = { main: pMain, backup: backupVal, routing: routing, account: accEnabled };
+    mkSnapshot[p][id] = { routing: routing, account: accEnabled };
     // 账号总开关（与反代开关互锁）：关 = 账号不存在（签到/保活/选号全停）；
     // 反代开关只有总开关开启时可勾（后端同样按账号状态判定）。
     const accCell = '<td style="text-align:center">' +
@@ -8176,7 +8181,7 @@ function renderMisakanoKeys(p, accs) {
       '</div></div></td>' +
       '<td style="text-align:center">' + cool + '</td>' + credits +
       '<td style="text-align:center">—</td><td style="text-align:center">—</td>' +
-      bind + actions + routingCell + accCell + '</tr>';
+      actions + routingCell + accCell + '</tr>';
   }).join('');
   tb.onclick = e => {
     const t = e.target.closest('button[data-mkt]');
@@ -8266,15 +8271,15 @@ function misakanoRoutingAll(p, enabled) {
 
 async function saveMisakanoEdits(p) {
   const cfg = MK_PLATFORMS[p];
-  const rows = [...document.querySelectorAll('#' + cfg.tbody + ' tr')].filter(r => r.querySelector('.eg-input'));
+  // 行选择按路由开关定位（绑定列摘除后不再有 eg-input；2026-12-02 审计修复）。
+  const rows = [...document.querySelectorAll('#' + cfg.tbody + ' tr')].filter(r => r.querySelector('input[data-mk="' + p + '"]'));
   let changed = 0, failed = 0;
   for (const row of rows) {
-    const mainInput = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
-    if (!mainInput) continue;
-    const id = mainInput.dataset.egid;
-    const rcb = row.querySelector('input[data-mk="' + p + '"][data-mkid="' + CSS.escape(id) + '"]');
+    const rcb = row.querySelector('input[data-mk="' + p + '"]');
+    if (!rcb) continue;
+    const id = rcb.dataset.mkid;
     const accCb = row.querySelector('input[data-mka="' + p + '"][data-mkaid="' + CSS.escape(id) + '"]');
-    const snap = (mkSnapshot[p] || {})[id] || { main: '', backup: '', routing: true, account: true };
+    const snap = (mkSnapshot[p] || {})[id] || { routing: true, account: true };
     try {
       const accNow = accCb ? accCb.checked : snap.account !== false;
       if (accCb && accNow !== (snap.account !== false)) {
@@ -8308,18 +8313,6 @@ function resetMisakanoEdits(p) {
   loadMisakanoAccounts(p);
 }
 
-// stageClearMisakanoBindings 清绑定 + 全禁路由（暂存语义）。
-function stageClearMisakanoBindings(p) {
-  document.querySelectorAll('#' + MK_PLATFORMS[p].tbody + ' tr').forEach(row => {
-    const main = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
-    if (!main) return;
-    let dirty = stageRowBindingClear(row, p);
-    const cb = row.querySelector('input[data-mk="' + p + '"]');
-    if (cb && cb.checked) { cb.checked = false; dirty = true; }
-    if (dirty) markRowDirty(row, p);
-  });
-}
-
 // ---- 单账号动作 ----
 
 async function deleteMisakanoAccount(p, id, btn) {
@@ -8337,12 +8330,13 @@ async function testMisakanoAccount(p, id, btn) {
   btn.disabled = true;
   btn.textContent = '...';
   try {
-    // 探测 = 以该账号名义打一个最小对话（引擎自身路由）。三平台共享 /models 探测
-    // 语义不足，用 overview 刷新代替 Test（与上游面板 balance 探活同源）。
+    // 可路由性检查（本地快照）：只判总闸/反代开关状态，不发上游探测——
+    // 账号级真探活需逐平台对接源面板 balance 端点（后续任务）；模型级真
+    // 探测走封禁模型的「测试」按钮（MisakanoProbeModel，2026-12-02 已修前缀翻译）。
     const d = await api('GET', mkAccountsUrl(p));
     const accs = (d.data && d.data.accounts) || [];
     const row = accs.find(a => a.id === id);
-    if (row && !row.disabled && row.routing) toast(T('ok_2') || 'OK', 'success');
+    if (row && !row.disabled && row.routing) toast(T('mk_routable_local'), 'success');
     else if (row) toast(row.routing === false ? T('gateway_switch_is_off') || 'Routing off' : T('disabled_1_1'), 'warning');
     else toast(T('unknown'), 'warning');
   } catch (e) { toast(T('test') + ': ' + e.message, 'error'); }
@@ -8363,8 +8357,8 @@ async function batchTestMisakanoAccounts(p) {
 async function refreshMisakanoAccounts(p) { await loadMisakanoAccounts(p); loadStats(); }
 
 // misakanoBatch 批量动作（checkin/balance/checkin_all/balance_all/onboarding_all）：
-// 三平台的源面板承担真实批量端点；afree 侧代理到源面板 API（withAuth cookie
-// 已带）。这里用平台引擎的 overview 刷新作为轻量入口，重动作引导到源面板。
+// 打开源面板窗口，批量操作在源面板执行（afree 侧未桥接 vendor 批量 API——
+// 按钮行为与 title 描述一致，2026-12-02 审计 F5 诚实化；桥接为后续任务）。
 async function misakanoBatch(p, action) {
   const src = { traework: '/admin/traework/', xhxwork: '/admin/xhxwork/', loomy: '/admin/loomy/' }[p];
   toast(T('original_panel') + ': ' + action, 'info');
@@ -8479,7 +8473,7 @@ function openTraeworkAdd() {
 }
 function closeTraeworkAdd() { const d = _('traeworkAddDialog'); if (d && d.open) d.close(); }
 
-function twCopyUrl() { copyText(_('twAddUrl').value, 'Authorization link copied', _('twAddUrl')); }
+function twCopyUrl() { copyText(_('twAddUrl').value, T('Authorization link copied'), _('twAddUrl')); }
 function twOpenUrl() { const v = _('twAddUrl').value; if (v) window.open(v, '_blank', 'noopener'); }
 
 async function twAddStart() {
@@ -8531,6 +8525,11 @@ function openXhxworkAdd() {
   xhxAddID = '';
   xhxAddStopPoll();
   const d = _('xhxworkAddDialog');
+  // ESC（cancel）等绕过 Close 按钮的关闭路径也要停轮询（2026-12-02 审计 F7）。
+  if (!d.dataset.closeHooked) {
+    d.addEventListener('close', xhxAddStopPoll);
+    d.dataset.closeHooked = '1';
+  }
   d.showModal();
   mkSwitchTab('xhxworkAddDialog', 'browser');
   _('xhxAddStatus').textContent = T('xhx_add_browser_hint');
@@ -8543,7 +8542,7 @@ function openXhxworkAdd() {
 }
 function closeXhxworkAdd() { xhxAddStopPoll(); const d = _('xhxworkAddDialog'); if (d && d.open) d.close(); }
 
-function xhxCopyUrl() { copyText(_('xhxAddUrl').value, 'Authorization link copied', _('xhxAddUrl')); }
+function xhxCopyUrl() { copyText(_('xhxAddUrl').value, T('Authorization link copied'), _('xhxAddUrl')); }
 function xhxOpenUrl() { const v = _('xhxAddUrl').value; if (v) window.open(v, '_blank', 'noopener'); }
 
 async function xhxAddStart() {

@@ -227,13 +227,17 @@ func clearRequestLogsForDataDelete() {
 // 统一从平台配置文件删除 routing 段）。返回删除的凭据文件数。
 func clearMisakanoAccountsForDataDelete(platform string) int {
 	var dir string
+	var xcfgPath string
 	switch platform {
 	case "traework":
 		dir = traework.DataDir()
+		xcfgPath = traework.XConfigPath() // tw-config.json（此前误拼 traework-config.json，清理静默无效——2026-12-02 审计修复）
 	case "xhxwork":
 		dir = xhxwork.DataDir()
+		xcfgPath = xhxwork.XConfigPath()
 	case "loomy":
 		dir = loomy.DataDir()
+		xcfgPath = loomy.XConfigPath()
 	default:
 		return 0
 	}
@@ -250,14 +254,35 @@ func clearMisakanoAccountsForDataDelete(platform string) int {
 		}
 		n++
 	}
-	// 路由表清零（tw-config/xhx-config/loomy-config.json 的 routing 段）。
-	cfgPath := filepath.Join(dir, platform+"-config.json")
-	if raw, err := os.ReadFile(cfgPath); err == nil {
+	// 路由表清零：盘上意志文件（域包 XConfigPath 单一事实源）+ 内存缓存
+	// （否则后续 SetRouting* 会把缓存里的旧表整体回写，磁盘清理被撤销）。
+	if raw, err := os.ReadFile(xcfgPath); err == nil {
 		var m map[string]any
 		if json.Unmarshal(raw, &m) == nil {
 			delete(m, "routing")
 			if out, err := json.MarshalIndent(m, "", "  "); err == nil {
-				_ = os.WriteFile(cfgPath, out, 0o600)
+				_ = os.WriteFile(xcfgPath, out, 0o600)
+			}
+		}
+	}
+	// 活池同步清空（wb SyncToDir(nil) 同款）：删盘不动池 = 清理后选号照常，
+	// 重启前一切照旧。loomy 的 SyncToDir 只增不删，逐个 Remove。
+	switch platform {
+	case "traework":
+		traework.ResetRoutingForDataDelete()
+		if s := traework.Current(); s != nil && s.Pool != nil {
+			s.Pool.SyncToDir(nil)
+		}
+	case "xhxwork":
+		xhxwork.ResetRoutingForDataDelete()
+		if s := xhxwork.Current(); s != nil && s.Pool != nil {
+			s.Pool.SyncToDir(nil)
+		}
+	case "loomy":
+		loomy.ResetRoutingForDataDelete()
+		if s := loomy.Current(); s != nil && s.Pool != nil {
+			for _, a := range s.Pool.All() {
+				s.Pool.Remove(a.Name)
 			}
 		}
 	}

@@ -101,7 +101,7 @@ git show <上游哈希>:internal/app/models.go | grep -n "muse\|seed\|prune"
 # 上游有同样的 seed/保护且无黑名单机制 → 同样问题，非移植缺陷
 ```
 
-上游仓库哈希速查：fork 线上游对象在本地 git（merge 历史）；vendor 线基线在 `scripts/workbuddy-vendor-baseline.json`；Trae vendor 线基线在 `scripts/trae2api-vendor-baseline.json`（2026-11-04 换线）；helper 比对线基线在 `scripts/trae-helper-baseline.json`。
+上游仓库哈希速查：fork 线上游对象在本地 git（merge 历史）；vendor 线基线：WorkBuddy 在 `scripts/workbuddy-vendor-baseline.json`，misakano 三平台（traework/xhxwork/loomy）基线登记在 `scripts/vendor_misakano_panels.py` 内（2026-11-30 换线；旧 `trae2api-vendor-baseline.json` / `trae-helper-baseline.json` 已随旧线删除）。
 
 ## 4. 修复与验证
 

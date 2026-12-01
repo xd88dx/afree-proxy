@@ -1,6 +1,6 @@
 # AFree Proxy
 
-一个单二进制 Go 网关：把多个免费上游额度（Cline 账号、opencode zen 免费模型、FreePI 免费日额度、WorkBuddy 账号、TraeWork 账号、任意小上游的自定义子平台）聚合为一个干净的 **OpenAI 兼容 `/v1` 网关**，供 Cursor、ZCode、Cline、Claude Code 等 IDE 使用——带账号池轮转、身份↔出口代理绑定、中文管理面板。
+一个单二进制 Go 网关：把多个免费上游额度（Cline 账号、opencode zen 免费模型、FreePI 免费日额度、WorkBuddy 账号、TraeWork 账号、XhxWork 账号、Loomy 账号、任意小上游的自定义子平台）聚合为一个干净的 **OpenAI 兼容 `/v1` 网关**，供 Cursor、ZCode、Cline、Claude Code 等 IDE 使用——带账号池轮转、身份↔出口代理绑定、中文管理面板。
 
 基于 [YuJunZhiXue/Cline-proxy](https://github.com/YuJunZhiXue/Cline-proxy) 深度改写，面向个人公开部署。与 Cline、opencode、WorkBuddy 等上游无隶属关系；请礼貌使用它们的免费额度。
 
@@ -11,7 +11,9 @@ Cursor / ZCode / Cline / Claude Code ──►  afree-proxy  ──►  Cline �
    /v1/chat/completions                        │
    /v1/messages (Anthropic)                    ├─►  OpenCode zen 免费模型（多 key，opcd: 前缀）
    /v1/responses (OpenAI Responses)            ├─►  WorkBuddy 账号（OAuth，wbcn:/wbgb: 前缀）
-   /v1/models                                  ├─►  TraeWork 账号（tacn:/tagb: 合并域前缀）
+   /v1/models                                  ├─►  TraeWork 账号（misakano 引擎，twcn:/twgb: 前缀）
+                                               ├─►  XhxWork 账号（misakano 引擎，stxhx: 前缀）
+                                               ├─►  Loomy 账号（misakano 引擎，loomy: 前缀）
                                                ├─►  Other 自定义子平台（自定前缀，多 key）
                                                ├─►  FreePI 免费日额度池（freepi: 前缀，JWT 多 key）
                                                └─►  出口 socks5/http 代理池（轮转或身份绑定）
@@ -19,19 +21,21 @@ Cursor / ZCode / Cline / Claude Code ──►  afree-proxy  ──►  Cline �
 
 ## 核心特性
 
-- **一个端点，全部上游。** 网关按请求的 `model` 前缀路由：`wbcn:`/`wbgb:` → WorkBuddy，`tacn:`/`tagb:` → TraeWork（合并域：tacn=CN Trae+SOLO、tagb=Intl，随 intl.enabled），`opcd:` → opencode zen，`cline:` → Cline 账号池，Other 子平台自定前缀 → 对应子平台，`freepi:` → FreePI 免费日额度池，zen 付费模型明确 400，其余无前缀的裸名不在目录内（仅 combo 自定义别名可为裸名，按其声明平台路由）。**2026-11-28 前缀硬切**：目录只含 `cline:`/`opcd:` 等带前缀形态，请求侧按目录精确匹配，不在目录的裸名与旧前缀 `zen:`/`cline-free/` 一样按未知模型 404（无特判）；存量 combo target / summaryModel 经内部归一化继续解析。Combos 可自定义别名模型 ID。
+- **一个端点，全部上游。** 网关按请求的 `model` 前缀路由：`wbcn:`/`wbgb:` → WorkBuddy，`twcn:`/`twgb:` → TraeWork（misakano traework2api 引擎，twcn=CN 域、twgb=Intl 域），`stxhx:` → XhxWork（misakano xiaohuanxiong2api 引擎，CN 单域），`loomy:` → Loomy（misakano loomy2api 引擎），`opcd:` → opencode zen，`cline:` → Cline 账号池，Other 子平台自定前缀 → 对应子平台，`freepi:` → FreePI 免费日额度池，zen 付费模型明确 400，其余无前缀的裸名不在目录内（仅 combo 自定义别名可为裸名，按其声明平台路由）。**2026-11-28 前缀硬切**：目录只含 `cline:`/`opcd:` 等带前缀形态，请求侧按目录精确匹配，不在目录的裸名与旧前缀 `zen:`/`cline-free/` 一样按未知模型 404（无特判）；存量 combo target / summaryModel 经内部归一化继续解析。Combos 可自定义别名模型 ID。
 - **三种客户端方言，一种上游语言。** `/v1/chat/completions` 近直通；`/v1/responses` 与 `/v1/messages`（Anthropic）双向翻译，含流式事件、工具调用与 usage。
 - **代理隔离第一优先。** 每个账号/key 可绑定主/备出口代理，请求永远从绑定出口发出；两个出口都不可用时该身份整体跳过——**绝不回退其他出口或直连**。未绑定身份沿用面板的每平台走池开关。
 - **凭据启用/禁用语义全平台一致。** 「启用」列 = 是否参与请求轮转。新增身份默认禁用（存量缺字段仍按启用，升级不停服）。**任何平台没有任何启用凭据（含反代开关全关）时整平台 503 拒路由**，与封禁平台同闸；模型目录只对可服务配置展示——无启用凭据时面板目录显示引导空态、`/v1/models` 摘除该平台模型。
 - **函数调用真实可用。** 对真实上游全量实测：流式/非流式、并行工具调用、`/v1/responses` 与 Anthropic 流式，含上游工具参数怪癖修复。
-- **中文管理面板** `/admin/`：仪表盘（内含实时统计分区）、Cline 账号池、FreePI、TraeWork、WorkBuddy（内嵌原面板）、OpenCode、Other、代理池、网关设置（封禁平台/封禁模型）、自定义别名、请求日志。
+- **中文管理面板** `/admin/`：仪表盘（内含实时统计分区）、Cline 账号池、FreePI、OpenCode、WorkBuddy（内嵌原面板）、Loomy、XhxWork、TraeWork（misakano 三平台内嵌源面板）、Other、代理池、网关设置（封禁平台/封禁模型）、自定义别名、请求日志。
 
 ## 平台速览
 
 | 平台        | 前缀              | 凭据类型                                                                        | 模型目录                                                                        | 探测默认模型               |
 | ----------- | ----------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------- |
 | Cline       | `cline:`          | OAuth refreshToken / 静态 `sk_` key                                             | 官方免费源 5min 自动同步                                                        | 排序最小                   |
-| TraeWork    | `tacn:` / `tagb:`（tagb 随 `intl.enabled`） | 便携快照（含设备密钥；本机 helper 网页授权 / `token----refreshToken` 粘贴 / 原版面板导入） | 引擎目录实时（按域门控：无账号域不透出）                                        | 无探测下拉（Test=额度连通性验证，沿用上游设计） |
+| TraeWork    | `twcn:` / `twgb:`（twgb=Intl 域） | 网页授权 / refreshToken 粘贴（misakano 引擎自动轮换 JWT） | 引擎目录实时（动态拉取，失败回落静态表按 CN 域） | 黑名单「测试」= 进程内最小真实请求 |
+| XhxWork     | `stxhx:`（CN 单域） | 网页授权 / refreshToken 粘贴（misakano 引擎自动轮换 JWT） | 官方目录实时（按倍率阈值过滤：高于阈值的模型不透出） | 黑名单「测试」= 进程内最小真实请求 |
+| Loomy       | `loomy:`（模型名剥前缀原样透传） | 手机号+密码 / 短信验证码登录（14 天 session）/ JSON 导入 | 引擎目录实时（冷缓存回落内置兜底表） | 黑名单「测试」= 进程内最小真实请求 |
 | WorkBuddy   | `wbcn:` / `wbgb:` | OAuth（内嵌面板登录）                                                           | CN/Global 双域实时探测                                                          | 官方稳定模型优先           |
 | OpenCode    | `opcd:`           | zen key（本地铸造会话 ID）                                                      | 上游免费目录 5min 同步                                                          | `big-pickle` 优先          |
 | Other       | 自定 `acme:`      | 各上游 key                                                                      | `{BaseURL}/models` 拉取 + 手动添加 + 多选暴露                                   | 设置页配置                 |
@@ -41,7 +45,7 @@ Cursor / ZCode / Cline / Claude Code ──►  afree-proxy  ──►  Cline �
 
 **上游 429 原样透传**（2026-11-09 全平台收口）：上游限流时网关回 `429`（不再包装成 502），客户端可据此按 `Retry-After` 退避重试——包装成 502 会让 IDE 判定网关故障并标记该渠道不可用。上下文溢出仍统一改写为 `400 context_length_exceeded`，其余上游错误保持 502。
 
-**批量测试只测网关对外提供的服务**（2026-11-02）：各平台页「批量测试」与代理池页「全量测试」逐凭据判可路由性——反代（路由）开关关闭的凭据请求到不了，跳过不测（Trae/WorkBuddy 双开关平台只看反代开关，账号总闸不参与判定）；网关设置里封禁的平台整平台跳过。平台内一个可路由凭据都不剩时该平台自然跳过，完成提示列出跳过项。
+**批量测试只测网关对外提供的服务**（2026-11-02）：各平台页「批量测试」与代理池页「全量测试」逐凭据判可路由性——反代（路由）开关关闭的凭据请求到不了，跳过不测（WorkBuddy 与 misakano 三平台这类双开关平台只看反代开关，账号总闸不参与判定）；网关设置里封禁的平台整平台跳过。平台内一个可路由凭据都不剩时该平台自然跳过，完成提示列出跳过项。
 
 ### FreePI 会话粘性 v2（2026-12-02）
 
@@ -88,7 +92,7 @@ docker run -d --name afree-proxy \
 | `STRICT_MODEL_MATCH`                     | `true`        | 未知模型名 400 而非静默兜底                                                                                                                                                                                                                                                 |
 | `ZEN_ORG_ID`                             | 空            | OAuth 账户组织 ID,写入 `x-opencode-org-id` 头;原始 API key 流量不需要(官方 CLI 也只对 OAuth 账户发该头)。面板可改,env 设置时以 env 为准                                                                                                                                     |
 | `ZEN_PIN_KEY`                            | 空            | 排障:所有 zen 上游请求固定用第 n 个 key(1 起)而非轮转                                                                                                                                                                                                                       |
-| `POOL_STRATEGY`                          | `round_robin` | 全部平台的凭据调度策略（Cline/zen/other 共用）：`round_robin` / `fill` / `random`。**设置即以 env 为准**——网关设置页「账号轮转策略」下拉（位于「封禁平台」上方）随之置只读并给出提示；未设置时用面板保存值（落 `afree-config.json`）。WorkBuddy 用 vendor 自己的国内/国际分区策略；TraeWork（2026-11-04 换线）用 vendored trae2api 引擎的权重调度（空闲/额度/余额感知，`data/trae2api/config.json` 的 `pool.*`），不走本变量                                                                                              |
+| `POOL_STRATEGY`                          | `round_robin` | 全部平台的凭据调度策略（Cline/zen/other 共用）：`round_robin` / `fill` / `random`。**设置即以 env 为准**——网关设置页「账号轮转策略」下拉（位于「封禁平台」上方）随之置只读并给出提示；未设置时用面板保存值（落 `afree-config.json`）。WorkBuddy 用 vendor 自己的国内/国际分区策略；TraeWork（2026-11-30 换线 misakano 基线）用 vendored traework2api 引擎的调度（额度/熔断/降级感知，`data/traework/config.json` 的 `pool.*`），不走本变量                                                                                              |
 | `PUID` / `PGID`                          | `100` / `101` | 容器运行身份（entrypoint 自愈属主后降权；bind mount 时设为宿主机用户）                                                                                                                                                                                                      |
 | `LOG_REQUESTS`                           | `true`        | 请求日志（仅元数据：IP/路径/模型/状态/耗时，绝无对话内容）                                                                                                                                                                                                                  |
 | `MAX_BODY_MB`                            | `32`          | 请求体上限，超出 413                                                                                                                                                                                                                                                        |
@@ -136,7 +140,9 @@ Base URL:  http://<host>:3457/v1
 API Key:   <API_KEY>
 Model:     cline:deepseek-v4.1-flash      （Cline 池）
            opcd:big-pickle                    （OpenCode zen）
-           tacn:glm-5.2                      （TraeWork）
+           twcn:glm-5.2                      （TraeWork CN 域）
+           stxhx:glm-5.2                     （XhxWork）
+           loomy:spark-x                     （Loomy）
            wbcn:claude-sonnet-4.5            （WorkBuddy CN 域）
            acme:zai/glm                      （Other 自定子平台）
 ```
@@ -144,7 +150,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 **Claude Code / Cline** — Anthropic 方言 `POST /v1/messages`，同 Base URL 同 key。
 **OpenAI Responses 方言** — `POST /v1/responses`（工具调用、流式事件、usage 全翻译）。
 
-`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen 全部 5min，trae 由 vendored 引擎目录实时承载、trae 面板可手动刷新，wb 实时探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
+`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen 全部 5min，misakano 三平台由各自 vendored 引擎目录实时承载（traework 动态拉取失败回落静态表、loomy 冷缓存回落兜底表），wb 实时探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
 
 ### Combos（别名模型）
 
@@ -154,9 +160,12 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 
 不值得独立页面的上游。Other 页可建任意多个子平台：名称、唯一模型前缀（不得与内置前缀冲突）、Base URL。有 key 后从 `{BaseURL}/models` 拉目录（也可手动添加，手动项跨刷新保留），多选下拉控制哪些模型对外暴露；未勾选的模型调用时明确 400。
 
-## TraeWork 加号（2026-11-04 换线）
+## 加号（TraeWork / XhxWork / Loomy，2026-11-30 换线 misakano 基线）
 
-三通道：①「网页授权」手风琴弹窗——网关生成本机授权助手（Python，监听 127.0.0.1:8765），浏览器登录授权页后凭据回传网关，入库前**现场铸造 EC P-256 设备密钥**补齐快照（引擎续期协议要求设备私钥）；②手动粘贴 `token----refreshToken` 行（两者都必须，仅 token 无法通过导入校验）；③右上角「原版入口」（`/admin/trae2api/`，vendored trae2api 控制台）批量导入便携快照 JSON/ZIP。授权只认本机 helper；凭据写入端点 `/api/web-auth` 仅接受回环与内网来源（RFC1918/ULA），公网一律 403。新账号默认不参与路由（反代开关需手动打开）。
+- **TraeWork / XhxWork** 两通道：①「网页授权」弹窗——经 afree 代理拉起引擎授权流程，浏览器完成登录后凭据自动入库（JWT + refreshToken 由引擎自动轮换）；②手动粘贴 refreshToken（按 realm 选择 CN/Intl——XhxWork 为 CN 单域无 realm 选择）。新账号默认不参与路由（反代开关需手动打开，账号总闸同关）。
+- **Loomy** 三通道：①手机号 + 密码登录；②短信验证码登录（弹窗内输入手机号获取验证码）；③「Import JSON」直接导入账号 JSON（含 loginid/password/session）。session 有效期约 14 天，到期重登。
+- 右上角「原版入口」打开各引擎源面板（`/admin/traework/`、`/admin/xhxwork/`、`/admin/loomy/`），引擎级配置（签到计划/池参数/倍率阈值/上游身份）在源面板「配置」区维护，afree 侧配置表单与源面板读写同一份引擎 config.json。
+- 出口语义：平台级「走代理池」开关（代理池页 ppTraework/ppXhxwork/ppLoomy）+ 每平台路由开关；引擎出站整体走 afree 动态出口 RoundTripper（代理绑定/走池/DISABLE_DIRECT fail-closed 在 afree 侧解析）。
 
 ## 数据目录（持久化结构）
 
@@ -169,24 +178,23 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `cline-config.json`                                                                                      | Cline 全部：账号池（账号凭据、请求头）、走池开关、「必须流式」学习表、「仅展示插件免费」开关                            |
 | `zen-config.json`                                                                                        | OpenCode zen 全部：key 池与配置、key 代理绑定（`keyBindings`）、走池开关、egress 钉定表、死模型别名 + 端点学习结果      |
 | `other-config.json`                                                                                      | 其余各子平台账号/key 池、启用状态、代理绑定、平台专属开关                                                               |
-| `trae-config.json`                                                                                       | TraeWork afree 增量：出口绑定、反代路由开关表、分域倍率、展示顺序、走池开关                                             |
+| `traework/tw-config.json` / `xhxwork/xhx-config.json` / `loomy/loomy-config.json`                        | misakano 三平台 afree 增量（平台意志文件）：走池开关、反代路由开关表                                                  |
 | `wkbd-config.json`                                                                                       | WorkBuddy afree 增量：出口绑定、账号意志（反代开关/账号总开关/昵称锁）、权重优化定时任务、走池开关                      |
 | `freepi-config.json`                                                                                    | FreePI key 池与配置：模型路由白名单 routedModels、权重优化开关/间隔、会话粘性、并发/重试（2026-11-20 接入） |
-| `trae2api/config.json` + `trae2api/accounts/` / `workbuddy/config.json` + `workbuddy/auths/` + `workbuddy/model_limits.json`             | vendor 子系统自管：TraeWork 引擎配置与便携快照（2026-11-05 迁入子系统目录）、WorkBuddy 部署配置与授权凭据（纯凭据）、模型限流映射策略（预算/命中动作/降级链）     |
+| `traework/config.json` + `auths/`、`xhxwork/config.json` + `auths/`、`loomy/config.json` + `auths/`（各平台子目录） / `workbuddy/config.json` + `workbuddy/auths/` + `workbuddy/model_limits.json` | vendor 子系统自管：misakano 三平台引擎配置与凭据（JWT 自动轮换）、WorkBuddy 部署配置与授权凭据（纯凭据）、模型限流映射策略（预算/命中动作/降级链）     |
 
 | 状态态（`*-state.json`，随请求/后台任务高频变化——外部监测配置变更时忽略这批文件）                        | 内容                                                                                                                    |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `cline-state.json`                                                                                       | Cline 每账号使用痕迹（状态/最近使用/调用与 token 计数/冷却）+ 轮转游标（2s 合批）                                       |
 | `zen-state.json`                                                                                         | zen key 冷却表 + 每 key token 记账 + 会话铸态表 + 每 key 组织 ID 缓存（keyOrg 段）                                      |
-| `trae2api/tokens.json`                                                                                   | TraeWork afree token 记账（vendor 子目录 `data/trae2api/tokens.json`，随 metrics.json 同目录；从未迁出为 trae-state.json——2026-11-27 勘误）                                                  |
-| `trae2api/state.json` / `trae2api/metrics.json`                                                          | TraeWork 引擎运行态：账号冷却/熔断/禁用+手动冷却、签到与额度（state）与指标（metrics）                                  |
+| `traework/data/state.json`、`xhxwork/data/state.json`、`loomy/state.json`（各平台子目录）                | misakano 引擎运行态：账号冷却/熔断/禁用、签到与额度（各引擎 vendor 目录结构）                                          |
 | `other-state.json`                                                                | 各 key 池的 key 级 token 记账 + 冷却表（other 按子平台分键）                                                            |
 | `proxy-state.json`                                                                                       | 代理出口在线率统计（60s 合批，编辑池清零）                                                                              |
 | `wkbd-state.json`                                                                                        | WorkBuddy 实测台账（按模型扣费/charge_variants，2026-11-17 迁出 vendor 子目录 usage.json）                              |
 | `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额快照与线程粘性绑定（stickySessions；迁移链/锁不落盘） |
 | `workbuddy/state.json`、`workbuddy/request-logs/`                                                        | WorkBuddy vendor 运行态/请求日志（vendor 目录结构）                                                                     |
 
-**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集 `*-config.json` + wb 配置/凭据，新平台自动纳入；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
+**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/、意志文件——2026-12-02 审计纳管；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
 
 设计要点：token 记账/冷却/状态等使用痕迹**不进** `*-config.json`——配置文件保持"仅面板操作才变"，外部按 manifest 监测配置零噪声。**平台配置内聚**（2026-11-17 配置重组）：每个平台的凭据、走池开关、出口绑定、平台专属开关都住在自己的一份 `*-config.json` 里（afree 对 vendor 子系统的增量配置用 `trae-config.json` / `wkbd-config.json` 与 vendor 目录分治）；`proxy-config.json` 只剩代理域本体。凭据的代理绑定表（`keyBindings`）跟着凭据池留在各自的平台文件里（键是凭据明文，不重复存放）。冷却是 2026-10-28 起的持久化决策：重启后冷却保留（落 `*-state.json`），避免刚被限流的凭据立即回池。
 
@@ -258,7 +266,9 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── platform/            平台契约（Platform 接口 + Registry）
 │   ├── cline/               Cline 平台域：账号池/WorkOS 认证/上游调用/免费模型目录/cline-config
 │   ├── zen/                 OpenCode(zen) 平台域：key 池/会话铸造/端点学习/egress 钉定/zen-config
-│   ├── trae/                TraeWork 域：vendored 引擎装配、tacn:/tagb: 合并域、trae-config
+│   ├── traework/            TraeWork 域（misakano traework2api）：引擎装配、twcn:/twgb: 前缀翻译、tw-config
+│   ├── xhxwork/             XhxWork 域（misakano xiaohuanxiong2api）：引擎装配、stxhx: 前缀翻译、xhx-config
+│   ├── loomy/               Loomy 域（misakano loomy2api）：引擎装配、loomy: 前缀剥壳、loomy-config
 │   ├── workbuddy/           WorkBuddy 域：子系统装配、wbcn:/wbgb: 域、wkbd-config
 │   ├── other/               Other 多子平台 key 池协议栈
 │   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额
@@ -271,9 +281,11 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── kit/                 跨模块纯工具（数据路径/env/合批落盘/zen ID 铸造）
 │   ├── textcall/            文本工具调用解析共享件
 │   └── toolrename/          出站工具改名六平台（面板网关设置项；zen 在域包出站 body 接线）
-├── modules/trae2api/        vendored trae2api 引擎（XCool-603/trae2api，12 子包，
-│                            独立 Go module、module 路径同上游；afree_bridge.go 是
-│                            唯一消费门面；scripts/vendor_trae2api.py 生成，勿手改）
+├── modules/traework2api/    vendored traework2api 引擎（misakano7545/traework2api-panel；
+│                            独立 Go module；afree_bridge.go 唯一消费门面；
+│                            scripts/vendor_misakano_panels.py 生成，勿手改）
+├── modules/xhx2api/         vendored xiaohuanxiong2api 引擎（misakano7545，同上）
+├── modules/loomy2api/       vendored loomy2api 引擎（misakano7545，同上）
 ├── modules/workbuddy2api/   vendor 的 WorkBuddy2API 池/面板/调度器/上游（独立
 │                            Go module；afree_bridge.go 是唯一消费门面）
 ├── .agents/skills/          仓库开发技能（新增平台配方、上游同步流程）

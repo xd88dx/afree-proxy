@@ -147,7 +147,10 @@ func SetBinding(c *BindingConfig) {
 }
 
 // ProxyRuleKinds 自动分配规则（ProxyExclusions/ProxyBindCaps）的基础平台
-// kind，与前端凭据页 kind / REORDER_KINDS 同一口径。
+// kind，与前端凭据页 kind / REORDER_KINDS 同一口径。"trae" 是旧 TraeWork 线
+// kind：平台已随 2026-11-30 换线下线（无适配器注册），保留仅为让存量
+// proxy-config.json 里的 trae 规则仍能通过 ProxyRuleKindValid 校验（2026-12-02
+// 审计补注）。
 var ProxyRuleKinds = map[string]bool{
 	"acc": true, "trae": true, "key": true, "wb": true,
 	"other": true, "freepi": true,

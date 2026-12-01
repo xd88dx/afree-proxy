@@ -126,6 +126,18 @@ var (
 
 func lmConfigPath() string { return filepath.Join(DataDir(), "loomy-config.json") }
 
+// XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
+func XConfigPath() string { return lmConfigPath() }
+
+// ResetRoutingForDataDelete 清空内存 routing 表（清空数据端点专用）：盘上
+// routing 段被删除后内存表同步清零，防后续 SetRouting* 把缓存旧表整体回写。
+func ResetRoutingForDataDelete() {
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	lmCfg = lmConfigData{}
+	lmCfgLoaded = true
+}
+
 func loadLmConfigLocked() {
 	if lmCfgLoaded {
 		return
@@ -168,20 +180,27 @@ func SetRoutingEnabled(name string, enabled bool) {
 }
 
 // SetRoutingAll 批量设置并落盘，返回受影响账号数。
+// 锁序铁律：先取池快照、再锁配置锁——vendor 池 Add/SyncToDir 持池锁回调
+// AccountAddedHook（抢 lmCfgMu），反向持配置锁再走池遍历（抢池锁）构成
+// ABBA 环（2026-12-02 审计修复）。
 func SetRoutingAll(enabled bool) int {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
 	s := Current()
 	if s == nil {
 		return 0
 	}
-	n := 0
+	names := make([]string, 0)
 	for _, a := range s.Pool.All() {
-		if lmCfg.Routing[a.Name] != enabled {
+		names = append(names, a.Name)
+	}
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	n := 0
+	for _, name := range names {
+		if lmCfg.Routing[name] != enabled {
 			n++
 		}
-		lmCfg.Routing[a.Name] = enabled
+		lmCfg.Routing[name] = enabled
 	}
 	saveLmConfigLocked()
 	return n
@@ -324,35 +343,35 @@ func defaultConfigJSON(c *lmbridge.LMConfig) string {
 }
 
 // SaveConfigPatch 管理API（/admin/api/loomy/config/update）保存引擎配置
-// 补丁：读旧文件 merge 新 JSON → 落盘 → 热生效（重读生效项）。
-func SaveConfigPatch(raw []byte) error {
+// 补丁：走 vendor Config.Save（merge 补丁 → validate → 落盘 → 热生效 →
+// 返回真正变更的 restartKeys 键），afree 侧补充池参数热改与 upstream 重建
+// （新 Up 要重新挂动态出口）。此前自行 load+unmarshal 绕过了 vendor Save，
+// 重启语义丢失且注释「热生效」言过其实——2026-12-02 审计修复。
+func SaveConfigPatch(raw []byte) ([]string, error) {
 	subMu.Lock()
 	defer subMu.Unlock()
 	if sub == nil {
-		return fmt.Errorf("loomy: subsystem not started")
+		return nil, fmt.Errorf("loomy: subsystem not started")
 	}
-	// 落盘新配置（merge 语义：Load 时按 JSON 键覆盖默认，写整份 Clone+补丁）。
-	next, err := lmbridge.ConfigLoad(ConfigPath())
+	var patch map[string]any
+	if err := json.Unmarshal(raw, &patch); err != nil {
+		return nil, err
+	}
+	restart, err := lmbridge.ConfigSaveRestart(sub.Cfg, patch)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, next); err != nil {
-		return err
-	}
-	next.APIKeys = nil
-	if err := os.WriteFile(ConfigPath(), mustJSON(next), 0o600); err != nil {
-		return err
-	}
-	// 热生效：池参数与上游客户端重建（结构体字段替换；与 applyPlatformEgress
-	// 协同——新 Up 对象要重新挂动态出口）。
-	*sub.Cfg = *next
-	sub.Pool.SetOptions(lmbridge.PoolOptions(next))
-	upTimeout := time.Duration(next.TimeoutSecond) * time.Second
-	sub.Up = lmbridge.UpstreamNew(next.Upstream, next.LoomyVersion, next.Proxy, upTimeout)
+	// 热生效补充：池参数与上游客户端重建（结构体字段替换；与
+	// applyPlatformEgress 协同——新 Up 对象要重新挂动态出口）。upstream/
+	// proxy 属 restartKeys，变更时调用方已收到重启提示；此处仍重建保证
+	// 重启前新客户端也生效（与既有行为一致）。
+	sub.Pool.SetOptions(lmbridge.PoolOptions(sub.Cfg))
+	upTimeout := time.Duration(sub.Cfg.TimeoutSecond) * time.Second
+	sub.Up = lmbridge.UpstreamNew(sub.Cfg.Upstream, sub.Cfg.LoomyVersion, sub.Cfg.Proxy, upTimeout)
 	if egressRebind != nil {
 		egressRebind(sub.Up)
 	}
-	return nil
+	return restart, nil
 }
 
 // egressRebind app 层注入：配置热更新后把新 upstream client 重新挂动态出口。
@@ -360,11 +379,6 @@ var egressRebind func(*lmbridge.UpClient)
 
 // SetEgressRebind app 装配点注入。
 func SetEgressRebind(f func(*lmbridge.UpClient)) { egressRebind = f }
-
-func mustJSON(v any) []byte {
-	raw, _ := json.MarshalIndent(v, "", "  ")
-	return raw
-}
 
 // AdminHandler 把源面板挂到 /admin/loomy/ 下（wb 同款路径重写：面板路由
 // 固定 /panel/ 前缀）。

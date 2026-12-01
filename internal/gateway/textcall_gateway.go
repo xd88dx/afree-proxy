@@ -354,10 +354,16 @@ func (g *textCallGW) emitToolCallChunk(index int, c textcall.Call) {
 // finalize 在 [DONE] 前统一收尾：补发剩余正文、转换出的调用块、被暂扣的
 // finish 块（必要时改写 finish_reason）与 finish 后暂存的事件。
 func (g *textCallGW) finalize() {
-	// DSML 收尾：未闭合/未判定的块原文回吐，喂给 textcall 过滤器，不吞字节。
+	// DSML 收尾：未闭合/未判定的块原文回吐。尾块与流中链路同序——先过 XML
+	// 还原层（尾块里可能含未判定的 <function=...> 标记），剩余正文再喂
+	// textcall 过滤器，不吞字节。
 	if dtail := g.dsml.flush(); dtail != "" {
-		if released := g.filter.Feed(dtail); released != "" {
-			g.emitContentChunk(released)
+		prose, xmlCalls := g.xml.feed(dtail)
+		g.xmlCalls = append(g.xmlCalls, xmlCalls...)
+		if prose != "" {
+			if released := g.filter.Feed(prose); released != "" {
+				g.emitContentChunk(released)
+			}
 		}
 	}
 	// XML 收尾：未闭合/未判定的块原文回吐，继续喂 textcall 过滤器。

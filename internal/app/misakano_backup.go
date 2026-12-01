@@ -57,14 +57,30 @@ func misakanoAuthsSnapshot(dataDir, platform string) map[string]json.RawMessage 
 	return out
 }
 
-// 平台意志文件路径（域包各自定义了同款；这里备份模块直接拼路径避免为读路径
-// 再加导出面）。
-func traeworkXConfigPath() string { return filepath.Join(traework.DataDir(), "traework-config.json") }
-func xhxworkXConfigPath() string  { return filepath.Join(xhxwork.DataDir(), "xhx-config.json") }
-func loomyXConfigPath() string    { return filepath.Join(loomy.DataDir(), "loomy-config.json") }
+// 平台意志文件路径走域包导出（XConfigPath，单一事实源——此前本文件自拼
+// traework-config.json 与域包实际 tw-config.json 漂移，导入永不生效，
+// 2026-12-02 审计修复）。
+func traeworkXConfigPath() string { return traework.XConfigPath() }
+func xhxworkXConfigPath() string  { return xhxwork.XConfigPath() }
+func loomyXConfigPath() string    { return loomy.XConfigPath() }
+
+// exportMisakano 三平台配置态快照填进 ConfigBackup（导出段调用）：引擎
+// config.json 原文、auths/ 凭据、意志文件（KeepEnabled 不影响导出，导入侧
+// 才按勾选决定回放）。
+func exportMisakano(cb *backup.ConfigBackup) {
+	cb.TraeworkConfig = misakanoConfigSnapshot(filepath.Join(traework.DataDir(), "config.json"))
+	cb.TraeworkXConfig = misakanoConfigSnapshot(traeworkXConfigPath())
+	cb.TraeworkAccounts = misakanoAuthsSnapshot(traework.DataDir(), "traework")
+	cb.XhxworkConfig = misakanoConfigSnapshot(filepath.Join(xhxwork.DataDir(), "config.json"))
+	cb.XhxworkXConfig = misakanoConfigSnapshot(xhxworkXConfigPath())
+	cb.XhxworkAccounts = misakanoAuthsSnapshot(xhxwork.DataDir(), "xhxwork")
+	cb.LoomyConfig = misakanoConfigSnapshot(filepath.Join(loomy.DataDir(), "config.json"))
+	cb.LoomyXConfig = misakanoConfigSnapshot(loomyXConfigPath())
+	cb.LoomyAccounts = misakanoAuthsSnapshot(loomy.DataDir(), "loomy")
+}
 
 // importMisakanoAccounts 三平台账号/配置恢复。返回触达的平台数。
-func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]any) int {
+func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int) int {
 	touched := 0
 	type plat struct {
 		cfg      json.RawMessage
