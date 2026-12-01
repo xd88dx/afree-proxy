@@ -12,7 +12,7 @@ import (
 
 // ============ 会话粘性测试（2026-11-25）============
 //
-// 覆盖：会话标识双轨（显式 ID > 首条 user 指纹）、映射 TTL/LRU/清退、
+// 覆盖：会话标识双轨（显式 ID > 开场任务消息指纹）、映射 TTL/LRU/清退、
 // Chat 层 sticky 锁 key 与失败快速返回（不换 key、不打第二次上游）。
 // 与 freepi_test.go 同风格：直接换包级 cfg/usage 并在 Cleanup 恢复。
 
@@ -166,7 +166,7 @@ func TestChatStickyLocksKeyNoRetry(t *testing.T) {
 		t.Fatalf("first chat must succeed: err=%v", err)
 	}
 	resp.Body.Close()
-	if got := stickyLookup("id:agent-run-1", map[string]bool{"k1": true, "k2": true}); got == "" {
+	if got := stickyLookup(threadKey("id:agent-run-1", "glm-5.3-flash"), map[string]bool{"k1": true, "k2": true}); got == "" {
 		t.Fatal("successful chat must bind sticky mapping")
 	}
 
@@ -220,7 +220,7 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 		t.Fatalf("first chat must succeed: err=%v", err)
 	}
 	resp.Body.Close()
-	Cooldown(boundKey, time.Hour)
+	Cooldown(boundKey, time.Minute)
 
 	_, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "round_robin", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "fail fast") {
@@ -229,7 +229,7 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("cooling sticky key must not touch upstream: calls=%d, want 1", calls)
 	}
-	if got := stickyLookup("id:agent-run-2", map[string]bool{"k1": true}); got != "k1" {
+	if got := stickyLookup(threadKey("id:agent-run-2", "glm-5.3-flash"), map[string]bool{"k1": true}); got != "k1" {
 		t.Fatalf("continuation turn must keep binding, got %q", got)
 	}
 }
@@ -278,13 +278,18 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 	if calls != 2 || len(keys) != 2 || keys[0] != "k1" || keys[1] != "k2" {
 		t.Fatalf("want redraw onto k2, calls=%d keys=%v", calls, keys)
 	}
-	if got := stickyLookup("id:agent-run-3", map[string]bool{"k1": true, "k2": true}); got != "k2" {
+	if got := stickyLookup(threadKey("id:agent-run-3", "glm-5.3-flash"), map[string]bool{"k1": true, "k2": true}); got != "k2" {
 		t.Fatalf("binding must move to redrawn key, got %q", got)
 	}
 
 	// 短冷却（1 分钟）不解绑：等一等就能续上，解绑会连累共用指纹的活会话。
 	Uncool("k1")
 	cfg.Keys = []string{"k1"}
+	cont := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "task"},
+		map[string]any{"role": "assistant", "content": "ok"},
+		map[string]any{"role": "user", "content": "more"},
+	}}
 	ctx2 := WithStickySession(context.Background(), "agent-run-4")
 	resp, _, err = Chat(ctx2, params, "glm-5.3-flash", false, "fill", nil, nil)
 	if err != nil || resp == nil {
@@ -292,7 +297,7 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 	}
 	resp.Body.Close()
 	Cooldown("k1", time.Minute)
-	if _, _, err = Chat(ctx2, params, "glm-5.3-flash", false, "fill", nil, nil); err == nil ||
+	if _, _, err = Chat(ctx2, cont, "glm-5.3-flash", false, "fill", nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "fail fast") {
 		t.Fatalf("short cooling must still fail fast, got %v", err)
 	}

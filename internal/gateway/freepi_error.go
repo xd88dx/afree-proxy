@@ -6,31 +6,24 @@
 // （状态码 / error 帧 / 工具参数形状），这段文本能穿透到客户端，agent 把它
 // 当一次正常回答，任务就此意外结束。
 //
-// 判据刻意收窄：两句固定文案必须同时命中，且只在 freepi 平台启用——避免
-// 正文里泛泛讨论 "account" / "sharing" 的正常回答被误判。命中在写 200 之前，
-// 网关尚未提交任何字节，语义干净。
+// 判据收窄为两句固定文案同时命中，单一事实源在 freepi.IsSharingRejectionText
+// （gateway 与 freepi.Chat 迁移嗅探共用）。命中时除 502 外还调用
+// freepi.StickyRevertOnRejection：覆盖「迁移成功后执法才翻旧账」的迟到拒绝
+// （2026-12-01 01:37 形态），把线程回滚到旧 key 并上锁。
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
 	"afree-proxy/internal/freepi"
 )
 
-const (
-	freepiShareMarker1 = "this conversation belongs to another free-pi account"
-	freepiShareMarker2 = "sharing or rotating accounts isn't allowed"
-)
-
 // isFreepiAccountSharingRejection 判断聚合文本是否为 freepi 账号共享/轮转拒绝。
 // 两句固定文案同时命中才判，大小写不敏感。
 func isFreepiAccountSharingRejection(text string) bool {
-	if text == "" {
-		return false
-	}
-	low := strings.ToLower(text)
-	return strings.Contains(low, freepiShareMarker1) && strings.Contains(low, freepiShareMarker2)
+	return freepi.IsSharingRejectionText(text)
 }
 
 // freepiModelParams 判断请求是否走 freepi 平台（model 带 freepi: 前缀）。
@@ -44,9 +37,15 @@ func freepiModelParams(params map[string]any) bool {
 	return strings.HasPrefix(strings.TrimSpace(model), freepi.ModelPrefix+":")
 }
 
+// revertFreepiSticky 守卫命中后的第二道兜底：按线程键回滚迁移绑定并上锁。
+// 无迁移链时 no-op（普通拒绝不改变既有粘性）。
+func revertFreepiSticky(ctx context.Context, params map[string]any) {
+	freepi.StickyRevertOnRejection(freepi.StickyThreadKey(ctx, params))
+}
+
 // guardFreepiRejectionChat 对聚合后的 chat 对象检查 freepi 拒绝文案。
 // 非流式出口在写 200 之前调用；命中返回对外可见原因。
-func guardFreepiRejectionChat(chat map[string]any, params map[string]any) string {
+func guardFreepiRejectionChat(ctx context.Context, chat map[string]any, params map[string]any) string {
 	if !freepiModelParams(params) {
 		return ""
 	}
@@ -56,6 +55,7 @@ func guardFreepiRejectionChat(chat map[string]any, params map[string]any) string
 	}
 	text, _ := msg["content"].(string)
 	if isFreepiAccountSharingRejection(text) {
+		revertFreepiSticky(ctx, params)
 		return "上游 freepi 拒绝：账号共享/轮转（conversation belongs to another free-pi account）"
 	}
 	return ""
@@ -63,7 +63,7 @@ func guardFreepiRejectionChat(chat map[string]any, params map[string]any) string
 
 // guardFreepiRejectionSSE 对已缓冲的 SSE lines 检查 freepi 拒绝文案。
 // 文案可能被上游切成多个 delta.content 分片，须拼接后整体判定。
-func guardFreepiRejectionSSE(lines []string, params map[string]any) string {
+func guardFreepiRejectionSSE(ctx context.Context, lines []string, params map[string]any) string {
 	if !freepiModelParams(params) || len(lines) == 0 {
 		return ""
 	}
@@ -98,6 +98,7 @@ func guardFreepiRejectionSSE(lines []string, params map[string]any) string {
 		}
 	}
 	if isFreepiAccountSharingRejection(b.String()) {
+		revertFreepiSticky(ctx, params)
 		return "上游 freepi 拒绝：账号共享/轮转（conversation belongs to another free-pi account）"
 	}
 	return ""

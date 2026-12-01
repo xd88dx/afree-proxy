@@ -110,6 +110,17 @@ func freepiSetNext(mutate func(next *freepi.Config)) {
 	freepi.Set(next)
 }
 
+// POST /admin/api/freepi/sticky/clear —— 清空全部会话粘性绑定、迁移链与
+// 线程锁（面板救援按钮）：清掉 probe/指纹撞车污染条目，线程下次请求重新分配。
+func handleFreepiStickyClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+		return
+	}
+	freepi.ClearStickySessions()
+	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+}
+
 // GET /admin/api/freepi/config —— 平台配置与每 key 运行时状态（面板主加载）。
 func handleFreepiConfig(w http.ResponseWriter, r *http.Request) {
 	c := freepi.Get()

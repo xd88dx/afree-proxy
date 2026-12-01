@@ -68,6 +68,12 @@ EXTRA_ROOT_PRESERVE = ("afree_bridge.go",)
 # afree 挂到 /admin/<x>/ 经路径重写转发，前端改相对路径。
 PANEL_FETCH_REWRITE = ("fetch('/panel/api/", "fetch('api/")
 
+# xhx2api 扫码登录：服务端返回 /panel/api/login/qr.png 绝对路径，前端 fetch 时
+# 会打到 afree 根路径 404（面板实际挂在 /admin/xhxwork/ 下）。改成相对页面的
+# 「api/...」——独立部署与 afree 挂载都成立。
+XHX_QR_FETCH_ANCHOR = "const kr = await fetch(d.png, {"
+XHX_QR_FETCH_REWRITE = "const kr = await fetch(d.png.replace(/^\\/panel\\//, ''), {"
+
 # traework2api：discoveryCli 私有字段自行 new，改为宿主钩子注入（nil 回落上游默认）。
 # 锚点取上游 domains.go discoveryHTTP() 的字段读取处；注入点在字段声明处加钩子变量、
 # 在 discoveryHTTP() 的 nil 判定处优先走钩子。
@@ -680,6 +686,9 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
             # 1) panel app.js fetch 基址
             if package == "panel" and source_file.name == "app.js":
                 new_text = new_text.replace(*PANEL_FETCH_REWRITE)
+                # xhx2api 扫码图相对化（幂等：已改写文本不再含锚点）
+                if name == "xhx2api" and XHX_QR_FETCH_ANCHOR in new_text:
+                    new_text = new_text.replace(XHX_QR_FETCH_ANCHOR, XHX_QR_FETCH_REWRITE, 1)
             # 2) traework discovery 钩子（幂等：活树已注入时文本已含钩子变量）
             if name == "traework2api" and package == "upstream" and source_file.name == "domains.go":
                 if DISCOVERY_HOOK_VAR.strip() not in new_text:

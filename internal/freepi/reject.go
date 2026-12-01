@@ -1,0 +1,90 @@
+package freepi
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// ============ 账号共享/轮转拒绝文案（单一事实源，2026-12-02）============
+//
+// 上游拒绝是 HTTP 200 + 正常正文（delta.content 里一段英文句子），结构性
+// error 检测抓不到。判据刻意收窄：两句固定文案同时命中才判，避免正文里
+// 泛泛讨论 account/sharing 的正常回答被误判。gateway 守卫与 Chat 迁移嗅探
+// 共用本文件，文案改版只改一处。
+
+const (
+	shareMarker1 = "this conversation belongs to another free-pi account"
+	shareMarker2 = "sharing or rotating accounts isn't allowed"
+)
+
+// IsSharingRejectionText 判断聚合文本是否为 freepi 账号共享/轮转拒绝。
+func IsSharingRejectionText(text string) bool {
+	if text == "" {
+		return false
+	}
+	low := strings.ToLower(text)
+	return strings.Contains(low, shareMarker1) && strings.Contains(low, shareMarker2)
+}
+
+// IsSharingRejectionBody 判断完整响应体（SSE 或非流式 JSON）是否为拒绝。
+// 先按原文整段判；SSE 分片会把句子切进多个 delta.content，再逐帧拼接判一次。
+func IsSharingRejectionBody(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	raw := string(body)
+	if IsSharingRejectionText(raw) {
+		return true
+	}
+	var b strings.Builder
+	for _, ln := range strings.Split(raw, "\n") {
+		ln = strings.TrimSpace(ln)
+		if !strings.HasPrefix(ln, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(ln, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal([]byte(payload), &obj) != nil {
+			continue
+		}
+		choices, _ := obj["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]any)
+		if choice == nil {
+			continue
+		}
+		if delta, _ := choice["delta"].(map[string]any); delta != nil {
+			if c, ok := delta["content"].(string); ok {
+				b.WriteString(c)
+			}
+		}
+		if msg, _ := choice["message"].(map[string]any); msg != nil {
+			if c, ok := msg["content"].(string); ok {
+				b.WriteString(c)
+			}
+		}
+	}
+	if b.Len() > 0 && IsSharingRejectionText(b.String()) {
+		return true
+	}
+	// 非流式 JSON（未分片但带转义）：解整树再判一次。
+	var obj map[string]any
+	if json.Unmarshal(body, &obj) == nil {
+		choices, _ := obj["choices"].([]any)
+		if len(choices) > 0 {
+			if choice, _ := choices[0].(map[string]any); choice != nil {
+				if msg, _ := choice["message"].(map[string]any); msg != nil {
+					if c, ok := msg["content"].(string); ok {
+						return IsSharingRejectionText(c)
+					}
+				}
+			}
+		}
+	}
+	return false
+}

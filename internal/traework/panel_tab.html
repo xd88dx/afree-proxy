@@ -1,6 +1,11 @@
 <div id="tab-traework" class="tab-panel" style="display:none">
-<h2 style="margin-bottom:4px">TraeWork</h2>
-<div class="hint" id="traeworkSummary" style="margin:0 0 16px">Loading...</div>
+<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">
+  <div>
+    <h2 style="margin-bottom:4px">TraeWork</h2>
+    <div class="hint" id="traeworkSummary" style="margin:0">Loading...</div>
+  </div>
+  <a class="btn btn-sm" href="/admin/traework/" target="_blank" rel="noopener" data-i18n="original_panel">Original panel</a>
+</div>
 
 <div class="section">
   <div class="section-body" style="padding:6px">
@@ -9,9 +14,6 @@
         <button class="btn btn-sm" onclick="refreshMisakanoAccounts('traework')" title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
         <button class="btn btn-sm" onclick="misakanoBatch('traework','checkin')" title="Daily check-in for every account whose account switch is on (upstream schedule applies too)" data-i18n="check_in_all">Check in all</button>
         <button class="btn btn-sm" onclick="misakanoBatch('traework','balance')" data-i18n="refresh_credits">Refresh credits</button>
-      </span>
-      <span class="wb-toolbar">
-        <a class="btn btn-sm" href="/admin/traework/" target="_blank" rel="noopener" data-i18n="original_panel">Original panel</a>
       </span>
     </div>
     <details class="cred-fold" id="credFoldTraework" open>

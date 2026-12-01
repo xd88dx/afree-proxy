@@ -183,7 +183,7 @@ func writePlatformCallError(w http.ResponseWriter, err error) {
 // Claude Code 本地校验抛 InputValidationError，agent 任务静默终止。
 // 上游响应已由 bufferedStreamCaller 完整缓冲，读走检查后还原 body 即可，
 // 不改变后续实时转发语义。命中写 502 并返回 true。
-func guardBufferedChatSSE(w http.ResponseWriter, resp *http.Response, params map[string]any) bool {
+func guardBufferedChatSSE(ctx context.Context, w http.ResponseWriter, resp *http.Response, params map[string]any) bool {
 	if resp == nil || resp.Body == nil {
 		return false
 	}
@@ -199,7 +199,7 @@ func guardBufferedChatSSE(w http.ResponseWriter, resp *http.Response, params map
 	if bad == "" {
 		// freepi 账号共享/轮转拒绝是 200 SSE 正文，结构性检测抓不到；
 		// 复用已缓冲的 lines 按文案判一次。
-		bad = guardFreepiRejectionSSE(lines, params)
+		bad = guardFreepiRejectionSSE(ctx, lines, params)
 	}
 	if bad == "" {
 		return false
@@ -226,7 +226,7 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 	}
 	defer resp.Body.Close()
 	if isStream {
-		if guardBufferedChatSSE(w, resp, chat) {
+		if guardBufferedChatSSE(r.Context(), w, resp, chat) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -250,7 +250,7 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 		})
 		return
 	}
-	if bad := guardFreepiRejectionChat(raw, chat); bad != "" {
+	if bad := guardFreepiRejectionChat(r.Context(), raw, chat); bad != "" {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error": map[string]any{"message": bad, "type": "upstream_error"},
 		})
@@ -274,7 +274,7 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 			return
 		}
 		defer resp.Body.Close()
-		if guardBufferedChatSSE(w, resp, openAIReq) {
+		if guardBufferedChatSSE(r.Context(), w, resp, openAIReq) {
 			return
 		}
 		// 末参 onUsage 传 nil：记账已在 bufferedStreamCaller 以末帧完成，
@@ -301,7 +301,7 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 		})
 		return
 	}
-	if bad := guardFreepiRejectionChat(chat, openAIReq); bad != "" {
+	if bad := guardFreepiRejectionChat(r.Context(), chat, openAIReq); bad != "" {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error": map[string]any{"message": bad, "type": "upstream_error"},
 		})

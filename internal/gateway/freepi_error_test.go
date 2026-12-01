@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -70,18 +71,33 @@ func TestGuardFreepiRejectionChat(t *testing.T) {
 	rejectText := testShareSentence1 + " " + testShareSentence2
 	freepiModel := freepi.ModelPrefix + ":gemini-2.5-flash"
 
-	if got := guardFreepiRejectionChat(freepiTestChat(rejectText), freepiTestParams(freepiModel)); got == "" {
+	if got := guardFreepiRejectionChat(context.Background(), freepiTestChat(rejectText), freepiTestParams(freepiModel)); got == "" {
 		t.Fatal("freepi 平台命中拒绝文案应返回原因")
 	}
-	if got := guardFreepiRejectionChat(freepiTestChat("hello"), freepiTestParams(freepiModel)); got != "" {
+	if got := guardFreepiRejectionChat(context.Background(), freepiTestChat("hello"), freepiTestParams(freepiModel)); got != "" {
 		t.Fatalf("正常正文不应误伤: %s", got)
 	}
 	// 非 freepi 平台即使正文含同样文案也不拦，避免误伤其它上游。
-	if got := guardFreepiRejectionChat(freepiTestChat(rejectText), freepiTestParams("zen:deepseek")); got != "" {
+	if got := guardFreepiRejectionChat(context.Background(), freepiTestChat(rejectText), freepiTestParams("zen:deepseek")); got != "" {
 		t.Fatalf("非 freepi 平台不应误伤: %s", got)
 	}
-	if got := guardFreepiRejectionChat(map[string]any{}, freepiTestParams(freepiModel)); got != "" {
+	if got := guardFreepiRejectionChat(context.Background(), map[string]any{}, freepiTestParams(freepiModel)); got != "" {
 		t.Fatalf("无 choices 不应命中: %s", got)
+	}
+}
+
+func TestGuardFreepiRejectionHookNoChainNoop(t *testing.T) {
+	freepi.ClearStickySessions()
+	t.Cleanup(freepi.ClearStickySessions)
+	rejectText := testShareSentence1 + " " + testShareSentence2
+	params := freepiTestParams(freepi.ModelPrefix + ":gemini-2.5-flash")
+	ctx := freepi.WithStickySession(context.Background(), "guard-no-chain")
+	if got := guardFreepiRejectionChat(ctx, freepiTestChat(rejectText), params); got == "" {
+		t.Fatal("rejection must still be detected")
+	}
+	// 无迁移链时回滚钩子 no-op：不 panic、不产生绑定。
+	if freepi.StickyRevertOnRejection(freepi.StickyThreadKey(ctx, params)) {
+		t.Fatal("revert without migration chain must be a no-op")
 	}
 }
 
@@ -90,16 +106,16 @@ func TestGuardFreepiRejectionSSE(t *testing.T) {
 	// 关键：文案被切成两片，必须拼接后整体判定。
 	lines := freepiTestSSELines(testShareSentence1+" ", testShareSentence2)
 
-	if got := guardFreepiRejectionSSE(lines, freepiTestParams(freepiModel)); got == "" {
+	if got := guardFreepiRejectionSSE(context.Background(), lines, freepiTestParams(freepiModel)); got == "" {
 		t.Fatal("分片拒绝文案应拼接后命中")
 	}
-	if got := guardFreepiRejectionSSE(lines, freepiTestParams("zen:deepseek")); got != "" {
+	if got := guardFreepiRejectionSSE(context.Background(), lines, freepiTestParams("zen:deepseek")); got != "" {
 		t.Fatalf("非 freepi 平台不应误伤: %s", got)
 	}
-	if got := guardFreepiRejectionSSE(freepiTestSSELines("normal answer"), freepiTestParams(freepiModel)); got != "" {
+	if got := guardFreepiRejectionSSE(context.Background(), freepiTestSSELines("normal answer"), freepiTestParams(freepiModel)); got != "" {
 		t.Fatalf("正常正文不应误伤: %s", got)
 	}
-	if got := guardFreepiRejectionSSE(nil, freepiTestParams(freepiModel)); got != "" {
+	if got := guardFreepiRejectionSSE(context.Background(), nil, freepiTestParams(freepiModel)); got != "" {
 		t.Fatalf("空 lines 不应命中: %s", got)
 	}
 }

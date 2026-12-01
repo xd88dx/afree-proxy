@@ -63,15 +63,18 @@ func ZoneCompatible(exitZone, credRealm string) bool {
 //                                          排除规则口径即 "key"，不收 "zen"，
 //                                          2026-11-27 审计 S10）
 //   "wb:cn"/"wb:gb"                        wb 的 cn/global 区域凭据分别匹配
-//   "trae:cn"/"trae:gb"                    trae 的 cn/intl 区域凭据分别匹配
+//   "traework:cn"/"traework:gb"            TraeWork 的 cn/intl 区域凭据分别匹配
+//   "trae:cn"/"trae:gb"                    旧 TraeWork 引擎键（存量声明兼容，
+//                                          2026-11-30 换线后前端不再产生）
+//   "loomy"/"xhxwork"                      整平台勾选 = 全部凭据 cn 域
 //   "other:<slug>"                         other 子平台勾选 = 该子平台全部 key cn 域
 //
 // 未声明的平台 = 无域 = 国内出口当普通出口用。手动绑定不受限。
 // ============================================================================
 
 // DeclaredRealm 经平台域声明推导凭据有效域。platformKey 为排除规则口径
-// （acc/trae/key/wb/freepi/other:<slug>）；credRealm 为凭据自身区域
-// （wb=auth.Realm、trae=uid 前缀 cn/intl、其余空）。返回 "cn"/"global"/""。
+// （acc/key/wb/traework/freepi/loomy/xhxwork/other:<slug>）；credRealm 为凭据
+// 自身区域（wb/traework=auth.Realm，其余空）。返回 "cn"/"global"/""。
 func DeclaredRealm(platformKey, credRealm string) string {
 	has := func(k string) bool {
 		for _, d := range GetBinding().ZoneRealms {
@@ -81,10 +84,11 @@ func DeclaredRealm(platformKey, credRealm string) string {
 		}
 		return false
 	}
-	// 带区域子声明的平台（wb/trae）：凭据区域与声明键一一对应。
+	// 带区域子声明的平台（wb/traework）：凭据区域与声明键一一对应。
 	sub := map[string][2]string{ // credRealm -> [cn声明键, gb声明键]
-		"wb":   {"wb:cn", "wb:gb"},
-		"trae": {"trae:cn", "trae:gb"},
+		"wb":       {"wb:cn", "wb:gb"},
+		"traework": {"traework:cn", "traework:gb"},
+		"trae":     {"trae:cn", "trae:gb"}, // 旧键存量兼容
 	}[platformKey]
 	if sub != ([2]string{}) {
 		switch credRealm {

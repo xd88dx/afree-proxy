@@ -19,6 +19,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/panel"
@@ -100,6 +101,73 @@ func handleTraeworkRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	traework.SetRoutingEnabled(body.UID, *body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// handleTraeworkAccountEnable 账号总开关（与反代开关分离：关 = 账号不存在，
+// 签到/保活等维护任务与选号一起停；开 = 恢复）。vendor 池状态机自带落盘。
+func handleTraeworkAccountEnable(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID     string `json:"uid"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
+		return
+	}
+	if *body.Enabled {
+		if !s.Pool.Enable(body.UID) {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+			return
+		}
+	} else {
+		if _, ok := s.Pool.Status(body.UID); !ok {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+			return
+		}
+		s.Pool.Disable(body.UID, "disabled from afree panel")
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// handleTraeworkAccountNickname 账号备注（存 auth 文件 account.nickname）：
+// 面板展示名，不参与选号/计费/鉴权。空串 = 清除，显示回落 uid。
+func handleTraeworkAccountNickname(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID      string `json:"uid"`
+		Nickname string `json:"nickname"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
+		return
+	}
+	nick := strings.TrimSpace(body.Nickname)
+	if len([]rune(nick)) > 64 {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
+		return
+	}
+	a := s.Pool.AuthByUID(body.UID)
+	if a == nil {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	a.Lock()
+	a.Nickname = nick
+	a.Unlock()
+	if err := a.SaveAtomic(); err != nil {
+		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "save credential: " + err.Error()})
+		return
+	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
 
@@ -218,6 +286,71 @@ func handleXhxworkRouting(w http.ResponseWriter, r *http.Request) {
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
 
+// handleXhxworkAccountEnable 账号总开关（与 traework 同构）。
+func handleXhxworkAccountEnable(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID     string `json:"uid"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
+		return
+	}
+	if *body.Enabled {
+		if !s.Pool.Enable(body.UID) {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+			return
+		}
+	} else {
+		if _, ok := s.Pool.Status(body.UID); !ok {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+			return
+		}
+		s.Pool.Disable(body.UID, "disabled from afree panel")
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// handleXhxworkAccountNickname 账号备注（与 traework 同构）。
+func handleXhxworkAccountNickname(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID      string `json:"uid"`
+		Nickname string `json:"nickname"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
+		return
+	}
+	nick := strings.TrimSpace(body.Nickname)
+	if len([]rune(nick)) > 64 {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
+		return
+	}
+	a := s.Pool.AuthByUID(body.UID)
+	if a == nil {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	a.Lock()
+	a.Nickname = nick
+	a.Unlock()
+	if err := a.SaveAtomic(); err != nil {
+		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "save credential: " + err.Error()})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
 func handleXhxworkRoutingAll(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
@@ -305,6 +438,7 @@ func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range s.Pool.All() {
 		rows = append(rows, misakanoAccountRow{
 			ID:       a.Name,
+			Nickname: a.Remark,
 			Disabled: !a.Enabled,
 			Cooling:  a.Paused,
 			Routing:  loomy.RoutingEnabled(a.Name),
@@ -326,6 +460,45 @@ func handleLoomyRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loomy.SetRoutingEnabled(body.Name, *body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// handleLoomyAccountEnable 账号总开关（vendor Account.Enabled；落 auths 文件）。
+func handleLoomyAccountEnable(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.Name == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name and enabled are required"})
+		return
+	}
+	if !loomy.SetAccountEnabled(body.Name, *body.Enabled) {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// handleLoomyAccountNickname 账号备注（vendor Account.Remark，落 auths 文件）。
+func handleLoomyAccountNickname(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name     string `json:"name"`
+		Nickname string `json:"nickname"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Name == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
+		return
+	}
+	nick := strings.TrimSpace(body.Nickname)
+	if len([]rune(nick)) > 64 {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
+		return
+	}
+	if !loomy.SetAccountRemark(body.Name, nick) {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
 

@@ -1728,6 +1728,7 @@ const I18N = {
   'XhxWork': { en: 'XhxWork', zh: 'XhxWork' },
   'Loomy': { en: 'Loomy', zh: 'Loomy' },
   'model_catalog': { en: 'Model catalog', zh: '模型目录' },
+  'Model rate filter': { en: 'Model rate filter', zh: '模型倍率筛选' },
   // ---- misakano 面板族配置区文案（2026-12-01 补齐：平台片段静态文本在
   // i18n_audit 盲区，须逐条人工核对）----
   'Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.': { en: 'Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.', zh: '空闲超时守护长 SSE 流；上方出站身份改动保存后立即生效。' },
@@ -1806,7 +1807,11 @@ const I18N = {
   'freepi_client_version': { en: 'Client version (x-client-version)', zh: '客户端版本（x-client-version）' },
   'freepi_client_version_hint': { en: 'Overrides the x-client-version header sent upstream. Empty = built-in default.', zh: '覆盖发往上游的 x-client-version 头。留空 = 使用内置默认值。' },
   'freepi_client_version_invalid': { en: 'Client version must look like x.y.z (e.g. 0.6.28), or empty to reset', zh: '客户端版本须形如 x.y.z（如 0.6.28），留空恢复默认' },
-  'freepi_sticky_hint': { en: 'Keeps each conversation on one key to avoid the upstream "Sharing or rotating accounts" rejection. If the sticky key cools down or its proxy is unavailable, the request fails fast - no key switch, no retry.', zh: '同一对话固定使用一把凭据，避免上游判定账号共享/轮转。粘住的凭据冷却或代理不可用时快速失败——不换凭据、不重试。' },
+  'freepi_sticky_hint': { en: 'Keeps each (conversation, model) thread on one key. New threads avoid keys with active sessions. If the pinned key cools down for a long time the thread migrates; a late rejection rolls it back and locks it. Short cooldowns fail fast.', zh: '同一（会话, 模型）线程固定使用一把凭据；新线程避让活跃凭据。粘住的凭据长期冷却时自动迁移，迁移后被拒则回滚并上锁；短冷却快速失败。' },
+  'active_sessions_hint': { en: 'Threads bound to this key with activity in the last 10 minutes.', zh: '最近 10 分钟内绑定到该凭据的活跃线程数。' },
+  'clear_session_bindings': { en: 'Clear session bindings', zh: '清空会话绑定' },
+  'clear_session_bindings_confirm': { en: 'Clear every thread binding, migration chain and lock? Active threads are re-assigned on their next request.', zh: '清空全部线程绑定、迁移链与锁？活跃线程将在下一次请求时重新分配。' },
+  'session_bindings_cleared': { en: 'Session bindings cleared', zh: '会话绑定已清空' },
   'freepi_weight_hint': { en: 'When on, keys are picked weighted-randomly by remaining credits; when off, the global rotation strategy applies, and the background credit refresh stops too.', zh: '开启后按各凭据剩余额度加权随机选号；关闭则使用全局轮转策略，关闭时后台刷新一并停止。' },
   'freepi_jwt_shape': { en: 'That does not look like a JWT (expected 3 dot-separated segments).', zh: '看起来不是合法 JWT（应为三段、以点分隔）。' },
   'refresh_credits': { en: 'Refresh credits', zh: '刷新额度' },
@@ -3690,14 +3695,17 @@ let ppZones = {};
 let zoneRealms = [];
 // declaredRowRealm 凭据行的有效域（与后端 DeclaredRealm 同矩阵）：行渲染时
 // 写入 data-realm，供 zone 兼容过滤与 CN 占用保护统一消费。
-// kind = 排除规则口径（acc/key/wb/freepi/other:<slug>）；rowRealm = 凭据
-// 自身区域（wb=账号 realm，其余空）。
+// kind = 排除规则口径（acc/key/wb/traework/freepi/loomy/xhxwork/other:<slug>）；
+// rowRealm = 凭据自身区域（wb/traework=账号 realm，其余空）。
 function declaredRowRealm(kind, rowRealm) {
   const has = k => zoneRealms.indexOf(k) >= 0;
-  const sub = { wb: ['wb:cn', 'wb:gb'] }[kind];
+  const sub = { wb: ['wb:cn', 'wb:gb'], traework: ['traework:cn', 'traework:gb'] }[kind];
   if (sub) {
-    if (rowRealm === 'cn') return has(sub[0]) ? 'cn' : '';
-    if (rowRealm === 'global' || rowRealm === 'intl') return has(sub[1]) ? 'global' : '';
+    // 旧 TraeWork 引擎键（trae:cn/trae:gb）存量声明兼容：同平台别名。
+    const cnKey = kind === 'traework' && has('trae:cn') ? 'trae:cn' : sub[0];
+    const gbKey = kind === 'traework' && has('trae:gb') ? 'trae:gb' : sub[1];
+    if (rowRealm === 'cn') return has(cnKey) ? 'cn' : '';
+    if (rowRealm === 'global' || rowRealm === 'intl') return has(gbKey) ? 'global' : '';
     return '';
   }
   return has(kind) ? 'cn' : '';
@@ -4138,7 +4146,7 @@ const proxyManuallyCooled = v => {
 // 行识别靠渲染时写入的 tr data-realm（wb 由账号 realm）。
 function cnDomainOccupiedProxies() {
   const occ = new Set();
-  ['#wbAccountsBody', '#otherKeysBody'].forEach(sel => {
+  ['#wbAccountsBody', '#otherKeysBody', '#traeworkAccountsBody', '#xhxworkAccountsBody', '#loomyAccountsBody'].forEach(sel => {
     document.querySelectorAll(sel + ' tr[data-realm="cn"]').forEach(r => {
       const m = r.querySelector('.eg-input[data-slot="main"]');
       const v = m ? m.dataset.value : '';
@@ -4154,6 +4162,9 @@ function platformHasCN(kind) {
   const has = k => zoneRealms.indexOf(k) >= 0;
   if (kind === 'acc' || kind === 'key' || kind === 'freepi') return has(kind);
   if (kind === 'wb') return has('wb:cn');
+  if (kind === 'traework') return has('traework:cn') || has('trae:cn');
+  if (kind === 'trae') return has('traework:cn') || has('trae:cn') || has('cn');
+  if (kind === 'loomy' || kind === 'xhxwork') return has(kind);
   if (kind === 'other') return !!currentOtherSlug && has('other:' + currentOtherSlug);
   if (kind && kind.indexOf('other:') === 0) return has(kind);
   return false;
@@ -6910,14 +6921,17 @@ let ppBulkQuery = '';
 // 是凭据有效域的唯一来源（declaredRowRealm），未声明 = 无域 = 国内出口当
 // 普通出口用。点选/去选只改暂存集，「保存」整表下发落盘。
 let zoneRealmsStaged = new Set();
-// 组序 = 平台展示顺序单一口径（2026-11-30 用户定）：Cline → FreePI → OpenCode
-// → WorkBuddy → Other。
+// 组序 = 平台展示顺序单一口径（2026-12-01 用户定）：Cline → FreePI → OpenCode
+// → WorkBuddy → Loomy → XhxWork → TraeWork → Other。
 function zoneRealmGroups() {
   return [
     { key: 'acc', label: 'Cline' },
     { key: 'freepi', label: 'FreePI' },
     { key: 'key', label: 'OpenCode' },
     { group: 'WorkBuddy', children: [{ key: 'wb:cn', label: '国内', chip: 'WorkBuddy国内' }, { key: 'wb:gb', label: '国际', chip: 'WorkBuddy国际' }] },
+    { key: 'loomy', label: 'Loomy' },
+    { key: 'xhxwork', label: 'XhxWork' },
+    { group: 'TraeWork', children: [{ key: 'traework:cn', label: '国内', chip: 'TraeWork国内' }, { key: 'traework:gb', label: '国际', chip: 'TraeWork国际' }] },
     { group: 'Other', children: ((otherConfig && otherConfig.platforms) || []).map(p => ({ key: 'other:' + p.slug, label: p.name || p.slug })) }
   ];
 }
@@ -6929,6 +6943,9 @@ function zoneRealmLabelOf(key) {
     if (it.key === key) return it.label;
     for (const c of (it.children || [])) if (c.key === key) return c.chip || c.label;
   }
+  // 旧 TraeWork 引擎键（存量声明）按平台别名显示。
+  if (key === 'trae:cn') return 'TraeWork国内';
+  if (key === 'trae:gb') return 'TraeWork国际';
   return key.indexOf('other:') === 0 ? key.slice(6) : key;
 }
 function renderZoneRealms() {
@@ -8139,27 +8156,58 @@ function renderMisakanoKeys(p, accs) {
       (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
       '</td>';
     const routing = a.routing !== false;
-    mkSnapshot[p][id] = { main: pMain, backup: backupVal, routing: routing };
+    const accEnabled = a.disabled !== true;
+    mkSnapshot[p][id] = { main: pMain, backup: backupVal, routing: routing, account: accEnabled };
+    // 账号总开关（与反代开关互锁）：关 = 账号不存在（签到/保活/选号全停）；
+    // 反代开关只有总开关开启时可勾（后端同样按账号状态判定）。
+    const accCell = '<td style="text-align:center">' +
+      '<input type="checkbox" data-mka="' + p + '" data-mkaid="' + esc(id) + '"' + (accEnabled ? ' checked' : '') + ' title="' + esc(T('account_master_switch_wb')) + '"></td>';
     const routingCell = '<td style="text-align:center">' +
-      '<input type="checkbox" data-mk="' + p + '" data-mkid="' + esc(id) + '"' + (routing ? ' checked' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>';
+      '<input type="checkbox" data-mk="' + p + '" data-mkid="' + esc(id) + '"' + (accEnabled && routing ? ' checked' : '') + (!accEnabled ? ' disabled' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>';
     const actions = '<td style="white-space:nowrap;text-align:center">' +
       '<button class="btn btn-sm" data-mkt="' + p + '" data-mktid="' + esc(id) + '">' + T('test') + '</button> ' +
       '<button class="btn btn-sm btn-danger" data-mkdel="' + p + '" data-mkdelid="' + esc(id) + '" title="' + esc(T('delete_this_workbuddy_account_and_its_credential')) + '">' + T('delete') + '</button></td>';
-    return '<tr draggable="true" data-drag-id="' + esc(id) + '"><td>' + (i + 1) + '</td>' +
-      '<td style="cursor:pointer" title="' + esc(id) + '"><div class="nick-cell"><div class="nick-wrap">' +
-        '<span class="nick-name" style="max-width:190px" title="' + esc(a.nickname || id) + '">' + esc(a.nickname || id) + '</span>' +
+    const realm = (a.detail && a.detail.realm) || '';
+    const nick = a.nickname || id;
+    return '<tr draggable="true" data-drag-id="' + esc(id) + '" data-realm="' + esc(declaredRowRealm(p, realm)) + '"><td>' + (i + 1) + '</td>' +
+      '<td style="cursor:pointer" title="' + esc(T('edit_nickname')) + '"><div class="nick-cell"><div class="nick-wrap">' +
+        '<span class="nick-name" style="max-width:190px" title="' + esc(nick) + '">' + esc(nick) + '</span>' +
+        nickPen(id, nick, T('edit_nickname')) +
       '</div></div></td>' +
       '<td style="text-align:center">' + cool + '</td>' + credits +
       '<td style="text-align:center">—</td><td style="text-align:center">—</td>' +
-      bind + actions + routingCell + '</tr>';
+      bind + actions + routingCell + accCell + '</tr>';
   }).join('');
   tb.onclick = e => {
     const t = e.target.closest('button[data-mkt]');
     if (t) { testMisakanoAccount(t.dataset.mkt, t.dataset.mktid, t); return; }
     const del = e.target.closest('button[data-mkdel]');
-    if (del) deleteMisakanoAccount(del.dataset.mkdel, del.dataset.mkdelid, del);
+    if (del) { deleteMisakanoAccount(del.dataset.mkdel, del.dataset.mkdelid, del); return; }
+    // 备注：铅笔或整格点击都进入行内编辑（与 WB 同款交互）。
+    const pen = e.target.closest('.nick-pen') || e.target.closest('.nick-cell')?.querySelector('.nick-pen');
+    if (pen) startNickEdit(pen, {
+      save: (id, v) => saveMisakanoNickname(p, id, v),
+      reload: () => loadMisakanoAccounts(p),
+      allowEmpty: true,
+    });
   };
   tb.onchange = e => {
+    const acc = e.target.closest('input[data-mka]');
+    if (acc) {
+      // 总开关联动反代开关：关 = 反代不可勾并显示未勾选；重开 = 恢复保存时的路由意愿。
+      const row = acc.closest('tr');
+      const poolCb = row.querySelector('input[data-mk="' + acc.dataset.mka + '"]');
+      if (poolCb) {
+        poolCb.disabled = !acc.checked;
+        if (!acc.checked) poolCb.checked = false;
+        else {
+          const snap = (mkSnapshot[acc.dataset.mka] || {})[acc.dataset.mkaid];
+          poolCb.checked = snap ? snap.routing !== false : true;
+        }
+      }
+      markRowDirty(row, acc.dataset.mka);
+      return;
+    }
     const r = e.target.closest('input[data-mk]');
     if (r) markRowDirty(r.closest('tr'), r.dataset.mk);
   };
@@ -8193,24 +8241,27 @@ async function renderMisakanoModels(p) {
 
 // ---- 启停（暂存 + Save 提交）----
 
-function stageAllMisakanoRouting(p, enabled) {
+// Enable all / Disable all：暂存账号总开关与反代开关，Save 时一并提交（WB 同语义）。
+function misakanoRoutingAll(p, enabled) {
+  const tb = document.getElementById(MK_PLATFORMS[p].tbody);
+  if (!tb) return;
   let staged = 0, same = 0;
-  document.querySelectorAll('#' + MK_PLATFORMS[p].tbody + ' input[data-mk]').forEach(cb => {
-    const snap = (mkSnapshot[p] || {})[cb.dataset.mkid];
-    if (snap && snap.routing === enabled) { same++; return; }
-    cb.checked = enabled;
-    markRowDirty(cb.closest('tr'), p);
+  tb.querySelectorAll('input[data-mka]').forEach(acc => {
+    const row = acc.closest('tr');
+    const snap = (mkSnapshot[p] || {})[acc.dataset.mkaid] || {};
+    const wasAcc = snap.account !== false;
+    const wasRouting = snap.routing !== false;
+    acc.checked = enabled;
+    const poolCb = row.querySelector('input[data-mk="' + acc.dataset.mka + '"]');
+    if (poolCb) {
+      poolCb.disabled = !enabled;
+      poolCb.checked = enabled ? wasRouting : false;
+    }
+    if (wasAcc === enabled && (!enabled || wasRouting)) { same++; return; }
+    markRowDirty(row, p);
     staged++;
   });
   stageBatchResult(staged, same, 0);
-}
-
-async function misakanoRoutingAll(p, enabled) {
-  try {
-    const d = await api('POST', MK_PLATFORMS[p].api + '/accounts/routing/all', { enabled: enabled });
-    toast(T('saved_1') + ((d.data || {}).updated || 0) + T('account_change_s'), 'success');
-    loadMisakanoAccounts(p);
-  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
 
 async function saveMisakanoEdits(p) {
@@ -8221,13 +8272,17 @@ async function saveMisakanoEdits(p) {
     const mainInput = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
     if (!mainInput) continue;
     const id = mainInput.dataset.egid;
-    const main = mainInput.dataset.value || '';
     const rcb = row.querySelector('input[data-mk="' + p + '"][data-mkid="' + CSS.escape(id) + '"]');
-    const snap = (mkSnapshot[p] || {})[id] || { main: '', backup: '', routing: true };
-    const backupEl = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="backup"]');
-    const backup = (backupEl && backupEl.dataset.value) ?? snap.backup;
+    const accCb = row.querySelector('input[data-mka="' + p + '"][data-mkaid="' + CSS.escape(id) + '"]');
+    const snap = (mkSnapshot[p] || {})[id] || { main: '', backup: '', routing: true, account: true };
     try {
-      if (rcb && rcb.checked !== snap.routing) {
+      const accNow = accCb ? accCb.checked : snap.account !== false;
+      if (accCb && accNow !== (snap.account !== false)) {
+        await api('POST', cfg.api + '/accounts/enable', { [cfg.idField]: id, enabled: accNow });
+        changed++;
+      }
+      // 账号关闭时反代开关不可勾（后端也联动）；重开时恢复保存时的路由意愿。
+      if (accNow && rcb && rcb.checked !== snap.routing) {
         await api('POST', cfg.api + '/accounts/routing', { [cfg.idField]: id, enabled: rcb.checked });
         changed++;
       }
@@ -8239,6 +8294,13 @@ async function saveMisakanoEdits(p) {
   else if (!changed) toast(T('no_changes_to_save'), 'info');
   else toast(T('saved_1') + changed + T('account_change_s'), 'success');
   loadMisakanoAccounts(p);
+}
+
+// saveMisakanoNickname 账号备注（显示名，同 WB 昵称语义）：不改路由/选号，
+// 空串 = 清除并回落显示 uid/账号名。
+async function saveMisakanoNickname(p, id, value) {
+  const cfg = MK_PLATFORMS[p];
+  await api('POST', cfg.api + '/accounts/nickname', { [cfg.idField]: id, nickname: String(value || '').trim() });
 }
 
 function resetMisakanoEdits(p) {
@@ -8749,7 +8811,7 @@ function renderFreepiKeys(ks) {
   freepiKeySnapshot = {};
   frNickByIndex = {};
   ks.forEach(k => { if (k.nickname) frNickByIndex[k.index] = k.nickname; });
-  if (!ks.length) { tb.innerHTML = '<tr><td colspan="10" class="empty">' + T('no_keys_configured') + '</td></tr>'; return; }
+  if (!ks.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' + T('no_keys_configured') + '</td></tr>'; return; }
   tb.innerHTML = ks.map((k, i) => {
     const cool = k.cooling
       ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
@@ -8771,6 +8833,9 @@ function renderFreepiKeys(ks) {
     const weightCell = (k.weightShare)
       ? '<td style="text-align:center;white-space:nowrap" title="' + esc(T('freepi_weight_hint')) + '">' + esc(k.weightShare) + '%</td>'
       : '<td style="text-align:center">—</td>';
+    // 活跃会话列：10min 窗口内指向该 key 的线程绑定数（v2 选号避让的依据）
+    const activeCell = '<td style="text-align:center;white-space:nowrap" title="' +
+      esc(T('active_sessions_hint')) + '"><span class="mono">' + Number(k.activeBindings || 0) + '</span></td>';
     const pMain = k.proxyMain || '';
     const pBackup = k.proxyBackup || '';
     const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
@@ -8794,7 +8859,7 @@ function renderFreepiKeys(ks) {
           '<span class="nick-name" style="max-width:150px" title="' + esc(k.nickname || k.keyMask) + '">' + esc(k.nickname || k.keyMask) + '</span>' +
         '</div>' +
         '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' +
-      '<td style="text-align:center">' + cool + jwtState + '</td>' + creditsCell + weightCell +
+      '<td style="text-align:center">' + cool + jwtState + '</td>' + creditsCell + weightCell + activeCell +
       keyTokensCell(k) +
       keyLastUsedCell(k) +
       bind + actions + routing + '</tr>';
@@ -8895,6 +8960,15 @@ async function saveFreepiWeightConfig() {
       sessionSticky: _('freepiStickyOpt').checked, clientVersion: cv
     });
     toast(T('saved'), 'success');
+    loadFreepiConfig();
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+}
+
+async function clearFreepiStickySessions() {
+  if (!confirm(T('clear_session_bindings_confirm'))) return;
+  try {
+    await api('POST', '/freepi/sticky/clear', {});
+    toast(T('session_bindings_cleared'), 'success');
     loadFreepiConfig();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }

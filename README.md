@@ -43,6 +43,21 @@ Cursor / ZCode / Cline / Claude Code ──►  afree-proxy  ──►  Cline �
 
 **批量测试只测网关对外提供的服务**（2026-11-02）：各平台页「批量测试」与代理池页「全量测试」逐凭据判可路由性——反代（路由）开关关闭的凭据请求到不了，跳过不测（Trae/WorkBuddy 双开关平台只看反代开关，账号总闸不参与判定）；网关设置里封禁的平台整平台跳过。平台内一个可路由凭据都不剩时该平台自然跳过，完成提示列出跳过项。
 
+### FreePI 会话粘性 v2（2026-12-02）
+
+FreePI 上游按**线程**（会话标识, 模型）执法「账号共享/轮转」——同指纹换模型是独立所有权，实测同会话 glm 被拒而 deepseek 放行。因此粘性映射键 = 会话标识 + `\x00` + 裸模型 ID：
+
+- 会话标识次序：`x-freepi-session` 头（经 newapi 透传已验证）> body `session_id` > `conversation_id` > `user` > **开场任务消息指纹**（最早 assistant 之前的最后一条 user；无 assistant 取最后一条 user）。**恒定 `user` 值会把所有会话熔成一条线程**，只在按会话变化时使用。
+- 指纹取材的根因（2026-12-02 抓包实锤）：zcode 每轮请求是 157KB 跨任务逐字节相同的脚手架（system + 7 条 user），只有尾部一条任务文本不同。旧规则「首条 user」对全部 zcode 任务恒同，导致所有任务融合成一条会话、串行共用一把 key——这是「总是紧着一个凭据用」的真正根因。改为开场任务消息后：第 1 轮尾条任务文本出生即区分，第 2 轮起历史只追加、跨轮稳定；经典单 user 客户端新旧规则同值。zcode 不发会话头也自动获得任务级会话。
+- **上游前缀扰动**（R2-C）：freepi 对共享脚手架仍按前缀式会话执法，仅 afree 分键会被判账号共享。sticky 开启时在出站 system 内容最前注入 `[afree-task:<8位哈希>]`（无 system 时注入首条 user），标记由会话键稳定派生、不泄露原始内容；同一线程跨轮不变，不同任务不同。这样上游看到的是不同会话，任务级分键才真正生效。代价是 system 前缀多一行标签，属于有意的出站内容指纹变更。
+- 压缩改写历史时，afree 会话键与 freepi 归属判定都是内容派生、同生同灭，换 key 是对齐路径而非风险路径；仅 freepi 弱匹配（最近 N 轮/前缀式）时可能一次被拒，由迁移嗅探回滚兜底。
+- 分配级摊开：新线程/迁移线程选号时避让最近 10 分钟有活跃绑定的 key；线程内部紧着自己的 key 用到死。全忙时回退完整候选，不引入失败路径。会话键修复后 zcode 任务成为独立会话，本避让层对其生效——容量从「串行一把 key 的 4000/日」变为全池分摊。
+- 续轮粘住 key 冷却 ≤5 分钟快速失败（等一等可续上）；>5 分钟自动迁移换 key。首轮无所有权，任意冷却都可解绑重抽。
+- 迁移后的首个 200 仍是拒绝文案时，回滚到旧 key 并上锁；旧 key 解冻（Uncool/Test 成功）后锁自动释放。守卫层（chat/messages/responses 共 5 处）对迟到拒绝执行同一回滚。
+- 面板 FreePI 页新增「活跃会话」列与「清空会话绑定」按钮（`POST /admin/api/freepi/sticky/clear`），用于清掉 probe/指纹撞车污染条目；迁移链与线程锁是运行态，不落盘。
+- **升级注意**：会话键语义换代，`loadUsage` 首次加载会清空全部旧粘性绑定（版本号 `stickyKeyVersion=2`）。生产升级后仍须在面板再清空一次——清除运行期重建的 `fp:77c2` 等超绑定；清空会使进行中会话换 key，建议低峰执行。
+- **风险与校准**：zcode 若升级改请求结构，任务文本位置变化会让会话键漂移、任务重新融合；症状是面板「活跃会话」列重新出现多任务共享 key。校准手段：本机回显代理（监听 127.0.0.1、转发本服务、body 落盘 diff）抓一次请求即可重定位取材字段；极端情况可回退旧「首条 user」规则恢复串行行为。
+
 ## 快速开始（Docker）
 
 ```bash
@@ -168,7 +183,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `other-state.json`                                                                | 各 key 池的 key 级 token 记账 + 冷却表（other 按子平台分键）                                                            |
 | `proxy-state.json`                                                                                       | 代理出口在线率统计（60s 合批，编辑池清零）                                                                              |
 | `wkbd-state.json`                                                                                        | WorkBuddy 实测台账（按模型扣费/charge_variants，2026-11-17 迁出 vendor 子目录 usage.json）                              |
-| `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却与 credits 余额快照 |
+| `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额快照与线程粘性绑定（stickySessions；迁移链/锁不落盘） |
 | `workbuddy/state.json`、`workbuddy/request-logs/`                                                        | WorkBuddy vendor 运行态/请求日志（vendor 目录结构）                                                                     |
 
 **`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集 `*-config.json` + wb 配置/凭据，新平台自动纳入；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。

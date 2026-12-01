@@ -198,6 +198,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-02 — 本地补丁：扫码登录二维码相对路径（afree 挂载 404）
+
+- 现象：afree 面板「添加账号 → 二维码」加载失败 HTTP 404；本机单独部署正常。
+- 根因：vendor 面板 `loginQrStart` 返回绝对路径 `/panel/api/login/qr.png`，
+  前端 `fetch(d.png)` 原样请求；afree 把源面板挂在 `/admin/xhxwork/` 下，
+  `/panel/...` 落到 afree 根路径无路由。独立部署页面就在 `/panel/`，故不触发。
+- 修复：`internal/panel/app.js` 把 png 地址改成相对页面的 `api/...`
+  （`d.png.replace(/^\/panel\//, '')`）——独立部署与 afree 挂载都成立。
+  服务端返回值与 Go 测试不变（`panel_api_test.go` 仍断言绝对路径）。
+- 该改动在 vendor 树内，已登记为 `scripts/vendor_misakano_panels.py` 的
+  `XHX_QR_FETCH_ANCHOR/REWRITE`（幂等，re-vendor 可重放）。
+
 ### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
 
 - 上游无此特性，afree 本地补丁，经 `scripts/vendor_misakano_panels.py` 注入。

@@ -1735,7 +1735,10 @@ async function startQrLogin() {
     // fetch 成字节再转 data URL 挂上去。不用 blob: —— 实测某些 Chromium 环境里
     // <img src="blob:…"> 直接 onerror（同一份字节 createImageBitmap 却能解），
     // data: 到处都行；二维码 ~1KB，转一次的开销可以忽略。
-    const kr = await fetch(d.png, {
+    // 服务端返回的是挂在 /panel 前缀下的绝对路径；afree 把本面板挂在
+    // /admin/xhxwork/ 下，绝对路径会 404。改成相对页面的「api/...」——
+    // 独立部署（页面在 /panel/）与 afree 挂载（页面在 /admin/xhxwork/）都成立。
+    const kr = await fetch(d.png.replace(/^\/panel\//, ''), {
       headers: storedKey() ? { Authorization: 'Bearer ' + storedKey() } : {},
     });
     if (!kr.ok) throw new Error('二维码加载失败（HTTP ' + kr.status + '）');

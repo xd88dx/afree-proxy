@@ -133,6 +133,20 @@ func PickKey(strategy string, boundRoutable func(key string) bool) string {
 	if len(candidates) == 0 {
 		return ""
 	}
+	// 避让分层（2026-12-02）：先排除「在用」key（10min 内有活跃绑定指向），
+	// 让新会话/迁移会话摊到空闲 key 上；线程内部仍由 sticky 钉住自己的 key。
+	// 全忙时回退完整候选，保持请求流动（不引入新的失败路径）。
+	if busy := stickyBusyKeysLocked(); len(busy) > 0 {
+		tier := make([]string, 0, len(candidates))
+		for _, k := range candidates {
+			if !busy[k] {
+				tier = append(tier, k)
+			}
+		}
+		if len(tier) > 0 {
+			candidates = tier
+		}
+	}
 	var picked string
 	if c.WeightOptimizeEnabled() {
 		// 额度加权随机（wb 凭据权重同思想，2026-11-21 用户定「尽可能让额度
@@ -253,6 +267,13 @@ func Uncool(key string) {
 	}
 	keyMu.Lock()
 	delete(usage.Cool, key)
+	// 线程锁随 owner 解冻自动释放（2026-12-02）：回滚上锁只是等旧 key 冷却
+	// 结束，Uncool/探测成功即可恢复该线程的正常粘性。
+	for thread, owner := range stickyLocks {
+		if owner == key {
+			delete(stickyLocks, thread)
+		}
+	}
 	keyMu.Unlock()
 	saveUsage() // 解除冷却同步落盘
 }

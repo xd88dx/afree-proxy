@@ -259,7 +259,7 @@ func TestFinishZenChatNonStreamBadToolCall502(t *testing.T) {
 	}, "")
 	resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
 	rec := httptest.NewRecorder()
-	finishZenChatNonStream(rec, resp, &ZenModel{ID: "m"}, testBashTools(), nil, nil)
+	finishZenChatNonStream(context.Background(), rec, resp, &ZenModel{ID: "m"}, testBashTools(), nil, nil)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("want 502, got %d; body=%s", rec.Code, rec.Body.String())
 	}
@@ -348,7 +348,7 @@ func TestGuardBufferedChatSSEMessagesEndpoint(t *testing.T) {
 	badBody := sseWithArgs(`{"description":"list"}`)
 	resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(badBody))}
 	rec := httptest.NewRecorder()
-	if !guardBufferedChatSSE(rec, resp, testBashTools()) {
+	if !guardBufferedChatSSE(context.Background(), rec, resp, testBashTools()) {
 		t.Fatal("缺 command 的 tool_call 必须命中 guard")
 	}
 	if rec.Code != http.StatusBadGateway {
@@ -358,7 +358,7 @@ func TestGuardBufferedChatSSEMessagesEndpoint(t *testing.T) {
 	goodBody := sseWithArgs(`{"command":"ls -la"}`)
 	resp2 := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(goodBody))}
 	rec2 := httptest.NewRecorder()
-	if guardBufferedChatSSE(rec2, resp2, testBashTools()) {
+	if guardBufferedChatSSE(context.Background(), rec2, resp2, testBashTools()) {
 		t.Fatalf("完整参数被误伤: %s", rec2.Body.String())
 	}
 	got, err := io.ReadAll(resp2.Body)

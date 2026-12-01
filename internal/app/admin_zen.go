@@ -294,16 +294,17 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		poolChanged = true
 	}
 	if patch.ZoneRealms != nil {
-		// 整表替换语义：键合法性校验（平台 kind / wb:cn / wb:gb / trae:cn /
-		// trae:gb / other:<slug>），去重。不收 "zen"——DeclaredRealm 的整平台
-		// 键是 "key"（排除规则口径），接受 "zen" 只会静默无效成死配置
-		//（2026-11-27 审计 S10 移除）。
+		// 整表替换语义：键合法性校验（平台 kind / wb:cn / wb:gb / traework:cn /
+		// traework:gb / 旧 trae:cn / trae:gb / other:<slug>），去重。不收 "zen"——
+		// DeclaredRealm 的整平台键是 "key"（排除规则口径），接受 "zen" 只会静默
+		// 无效成死配置（2026-11-27 审计 S10 移除）。
 		valid := func(k string) bool {
 			switch k {
-			case "acc", "key", "wb:cn", "wb:gb", "trae:cn", "trae:gb", "freepi":
+			case "acc", "key", "wb:cn", "wb:gb", "traework:cn", "traework:gb",
+				"trae:cn", "trae:gb", "freepi", "loomy", "xhxwork":
 				return true
 			}
-			return proxyRuleKindValid(k) // other:<slug> 等
+			return proxyRuleKindValid(k) // traework/xhxwork/loomy 整平台、other:<slug> 等
 		}
 		clean := make([]string, 0, len(patch.ZoneRealms))
 		seen := map[string]bool{}

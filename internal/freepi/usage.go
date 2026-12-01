@@ -41,6 +41,9 @@ type usageData struct {
 	// StickySessions 会话粘性映射：会话标识 -> {key, lastSeen}（2026-11-25）。
 	// 与 Cool/KeyTokens 同为运行痕迹，随请求变化；keyMu 保护，落盘同文件。
 	StickySessions map[string]StickyEntry `json:"stickySessions,omitempty"`
+	// StickyKeyVersion 会话键语义版本（2026-12-02 R2）。缺失/小于当前版本 =
+	// 旧语义产出的绑定，loadUsage 一次性清空全部（按格式挑选不可靠）。
+	StickyKeyVersion int `json:"stickyKeyVersion,omitempty"`
 }
 
 var (
@@ -108,6 +111,15 @@ func loadUsage() {
 		if renErr := os.Rename(UsagePath, UsagePath+".corrupt-"+stamp); renErr == nil {
 			fmt.Printf("  freepi usage corrupt JSON; moved to %s.corrupt-%s\n", UsagePath, stamp)
 		}
+		return
+	}
+	// 会话键语义换代（2026-12-02 R2）：指纹取材从首条 user 改为开场任务
+	// 消息，旧绑定无一可沿用。版本缺失/落后时清空全部，不做按格式挑选
+	// （旧格式与部分新格式都可能残留错误融合条目）。清空后由下一次粘性写入
+	// 落盘版本号；期间重启会再清一次空表，无副作用。
+	if usage.StickyKeyVersion < stickyKeyVersion {
+		usage.StickySessions = nil
+		usage.StickyKeyVersion = stickyKeyVersion
 	}
 }
 
@@ -116,10 +128,11 @@ func loadUsage() {
 func StateSnapshotJSON() json.RawMessage {
 	keyMu.Lock()
 	out := usageData{
-		KeyTokens:      make(map[string]KeyTokenStats, len(usage.KeyTokens)),
-		Cool:           make(map[string]time.Time, len(usage.Cool)),
-		Credits:        make(map[string]CreditStats, len(usage.Credits)),
-		StickySessions: make(map[string]StickyEntry, len(usage.StickySessions)),
+		KeyTokens:        make(map[string]KeyTokenStats, len(usage.KeyTokens)),
+		Cool:             make(map[string]time.Time, len(usage.Cool)),
+		Credits:          make(map[string]CreditStats, len(usage.Credits)),
+		StickySessions:   make(map[string]StickyEntry, len(usage.StickySessions)),
+		StickyKeyVersion: usage.StickyKeyVersion,
 	}
 	for k, v := range usage.KeyTokens {
 		out.KeyTokens[k] = v
@@ -148,6 +161,11 @@ func ImportStateJSON(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &next); err != nil {
 		return err
 	}
+	// 旧备份的粘性键语义不可沿用，导入即按换代规则清空并打版本。
+	if next.StickyKeyVersion < stickyKeyVersion {
+		next.StickySessions = nil
+		next.StickyKeyVersion = stickyKeyVersion
+	}
 	keyMu.Lock()
 	usage = &next
 	keyMu.Unlock()
@@ -158,7 +176,7 @@ func ImportStateJSON(raw json.RawMessage) error {
 // ClearUsage 清空全部使用痕迹并即时落盘。清空数据时调用。
 func ClearUsage() {
 	keyMu.Lock()
-	usage = &usageData{}
+	usage = &usageData{StickyKeyVersion: stickyKeyVersion}
 	keyMu.Unlock()
 	saveUsage()
 }

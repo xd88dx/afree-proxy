@@ -408,6 +408,7 @@ func KeyStatus() []map[string]any {
 		ws[i] = effectiveWeightLocked(k)
 		totalW += ws[i]
 	}
+	activeBindings := activeBindingCountsLocked()
 	for i, k := range c.Keys {
 		st := map[string]any{
 			"index":          i,
@@ -416,6 +417,8 @@ func KeyStatus() []map[string]any {
 			// 昵称（账号列堆叠展示）：空 = 显示掩码 key。
 			"nickname": c.KeyNicknames[k],
 			"weight":   ws[i],
+			// 活跃会话（10min 窗口内指向该 key 的线程绑定数）。
+			"activeBindings": activeBindings[k],
 		}
 		if totalW > 0 {
 			st["weightShare"] = fmt.Sprintf("%.1f", float64(ws[i])/float64(totalW)*100)

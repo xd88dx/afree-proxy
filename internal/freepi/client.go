@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	mathrand "math/rand"
 	"net/http"
 	"strings"
@@ -420,7 +421,25 @@ func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key
 // 同 key 池平台语义。请求结束后 key 的在途标记经 defer 释放（concurrent
 // 闸门对策，pool.go）。
 func Chat(ctx context.Context, params map[string]any, modelID string, stream bool, strategy string, boundRoutable func(string) bool, exitFn func(string) (string, bool)) (*http.Response, int, error) {
-	bodyJSON, err := json.Marshal(BuildBody(params, modelID, stream))
+	// 会话身份与出站任务扰动（2026-12-02 R2-C）：freepi 对共享脚手架前缀
+	// 仍按同一会话执法，仅任务级 afree 键分到不同 key 会被判账号共享。sticky
+	// 开启时在 system 前缀注入由会话键派生的稳定短标记，让上游看到不同会话。
+	// pin（面板 Test 固定 key）不注入，保持测试请求原样。
+	var pin string
+	if v, ok := ctx.Value(pinKeyCtx{}).(string); ok {
+		pin = v
+	}
+	cfg := Get()
+	stickyOn := cfg.StickyEnabled() && pin == ""
+	convKey := ""
+	if stickyOn {
+		convKey = ConversationKey(ctx, params, "")
+	}
+	body := BuildBody(params, modelID, stream)
+	if stickyOn && convKey != "" {
+		injectTaskMarker(body, convKey)
+	}
+	bodyJSON, err := json.Marshal(body)
 	if err != nil {
 		return nil, 0, fmt.Errorf("marshal body: %w", err)
 	}
@@ -437,10 +456,6 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	}
 	delay := time.Second
 	rateLimited := 0
-	var pin string
-	if v, ok := ctx.Value(pinKeyCtx{}).(string); ok {
-		pin = v
-	}
 	held := ""
 	defer func() {
 		if held != "" {
@@ -448,34 +463,43 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		}
 	}()
 
-	// 会话粘性（2026-11-25）：同一对话多轮锁定同一把 key，避免"同 messages
-	// 换 Bearer"被上游判为账号共享/轮转。pin（面板 Test 固定 key）不走粘性。
-	cfg := Get()
-	stickyOn := cfg.StickyEnabled() && pin == ""
-	convKey := ""
+	// 会话粘性（2026-11-25，线程粒度 2026-12-02）：同一线程（会话+模型）
+	// 多轮锁定同一把 key。pin（面板 Test 固定 key）不走粘性。
+	thread := ""
 	if stickyOn {
-		convKey = ConversationKey(ctx, params, "")
+		thread = threadKey(convKey, modelID)
 	}
 	stuckKey := ""
-	if convKey != "" {
+	migrating := false
+	migrateFrom := ""
+	if thread != "" {
 		valid := map[string]bool{}
 		for _, k := range cfg.Keys {
 			if cfg.RoutingEnabled(k) {
 				valid[k] = true
 			}
 		}
-		stuckKey = stickyLookup(convKey, valid)
-		// 粘住的 key 正在冷却：本次立即失败，不打上游也不换 key——换 key
-		// 只会再撞上游风控，白费一次调用（2026-11-25 用户定）。
-		//
-		// 首轮例外（2026-11-30）：历史里没有 assistant 条时换 key 上游不判
-		// 归属（首轮跨 key 实测 200），所以冷却足够长就解绑重抽——否则指纹
-		// 撞车会让 ZCode 每个新任务都继承一条指向配额耗尽 key（冷却到次日
-		// 补充）的绑定，原样 502 且无从恢复。短冷却仍快速失败。
+		// 锁优先：迁移被迟到拒绝后回滚上锁，owner 冷却期间快速失败；owner
+		// 解冻后锁自动释放（Uncool 清理，此处再兜一次惰性清理）。
+		if owner, locked := stickyLockOwner(thread); locked {
+			if until, cooling := CooldownUntil(owner); cooling && time.Now().Before(until) {
+				return nil, rateLimited, fmt.Errorf("freepi sticky thread locked to key#%d cooling until %s; fail fast without switching key", KeyIndex(owner), until.Format(time.RFC3339))
+			}
+			stickyClearLock(thread)
+		}
+		stuckKey = stickyLookup(thread, valid)
 		if stuckKey != "" {
 			if until, cooling := CooldownUntil(stuckKey); cooling && time.Now().Before(until) {
-				if until.Sub(time.Now()) > stickyDetachCooling && !hasAssistantTurn(params) {
-					stickyUnbind(convKey)
+				remaining := time.Until(until)
+				// 首轮无所有权，任意冷却都可解绑重抽；续轮只有长冷却才迁移
+				// （短冷却等一等可续上，解绑会连累共用指纹的活会话）。
+				if !hasAssistantTurn(params) || remaining > stickyDetachCooling {
+					beginMigration(thread, stuckKey)
+					stickyUnbind(thread)
+					migrateFrom = stuckKey
+					migrating = true
+					log.Printf("  freepi sticky migrate: thread=%q from key#%d (cooling until %s)",
+						thread, KeyIndex(migrateFrom), until.Format(time.RFC3339))
 					stuckKey = ""
 				} else {
 					return nil, rateLimited, fmt.Errorf("freepi sticky session key#%d cooling until %s; fail fast without switching key", KeyIndex(stuckKey), until.Format(time.RFC3339))
@@ -496,6 +520,13 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			key = PickKey(strategy, boundRoutable)
 		}
 		if key == "" {
+			// 迁移中无号可抽：先把绑定恢复回旧 key，别把线程弄丢。
+			if migrating {
+				stickyBind(thread, migrateFrom)
+				clearMigration(thread)
+				log.Printf("  freepi sticky migrate aborted: thread=%q restored key#%d (no alternative routable)",
+					thread, KeyIndex(migrateFrom))
+			}
 			return nil, rateLimited, fmt.Errorf("no freepi key routable: all configured keys are cooling, routing-disabled or bound-exit-blocked")
 		}
 		if key != held {
@@ -523,8 +554,31 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		resp, gerr := attemptWithGates(ctx, endpoint, bodyJSON, key, proxyURL)
 		if gerr == nil {
 			resp.Header.Set("X-Afree-Used-Key", key)
-			if stickyOn && convKey != "" {
-				stickyBind(convKey, key) // 首轮绑定 / 后续刷新 LastSeen
+			if stickyOn && thread != "" {
+				if migrating {
+					// 迁移后的首个 200 仍可能是拒绝文案（上游 200 + 正文）：
+					// 全读嗅探；真实响应回装 body，拒绝则回滚旧 key 并上锁。
+					body, rerr := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					if rerr != nil {
+						clearMigration(thread)
+						return nil, rateLimited, fmt.Errorf("freepi read migrated response: %w", rerr)
+					}
+					if IsSharingRejectionBody(body) {
+						reverted := StickyRevertOnRejection(thread)
+						log.Printf("  freepi sticky migrate rejected: thread=%q from key#%d to key#%d reverted=%v",
+							thread, KeyIndex(migrateFrom), KeyIndex(key), reverted)
+						return nil, rateLimited, fmt.Errorf("freepi rejected migrated thread (conversation belongs to another free-pi account); reverted to key#%d", KeyIndex(migrateFrom))
+					}
+					resp.Body = io.NopCloser(bytes.NewReader(body))
+					stickyBind(thread, key)
+					clearMigration(thread)
+					log.Printf("  freepi sticky migrate ok: thread=%q from key#%d to key#%d",
+						thread, KeyIndex(migrateFrom), KeyIndex(key))
+				} else {
+					stickyBind(thread, key) // 首轮绑定 / 后续刷新 LastSeen
+					clearMigration(thread)  // 陈旧链不跨成功请求生效
+				}
 			}
 			return resp, rateLimited, nil
 		}

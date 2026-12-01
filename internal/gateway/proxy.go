@@ -181,7 +181,7 @@ func handleZenChat(w http.ResponseWriter, r *http.Request, params map[string]any
 	}
 	// FreeTier gate 要求上游恒 stream=true（buildZenBody 恒注入）；非流式
 	// 客户端在此把上游 chat SSE 聚合回 chat JSON，语义与直连非流式一致。
-	finishZenChatNonStream(w, resp, zm, params, usageFn, zenGuardMapping(params))
+	finishZenChatNonStream(r.Context(), w, resp, zm, params, usageFn, zenGuardMapping(params))
 }
 
 // handleZenChatDirect chat/completions 直调（端点自适应的反向纠错口：
@@ -216,7 +216,7 @@ func handleZenChatDirect(w http.ResponseWriter, r *http.Request, params map[stri
 		})
 		return
 	}
-	finishZenChatNonStream(w, resp, zm, params, usageFn, zenGuardMapping(params))
+	finishZenChatNonStream(r.Context(), w, resp, zm, params, usageFn, zenGuardMapping(params))
 }
 
 // handleZenResponsesNative 原生 responses 端点模型（Upstream=="responses"）的
@@ -856,7 +856,7 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 			}
 			// freepi 账号共享/轮转拒绝以 200 正文返回，结构性 error 检测抓不到；
 			// 同一位置按文案判一次，命中 502 让 agent 停下而不是当正常回答收尾。
-			if bad := guardFreepiRejectionSSE(lines, params); bad != "" {
+			if bad := guardFreepiRejectionSSE(r.Context(), lines, params); bad != "" {
 				log.Printf("  [%s] %s buffered stream freepi rejection, returning 502: %s", rid, plat, bad)
 				reqlog.SetUpstreamNote(r.Context(), "freepi 账号共享拒绝")
 				writeJSON(w, http.StatusBadGateway, map[string]any{
@@ -1383,7 +1383,7 @@ func withStreamUsage(params map[string]any) {
 // handleZenChatDirect 共用同一序列，避免 copy-paste 漂移。ren 为 zen 出站改名
 // 映射（zen 调用方传 zenGuardMapping(params)；freepi/other 复用方 params 已
 // 就地改写，传 nil——2026-11-27 审计 G2）。
-func finishZenChatNonStream(w http.ResponseWriter, resp *http.Response, zm *ZenModel, params map[string]any, usageFn func(map[string]any), ren *toolrename.Mapping) {
+func finishZenChatNonStream(ctx context.Context, w http.ResponseWriter, resp *http.Response, zm *ZenModel, params map[string]any, usageFn func(map[string]any), ren *toolrename.Mapping) {
 	chat, aerr := collectStreamResponse(resp)
 	if aerr != nil {
 		writeUpstreamAPIError(w, zm.ID, aerr, http.StatusInternalServerError)
@@ -1408,7 +1408,7 @@ func finishZenChatNonStream(w http.ResponseWriter, resp *http.Response, zm *ZenM
 	}
 	// freepi 账号共享/轮转拒绝是 200 + 正文，结构性检测抓不到；写 200 前按
 	// 文案判一次，命中 502 让 agent 停下而不是把拒绝当正常回答收尾。
-	if bad := guardFreepiRejectionChat(chat, params); bad != "" {
+	if bad := guardFreepiRejectionChat(ctx, chat, params); bad != "" {
 		log.Printf("  nonstream freepi rejection, returning 502: %s", bad)
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error": map[string]any{"message": bad, "type": "upstream_error"},

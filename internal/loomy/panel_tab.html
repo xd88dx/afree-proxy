@@ -1,6 +1,11 @@
 <div id="tab-loomy" class="tab-panel" style="display:none">
-<h2 style="margin-bottom:4px">Loomy</h2>
-<div class="hint" id="loomySummary" style="margin:0 0 16px">Loading...</div>
+<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">
+  <div>
+    <h2 style="margin-bottom:4px">Loomy</h2>
+    <div class="hint" id="loomySummary" style="margin:0">Loading...</div>
+  </div>
+  <a class="btn btn-sm" href="/admin/loomy/" target="_blank" rel="noopener" data-i18n="original_panel">Original panel</a>
+</div>
 
 <div class="section">
   <div class="section-body" style="padding:6px">
@@ -10,9 +15,6 @@
         <button class="btn btn-sm" onclick="misakanoBatch('loomy','checkin_all')" data-i18n="check_in_all">Check in all</button>
         <button class="btn btn-sm" onclick="misakanoBatch('loomy','balance_all')" data-i18n="refresh_credits">Refresh credits</button>
         <button class="btn btn-sm" onclick="misakanoBatch('loomy','onboarding_all')" title="Claim the 8 newbie tasks (10000 points total) on every enabled account" data-i18n="claim_newbie_tasks">Claim newbie tasks</button>
-      </span>
-      <span class="wb-toolbar">
-        <a class="btn btn-sm" href="/admin/loomy/" target="_blank" rel="noopener" data-i18n="original_panel">Original panel</a>
       </span>
     </div>
     <details class="cred-fold" id="credFoldLoomy" open>
@@ -67,33 +69,6 @@
   <div class="section-body">
     <div class="wb-config-grid">
       <div class="wb-config-group">
-        <h3>Picking and pool</h3>
-        <div class="wb-field"><label for="lmStrategy">Pick strategy</label>
-          <select id="lmStrategy" data-lm-path="strategy">
-            <option value="weighted">weighted</option>
-            <option value="round_robin">round_robin</option>
-            <option value="balance">balance</option>
-            <option value="lru">lru</option>
-          </select>
-        </div>
-        <div class="wb-field"><label for="lmPickTopN">Weighted shortlist size</label><input id="lmPickTopN" data-lm-path="pick_top_n" data-mk-type="number" min="1" placeholder="5"></div>
-        <div class="wb-field"><label for="lmMaxInflight">Max in-flight / account</label><input id="lmMaxInflight" data-lm-path="max_inflight_per_account" data-mk-type="number" min="0" placeholder="0 = unlimited"></div>
-        <div class="wb-field"><label for="lmBalanceFloor">Points floor</label><input id="lmBalanceFloor" data-lm-path="balance_floor" data-mk-type="number" min="0" placeholder="0 = off"></div>
-        <div class="wb-field"><label for="lmModelRateFilter">Model rate filter</label>
-          <select id="lmModelRateFilter" data-lm-path="model_rate_filter" data-mk-type="number">
-            <option value="0">0 — free only</option>
-            <option value="0.1">0.1</option>
-            <option value="0.2">0.2</option>
-            <option value="0.3">0.3</option>
-            <option value="0.5">0.5</option>
-            <option value="1">1</option>
-          </select>
-        </div>
-        <div class="wb-switch"><input type="checkbox" id="lmPreferDaily" data-lm-path="prefer_daily_quota"><label for="lmPreferDaily">Prefer daily bonus quota</label></div>
-        <div class="wb-switch"><input type="checkbox" id="lmStrictModel" data-lm-path="strict_model_check"><label for="lmStrictModel">Strict model check (404 unknown)</label></div>
-        <div class="wb-field"><label for="lmDeadTTL">Dead-model TTL (days)</label><input id="lmDeadTTL" data-lm-path="dead_model_ttl_days" data-mk-type="number" min="0" placeholder="30"></div>
-      </div>
-      <div class="wb-config-group">
         <h3>Cooldown and breaker</h3>
         <div class="wb-field"><label for="lmCooldown">Fallback cooldown (s)</label><input id="lmCooldown" data-lm-path="cooldown_seconds" data-mk-type="number" min="1" placeholder="300"></div>
         <div class="wb-field"><label for="lmSoftBase">Soft rate base (s)</label><input id="lmSoftBase" data-lm-path="soft_rate_base_seconds" data-mk-type="number" min="1" placeholder="600"></div>
@@ -104,6 +79,33 @@
         <div class="wb-field"><label for="lmBreakerMax">Breaker cap (s)</label><input id="lmBreakerMax" data-lm-path="breaker_cooldown_max_seconds" data-mk-type="number" min="1" placeholder="1800"></div>
         <div class="wb-field"><label for="lmStickyTTL">Sticky TTL (s)</label><input id="lmStickyTTL" data-lm-path="sticky_ttl_seconds" data-mk-type="number" min="0" placeholder="1800"></div>
         <div class="wb-field"><label for="lmQuotaRefresh">Quota refresh interval (min)</label><input id="lmQuotaRefresh" data-lm-path="quota_refresh_minutes" data-mk-type="number" min="1" placeholder="30"></div>
+      </div>
+      <div class="wb-config-group">
+        <h3>Picking and pool</h3>
+        <div class="wb-field"><label for="lmMaxInflight">Max in-flight / account</label><input id="lmMaxInflight" data-lm-path="max_inflight_per_account" data-mk-type="number" min="0" placeholder="0 = unlimited"></div>
+        <div class="wb-field"><label for="lmModelRateFilter">Model rate filter</label>
+          <select id="lmModelRateFilter" data-lm-path="model_rate_filter" data-mk-type="number">
+            <option value="0">0 — free only</option>
+            <option value="0.1">0.1</option>
+            <option value="0.2">0.2</option>
+            <option value="0.3">0.3</option>
+            <option value="0.5">0.5</option>
+            <option value="1">1</option>
+          </select>
+        </div>
+        <div class="wb-field"><label for="lmStrategy">Pick strategy</label>
+          <select id="lmStrategy" data-lm-path="strategy">
+            <option value="weighted">weighted</option>
+            <option value="round_robin">round_robin</option>
+            <option value="balance">balance</option>
+            <option value="lru">lru</option>
+          </select>
+        </div>
+        <div class="wb-field"><label for="lmPickTopN">Weighted shortlist size</label><input id="lmPickTopN" data-lm-path="pick_top_n" data-mk-type="number" min="1" placeholder="5"></div>
+        <div class="wb-field"><label for="lmBalanceFloor">Points floor</label><input id="lmBalanceFloor" data-lm-path="balance_floor" data-mk-type="number" min="0" placeholder="0 = off"></div>
+        <div class="wb-switch"><input type="checkbox" id="lmPreferDaily" data-lm-path="prefer_daily_quota"><label for="lmPreferDaily">Prefer daily bonus quota</label></div>
+        <div class="wb-switch"><input type="checkbox" id="lmStrictModel" data-lm-path="strict_model_check"><label for="lmStrictModel">Strict model check (404 unknown)</label></div>
+        <div class="wb-field"><label for="lmDeadTTL">Dead-model TTL (days)</label><input id="lmDeadTTL" data-lm-path="dead_model_ttl_days" data-mk-type="number" min="0" placeholder="30"></div>
       </div>
       <div class="wb-config-group">
         <h3>Upstream identity</h3>

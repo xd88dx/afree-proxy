@@ -40,6 +40,41 @@ func DataDir() string { return kit.ResolveDataPath("loomy") }
 // ConfigPath 配置落 data/loomy/config.json。
 func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
 
+// authsDir 账号凭据目录（auths/<name>.json）。
+func authsDir() string { return filepath.Join(DataDir(), "auths") }
+
+// SetAccountEnabled 账号总开关（vendor 池 Enabled）：关闭后不参与选号，签到等
+// 维护任务按 vendor 既有语义跳过；改动即落盘（与源面板 toggle 同口径）。
+func SetAccountEnabled(name string, enabled bool) bool {
+	s := Current()
+	if s == nil {
+		return false
+	}
+	a := s.Pool.Get(name)
+	if a == nil {
+		return false
+	}
+	a.Enabled = enabled
+	_ = lmbridge.PoolSaveAccount(authsDir(), a)
+	return true
+}
+
+// SetAccountRemark 账号备注（落 auths/<name>.json 的 remark 键）：纯展示，不
+// 参与选号/计费/鉴权。空串 = 清除。
+func SetAccountRemark(name, remark string) bool {
+	s := Current()
+	if s == nil {
+		return false
+	}
+	a := s.Pool.Get(name)
+	if a == nil {
+		return false
+	}
+	a.Remark = remark
+	_ = lmbridge.PoolSaveAccount(authsDir(), a)
+	return true
+}
+
 // UpClient vendored upstream.Client 类型别名（app 层 egress rebind 回调签名用）。
 type UpClient = lmbridge.UpClient
 
