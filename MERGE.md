@@ -43,6 +43,28 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
+
+- 上游 `misakano7545/traework2api-panel` 无此特性，属 afree 本地补丁，全部经
+  `scripts/vendor_misakano_panels.py` 的 ANCHOR/REWRITE 注入，re-vendor 可重放。
+- 语义（照 wb `matchesModelRateFilter`）：倍率 ≤ 阈值+1e-9 放行；0 = 只列免费；
+  倍率缺失（`Rate=nil`）≠ 免费一律隐藏；分域——`realm==auth.RealmCN` 走
+  `pool.model_rate_filter_cn`，否则走 `pool.model_rate_filter_global`，默认均 0.2。
+- 注入落点三处：①`config.go`（cmd/server 拷贝件）Pool 双字段 + 默认值；
+  ②`pool/pool.go` Limits 加 `ModelRateFilterCN/Global` + DefaultLimits + ApplyLimits
+  热改（`>= 0` 判定——显式 0 必须生效，同 ExpiringSoon 先例）；③`server/handler.go`
+  modelList 动态分支 append 前过滤（continue 同时跳过 twin max 变体；静态回落表
+  无倍率信息不筛）。
+- afree UI：`internal/traework/panel_tab.html` Pool 组加 CN/Global 两个下拉
+  （`data-tw-path="pool.model_rate_filter_*"`，选项 0/0.1/0.2/0.3/0.5/1）。
+- 验证：`python scripts/vendor_misakano_panels.py` 从上游源树重放产出与活树
+  零漂移；二次执行幂等零变化；go build 全绿。
+- 后续（同日）测试缺口：nil-隐藏语义使 `server/max_context_test.go` 的
+  `installCatalog` 假夹具（`Rate=nil`）被新过滤整体隐藏，20 个既有测试报
+  unknown model；helper 统一补 `Rate=&0`（显式设 Rate 的夹具保留原值），
+  三模块测试复绿。同批 vendor 树 9 文件 gofmt 纯格式对齐，re-vendor 被上游
+  原版覆盖属预期，无语义。
+
 ### 2026-11-30 — 平台基线变更：XCool-603/trae2api → misakano7545/traework2api-panel
 
 - 基线：旧线 `XCool-603/trae2api`（`modules/trae2api/` vendor 树 + `internal/trae/` 域包，
@@ -175,6 +197,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - Trae2api-cn：HEAD 仍 `f6eeeba`，helper 比对基线沿用 2026-11-27（上游未动 web_login.py，无需重跑）。
 
 ## xhxwork
+
+### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
+
+- 上游无此特性，afree 本地补丁，经 `scripts/vendor_misakano_panels.py` 注入。
+- 单域（小浣熊 realm 恒 cn）：`Pool.ModelRateFilter`（默认 0.2）。倍率取自目录条目
+  `credits`（形如 `"x0.5"`），helper `afreeRatePass` 用 `fmt.Sscanf("x%g")` 解析，
+  解析失败一律隐藏（缺失 ≠ 免费，宁缺毋滥）；阈值走 `pool.Limits` 快照
+  （ApplyLimits `>= 0` 热改，显式 0 生效）。
+- 过滤双点：`modelList`（/v1/models）与 `Models`（面板模型页）同判定。
+- afree UI：`internal/xhxwork/panel_tab.html` Pool 组加单下拉
+  （`data-xhx-path="pool.model_rate_filter"`）。
+- 验证：vendor 脚本重放零漂移、幂等两轮、go build 全绿（同 TraeWork 批）。
 
 ### 2026-11-30 — 立线：misakano7545/xiaohuanxiong2api-panel
 
@@ -567,6 +601,21 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 基线 seal `833fee87d7ea`（上游 main）。
 
 ## loomy
+
+### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
+
+- 上游无此特性，afree 本地补丁，经 `scripts/vendor_misakano_panels.py` 注入。
+- 单域（loomy realm 恒单站点）：config 扁平字段 `ModelRateFilter`（默认 0.2）。
+  倍率取每模型 `Multiplier`（名称 `(xN)` 解析；无标注 = 0 = 免费语义，数据源无
+  缺失态，与 wb/其它两平台「缺失隐藏」口径不同——上游不供给缺失信号）。
+  过滤点 `listModels`（/v1/models 与面板页共用单点）：`Multiplier > 阈值+1e-9`
+  不播报。热改通道：loomy 无 pool.Limits，`SaveConfigPatch` 的 `*sub.Cfg = *next`
+  原地写 + handler 持同一 `*config.Config` 指针，handler 直读即热生效。
+- afree 侧 `internal/loomy.ModelEntries` 同步过滤（afree /v1/models 段读模型缓存、
+  绕过 vendored listModels，须同判定，否则两处目录不一致）。
+- afree UI：`internal/loomy/panel_tab.html` Pool 组加单下拉
+  （`data-lm-path="model_rate_filter"`，扁平路径无 pool. 前缀）。
+- 验证：vendor 脚本重放零漂移、幂等两轮、go build 全绿（同 TraeWork 批）。
 
 ### 2026-11-30 — 立线：misakano7545/loomy2api-panel
 

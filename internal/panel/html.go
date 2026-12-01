@@ -18,27 +18,27 @@ import (
 // 改共享 UI 仍在本文件。freepi 接入起骨架收尾（main/layout 闭合 + toast）
 // 上移至 layoutCloseToastHTML，平台片段不再携带收尾。JS 语法事故防线：拼装
 // 产物 script 块过 node --check（PROJECT.md §8）。
-// 平台展示顺序单一口径（2026-11-30 用户定）：Cline → FreePI → OpenCode →
-// TraeWork → xhxwork → WorkBuddy → loomy → Other。
+// 平台展示顺序单一口径（2026-12-01 用户定）：Cline → FreePI → OpenCode →
+// WorkBuddy → Loomy → XhxWork → TraeWork → Other。
 // 侧栏/仪表盘/统计/排除规则/批量封禁/走池开关/别名平台/工具改名下拉全部
 // 引用该序；网关分发链与 registry 是逻辑面顺序，绝不随之重排。
 var AdminHTML = head1aHTML +
 	cline.PanelNavItem +
 	freepi.PanelNavItem +
 	zen.PanelNavItem +
-	traework.PanelNavItem +
-	xhxwork.PanelNavItem +
 	workbuddy.PanelNavItem +
 	loomy.PanelNavItem +
+	xhxwork.PanelNavItem +
+	traework.PanelNavItem +
 	other.PanelNavItem +
 	head1bHTML +
 	cline.PanelTabHTML +
 	freepi.PanelTabHTML +
 	zen.PanelTabHTML +
-	traework.PanelTabHTML +
-	xhxwork.PanelTabHTML +
 	workbuddy.PanelTabHTML +
 	loomy.PanelTabHTML +
+	xhxwork.PanelTabHTML +
+	traework.PanelTabHTML +
 	other.PanelTabHTML +
 	poolTabHTML +
 	settingsTabHTML +
@@ -434,6 +434,10 @@ dialog::backdrop{background:rgba(0,0,0,.62);backdrop-filter:blur(3px)}
 .wb-dialog-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 .wb-link-row{display:flex;gap:8px;margin-top:10px}
 .wb-link-row input{min-width:0}
+/* misakano 添加账号弹窗 tab 切换（2026-12-01 统一三平台弹窗）*/
+.mk-tabs{display:flex;gap:6px;margin-bottom:12px}
+.mk-tab{padding:5px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;color:var(--text2);cursor:pointer;font-size:12.5px}
+.mk-tab.on{border-color:var(--accent);color:var(--accent);background:rgba(138,180,248,.08)}
 .wb-task-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .wb-pk-card{border:1px solid var(--border);border-radius:8px;padding:14px;background:rgba(255,255,255,.025);margin-bottom:16px}
 .wb-pk-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -533,21 +537,21 @@ const head1bHTML = `<div class="nav-group">Services</div>
         <div class="dash-name">OpenCode</div>
         <div class="dash-stats" id="dashOc">-</div>
       </div>
-      <div class="dash-card" onclick="switchTab('traework')">
-        <div class="dash-name">TraeWork</div>
-        <div class="dash-stats" id="dashTraework">-</div>
-      </div>
-      <div class="dash-card" onclick="switchTab('xhxwork')">
-        <div class="dash-name">xhxwork</div>
-        <div class="dash-stats" id="dashXhxwork">-</div>
-      </div>
       <div class="dash-card" onclick="switchTab('workbuddy')">
         <div class="dash-name">WorkBuddy</div>
         <div class="dash-stats" id="dashWb">-</div>
       </div>
       <div class="dash-card" onclick="switchTab('loomy')">
-        <div class="dash-name">loomy</div>
+        <div class="dash-name">Loomy</div>
         <div class="dash-stats" id="dashLoomy">-</div>
+      </div>
+      <div class="dash-card" onclick="switchTab('xhxwork')">
+        <div class="dash-name">XhxWork</div>
+        <div class="dash-stats" id="dashXhxwork">-</div>
+      </div>
+      <div class="dash-card" onclick="switchTab('traework')">
+        <div class="dash-name">TraeWork</div>
+        <div class="dash-stats" id="dashTraework">-</div>
       </div>
       <div class="dash-card" onclick="switchTab('other')">
         <div class="dash-name">Other</div>
@@ -563,10 +567,10 @@ const head1bHTML = `<div class="nav-group">Services</div>
       <div class="stat-card"><div class="stat-name">Cline</div><div class="stat-line" id="reqCline">-</div></div>
       <div class="stat-card"><div class="stat-name">FreePI</div><div class="stat-line" id="reqFreepi">-</div></div>
       <div class="stat-card"><div class="stat-name">OpenCode</div><div class="stat-line" id="reqZen">-</div></div>
-      <div class="stat-card"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTraework">-</div></div>
-      <div class="stat-card"><div class="stat-name">xhxwork</div><div class="stat-line" id="reqXhxwork">-</div></div>
       <div class="stat-card"><div class="stat-name">WorkBuddy</div><div class="stat-line" id="reqWb">-</div></div>
-      <div class="stat-card"><div class="stat-name">loomy</div><div class="stat-line" id="reqLoomy">-</div></div>
+      <div class="stat-card"><div class="stat-name">Loomy</div><div class="stat-line" id="reqLoomy">-</div></div>
+      <div class="stat-card"><div class="stat-name">XhxWork</div><div class="stat-line" id="reqXhxwork">-</div></div>
+      <div class="stat-card"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTraework">-</div></div>
       <div class="stat-card"><div class="stat-name">Other</div><div class="stat-line" id="reqOther">-</div></div>
     </div>
     <div class="hint" style="margin:10px 0 0" id="reqStatsHint">Counted since process start.</div>
@@ -693,24 +697,24 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <div class="hint">OpenCode keys without proxy bindings follow this switch.</div>
       </div>
       <div class="pp-card">
-        <label>TraeWork</label>
-        <select id="ppTraework"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
-        <div class="hint">TraeWork accounts without proxy bindings follow this switch.</div>
-      </div>
-      <div class="pp-card">
-        <label>xhxwork</label>
-        <select id="ppXhxwork"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
-        <div class="hint">xhxwork accounts without proxy bindings follow this switch.</div>
-      </div>
-      <div class="pp-card">
         <label>WorkBuddy</label>
         <select id="ppWb"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">WorkBuddy accounts without proxy bindings follow this switch.</div>
       </div>
       <div class="pp-card">
-        <label>loomy</label>
+        <label>Loomy</label>
         <select id="ppLoomy"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
-        <div class="hint">loomy accounts without proxy bindings follow this switch.</div>
+        <div class="hint">Loomy accounts without proxy bindings follow this switch.</div>
+      </div>
+      <div class="pp-card">
+        <label>XhxWork</label>
+        <select id="ppXhxwork"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
+        <div class="hint">XhxWork accounts without proxy bindings follow this switch.</div>
+      </div>
+      <div class="pp-card">
+        <label>TraeWork</label>
+        <select id="ppTraework"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
+        <div class="hint">TraeWork accounts without proxy bindings follow this switch.</div>
       </div>
       <div class="pp-card">
         <label>Other</label>
@@ -948,7 +952,7 @@ const combosTabHTML = `<div id="tab-combos" class="tab-panel" style="display:non
     <div class="form-row">
       <div class="field"><label>Alias ID</label><input type="text" id="comboId" placeholder="cline-glm-5.3"></div>
       <div class="field"><label>Platform</label>
-        <select id="comboPlatform" onchange="fillComboModels()"><option value="cline">Cline</option><option value="freepi">FreePI</option><option value="zen">OpenCode</option><option value="workbuddy">WorkBuddy</option><option value="traework">TraeWork</option><option value="xhxwork">xhxwork</option><option value="loomy">loomy</option></select>
+        <select id="comboPlatform" onchange="fillComboModels()"><option value="cline">Cline</option><option value="freepi">FreePI</option><option value="zen">OpenCode</option><option value="workbuddy">WorkBuddy</option><option value="loomy">Loomy</option><option value="xhxwork">XhxWork</option><option value="traework">TraeWork</option></select>
       </div>
       <div class="field" style="flex:2"><label>Target model</label><select id="comboTarget"></select></div>
       <div class="field" style="flex:0 0 auto;display:flex;align-items:flex-end"><label style="display:flex;gap:6px;align-items:center;white-space:nowrap;margin:0;padding-bottom: 8px;"><input type="checkbox" id="comboUseProxies"> Use proxy pool</label></div>
@@ -1713,14 +1717,16 @@ const I18N = {
   'confirm_login': { en: 'Confirm login', zh: '确认登录' },
   'send_code': { en: 'Send code', zh: '发送验证码' },
   'phone_number': { en: 'Phone number', zh: '手机号' },
-  'add_loomy_account': { en: 'Add loomy account', zh: '添加 loomy 账号' },
+  'add_loomy_account': { en: 'Add Loomy account', zh: '添加 Loomy 账号' },
   'claim_newbie_tasks': { en: 'Claim newbie tasks', zh: '领新手任务' },
   'traework_configuration': { en: 'TraeWork configuration', zh: 'TraeWork 配置' },
-  'xhxwork_configuration': { en: 'xhxwork configuration', zh: 'xhxwork 配置' },
-  'loomy_configuration': { en: 'loomy configuration', zh: 'loomy 配置' },
+  'xhxwork_configuration': { en: 'XhxWork configuration', zh: 'XhxWork 配置' },
+  'loomy_configuration': { en: 'Loomy configuration', zh: 'Loomy 配置' },
   'TraeWork accounts without proxy bindings follow this switch.': { en: 'TraeWork accounts without proxy bindings follow this switch.', zh: 'TraeWork 未绑定代理的账号遵循此开关。' },
-  'xhxwork accounts without proxy bindings follow this switch.': { en: 'xhxwork accounts without proxy bindings follow this switch.', zh: 'xhxwork 未绑定代理的账号遵循此开关。' },
-  'loomy accounts without proxy bindings follow this switch.': { en: 'loomy accounts without proxy bindings follow this switch.', zh: 'loomy 未绑定代理的账号遵循此开关。' },
+  'XhxWork accounts without proxy bindings follow this switch.': { en: 'XhxWork accounts without proxy bindings follow this switch.', zh: 'XhxWork 未绑定代理的账号遵循此开关。' },
+  'Loomy accounts without proxy bindings follow this switch.': { en: 'Loomy accounts without proxy bindings follow this switch.', zh: 'Loomy 未绑定代理的账号遵循此开关。' },
+  'XhxWork': { en: 'XhxWork', zh: 'XhxWork' },
+  'Loomy': { en: 'Loomy', zh: 'Loomy' },
   'model_catalog': { en: 'Model catalog', zh: '模型目录' },
   // ---- misakano 面板族配置区文案（2026-12-01 补齐：平台片段静态文本在
   // i18n_audit 盲区，须逐条人工核对）----
@@ -1749,6 +1755,33 @@ const I18N = {
   'loomy-version header': { en: 'loomy-version header', zh: 'loomy-version 头' },
   'Auto-fill imodel/ prefix': { en: 'Auto-fill imodel/ prefix', zh: '自动补全 imodel/ 前缀' },
   'Account bases and signing keys are edited in the config file manually (restart items).': { en: 'Account bases and signing keys are edited in the config file manually (restart items).', zh: '账号服务地址与签名密钥在配置文件手工编辑（需重启项）。' },
+  // ---- misakano 添加账号统一弹窗（2026-12-01：两 tab；微信扫码/密码登录按用户定不暴露）----
+  'add_traework_account': { en: 'Add TraeWork account', zh: '添加 TraeWork 账号' },
+  'add_xhxwork_account': { en: 'Add XhxWork account', zh: '添加 XhxWork 账号' },
+  'browser_login_tab': { en: 'Browser callback', zh: '浏览器回跳' },
+  'auth_page_login_tab': { en: 'Authorization page', zh: '授权页登录' },
+  'refresh_token_tab': { en: 'refreshToken', zh: 'refreshToken' },
+  'sms_login_tab': { en: 'SMS code login', zh: '验证码登录' },
+  'import_json_tab': { en: 'Import JSON', zh: '导入 JSON' },
+  'realm': { en: 'Realm', zh: '地区' },
+  'realm_cn': { en: 'CN (China)', zh: '国内版' },
+  'realm_intl': { en: 'International', zh: '国际版' },
+  'account_name': { en: 'Account name', zh: '账号名' },
+  'callback_url': { en: 'Callback URL', zh: '回调链接' },
+  'finish_login': { en: 'Exchange and add', zh: '换票并加入' },
+  'add_with_refresh_token': { en: 'Add with refreshToken', zh: '用 refreshToken 加入' },
+  'need_callback_url': { en: 'Paste the callback URL first', zh: '先粘贴回调链接' },
+  'need_refresh_token': { en: 'Enter a refreshToken first', zh: '先填一条 refreshToken' },
+  'tw_add_browser_hint': { en: 'Get an authorization link and finish login in the browser. The browser lands on an unreachable 127.0.0.1 callback page — paste the full address-bar URL below, then click "Exchange and add".', zh: '获取授权链接并在浏览器完成登录；登录后浏览器会停在打不开的 127.0.0.1 回调页——把地址栏整段贴回下面，点「换票并加入」。' },
+  'xhx_add_browser_hint': { en: 'Open the authorization link and finish login; the account joins automatically (polled every 3s). If the panel is not on the same machine as the browser, paste the final address-bar URL below instead.', zh: '打开授权链接完成登录，账号自动入池（每 3 秒轮询）。若面板与浏览器不在同一台机器，登录完成后把地址栏整条链接粘到下面提交。' },
+  'xhx_add_manual_tip': { en: 'Non-local access: the official page will callback to 127.0.0.1:{port}. After login, paste that address-bar URL below.', zh: '非本机访问：官方授权页只会回调 127.0.0.1:{port}。登录完成后把地址栏整条链接粘到下面提交。' },
+  'refresh_token_direct_hint': { en: 'Exchange a refreshToken (xhx also accepts a pt- PAT) directly for credentials.', zh: '直接把 refreshToken（xhx 亦支持 pt- 开头的 PAT）换成凭证落盘。' },
+  'lm_sms_hint': { en: 'Pick an account name, send the code, type it in, then confirm.', zh: '先填账号名，发验证码，填入后点确认。' },
+  'lm_need_account_name': { en: 'New account requires an account name', zh: '新账号必须填账号名' },
+  'lm_import_hint': { en: 'Paste one account JSON object or an array of them (same shape as auth files: name/loginid/password/session/proxy/login).', zh: '粘贴单个账号 JSON 对象或其数组（与 auth 文件同构：name/loginid/password/session/proxy/login）。' },
+  'lm_import_done': { en: 'Import: {ok} ok, {fail} failed', zh: '导入完成：成功 {ok} 个，失败 {fail} 个' },
+  'lm_need_json': { en: 'Paste account JSON first', zh: '先粘贴账号 JSON' },
+  'lm_bad_json': { en: 'Invalid JSON: ', zh: 'JSON 解析失败：' },
   // FreePI（freepi.ai 免费日额度 key 池，2026-11-20 接入）
   'freepi_add_hint': { en: 'One per line: JWT-----nickname (nickname optional). Mint a token via the free-pi CLI GitHub device sign-in, or by hand: POST https://api.freepi.ai/auth/github/device, open verification_uri_complete, then POST /auth/token with the session_id. The JWT is valid 90 days.', zh: '每行一条：JWT-----昵称（昵称可省）。用 free-pi CLI 的 GitHub 设备授权铸造，或手动：POST https://api.freepi.ai/auth/github/device，打开 verification_uri_complete 完成授权，再带 session_id POST /auth/token。JWT 有效期 90 天。' },
   'freepi_device_start': { en: 'Sign in with GitHub (device code)', zh: 'GitHub 设备码登录' },
@@ -3945,16 +3978,17 @@ function stageProxiesByOrder(kind) {
 // 自动保存会连带保存所选平台各表所有未落盘的暂存改动。
 const REORDER_KINDS = ['acc', 'wb', 'key', 'other', 'freepi', 'traework', 'xhxwork', 'loomy']; // 逐平台处理序（历史序，非展示序；平台间互不依赖）
 // 弹窗平台行展示序 = REORDER_PLATFORMS（下方，菜单单一口径序），与本数组无关。
-// 平台展示顺序单一口径：Cline → FreePI → OpenCode → WorkBuddy →
-// Other（2026-11-21 用户定）。排除规则卡片与批量追加排除共用。
+// 平台展示顺序单一口径：Cline → FreePI → OpenCode → WorkBuddy → Loomy →
+// XhxWork → TraeWork → Other（2026-12-01 用户定）。排除规则卡片与批量追加
+// 排除共用。
 const REORDER_PLATFORMS = [
   { key: 'acc', label: 'Cline' },
   { key: 'freepi', label: 'FreePI' },
   { key: 'key', label: 'OpenCode' },
-  { key: 'traework', label: 'TraeWork' },
-  { key: 'xhxwork', label: 'xhxwork' },
   { key: 'wb', label: 'WorkBuddy' },
-  { key: 'loomy', label: 'loomy' },
+  { key: 'loomy', label: 'Loomy' },
+  { key: 'xhxwork', label: 'XhxWork' },
+  { key: 'traework', label: 'TraeWork' },
   { key: 'other', label: 'Other' }
 ];
 const REORDER_LOADERS = { acc: loadAccounts, key: loadOcConfig, wb: ensureWorkbuddyConsole,
@@ -5369,7 +5403,7 @@ async function loadModels() {
 const BLACKLIST_PLATFORM_LABEL = {
   cline: 'Cline', freepi: 'FreePI', zen: 'OpenCode',
   workbuddy: 'WorkBuddy',
-  traework: 'TraeWork', xhxwork: 'xhxwork', loomy: 'loomy',
+  loomy: 'Loomy', xhxwork: 'XhxWork', traework: 'TraeWork',
   other: 'Other'
 };
 // 已拉黑模型 ID 集合（对外 ID，如 wbgb:gpt-6-luna）。设置页各模型块渲染前
@@ -5653,7 +5687,10 @@ const PLATFORM_BAN_BASE = [
   { key: 'cline', label: 'Cline' },
   { key: 'freepi', label: 'FreePI' },
   { key: 'zen', label: 'OpenCode' },
-  { key: 'workbuddy', label: 'WorkBuddy' }
+  { key: 'workbuddy', label: 'WorkBuddy' },
+  { key: 'loomy', label: 'Loomy' },
+  { key: 'xhxwork', label: 'XhxWork' },
+  { key: 'traework', label: 'TraeWork' }
 ];
 let platformBans = new Set();       // 服务器已落盘的封禁集
 let platformBansStaged = new Set(); // 面板暂存集（点「确认」才下发）
@@ -7192,10 +7229,10 @@ function trPlatOptions() {
     { key: 'cline', label: 'Cline' },
     { key: 'freepi', label: 'FreePI' },
     { key: 'zen', label: 'OpenCode' },
-    { key: 'traework', label: 'TraeWork' },
-    { key: 'xhxwork', label: 'xhxwork' },
     { key: 'workbuddy', label: 'WorkBuddy' },
-    { key: 'loomy', label: 'loomy' },
+    { key: 'loomy', label: 'Loomy' },
+    { key: 'xhxwork', label: 'XhxWork' },
+    { key: 'traework', label: 'TraeWork' },
     { key: 'other', label: 'Other' },
   ];
 }
@@ -8324,43 +8361,269 @@ async function saveMisakanoConfig(p) {
   } catch (e) { toast(T('workbuddy_config_save_failed') + e.message, 'error'); }
 }
 
-// ---- 添加账号（traework/xhxwork 引导源面板授权页；loomy 走短信验证码）----
+// ---- 添加账号（2026-12-01 统一两 tab 弹窗：traework 浏览器回跳/refreshToken、
+// xhxwork 授权页登录/refreshToken、loomy 验证码登录/导入 JSON；微信扫码与密码
+// 登录按用户定不暴露）。源面板 API 必须直调 fetch——api() 会拼 /admin/api 前缀，
+// 把 /admin/<x>/ 绝对路径翻成双前缀 404（wbCatalogSync 注释同款坑）----
 
-function openMisakanoAdd(p) {
-  const src = { traework: '/admin/traework/', xhxwork: '/admin/xhxwork/' }[p];
-  window.open(src, p + '-panel', 'width=1100,height=800');
+// mkPanelApi 源面板 API 直调：/admin/<plat>/api/... 由 AdminHandler 重写为
+// /panel/api/...。vendor 错误信封 {ok:false,error} + 真实 HTTP 状态；err.status
+// 供轮询方区分终态（410 会话过期）与瞬时故障（5xx 续轮）。
+async function mkPanelApi(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const res = await fetch(path, opts);
+  if (res.status === 401) { location.reload(); return new Promise(() => {}); }
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok) {
+    const err = new Error((data && (data.error || data.message)) || ('HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return data || {};
 }
 
-function openLoomyAdd() { _('loomyAddDialog').showModal(); }
-function closeLoomyAdd() { _('loomyAddDialog').close(); }
+// mkSwitchTab 弹窗 tab 切换：.mk-tab[data-tab] 点亮，.mk-tabpanel[data-panel] 显隐。
+function mkSwitchTab(id, tab) {
+  const root = _(id);
+  if (!root) return;
+  root.querySelectorAll('.mk-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  root.querySelectorAll('.mk-tabpanel').forEach(p => { p.hidden = p.dataset.panel !== tab; });
+}
+
+// mkAddOk 成功收尾：toast + 刷新账号表 + 关弹窗。
+function mkAddOk(nickname, uid, plat, closeFn) {
+  toast(T('account_added') + (nickname || uid || ''), 'success');
+  closeFn();
+  loadMisakanoAccounts(plat);
+}
+
+// traework：浏览器回跳（start → 官方页 127.0.0.1 环回回调 → 粘地址栏 → finish）
+// + refreshToken 直登（CN/Intl 两地区）。
+let twAddLoginID = '';
+
+function openTraeworkAdd() {
+  twAddLoginID = '';
+  const d = _('traeworkAddDialog');
+  d.showModal();
+  mkSwitchTab('traeworkAddDialog', 'browser');
+  _('twAddStatus').textContent = T('tw_add_browser_hint');
+  _('twAddUrlRow').hidden = true;
+  _('twAddUrl').value = '';
+  _('twAddCallback').value = '';
+  _('twAddRefresh').value = '';
+  _('twAddStart').disabled = false;
+}
+function closeTraeworkAdd() { const d = _('traeworkAddDialog'); if (d && d.open) d.close(); }
+
+function twCopyUrl() { copyText(_('twAddUrl').value, 'Authorization link copied', _('twAddUrl')); }
+function twOpenUrl() { const v = _('twAddUrl').value; if (v) window.open(v, '_blank', 'noopener'); }
+
+async function twAddStart() {
+  const btn = _('twAddStart');
+  btn.disabled = true;
+  _('twAddStatus').textContent = T('requesting');
+  try {
+    const d = await mkPanelApi('POST', '/admin/traework/api/login/start', { realm: _('twAddRealm').value });
+    twAddLoginID = d.id || '';
+    _('twAddUrl').value = d.url || '';
+    _('twAddUrlRow').hidden = !d.url;
+    _('twAddStatus').textContent = T('tw_add_browser_hint');
+  } catch (e) { _('twAddStatus').textContent = T('oauth_failed') + e.message; }
+  finally { btn.disabled = false; }
+}
+
+async function twAddFinish() {
+  const cb = (_('twAddCallback').value || '').trim();
+  if (!twAddLoginID || !cb) { toast(T('need_callback_url'), 'error'); return; }
+  const btn = _('twAddFinish');
+  btn.disabled = true;
+  try {
+    const d = await mkPanelApi('POST', '/admin/traework/api/login/finish', { id: twAddLoginID, callback: cb });
+    mkAddOk(d.nickname, d.uid, 'traework', closeTraeworkAdd);
+  } catch (e) { _('twAddStatus').textContent = T('oauth_failed') + e.message; }
+  finally { btn.disabled = false; }
+}
+
+async function twAddRefreshLogin() {
+  const rt = (_('twAddRefresh').value || '').trim();
+  if (!rt) { toast(T('need_refresh_token'), 'error'); return; }
+  const btn = _('twAddRefreshBtn');
+  btn.disabled = true;
+  try {
+    const d = await mkPanelApi('POST', '/admin/traework/api/login/refresh', { refresh_token: rt, realm: _('twAddRealm').value });
+    mkAddOk(d.nickname, d.uid, 'traework', closeTraeworkAdd);
+  } catch (e) { toast(T('oauth_failed') + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+// xhxwork：授权页登录（start → 3s 轮询 poll 收号；面板与浏览器不同机时官方页
+// 只回调 127.0.0.1，把地址栏链接粘进 login/code）。后端仅国内版，无地区选择。
+let xhxAddID = '';
+let xhxAddTimer = null;
+
+function xhxAddStopPoll() { if (xhxAddTimer) { clearInterval(xhxAddTimer); xhxAddTimer = null; } }
+
+function openXhxworkAdd() {
+  xhxAddID = '';
+  xhxAddStopPoll();
+  const d = _('xhxworkAddDialog');
+  d.showModal();
+  mkSwitchTab('xhxworkAddDialog', 'browser');
+  _('xhxAddStatus').textContent = T('xhx_add_browser_hint');
+  _('xhxAddUrlRow').hidden = true;
+  _('xhxAddUrl').value = '';
+  _('xhxAddCallback').value = '';
+  _('xhxAddRefresh').value = '';
+  _('xhxAddManualTip').hidden = true;
+  _('xhxAddStart').disabled = false;
+}
+function closeXhxworkAdd() { xhxAddStopPoll(); const d = _('xhxworkAddDialog'); if (d && d.open) d.close(); }
+
+function xhxCopyUrl() { copyText(_('xhxAddUrl').value, 'Authorization link copied', _('xhxAddUrl')); }
+function xhxOpenUrl() { const v = _('xhxAddUrl').value; if (v) window.open(v, '_blank', 'noopener'); }
+
+async function xhxAddStart() {
+  const btn = _('xhxAddStart');
+  btn.disabled = true;
+  xhxAddStopPoll();
+  _('xhxAddStatus').textContent = T('requesting');
+  try {
+    const d = await mkPanelApi('POST', '/admin/xhxwork/api/login/start', {});
+    xhxAddID = d.id || '';
+    _('xhxAddUrl').value = d.url || '';
+    _('xhxAddUrlRow').hidden = !d.url;
+    if (d.manual) {
+      _('xhxAddManualTip').textContent = T('xhx_add_manual_tip').replace('{port}', d.callback_port || '?');
+      _('xhxAddManualTip').hidden = false;
+    }
+    _('xhxAddStatus').textContent = T('xhx_add_browser_hint');
+    if (xhxAddID) xhxAddTimer = setInterval(xhxAddPoll, 3000);
+  } catch (e) { _('xhxAddStatus').textContent = T('oauth_failed') + e.message; }
+  finally { btn.disabled = false; }
+}
+
+async function xhxAddPoll() {
+  if (!xhxAddID) return;
+  try {
+    const d = await mkPanelApi('GET', '/admin/xhxwork/api/login/poll?id=' + encodeURIComponent(xhxAddID));
+    if (d.done) {
+      xhxAddID = '';
+      xhxAddStopPoll();
+      mkAddOk(d.nickname, d.uid, 'xhxwork', closeXhxworkAdd);
+    }
+  } catch (e) {
+    // 410 = 会话过期/取消（终态，停轮）；5xx = 上游瞬时故障，下个 tick 再问。
+    if (e.status === 410) {
+      xhxAddID = '';
+      xhxAddStopPoll();
+      _('xhxAddStatus').textContent = T('oauth_failed') + e.message;
+    }
+  }
+}
+
+async function xhxAddSubmitCallback() {
+  const raw = (_('xhxAddCallback').value || '').trim();
+  if (!raw) { toast(T('need_callback_url'), 'error'); return; }
+  const btn = _('xhxAddSubmitCb');
+  btn.disabled = true;
+  try {
+    const d = await mkPanelApi('POST', '/admin/xhxwork/api/login/code', { url: raw });
+    if (d.action === 'session') {
+      // 交回了本次登录会话：立刻问一次，别等下一个 3s tick。
+      await xhxAddPoll();
+    } else {
+      xhxAddID = '';
+      xhxAddStopPoll();
+      mkAddOk(d.nickname, d.uid, 'xhxwork', closeXhxworkAdd);
+    }
+  } catch (e) { toast(T('oauth_failed') + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+async function xhxAddRefreshLogin() {
+  const rt = (_('xhxAddRefresh').value || '').trim();
+  if (!rt) { toast(T('need_refresh_token'), 'error'); return; }
+  const btn = _('xhxAddRefreshBtn');
+  btn.disabled = true;
+  try {
+    const d = await mkPanelApi('POST', '/admin/xhxwork/api/login/refresh', { refresh_token: rt });
+    xhxAddID = '';
+    xhxAddStopPoll();
+    mkAddOk(d.nickname, d.uid, 'xhxwork', closeXhxworkAdd);
+  } catch (e) { toast(T('oauth_failed') + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+// loomy：验证码登录（send → msg_id → login；新账号必须带 name，后端强制）
+// + 导入 JSON（POST accounts，单对象或数组，字段同 auth 文件）。
+let lmSmsMsgID = '';
+
+function openLoomyAdd() {
+  lmSmsMsgID = '';
+  const d = _('loomyAddDialog');
+  d.showModal();
+  mkSwitchTab('loomyAddDialog', 'sms');
+  _('loomyAddStatus').textContent = T('lm_sms_hint');
+  _('loomyAddName').value = '';
+  _('loomyAddPhone').value = '';
+  _('loomyAddCode').value = '';
+  _('loomyAddImport').value = '';
+}
+function closeLoomyAdd() { const d = _('loomyAddDialog'); if (d && d.open) d.close(); }
 
 async function loomySendSms() {
+  const name = (_('loomyAddName').value || '').trim();
   const phone = (_('loomyAddPhone').value || '').trim();
-  if (!phone) { toast(T('enter_a_valid_phone_number') || 'Phone required', 'error'); return; }
+  if (!phone) { toast(T('enter_a_valid_phone_number'), 'error'); return; }
   const btn = _('loomySendSms');
   btn.disabled = true;
   try {
-    // 短信验证码经源面板 API（/panel/api/sms/send → /admin/loomy/api/sms/send 重写）。
-    await api('POST', '/admin/loomy/api/sms/send', { phone: phone });
-    _('loomyAddStatus').textContent = T('code_sent_check_your_phone') || 'Code sent';
-    toast(T('code_sent_check_your_phone') || 'Code sent', 'success');
+    const d = await mkPanelApi('POST', '/admin/loomy/api/sms/send', { name: name, phone: phone });
+    lmSmsMsgID = d.msg_id || '';
+    _('loomyAddStatus').textContent = T('code_sent_check_your_phone');
+    toast(T('code_sent_check_your_phone'), 'success');
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
   finally { btn.disabled = false; }
 }
 
 async function loomyConfirmLogin() {
+  const name = (_('loomyAddName').value || '').trim();
   const phone = (_('loomyAddPhone').value || '').trim();
   const code = (_('loomyAddCode').value || '').trim();
-  if (!phone || !code) { toast(T('enter_a_valid_phone_number') || 'Phone + code required', 'error'); return; }
+  if (!name) { toast(T('lm_need_account_name'), 'error'); return; }
+  if (!phone || !code) { toast(T('enter_a_valid_phone_number'), 'error'); return; }
   const btn = _('loomyConfirmLogin');
   btn.disabled = true;
   try {
-    await api('POST', '/admin/loomy/api/sms/login', { phone: phone, code: code });
-    toast(T('workbuddy_account_imported'), 'success');
-    closeLoomyAdd();
-    loadMisakanoAccounts('loomy');
+    await mkPanelApi('POST', '/admin/loomy/api/sms/login', { name: name, phone: phone, code: code, msg_id: lmSmsMsgID });
+    mkAddOk('', name, 'loomy', closeLoomyAdd);
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
   finally { btn.disabled = false; }
+}
+
+async function loomyImportJSON() {
+  const raw = (_('loomyAddImport').value || '').trim();
+  if (!raw) { toast(T('lm_need_json'), 'error'); return; }
+  let items;
+  try {
+    const parsed = JSON.parse(raw);
+    items = Array.isArray(parsed) ? parsed : [parsed];
+  } catch (e) { toast(T('lm_bad_json') + e.message, 'error'); return; }
+  const btn = _('loomyImportBtn');
+  btn.disabled = true;
+  let ok = 0;
+  const errs = [];
+  for (const it of items) {
+    try { await mkPanelApi('POST', '/admin/loomy/api/accounts', it); ok++; }
+    catch (e) { errs.push(((it && it.name) || '?') + ': ' + e.message); }
+  }
+  btn.disabled = false;
+  const done = T('lm_import_done').replace('{ok}', ok).replace('{fail}', errs.length);
+  if (errs.length) toast(done + ' — ' + errs.join('; '), 'error');
+  else toast(done, 'success');
+  if (ok) { closeLoomyAdd(); loadMisakanoAccounts('loomy'); }
 }
 
 // ---- 平台入口接线（switchTab / 仪表盘 / loadStats 消费）----

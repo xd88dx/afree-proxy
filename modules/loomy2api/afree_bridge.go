@@ -40,16 +40,16 @@ type (
 // ---- 函数（var 别名保持签名逐字节精确）----
 
 var (
-	ConfigDefaults  = config.Defaults
-	ConfigLoad      = config.Load
-	PoolNew         = pool.New
-	PoolLoadAccs    = pool.LoadAccounts
-	PoolOptions     = panel.PoolOptions
-	PanelNew        = panel.New
-	ServerNew       = server.New
-	UpstreamNew     = upstream.NewClient
-	AccountNew      = account.NewClient
-	UsageNew        = usage.New
+	ConfigDefaults = config.Defaults
+	ConfigLoad     = config.Load
+	PoolNew        = pool.New
+	PoolLoadAccs   = pool.LoadAccounts
+	PoolOptions    = panel.PoolOptions
+	PanelNew       = panel.New
+	ServerNew      = server.New
+	UpstreamNew    = upstream.NewClient
+	AccountNew     = account.NewClient
+	UsageNew       = usage.New
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

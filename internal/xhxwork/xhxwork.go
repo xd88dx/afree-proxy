@@ -363,6 +363,7 @@ func applyLimits(p *xhbridge.Pool, c *xhbridge.XHXConfig) {
 		PlanCooldown:       c.PlanCreditDur,
 		SoftCooldown:       c.SoftRateDur,
 		SoftCooldownMax:    c.SoftRateMaxDur,
+		ModelRateFilter:    c.Pool.ModelRateFilter,
 	})
 }
 

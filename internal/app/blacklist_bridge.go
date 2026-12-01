@@ -22,6 +22,9 @@ const (
 	platCline     = blacklist.PlatCline
 	platOther     = blacklist.PlatOther
 	platFreepi    = blacklist.PlatFreepi
+	platTraework  = blacklist.PlatTraework
+	platXhxwork   = blacklist.PlatXhxwork
+	platLoomy     = blacklist.PlatLoomy
 )
 
 var modelBlacklistMu = &blacklist.ModelBlacklistMu
@@ -65,7 +68,6 @@ func BlacklistModel(platform, model, code, reason, detail string) {
 func BanModel(platform, model string) bool { return blacklist.BanModel(platform, model) }
 
 func UnblockModel(platform, model string) bool { return blacklist.UnblockModel(platform, model) }
-
 
 func businessCodeOf(body string) string { return blacklist.BusinessCodeOf(body) }
 

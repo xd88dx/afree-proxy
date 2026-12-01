@@ -247,6 +247,11 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request) {
 		if h.Pool != nil && h.Pool.ModelDead(m.ID) {
 			continue
 		}
+		// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义）：
+		// 倍率 > 阈值不播报；无标注 = 倍率 0 = 免费语义，恒放行。
+		if m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {
+			continue
+		}
 		item := map[string]any{
 			"id":       m.ID,
 			"object":   "model",

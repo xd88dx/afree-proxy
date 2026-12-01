@@ -320,9 +320,9 @@ func (p *Pool) Acquire(exclude []string, model string, sessionKey string) (*Acco
 				continue
 			}
 			if RoutingAllowed != nil && !RoutingAllowed(a.Name) {
-			continue
-		}
-		fallback = append(fallback, a)
+				continue
+			}
+			fallback = append(fallback, a)
 		}
 		sort.SliceStable(fallback, func(i, j int) bool {
 			return p.cooldownLeft(fallback[i]) < p.cooldownLeft(fallback[j])

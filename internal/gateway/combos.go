@@ -2,11 +2,11 @@ package gateway
 
 import (
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
-	"afree-proxy/internal/xhxwork"
-	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
 
 	"fmt"
 	"regexp"

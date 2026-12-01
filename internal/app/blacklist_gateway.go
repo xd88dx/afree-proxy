@@ -2,6 +2,7 @@ package app
 
 import (
 	"afree-proxy/internal/blacklist"
+	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/other"
 	"bytes"
@@ -355,6 +356,11 @@ func testBlacklistModel(ctx context.Context, platform, model string) (map[string
 			return testAccount(ctx, acc)
 		}
 		return map[string]any{"ok": false, "model": model, "error": "no enabled cline account"}, "error"
+	case platFreepi:
+		return gateway.FreepiProbeModel(ctx, model)
+	case platTraework, platXhxwork, platLoomy:
+		// misakano 三平台：进程内最小非流请求（gateway 统一实现，2026-12-01）。
+		return gateway.MisakanoProbeModel(platform, model)
 	}
 	return map[string]any{"ok": false, "model": model, "error": "unknown platform: " + platform}, "error"
 }
@@ -461,6 +467,14 @@ func platformModelIDs(platform string) []string {
 		rows = workbuddyModelEntries()
 	case platOther:
 		rows = otherModelList()
+	case platFreepi:
+		rows = gateway.FreepiModelList()
+	case platTraework:
+		rows = gateway.TraeworkModelEntries()
+	case platXhxwork:
+		rows = gateway.XhxworkModelEntries()
+	case platLoomy:
+		rows = gateway.LoomyModelEntries()
 	}
 	ids := make([]string, 0, len(rows))
 	for _, m := range rows {

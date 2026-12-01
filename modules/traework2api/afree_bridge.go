@@ -30,25 +30,25 @@ import (
 // ---- 类型别名（alias 携带全部方法与字段）----
 
 type (
-	Auth         = auth.Auth
-	TWConfig     = config.Config
-	Panel        = panel.Panel
-	PanelConfig  = panel.Config
-	Pool         = pool.Pool
-	PoolStatus   = pool.Status
+	Auth          = auth.Auth
+	TWConfig      = config.Config
+	Panel         = panel.Panel
+	PanelConfig   = panel.Config
+	Pool          = pool.Pool
+	PoolStatus    = pool.Status
 	SessionRouter = session.Router
-	SessionCfg   = session.Config
-	UsageRec     = usage.Recorder
-	Sched        = scheduler.Scheduler
-	SchedCfg     = scheduler.Config
-	Handler      = server.Handler
-	ServerCfg    = server.Config
-	UpClient     = upstream.Client
-	ReqlogCfg    = reqlog.Config
-	ReqlogRec    = reqlog.Recorder
-	PanelRing    = panel.Ring
-	TWRuntime    = server.Runtime
-	TWLimit      = pool.Limits
+	SessionCfg    = session.Config
+	UsageRec      = usage.Recorder
+	Sched         = scheduler.Scheduler
+	SchedCfg      = scheduler.Config
+	Handler       = server.Handler
+	ServerCfg     = server.Config
+	UpClient      = upstream.Client
+	ReqlogCfg     = reqlog.Config
+	ReqlogRec     = reqlog.Recorder
+	PanelRing     = panel.Ring
+	TWRuntime     = server.Runtime
+	TWLimit       = pool.Limits
 )
 
 // ---- 函数（var 别名保持签名逐字节精确）----

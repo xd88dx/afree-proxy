@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sort"
@@ -167,3 +168,29 @@ func handleFreepiChat(w http.ResponseWriter, r *http.Request, params map[string]
 func FreepiModelList() []map[string]any         { return freepiModelList() }
 func FreepiExitFn() func(string) (string, bool) { return freepiExitFn }
 func FreepiBoundRoutable() func(string) bool    { return freepiBoundRoutable() }
+
+// FreepiProbeModel 模型探测（2026-12-01：黑名单 Test 面消费，wb ProbeModel
+// 同语义）：走 freepiChatCall 主链路发一次最小非流请求；model 传完整对外 ID
+// （freepi: 前缀），白名单/凭据校验由 freepiChatCall 内部既有闸完成。
+func FreepiProbeModel(ctx context.Context, model string) (map[string]any, string) {
+	bare, ok := freepi.StripPrefix(model)
+	if !ok || strings.TrimSpace(bare) == "" {
+		return map[string]any{"ok": false, "model": model, "error": "invalid model: expected " + freepi.ModelPrefix + ":<model-id>"}, "error"
+	}
+	bare = strings.TrimSpace(bare)
+	params := map[string]any{
+		"model":      bare,
+		"messages":   []map[string]any{{"role": "user", "content": "ping"}},
+		"max_tokens": 1,
+	}
+	resp, _, err := freepiChatCall(ctx, params, bare, false)
+	if err != nil {
+		return map[string]any{"ok": false, "model": model, "error": err.Error()}, "error"
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if good, reason := ProbeBodyVerdict(string(raw)); !good {
+		return map[string]any{"ok": false, "model": model, "error": reason, "status_code": resp.StatusCode}, "error"
+	}
+	return map[string]any{"ok": true, "model": model}, "active"
+}

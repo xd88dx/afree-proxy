@@ -111,6 +111,11 @@ type Config struct {
 		IdleWeightMax     float64 `json:"idle_weight_max"`      // 5
 		// ExpiringSoon 快过期窗口（如 "168h"）：窗口内到期的积分优先消耗；空 = 禁用分桶。
 		ExpiringSoon string `json:"expiring_soon"`
+		// ModelRateFilterCN / ModelRateFilterGlobal 模型倍率筛选阈值（2026-12-01
+		// afree 集成新增，wb 同款分域）：0 = 只列免费；倍率高于阈值的模型从
+		// /v1/models 与面板模型页隐藏，倍率缺失（nil）一律隐藏（宁缺毋滥）。
+		ModelRateFilterCN     float64 `json:"model_rate_filter_cn"`
+		ModelRateFilterGlobal float64 `json:"model_rate_filter_global"`
 	} `json:"pool"`
 
 	SessionSticky struct {
@@ -187,6 +192,8 @@ func Default() *Config {
 	c.Pool.IdleWeightPerHour = 0.5
 	c.Pool.IdleWeightMax = 5
 	c.Pool.ExpiringSoon = "168h"
+	c.Pool.ModelRateFilterCN = 0.2
+	c.Pool.ModelRateFilterGlobal = 0.2
 	c.SessionSticky.Enabled = true
 	c.SessionSticky.TTL = "30m"
 	c.SessionSticky.GCInterval = "5m"

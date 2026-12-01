@@ -144,9 +144,9 @@ func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
-		"config":    s.Cfg,
-		"routable":  traework.RoutableCount(),
-		"accounts":  len(s.Pool.List()),
+		"config":     s.Cfg,
+		"routable":   traework.RoutableCount(),
+		"accounts":   len(s.Pool.List()),
 		"useProxies": traework.UseProxies(),
 	}})
 }
@@ -258,9 +258,9 @@ func handleXhxworkConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
-		"config":    s.Cfg,
-		"routable":  xhxwork.RoutableCount(),
-		"accounts":  len(s.Pool.List()),
+		"config":     s.Cfg,
+		"routable":   xhxwork.RoutableCount(),
+		"accounts":   len(s.Pool.List()),
 		"useProxies": xhxwork.UseProxies(),
 	}})
 }
@@ -366,9 +366,9 @@ func handleLoomyConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
-		"config":    s.Cfg,
-		"routable":  loomy.RoutableCount(),
-		"accounts":  s.Pool.Count(),
+		"config":     s.Cfg,
+		"routable":   loomy.RoutableCount(),
+		"accounts":   s.Pool.Count(),
 		"useProxies": loomy.UseProxies(),
 	}})
 }

@@ -149,6 +149,7 @@ type Limits struct {
 	PlanCooldown       time.Duration // 1005 硬冷却
 	SoftCooldown       time.Duration // 429/404 软冷却基数
 	SoftCooldownMax    time.Duration // 软冷却指数退避封顶
+	ModelRateFilter    float64       // 模型倍率筛选阈值（0 = 只列免费；面板热改，2026-12-01 afree 集成）
 }
 
 // DefaultLimits 未配置时的兜底（零值 Limits 也能安全工作）。
@@ -167,6 +168,7 @@ func DefaultLimits() Limits {
 		PlanCooldown:       12 * time.Hour,
 		SoftCooldown:       60 * time.Second,
 		SoftCooldownMax:    2 * time.Hour,
+		ModelRateFilter:    0.2,
 	}
 }
 
@@ -304,6 +306,11 @@ func (p *Pool) ApplyLimits(l Limits) {
 	}
 	if l.SoftCooldownMax > 0 {
 		cur.SoftCooldownMax = l.SoftCooldownMax
+	}
+	// ModelRateFilter 同 ExpiringSoon 用 >= 0：配置默认 0.2、键缺席由 Default() 兜底，
+	// 到这里 0 只可能来自显式「只列免费」；跟着 > 0 走会让该设置悄悄失效。
+	if l.ModelRateFilter >= 0 {
+		cur.ModelRateFilter = l.ModelRateFilter
 	}
 	p.lim = cur
 }

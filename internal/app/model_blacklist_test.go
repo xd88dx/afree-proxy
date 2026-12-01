@@ -74,11 +74,11 @@ func TestPlatformOfModel(t *testing.T) {
 		"zen:glm-5.3-flash-free":                platZen, // 旧前缀仅存量分类
 		"cline:muse-spark-1.3-contributor":      platCline,
 		"cline-free/muse-spark-1.3-contributor": platCline, // 旧前缀仅存量分类
-		"tacn:glm-5.2":                          "", // 旧 TraeWork 前缀随 2026-11-30 平台换基线废除
-		"tagb:glm-5.2":                          "", // 同上
-		"trae:glm-5.2":                          "", // 旧四前缀已废除（2026-11-07 tacn/tagb 合并域）
-		"deepseek-v4.1-flash":                   "", // 裸名无平台信息：不猜，避免误拉黑
-		"z-ai/glm-5.3-flash":                    "", // cline live feed 直出的裸名同样不猜
+		"tacn:glm-5.2":                          "",        // 旧 TraeWork 前缀随 2026-11-30 平台换基线废除
+		"tagb:glm-5.2":                          "",        // 同上
+		"trae:glm-5.2":                          "",        // 旧四前缀已废除（2026-11-07 tacn/tagb 合并域）
+		"deepseek-v4.1-flash":                   "",        // 裸名无平台信息：不猜，避免误拉黑
+		"z-ai/glm-5.3-flash":                    "",        // cline live feed 直出的裸名同样不猜
 	}
 	for in, want := range cases {
 		if got := platformOfModel(in); got != want {

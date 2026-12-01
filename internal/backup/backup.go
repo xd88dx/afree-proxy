@@ -142,14 +142,14 @@ type ConfigBackup struct {
 	// 备份段（2026-11-30 平台基线变更）：config = 引擎 config.json 原文，
 	// xconfig = 平台意志文件（tw-config/xhx-config/loomy-config.json 原文），
 	// accounts = auths/ 凭据文件名 → 原文。
-	TraeworkConfig   json.RawMessage `json:"traeworkConfig,omitempty"`
-	TraeworkXConfig  json.RawMessage `json:"traeworkXConfig,omitempty"`
+	TraeworkConfig   json.RawMessage            `json:"traeworkConfig,omitempty"`
+	TraeworkXConfig  json.RawMessage            `json:"traeworkXConfig,omitempty"`
 	TraeworkAccounts map[string]json.RawMessage `json:"traeworkAccounts,omitempty"`
-	XhxworkConfig    json.RawMessage `json:"xhxworkConfig,omitempty"`
-	XhxworkXConfig   json.RawMessage `json:"xhxworkXConfig,omitempty"`
+	XhxworkConfig    json.RawMessage            `json:"xhxworkConfig,omitempty"`
+	XhxworkXConfig   json.RawMessage            `json:"xhxworkXConfig,omitempty"`
 	XhxworkAccounts  map[string]json.RawMessage `json:"xhxworkAccounts,omitempty"`
-	LoomyConfig      json.RawMessage `json:"loomyConfig,omitempty"`
-	LoomyXConfig     json.RawMessage `json:"loomyXConfig,omitempty"`
+	LoomyConfig      json.RawMessage            `json:"loomyConfig,omitempty"`
+	LoomyXConfig     json.RawMessage            `json:"loomyXConfig,omitempty"`
 	LoomyAccounts    map[string]json.RawMessage `json:"loomyAccounts,omitempty"`
 	// TraeworkUseProxies / XhxworkUseProxies / LoomyUseProxies 走池开关。
 	TraeworkUseProxies *bool `json:"traeworkUseProxies,omitempty"`

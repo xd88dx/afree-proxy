@@ -9,9 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"strings"
 	"net/http"
+	"strings"
 	"time"
+
+	"afree-proxy/internal/blacklist"
 
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
@@ -255,3 +257,37 @@ func loomyModelEntries() []map[string]any {
 	return loomy.ModelEntries()
 }
 
+// MisakanoProbeModel 三平台模型探测（2026-12-01：黑名单 Test 面消费，与
+// wb Panel.ProbeModel 同语义）：进程内发一次最小非流 chat，用第一个可路由
+// 凭据；响应体按 probeBodyVerdict 判定。model 传完整对外 ID（twcn:/twgb:/
+// stxhx:/loomy: 前缀），caller 内部自判前缀与子系统可用性。
+func MisakanoProbeModel(platform, model string) (map[string]any, string) {
+	var pc platformChatCall
+	var ok bool
+	switch platform {
+	case blacklist.PlatTraework:
+		pc, ok = traeworkCaller(model)
+	case blacklist.PlatXhxwork:
+		pc, ok = xhxworkCaller(model)
+	case blacklist.PlatLoomy:
+		pc, ok = loomyCaller(model)
+	}
+	if !ok || pc == nil {
+		return map[string]any{"ok": false, "model": model, "error": "unknown platform: " + platform}, "error"
+	}
+	params := map[string]any{
+		"model":      model,
+		"messages":   []map[string]any{{"role": "user", "content": "ping"}},
+		"max_tokens": 1,
+	}
+	resp, _, err := pc(context.Background(), params, false)
+	if err != nil {
+		return map[string]any{"ok": false, "model": model, "error": err.Error()}, "error"
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if good, reason := ProbeBodyVerdict(string(raw)); !good {
+		return map[string]any{"ok": false, "model": model, "error": reason, "status_code": resp.StatusCode}, "error"
+	}
+	return map[string]any{"ok": true, "model": model}, "active"
+}

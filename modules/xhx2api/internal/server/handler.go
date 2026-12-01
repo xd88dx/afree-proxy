@@ -242,7 +242,13 @@ func (h *Handler) modelRealm(model string) string {
 // 里的路由协议，客户端挑哪个地区就发哪个前缀，裸名仍按账号地区兜底。
 func (h *Handler) modelList() []map[string]any {
 	out := make([]map[string]any, 0, 32)
+	// 倍率筛选阈值（2026-12-01 afree 集成）：走 pool.Limits 快照（面板热改）。
+	rateLimit := h.cfg.Pool.Limits().ModelRateFilter
 	for _, mi := range h.cfg.Upstream.Catalog() {
+		// 倍率筛选：高于阈值的模型不对外播报。
+		if !afreeRatePass(rateLimit, mi.Credits) {
+			continue
+		}
 		out = append(out, map[string]any{
 			"id":                mi.Realm + ":" + mi.ID,
 			"object":            "model",
@@ -264,7 +270,13 @@ func (h *Handler) modelList() []map[string]any {
 func (h *Handler) Models() []map[string]any {
 	catalog := h.cfg.Upstream.Catalog()
 	out := make([]map[string]any, 0, len(catalog))
+	// 倍率筛选阈值：与 /v1/models 同源（pool.Limits 快照，面板热改）。
+	rateLimit := h.cfg.Pool.Limits().ModelRateFilter
 	for _, mi := range catalog {
+		// 倍率筛选：与 /v1/models 同判定。
+		if !afreeRatePass(rateLimit, mi.Credits) {
+			continue
+		}
 		entry := map[string]any{
 			"id":                      mi.Realm + ":" + mi.ID,
 			"name":                    mi.Name,
@@ -294,6 +306,17 @@ func (h *Handler) Models() []map[string]any {
 		out = append(out, entry)
 	}
 	return out
+}
+
+// afreeRatePass 倍率筛选判定（2026-12-01 afree 集成新增，wb
+// matchesModelRateFilter 同语义）：credits 形如 "x0.5"，解析失败一律隐藏
+// （缺失 ≠ 免费，宁缺毋滥），倍率 ≤ 阈值+1e-9 放行。
+func afreeRatePass(threshold float64, credits string) bool {
+	var factor float64
+	if _, err := fmt.Sscanf(credits, "x%g", &factor); err != nil {
+		return false
+	}
+	return factor <= threshold+1e-9
 }
 
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {

@@ -48,6 +48,7 @@ func TakeUsedKey(resp *http.Response) string                { return takeUsedKey
 func ClassifyReqRoute(r *http.Request, model string) (string, string) {
 	return classifyReqRoute(r, model)
 }
+
 // ---- zen/cline/gwconfig 侧别名（moved 文本原名直呼；桥接自各域导出面）----
 
 type (
@@ -126,18 +127,17 @@ const platWorkBuddy = blacklist.PlatWorkBuddy
 
 const PlatWorkBuddy = blacklist.PlatWorkBuddy
 
-func clineModelCooling(id string) bool        { return cline.ClineModelCooling(id) }
-func poolKeysSnapshot() []string              { return gwconfig.GlobalClientKeys() }
+func clineModelCooling(id string) bool { return cline.ClineModelCooling(id) }
+func poolKeysSnapshot() []string       { return gwconfig.GlobalClientKeys() }
 
 func poolAccountCount() int { return cline.PoolAccountCount() }
-
-
-
-
 
 func ServedModelGate(model string) (int, string) { return servedModelGate(model) }
 func WorkbuddyModelEntries() []map[string]any    { return workbuddyModelEntries() }
 func OtherModelList() []map[string]any           { return otherModelList() }
+func TraeworkModelEntries() []map[string]any     { return traeworkModelEntries() }
+func XhxworkModelEntries() []map[string]any      { return xhxworkModelEntries() }
+func LoomyModelEntries() []map[string]any        { return loomyModelEntries() }
 
 func OtherExitFn(p *other.Platform) func(string) (string, bool) { return otherExitFn(p) }
 func OtherBoundRoutable(p *other.Platform) func(string) bool    { return otherBoundRoutable(p) }
@@ -222,7 +222,6 @@ func WriteUpstreamAPIError(w http.ResponseWriter, model string, err error, fallb
 func NewTextCallGateway(w http.ResponseWriter, names []string, model string) *TextCallGW {
 	return newTextCallGateway(w, names, model)
 }
-
 
 func ZenAutoBanRegion(err error, zm *ZenModel) { zenAutoBanRegion(err, zm) }
 

@@ -17,6 +17,14 @@ import (
 // get_detail_param / batch 响应。灌进去的形状与 fetchDynamicModels 写的完全一致。
 func installCatalog(t *testing.T, models ...upstream.ModelInfo) {
 	t.Helper()
+	// 倍率筛选（2026-12-01 afree 集成）对 Rate==nil 一律隐藏——假夹具不关心倍率，
+	// 统一补 0（免费）让测试模型对该过滤不可见；显式设了 Rate 的夹具保留原值。
+	for i := range models {
+		if models[i].Rate == nil {
+			zero := 0.0
+			models[i].Rate = &zero
+		}
+	}
 	realmByModel := map[string]string{}
 	fnByModel := map[string]string{}
 	pickOnlyByModel := map[string]bool{}

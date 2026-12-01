@@ -432,6 +432,18 @@ func (h *Handler) modelList() []map[string]any {
 			if mi.PaidOnly {
 				entry["paid_only"] = true
 			}
+			// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义，
+			// 分域）：倍率缺失（nil）≠ 免费，一律隐藏；高于该域阈值同样隐藏。
+			// 阈值走 pool.Limits 快照（面板热改）。静态回落表（fetchDynamicModels
+			// 失败时）无倍率信息，不筛。
+			lim := h.cfg.Pool.Limits()
+			rateFilter := lim.ModelRateFilterCN
+			if realm != auth.RealmCN {
+				rateFilter = lim.ModelRateFilterGlobal
+			}
+			if mi.Rate == nil || *mi.Rate > rateFilter+1e-9 {
+				continue
+			}
 			out = append(out, entry)
 			// Max 档另列一条 <模型>-max：客户端直接选这个名字就能开大窗口，不必发
 			// max_context —— 那个字段在 /v1/responses 与 /v1/messages 的键白名单里会被

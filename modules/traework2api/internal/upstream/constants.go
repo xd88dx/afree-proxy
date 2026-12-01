@@ -72,7 +72,7 @@ const (
 	// 与实际调度地址分离，复刻时必须照抄逻辑域名，不能拿 req.URL.Host 拼。
 	//
 	// 值 = 前缀 + 同一条 path，见 soloReferer。
-	RefererBaseCN  = "https://trae-api-cn.mchost.guru"
+	RefererBaseCN   = "https://trae-api-cn.mchost.guru"
 	RefererBaseIntl = "https://coresg-normal.trae.ai"
 
 	Function = "solo_work_lite"

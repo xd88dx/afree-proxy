@@ -40,7 +40,7 @@
     </details>
     <div style="display:flex;align-items:center;gap:8px;margin:10px 6px 4px">
       <div style="flex:1;display:flex;gap:8px;justify-content:flex-start">
-        <button class="btn btn-primary btn-sm" onclick="openMisakanoAdd('traework')" data-i18n="add_account">Add account</button>
+        <button class="btn btn-primary btn-sm" onclick="openTraeworkAdd()" data-i18n="add_account">Add account</button>
       </div>
       <div style="flex:1;display:flex;gap:8px;justify-content:center">
         <button class="btn btn-sm" onclick="misakanoRoutingAll('traework', true)" data-i18n="enable_all">Enable all</button>
@@ -77,6 +77,26 @@
       <div class="wb-config-group">
         <h3>Pool and cooldown</h3>
         <div class="wb-field"><label for="twMaxInFlight">Max in-flight / account</label><input id="twMaxInFlight" data-tw-path="pool.max_in_flight" data-mk-type="number" min="0" placeholder="3"></div>
+        <div class="wb-field"><label for="twModelRateFilterCN">CN model rate filter</label>
+          <select id="twModelRateFilterCN" data-tw-path="pool.model_rate_filter_cn" data-mk-type="number">
+            <option value="0">0 — free only</option>
+            <option value="0.1">0.1</option>
+            <option value="0.2">0.2</option>
+            <option value="0.3">0.3</option>
+            <option value="0.5">0.5</option>
+            <option value="1">1</option>
+          </select>
+        </div>
+        <div class="wb-field"><label for="twModelRateFilterGlobal">Global model rate filter</label>
+          <select id="twModelRateFilterGlobal" data-tw-path="pool.model_rate_filter_global" data-mk-type="number">
+            <option value="0">0 — free only</option>
+            <option value="0.1">0.1</option>
+            <option value="0.2">0.2</option>
+            <option value="0.3">0.3</option>
+            <option value="0.5">0.5</option>
+            <option value="1">1</option>
+          </select>
+        </div>
         <div class="wb-field"><label for="twBreakerThreshold">Breaker threshold</label><input id="twBreakerThreshold" data-tw-path="pool.breaker_threshold" data-mk-type="number" min="1" placeholder="3"></div>
         <div class="wb-field"><label for="twBreakerCooldown">Breaker cooldown</label><input id="twBreakerCooldown" data-tw-path="pool.breaker_cooldown" data-mk-type="duration" placeholder="10m"></div>
         <div class="wb-field"><label for="twBreakerMax">Breaker cooldown max</label><input id="twBreakerMax" data-tw-path="pool.breaker_cooldown_max" data-mk-type="duration" placeholder="2h"></div>
@@ -119,3 +139,52 @@
   </div>
 </div>
 </div>
+
+<dialog id="traeworkAddDialog">
+  <div class="wb-dialog-head">
+    <span data-i18n="add_traework_account">Add TraeWork account</span>
+    <button class="btn btn-sm" onclick="closeTraeworkAdd()" data-i18n="close">Close</button>
+  </div>
+  <div class="wb-dialog-body">
+    <div class="form-row" style="margin-bottom:8px">
+      <div class="field"><label for="twAddRealm" data-i18n="realm">Realm</label>
+        <select id="twAddRealm">
+          <option value="cn" data-i18n="realm_cn">CN (China)</option>
+          <option value="intl" data-i18n="realm_intl">International</option>
+        </select>
+      </div>
+    </div>
+    <div class="mk-tabs">
+      <button type="button" class="mk-tab on" data-tab="browser" onclick="mkSwitchTab('traeworkAddDialog','browser')" data-i18n="browser_login_tab">Browser callback</button>
+      <button type="button" class="mk-tab" data-tab="token" onclick="mkSwitchTab('traeworkAddDialog','token')" data-i18n="refresh_token_tab">refreshToken</button>
+    </div>
+    <div class="mk-tabpanel" data-panel="browser">
+      <div class="hint" id="twAddStatus" data-i18n="tw_add_browser_hint"></div>
+      <div class="wb-link-row" id="twAddUrlRow" hidden>
+        <input type="text" id="twAddUrl" readonly placeholder="authorization URL">
+        <button class="btn btn-sm" onclick="twCopyUrl()" data-i18n="copy">Copy</button>
+        <button class="btn btn-sm btn-primary" onclick="twOpenUrl()" data-i18n="open">Open</button>
+      </div>
+      <div class="form-row" style="margin-top:10px">
+        <div class="field"><label for="twAddCallback" data-i18n="callback_url">Callback URL</label>
+          <input id="twAddCallback" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:18080/authorize?refreshToken=...">
+        </div>
+      </div>
+      <div class="wb-dialog-actions">
+        <button class="btn" id="twAddStart" onclick="twAddStart()" data-i18n="get_authorization_link">Get authorization link</button>
+        <button class="btn btn-primary" id="twAddFinish" onclick="twAddFinish()" data-i18n="finish_login">Exchange and add</button>
+      </div>
+    </div>
+    <div class="mk-tabpanel" data-panel="token" hidden>
+      <div class="hint" data-i18n="refresh_token_direct_hint"></div>
+      <div class="form-row" style="margin-top:10px">
+        <div class="field"><label for="twAddRefresh" data-i18n="refresh_token_tab">refreshToken</label>
+          <input id="twAddRefresh" spellcheck="false" autocomplete="off">
+        </div>
+      </div>
+      <div class="wb-dialog-actions">
+        <button class="btn btn-primary" id="twAddRefreshBtn" onclick="twAddRefreshLogin()" data-i18n="add_with_refresh_token">Add with refreshToken</button>
+      </div>
+    </div>
+  </div>
+</dialog>

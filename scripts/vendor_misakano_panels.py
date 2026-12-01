@@ -306,6 +306,343 @@ def apply_loomy_pool_rewrites(pkg: Path) -> None:
     path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+# ---- 倍率筛选注入（2026-12-01 afree 集成，需求 4；wb pool.model_rate_filter 同语义：
+#      0 = 只列免费；倍率缺失/不可解析一律隐藏（宁缺毋滥）；rate <= 阈值+1e-9 放行）。
+#      落点：config.go 字段+默认值、server/handler.go 过滤+helper、pool/pool.go Limits
+#      热改通道（xhx/traework；loomy 无 Limits，handler 直读 *config.Config 共享指针）。----
+
+XHX_RATE_STRUCT_ANCHOR = (
+    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
+    '\t} `json:"pool"`'
+)
+XHX_RATE_STRUCT_REWRITE = (
+    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
+    '\t\t// ModelRateFilter 模型倍率筛选阈值（2026-12-01 afree 集成新增，wb 同语义）：\n'
+    '\t\t// 0 = 只列免费；倍率高于阈值的模型从 /v1/models 与面板模型页隐藏，\n'
+    '\t\t// 倍率缺失/不可解析一律隐藏（宁缺毋滥）。\n'
+    '\t\tModelRateFilter float64 `json:"model_rate_filter"`\n'
+    '\t} `json:"pool"`'
+)
+XHX_RATE_DEFAULT_ANCHOR = '\tc.Pool.ExpiringSoon = "168h"\n\tc.SessionSticky.Enabled = true'
+XHX_RATE_DEFAULT_REWRITE = (
+    '\tc.Pool.ExpiringSoon = "168h"\n'
+    '\tc.Pool.ModelRateFilter = 0.2\n'
+    '\tc.SessionSticky.Enabled = true'
+)
+
+XHX_RATE_MODELLIST_ANCHOR = (
+    '\tout := make([]map[string]any, 0, 32)\n'
+    '\tfor _, mi := range h.cfg.Upstream.Catalog() {\n'
+    '\t\tout = append(out, map[string]any{'
+)
+XHX_RATE_MODELLIST_REWRITE = (
+    '\tout := make([]map[string]any, 0, 32)\n'
+    '\t// 倍率筛选阈值（2026-12-01 afree 集成）：走 pool.Limits 快照（面板热改）。\n'
+    '\trateLimit := h.cfg.Pool.Limits().ModelRateFilter\n'
+    '\tfor _, mi := range h.cfg.Upstream.Catalog() {\n'
+    '\t\t// 倍率筛选：高于阈值的模型不对外播报。\n'
+    '\t\tif !afreeRatePass(rateLimit, mi.Credits) {\n'
+    '\t\t\tcontinue\n'
+    '\t\t}\n'
+    '\t\tout = append(out, map[string]any{'
+)
+XHX_RATE_MODELS_ANCHOR = (
+    '\tcatalog := h.cfg.Upstream.Catalog()\n'
+    '\tout := make([]map[string]any, 0, len(catalog))\n'
+    '\tfor _, mi := range catalog {\n'
+    '\t\tentry := map[string]any{'
+)
+XHX_RATE_MODELS_REWRITE = (
+    '\tcatalog := h.cfg.Upstream.Catalog()\n'
+    '\tout := make([]map[string]any, 0, len(catalog))\n'
+    '\t// 倍率筛选阈值：与 /v1/models 同源（pool.Limits 快照，面板热改）。\n'
+    '\trateLimit := h.cfg.Pool.Limits().ModelRateFilter\n'
+    '\tfor _, mi := range catalog {\n'
+    '\t\t// 倍率筛选：与 /v1/models 同判定。\n'
+    '\t\tif !afreeRatePass(rateLimit, mi.Credits) {\n'
+    '\t\t\tcontinue\n'
+    '\t\t}\n'
+    '\t\tentry := map[string]any{'
+)
+XHX_RATE_HELPER_ANCHOR = 'func (h *Handler) models(w http.ResponseWriter, r *http.Request) {'
+XHX_RATE_HELPER_REWRITE = (
+    '// afreeRatePass 倍率筛选判定（2026-12-01 afree 集成新增，wb\n'
+    '// matchesModelRateFilter 同语义）：credits 形如 "x0.5"，解析失败一律隐藏\n'
+    '// （缺失 ≠ 免费，宁缺毋滥），倍率 ≤ 阈值+1e-9 放行。\n'
+    'func afreeRatePass(threshold float64, credits string) bool {\n'
+    '\tvar factor float64\n'
+    '\tif _, err := fmt.Sscanf(credits, "x%g", &factor); err != nil {\n'
+    '\t\treturn false\n'
+    '\t}\n'
+    '\treturn factor <= threshold+1e-9\n'
+    '}\n'
+    '\n'
+    'func (h *Handler) models(w http.ResponseWriter, r *http.Request) {'
+)
+
+XHX_RATE_POOL_LIMITS_ANCHOR = '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n}'
+XHX_RATE_POOL_LIMITS_REWRITE = (
+    '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n'
+    '\tModelRateFilter    float64       // 模型倍率筛选阈值（0 = 只列免费；面板热改，2026-12-01 afree 集成）\n'
+    '}'
+)
+XHX_RATE_POOL_DEFAULT_ANCHOR = '\t\tSoftCooldownMax:    2 * time.Hour,\n\t}'
+XHX_RATE_POOL_DEFAULT_REWRITE = (
+    '\t\tSoftCooldownMax:    2 * time.Hour,\n'
+    '\t\tModelRateFilter:    0.2,\n'
+    '\t}'
+)
+XHX_RATE_POOL_APPLY_ANCHOR = (
+    '\tif l.SoftCooldownMax > 0 {\n'
+    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
+    '\t}\n'
+    '\tp.lim = cur'
+)
+XHX_RATE_POOL_APPLY_REWRITE = (
+    '\tif l.SoftCooldownMax > 0 {\n'
+    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
+    '\t}\n'
+    '\t// ModelRateFilter 同 ExpiringSoon 用 >= 0：配置默认 0.2、键缺席由 Default() 兜底，\n'
+    '\t// 到这里 0 只可能来自显式「只列免费」；跟着 > 0 走会让该设置悄悄失效。\n'
+    '\tif l.ModelRateFilter >= 0 {\n'
+    '\t\tcur.ModelRateFilter = l.ModelRateFilter\n'
+    '\t}\n'
+    '\tp.lim = cur'
+)
+
+
+def apply_xhx_rate_rewrites(pkg: Path) -> None:
+    # 1) config.go（cmd/server/config.go 拷贝件）：Pool 字段 + 默认值
+    cfg = pkg / "config" / "config.go"
+    text = cfg.read_text(encoding="utf-8")
+    if "ModelRateFilter" not in text:
+        if text.count(XHX_RATE_STRUCT_ANCHOR) != 1 or text.count(XHX_RATE_DEFAULT_ANCHOR) != 1:
+            raise RuntimeError(
+                f"xhx config.go rate anchors: struct={text.count(XHX_RATE_STRUCT_ANCHOR)} "
+                f"default={text.count(XHX_RATE_DEFAULT_ANCHOR)} (each must be 1)")
+        text = text.replace(XHX_RATE_STRUCT_ANCHOR, XHX_RATE_STRUCT_REWRITE, 1)
+        text = text.replace(XHX_RATE_DEFAULT_ANCHOR, XHX_RATE_DEFAULT_REWRITE, 1)
+        cfg.write_text(text, encoding="utf-8", newline=chr(10))
+    # 2) server/handler.go：modelList / Models 过滤 + afreeRatePass helper
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "afreeRatePass" not in text:
+        counts = {
+            "modellist": text.count(XHX_RATE_MODELLIST_ANCHOR),
+            "models": text.count(XHX_RATE_MODELS_ANCHOR),
+            "helper": text.count(XHX_RATE_HELPER_ANCHOR),
+        }
+        if counts != {"modellist": 1, "models": 1, "helper": 1}:
+            raise RuntimeError(f"xhx handler.go rate anchor counts: {counts} (each must be 1)")
+        text = text.replace(XHX_RATE_MODELLIST_ANCHOR, XHX_RATE_MODELLIST_REWRITE, 1)
+        text = text.replace(XHX_RATE_MODELS_ANCHOR, XHX_RATE_MODELS_REWRITE, 1)
+        text = text.replace(XHX_RATE_HELPER_ANCHOR, XHX_RATE_HELPER_REWRITE, 1)
+        hnd.write_text(text, encoding="utf-8", newline=chr(10))
+    # 3) pool/pool.go：Limits 字段 + 默认值 + ApplyLimits 热改（显式 0 必须生效）
+    pool = pkg / "pool" / "pool.go"
+    text = pool.read_text(encoding="utf-8")
+    if "ModelRateFilter" not in text:
+        if (text.count(XHX_RATE_POOL_LIMITS_ANCHOR) != 1
+                or text.count(XHX_RATE_POOL_DEFAULT_ANCHOR) != 1
+                or text.count(XHX_RATE_POOL_APPLY_ANCHOR) != 1):
+            raise RuntimeError("xhx pool.go rate anchors not unique")
+        text = text.replace(XHX_RATE_POOL_LIMITS_ANCHOR, XHX_RATE_POOL_LIMITS_REWRITE, 1)
+        text = text.replace(XHX_RATE_POOL_DEFAULT_ANCHOR, XHX_RATE_POOL_DEFAULT_REWRITE, 1)
+        text = text.replace(XHX_RATE_POOL_APPLY_ANCHOR, XHX_RATE_POOL_APPLY_REWRITE, 1)
+        pool.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+# ---- traework2api 倍率筛选注入（分域 CN/Global；其余语义同 xhx）----
+
+TRAE_RATE_STRUCT_ANCHOR = XHX_RATE_STRUCT_ANCHOR  # 两仓 Pool struct 同构
+TRAE_RATE_STRUCT_REWRITE = (
+    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
+    '\t\t// ModelRateFilterCN / ModelRateFilterGlobal 模型倍率筛选阈值（2026-12-01\n'
+    '\t\t// afree 集成新增，wb 同款分域）：0 = 只列免费；倍率高于阈值的模型从\n'
+    '\t\t// /v1/models 与面板模型页隐藏，倍率缺失（nil）一律隐藏（宁缺毋滥）。\n'
+    '\t\tModelRateFilterCN     float64 `json:"model_rate_filter_cn"`\n'
+    '\t\tModelRateFilterGlobal float64 `json:"model_rate_filter_global"`\n'
+    '\t} `json:"pool"`'
+)
+TRAE_RATE_DEFAULT_ANCHOR = XHX_RATE_DEFAULT_ANCHOR
+TRAE_RATE_DEFAULT_REWRITE = (
+    '\tc.Pool.ExpiringSoon = "168h"\n'
+    '\tc.Pool.ModelRateFilterCN = 0.2\n'
+    '\tc.Pool.ModelRateFilterGlobal = 0.2\n'
+    '\tc.SessionSticky.Enabled = true'
+)
+TRAE_RATE_HANDLER_ANCHOR = (
+    '\t\t\tif mi.PaidOnly {\n'
+    '\t\t\t\tentry["paid_only"] = true\n'
+    '\t\t\t}\n'
+    '\t\t\tout = append(out, entry)'
+)
+TRAE_RATE_HANDLER_REWRITE = (
+    '\t\t\tif mi.PaidOnly {\n'
+    '\t\t\t\tentry["paid_only"] = true\n'
+    '\t\t\t}\n'
+    '\t\t\t// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义，\n'
+    '\t\t\t// 分域）：倍率缺失（nil）≠ 免费，一律隐藏；高于该域阈值同样隐藏。\n'
+    '\t\t\t// 阈值走 pool.Limits 快照（面板热改）。静态回落表（fetchDynamicModels\n'
+    '\t\t\t// 失败时）无倍率信息，不筛。\n'
+    '\t\t\tlim := h.cfg.Pool.Limits()\n'
+    '\t\t\trateFilter := lim.ModelRateFilterCN\n'
+    '\t\t\tif realm != auth.RealmCN {\n'
+    '\t\t\t\trateFilter = lim.ModelRateFilterGlobal\n'
+    '\t\t\t}\n'
+    '\t\t\tif mi.Rate == nil || *mi.Rate > rateFilter+1e-9 {\n'
+    '\t\t\t\tcontinue\n'
+    '\t\t\t}\n'
+    '\t\t\tout = append(out, entry)'
+)
+# pool.go DefaultLimits：ModelRateFilterGlobal 键名最长，gofmt 要求整段值列右对齐，
+# 故锚/写都取完整字面量（上游原文 → 重对齐 + 两个新键）。
+TRAE_RATE_POOL_LIMITS_ANCHOR = '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n}'
+TRAE_RATE_POOL_LIMITS_REWRITE = (
+    '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n'
+    '\t// 模型倍率筛选阈值（2026-12-01 afree 集成，wb 同款分域）：0 = 只列免费；面板热改。\n'
+    '\tModelRateFilterCN     float64\n'
+    '\tModelRateFilterGlobal float64\n'
+    '}'
+)
+TRAE_RATE_POOL_DEFAULT_ANCHOR = (
+    '\treturn Limits{\n'
+    '\t\tMaxInFlight:        3,\n'
+    '\t\tBreakerThreshold:   3,\n'
+    '\t\tBreakerCooldown:    10 * time.Minute,\n'
+    '\t\tBreakerCooldownMax: 2 * time.Hour,\n'
+    '\t\tDegradeThreshold:   5,\n'
+    '\t\tDegradeCooldown:    10 * time.Minute,\n'
+    '\t\tDegradeCooldownMax: 2 * time.Hour,\n'
+    '\t\tIdleWeightPerHour:  0.5,\n'
+    '\t\tIdleWeightMax:      5,\n'
+    '\t\tExpiringSoon:       168 * time.Hour,\n'
+    '\t\tPlanCooldown:       12 * time.Hour,\n'
+    '\t\tSoftCooldown:       60 * time.Second,\n'
+    '\t\tSoftCooldownMax:    2 * time.Hour,\n'
+    '\t}'
+)
+TRAE_RATE_POOL_DEFAULT_REWRITE = (
+    '\treturn Limits{\n'
+    '\t\tMaxInFlight:           3,\n'
+    '\t\tBreakerThreshold:      3,\n'
+    '\t\tBreakerCooldown:       10 * time.Minute,\n'
+    '\t\tBreakerCooldownMax:    2 * time.Hour,\n'
+    '\t\tDegradeThreshold:      5,\n'
+    '\t\tDegradeCooldown:       10 * time.Minute,\n'
+    '\t\tDegradeCooldownMax:    2 * time.Hour,\n'
+    '\t\tIdleWeightPerHour:     0.5,\n'
+    '\t\tIdleWeightMax:         5,\n'
+    '\t\tExpiringSoon:          168 * time.Hour,\n'
+    '\t\tPlanCooldown:          12 * time.Hour,\n'
+    '\t\tSoftCooldown:          60 * time.Second,\n'
+    '\t\tSoftCooldownMax:       2 * time.Hour,\n'
+    '\t\tModelRateFilterCN:     0.2,\n'
+    '\t\tModelRateFilterGlobal: 0.2,\n'
+    '\t}'
+)
+TRAE_RATE_POOL_APPLY_ANCHOR = XHX_RATE_POOL_APPLY_ANCHOR
+TRAE_RATE_POOL_APPLY_REWRITE = (
+    '\tif l.SoftCooldownMax > 0 {\n'
+    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
+    '\t}\n'
+    '\t// ModelRateFilterCN/Global 同 ExpiringSoon 用 >= 0：配置默认 0.2、键缺席由\n'
+    '\t// Default() 兜底，到这里 0 只可能来自显式「只列免费」；跟着 > 0 走会让该设置悄悄失效。\n'
+    '\tif l.ModelRateFilterCN >= 0 {\n'
+    '\t\tcur.ModelRateFilterCN = l.ModelRateFilterCN\n'
+    '\t}\n'
+    '\tif l.ModelRateFilterGlobal >= 0 {\n'
+    '\t\tcur.ModelRateFilterGlobal = l.ModelRateFilterGlobal\n'
+    '\t}\n'
+    '\tp.lim = cur'
+)
+
+
+def apply_traework_rate_rewrites(pkg: Path) -> None:
+    # 1) config.go（cmd/server/config.go 拷贝件，拷贝动作在调用点之后完成）
+    cfg = pkg / "config" / "config.go"
+    text = cfg.read_text(encoding="utf-8")
+    if "ModelRateFilterCN" not in text:
+        if text.count(TRAE_RATE_STRUCT_ANCHOR) != 1 or text.count(TRAE_RATE_DEFAULT_ANCHOR) != 1:
+            raise RuntimeError("traework config.go rate anchors not unique")
+        text = text.replace(TRAE_RATE_STRUCT_ANCHOR, TRAE_RATE_STRUCT_REWRITE, 1)
+        text = text.replace(TRAE_RATE_DEFAULT_ANCHOR, TRAE_RATE_DEFAULT_REWRITE, 1)
+        cfg.write_text(text, encoding="utf-8", newline=chr(10))
+    # 2) server/handler.go：modelList 动态分支过滤（静态回落表无倍率信息不筛）
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "ModelRateFilterCN" not in text:
+        if text.count(TRAE_RATE_HANDLER_ANCHOR) != 1:
+            raise RuntimeError("traework handler.go rate anchor not unique")
+        text = text.replace(TRAE_RATE_HANDLER_ANCHOR, TRAE_RATE_HANDLER_REWRITE, 1)
+        hnd.write_text(text, encoding="utf-8", newline=chr(10))
+    # 3) pool/pool.go：Limits 字段 + 默认值（整段重对齐） + ApplyLimits 热改
+    pool = pkg / "pool" / "pool.go"
+    text = pool.read_text(encoding="utf-8")
+    if "ModelRateFilterCN" not in text:
+        if (text.count(TRAE_RATE_POOL_LIMITS_ANCHOR) != 1
+                or text.count(TRAE_RATE_POOL_DEFAULT_ANCHOR) != 1
+                or text.count(TRAE_RATE_POOL_APPLY_ANCHOR) != 1):
+            raise RuntimeError("traework pool.go rate anchors not unique")
+        text = text.replace(TRAE_RATE_POOL_LIMITS_ANCHOR, TRAE_RATE_POOL_LIMITS_REWRITE, 1)
+        text = text.replace(TRAE_RATE_POOL_DEFAULT_ANCHOR, TRAE_RATE_POOL_DEFAULT_REWRITE, 1)
+        text = text.replace(TRAE_RATE_POOL_APPLY_ANCHOR, TRAE_RATE_POOL_APPLY_REWRITE, 1)
+        pool.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+# ---- loomy2api 倍率筛选注入（单域；config 扁平结构，handler 直读共享指针）----
+
+LOOMY_RATE_STRUCT_ANCHOR = (
+    '\tBalanceFloor        int    `json:"balance_floor"` // 可用积分低于此值停止接单（0=关闭）'
+)
+LOOMY_RATE_STRUCT_REWRITE = (
+    '\tBalanceFloor        int    `json:"balance_floor"` // 可用积分低于此值停止接单（0=关闭）\n'
+    '\t// ModelRateFilter 模型倍率筛选阈值（2026-12-01 afree 集成新增，wb 同语义）：\n'
+    '\t// 0 = 只列免费；倍率高于阈值的模型从 /v1/models 隐藏。上游无 "(xN)" 标注\n'
+    '\t// 的模型倍率为 0，与免费同语义（数据源无缺失态）。\n'
+    '\tModelRateFilter float64 `json:"model_rate_filter"`'
+)
+LOOMY_RATE_DEFAULT_ANCHOR = '\t\tBalanceFloor:        0,'
+LOOMY_RATE_DEFAULT_REWRITE = '\t\tBalanceFloor:        0,\n\t\tModelRateFilter:     0.2,'
+LOOMY_RATE_HANDLER_ANCHOR = (
+    '\t\tif h.Pool != nil && h.Pool.ModelDead(m.ID) {\n'
+    '\t\t\tcontinue\n'
+    '\t\t}\n'
+    '\t\titem := map[string]any{'
+)
+LOOMY_RATE_HANDLER_REWRITE = (
+    '\t\tif h.Pool != nil && h.Pool.ModelDead(m.ID) {\n'
+    '\t\t\tcontinue\n'
+    '\t\t}\n'
+    '\t\t// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义）：\n'
+    '\t\t// 倍率 > 阈值不播报；无标注 = 倍率 0 = 免费语义，恒放行。\n'
+    '\t\tif m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {\n'
+    '\t\t\tcontinue\n'
+    '\t\t}\n'
+    '\t\titem := map[string]any{'
+)
+
+
+def apply_loomy_rate_rewrites(pkg: Path) -> None:
+    # 1) config/config.go（internal/config 直接拷贝）：扁平字段 + 默认值
+    cfg = pkg / "config" / "config.go"
+    text = cfg.read_text(encoding="utf-8")
+    if "ModelRateFilter" not in text:
+        if text.count(LOOMY_RATE_STRUCT_ANCHOR) != 1 or text.count(LOOMY_RATE_DEFAULT_ANCHOR) != 1:
+            raise RuntimeError("loomy config.go rate anchors not unique")
+        text = text.replace(LOOMY_RATE_STRUCT_ANCHOR, LOOMY_RATE_STRUCT_REWRITE, 1)
+        text = text.replace(LOOMY_RATE_DEFAULT_ANCHOR, LOOMY_RATE_DEFAULT_REWRITE, 1)
+        cfg.write_text(text, encoding="utf-8", newline=chr(10))
+    # 2) server/handler.go：listModels 单点过滤（/v1/models 与面板页共用）
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "ModelRateFilter" not in text:
+        if text.count(LOOMY_RATE_HANDLER_ANCHOR) != 1:
+            raise RuntimeError("loomy handler.go rate anchor not unique")
+        text = text.replace(LOOMY_RATE_HANDLER_ANCHOR, LOOMY_RATE_HANDLER_REWRITE, 1)
+        hnd.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     pkg = target_root / "modules" / name / "internal"
     missing = [p for p in PACKAGES if not (source_root / "internal" / p).is_dir()]
@@ -366,6 +703,7 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     if name == "loomy2api":
         try:
             apply_loomy_pool_rewrites(pkg)
+            apply_loomy_rate_rewrites(pkg)
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
@@ -388,6 +726,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
             cfg_text = cfg_text.replace("package main", "package config", 1)
             (cfg_dir / cfg_name).write_text(cfg_text, encoding="utf-8", newline=chr(10))
             copied += 1
+        # 倍率筛选注入须在 config.go 拷贝完成后执行（锚点在拷贝件上）。
+        apply_traework_rate_rewrites(pkg)
     if name == "xhx2api":
         # cmd/server/config.go 同款拷贝（xhx 无独立测试文件）。
         cfg_dir = pkg / "config"
@@ -397,6 +737,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         cfg_text = cfg_text.replace("package main", "package config", 1)
         (cfg_dir / "config.go").write_text(cfg_text, encoding="utf-8", newline=chr(10))
         copied += 1
+        # 倍率筛选注入须在 config.go 拷贝完成后执行（锚点在拷贝件上）。
+        apply_xhx_rate_rewrites(pkg)
 
     for rel_name, content in root_preserved.items():
         (pkg.parent / rel_name).write_bytes(content)

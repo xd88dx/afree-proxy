@@ -487,6 +487,12 @@ func ModelEntries() []map[string]any {
 		if s.Pool != nil && s.Pool.ModelDead(m.ID) {
 			continue
 		}
+		// 倍率筛选（2026-12-01 afree 集成，与 vendored listModels 同判定）：
+		// 高于阈值的模型同样不出 afree /v1/models 目录；无 "(xN)" 标注 =
+		// 倍率 0 = 免费语义，恒放行。Cfg 与引擎共享指针，面板热改即时生效。
+		if m.Multiplier > s.Cfg.ModelRateFilter+1e-9 {
+			continue
+		}
 		out = append(out, map[string]any{
 			"id":      PrefixedModel(m.ID),
 			"object":  "model",

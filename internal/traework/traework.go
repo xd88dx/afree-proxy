@@ -37,12 +37,12 @@ func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
 
 // Subsystem 进程内子系统（装配根唯一实例）。
 type Subsystem struct {
-	Mu  sync.Mutex
-	Cfg *twbridge.TWConfig
-	Pool *twbridge.Pool
-	Up  *twbridge.UpClient
-	Srv *twbridge.Handler
-	Pnl *twbridge.Panel
+	Mu     sync.Mutex
+	Cfg    *twbridge.TWConfig
+	Pool   *twbridge.Pool
+	Up     *twbridge.UpClient
+	Srv    *twbridge.Handler
+	Pnl    *twbridge.Panel
 	Cancel context.CancelFunc
 }
 
@@ -117,8 +117,8 @@ func SetDiscoveryHTTP(f func() *http.Client) { discoveryResolver = f }
 // 反代开关表（缺项 = 参与，存量兼容；新增身份经 AccountAddedHook 显式落 false）
 // 与走池开关。2026-11-17 配置重组同款口径：平台意志住自己的配置文件。
 type twConfigData struct {
-	UseProxies *bool             `json:"useProxies,omitempty"`
-	Routing    map[string]bool   `json:"routing,omitempty"`
+	UseProxies *bool           `json:"useProxies,omitempty"`
+	Routing    map[string]bool `json:"routing,omitempty"`
 }
 
 var (
@@ -385,6 +385,9 @@ func applyLimits(p *twbridge.Pool, c *twbridge.TWConfig) {
 		PlanCooldown:       c.PlanCreditDur,
 		SoftCooldown:       c.SoftRateDur,
 		SoftCooldownMax:    c.SoftRateMaxDur,
+		// 倍率筛选阈值（2026-12-01 afree 集成）：分域热改，wb pool.model_rate_filter_* 同款。
+		ModelRateFilterCN:     c.Pool.ModelRateFilterCN,
+		ModelRateFilterGlobal: c.Pool.ModelRateFilterGlobal,
 	})
 }
 
@@ -528,9 +531,9 @@ func (inprocessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 
 // captureResponse 捕获引擎写出的状态/头/体，包装成 *http.Response。
 type captureResponse struct {
-	code   int
-	header http.Header
-	buf    strings.Builder
+	code    int
+	header  http.Header
+	buf     strings.Builder
 	flushed bool
 }
 

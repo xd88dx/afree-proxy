@@ -366,11 +366,11 @@ func (freepiFailoverBindings) RebindAll(from, to string) int {
 // （vendor upstream client 字段按平台级动态出口解析），差分改绑面不覆盖。
 type passthroughFailoverBindings struct{}
 
-func (passthroughFailoverBindings) Pairs() []exitpool.Binding              { return nil }
-func (passthroughFailoverBindings) Entries() []exitpool.BindingEntry       { return nil }
+func (passthroughFailoverBindings) Pairs() []exitpool.Binding                { return nil }
+func (passthroughFailoverBindings) Entries() []exitpool.BindingEntry         { return nil }
 func (passthroughFailoverBindings) RebindMain(ruleKind, from, to string) int { return 0 }
-func (passthroughFailoverBindings) Rebind(from, to string) int             { return 0 }
-func (passthroughFailoverBindings) RebindAll(from, to string) int          { return 0 }
+func (passthroughFailoverBindings) Rebind(from, to string) int               { return 0 }
+func (passthroughFailoverBindings) RebindAll(from, to string) int            { return 0 }
 
 // RegisterFailoverAdapters 装配根注册：各平台适配器 + other 子平台枚举。
 // 由 app 启动序列调用（Setup 内，代理域初始化后）。
@@ -547,4 +547,3 @@ func (freepiFailoverBindings) RebindMain(ruleKind, from, to string) int {
 	}
 	return n
 }
-

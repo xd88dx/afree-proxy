@@ -10,7 +10,6 @@ import (
 // backup.MergeStateFactsJSON 五平台 state 快照的账号事实合并（2026-11-03 三层口径）：
 //   - cool（冷却表）= 账号事实，备份携带即整体替换；
 //   - keyTokens = 本机统计，永远保留本机值。
-//
 func TestMergeStateFactsJSON(t *testing.T) {
 	t.Run("standard shape (other)", func(t *testing.T) {
 		local := json.RawMessage(`{"cool":{"k1":"2026-01-01T00:00:00Z"},"keyTokens":{"k1":{"Today":9}}}`)
