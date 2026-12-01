@@ -74,8 +74,8 @@ func TestPlatformOfModel(t *testing.T) {
 		"zen:glm-5.3-flash-free":                platZen, // 旧前缀仅存量分类
 		"cline:muse-spark-1.3-contributor":      platCline,
 		"cline-free/muse-spark-1.3-contributor": platCline, // 旧前缀仅存量分类
-		"tacn:glm-5.2":                          platTrae,
-		"tagb:glm-5.2":                          platTrae,
+		"tacn:glm-5.2":                          "", // 旧 TraeWork 前缀随 2026-11-30 平台换基线废除
+		"tagb:glm-5.2":                          "", // 同上
 		"trae:glm-5.2":                          "", // 旧四前缀已废除（2026-11-07 tacn/tagb 合并域）
 		"deepseek-v4.1-flash":                   "", // 裸名无平台信息：不猜，避免误拉黑
 		"z-ai/glm-5.3-flash":                    "", // cline live feed 直出的裸名同样不猜
@@ -426,45 +426,19 @@ func TestBatchBanPlatformModels(t *testing.T) {
 	}
 }
 
-// Trae 域隔离：封禁按对外 ID（tacn:/tagb: 前缀）等值命中，域由 ID 前缀区分
-// （2026-11-16 wb 化，scope 维度废除）——国内版拉黑不连带国际版同 bare 模型。
-func TestTraeBanDomainIsolation(t *testing.T) {
-	t.Setenv("DATA_DIR", testDataDir(t))
-	resetModelBlacklistForTest(t)
-
-	// 手动封禁：域精确隔离
-	BanModel(platTrae, "tacn:glm-5.3-flash")
-	if !TraeModelBannedIn("tacn", "glm-5.3-flash") {
-		t.Fatal("tacn ban must hit its own merged domain")
-	}
-	if TraeModelBannedIn("tagb", "glm-5.3-flash") {
-		t.Fatal("tacn ban must not leak into tagb")
-	}
-	// 自动拉黑（对外 ID）：只摘对应域——国内版 404 不再连带国际版
-	BlacklistModel(platTrae, "tacn:deepseek-v4.1-flash", "4023", BanReasonModelGone, "model not found")
-	if !TraeModelBannedIn("tacn", "deepseek-v4.1-flash") || TraeModelBannedIn("tagb", "deepseek-v4.1-flash") {
-		t.Fatal("auto ban must stay within its own merged domain")
-	}
-	// 国际版独立封禁/解禁
-	BanModel(platTrae, "tagb:glm-5.2")
-	if !TraeModelBannedIn("tagb", "glm-5.2") || TraeModelBannedIn("tacn", "glm-5.2") {
-		t.Fatal("tagb ban must stay within its own merged domain")
-	}
-}
-
 // 面板「解禁」：按 (platform, model) 精确键删除，二次解禁如实报无条目。
 func TestUnblockModelExactKey(t *testing.T) {
 	t.Setenv("DATA_DIR", testDataDir(t))
 	resetModelBlacklistForTest(t)
 
-	BanModel(platTrae, "tacn:deepseek-v4.1-flash")
-	if !UnblockModel(platTrae, "tacn:deepseek-v4.1-flash") {
+	BanModel(platFreepi, "freepi:deepseek-v4.1-flash")
+	if !UnblockModel(platFreepi, "freepi:deepseek-v4.1-flash") {
 		t.Fatal("unblock must remove the entry")
 	}
-	if IsModelBlacklisted("tacn:deepseek-v4.1-flash") {
+	if IsModelBlacklisted("freepi:deepseek-v4.1-flash") {
 		t.Fatal("model must be gone after unblock")
 	}
-	if UnblockModel(platTrae, "tacn:deepseek-v4.1-flash") {
+	if UnblockModel(platFreepi, "freepi:deepseek-v4.1-flash") {
 		t.Fatal("second unblock must report nothing removed")
 	}
 }

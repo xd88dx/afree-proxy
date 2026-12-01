@@ -32,6 +32,12 @@ const (
 
 	// KindFreepi freepi.ai key 池平台（2026-11-20 接入）。
 	KindFreepi = "freepi"
+
+	// KindTraework / KindXhxwork / KindLoomy misakano 面板族三平台
+	// （2026-11-30 平台基线变更）。
+	KindTraework = "traework"
+	KindXhxwork  = "xhxwork"
+	KindLoomy    = "loomy"
 )
 
 // PlatformCooldownConst 平台级冷却时长（2026-10-30 用户定 10 分钟）：隧道后

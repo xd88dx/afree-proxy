@@ -104,7 +104,7 @@ newapi 映射建议：死别名 → 替代（标注"无等价只能删"）
 
 - 33 个映射目标 30 过；3 死全为官方限制：cline 的 deepseek-v4.1-flash/muse-spark-1.3-contributor/solar-pro4 移入 clinePass（404）；z-ai/glm-5.3-flash 转计费（cost>0，已拉黑）；trae 的 kimi-k3.1-pro/k2.8-preview/k2.7-code 权益不足（1005/4001）。
 - 已修：cline 404/cost 自动拉黑 + `BanReasonFeedRemoved` 文案 + 存量归一；请求路径服务闸；去 seed 兜底。
-- 可用替代（实测）：deepseek→`wbgb:`/`zen:deepseek-v4.1-flash-free`；kimi→`tacn:kimi-k3`；glm→`zen:glm-5.3-flash-free`/`wbcn:glm-5.3-flash`/`tacn:glm-5.3-flash`；muse 无等价只能删。
+- 可用替代（实测）：deepseek→`wbgb:`/`zen:deepseek-v4.1-flash-free`；kimi→`twcn:kimi-k3`；glm→`zen:glm-5.3-flash-free`/`wbcn:glm-5.3-flash`/`twcn:glm-5.3-flash`（原 tacn: 前缀随 2026-11-30 换基线改名）；muse 无等价只能删。
 - `poolside/laguna-s-2.1:free` 不在 feed 但 cost=0（去兜底后已剪出目录；要用走 combo 别名）。
 
 ## 10. 2026-11-05 审计追加（第二轮全量，含修复）
@@ -196,5 +196,5 @@ cat exits.txt | while read port name; do (r=$(curl -s -o /dev/null -w "%{http_co
 - **11104(alwaydt-FR) GFE 拉黑（§11c 判据命中）**：cline xdxxov 与 exon#9 同绑 11104，Test 403 空 HTML；同出口裸请求 cline/exone 双 403 同页面，健康对照 200/401——出口 IP 被边缘拉黑，非账号问题。
 - **crow "lane busy" 429 是官方并发限流**：5 个 key 绑 5 条不同出口仍全 429（request id 间隔 1-2s），排除出口级；串行复测 4/5 自愈，仅 1 个冷却残留等复位。amdcn 恒超时（3 次 60-150s）但出口对上游 200——amd 官方对个别账号响应挂起，网关忠实透传非缺陷。
 - **rcrat 402 GitHub 账号年龄门槛**："Free usage starts once your GitHub account is old enough, on 27 Nov 2026"——带解锁日期的官方限制，到期自愈，勿当账号坏。
-- **黑名单遗留死条目**：4 条 `tacn:*` 手动封禁（2026-11-19）在 trae 平台删除后永不可命中，面板可见但无害——清理属面板数据操作，交用户决定。
+- **黑名单遗留死条目**：4 条 `tacn:*` 手动封禁（2026-11-19）在 TraeWork 2026-11-30 换基线（tacn:/tagb: → twcn:/twgb:）后永不可命中，面板可见但无害——清理属面板数据操作，交用户决定。
 - **本轮结果快照**：模型 48/51（amdcn Gemma 超时复测过=瞬时、oprt gemma 官方 429 上游限流、wbgb gpt-6-luna 11158 自动拉黑=官方档位）；凭据 227 个：202 直 PASS，修正后 208/217 有效（10 direct 本机环境产物除外），FAIL 归因：官方限制 4（oprt#12 401 User not found、tkhb#25 地区制裁、rcrat#5 账号年龄、amdcn#2 上游挂起）+ 出口 4（11104 GFE×2、10104 配对×2）+ 瞬时已自愈 9（crow lane×4+amdcn#5、wb servxd TLS、crow#6 冷却复位）；newapi 全链路 4/5。唯一代码缺陷=11158 裸匹配（已修）。

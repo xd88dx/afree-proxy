@@ -321,8 +321,6 @@ func testBlacklistModel(ctx context.Context, platform, model string) (map[string
 			return testZenKey(k, i, bare)
 		}
 		return map[string]any{"ok": false, "model": model, "error": "no enabled zen key"}, "error"
-	case platTrae:
-		return trae2apiProbeBlacklistedModel(model)
 	case platOther:
 		// 子平台按前缀定位：模型 ID 形如 <prefix>:<model>。
 		pfx := model
@@ -461,8 +459,6 @@ func platformModelIDs(platform string) []string {
 		}
 	case platWorkBuddy:
 		rows = workbuddyModelEntries()
-	case platTrae:
-		rows = trae2apiModelEntries()
 	case platOther:
 		rows = otherModelList()
 	}

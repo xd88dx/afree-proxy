@@ -1,6 +1,6 @@
 ---
 name: sync-upstream
-description: 同步 afree-proxy 六条上游线的完整流程与陷阱清单——fork 上游 foxy1402/cline-proxy 的 git merge 线（含 Cline 与 OpenCode 两个平台）、workbuddy2api-panel 与 XCool-603/trae2api 两条 vendor 三方合并线、freepi-magpie-plugin 的 Go 移植参考线（internal/freepi）、Trae 旧上游 Trae2api-cn 的内嵌授权助手比对线（仅 web_login.py 模板）、yetone/magpie 全平台参考线（纯参考不合并）。凡是要"同步上游/sync upstream/合并上游更新/GitHub 提示 behind/上游有新提交/更新 workbuddy vendor/更新 trae2api vendor/核对 Trae helper 上游/参考 magpie 的实现/跟进 freepi 插件"时使用，即使用户只说了"更新一下"。
+description: 同步 afree-proxy 各平台上游线的完整流程与陷阱清单——fork 上游 foxy1402/cline-proxy 的 git merge 线（含 Cline 与 OpenCode 两个平台）、misakano7545 面板族四条 vendor 克隆重建线（workbuddy2api-panel、traework2api-panel、xiaohuanxiong2api-panel、loomy2api-panel，统一由 scripts/vendor_misakano_panels.py 管理）、freepi-magpie-plugin 的 Go 移植参考线（internal/freepi）、yetone/magpie 全平台参考线（纯参考不合并）。旧 XCool-603/trae2api 与 Trae2api-cn 副线已于 2026-11-30 TraeWork 换基线时退役。凡是要"同步上游/sync upstream/合并上游更新/GitHub 提示 behind/上游有新提交/更新 vendor 树/跟进 freepi 插件"时使用，即使用户只说了"更新一下"。
 ---
 
 # 上游同步配方
@@ -9,18 +9,20 @@ description: 同步 afree-proxy 六条上游线的完整流程与陷阱清单—
 
 | | cline | workbuddy | opencode（主线） | opencode（副线） | trae（主线） | trae（副线） | freepi（主线） | 全平台参考线（magpie） |
 |---|---|---|---|---|---|---|---|---|
-| 上游 | `foxy1402/cline-proxy`（主线） | `misakano7545/workbuddy2api-panel`（主线） | `foxy1402/cline-proxy`（主线，与 cline 同一上游） | `jasonxu114514/opencode2api`（副线，只看更新、吸纳有价值逻辑） | `XCool-603/trae2api`（主线） | `autumnsentiment/Trae2api-cn`（副线，Python 项目、trae 更换基线前身，只看更新、吸纳有价值逻辑） | `pingmike2/freepi-magpie-plugin`（freepi.ai provider 插件，单文件 index.mjs，Go 移植参考线） | `yetone/magpie`（纯参考不合并） |
-| 对应平台 | Cline | WorkBuddy | OpenCode | OpenCode | TraeWork | TraeWork | FreePI | 全平台 |
-| 同步面 | 整个仓库网关/zen/cline 核心 | 仅 `modules/workbuddy2api/` vendor 独立 module | 同 cline | 无——读源码/提交评估，单点吸纳，MERGE.md 记基线 | 仅 `modules/trae2api/` vendor 独立 module | 仅 `internal/trae/trae2api_helper_script.go` 内嵌的 `web_login.py`（Python 引擎逻辑与 XCool 版本对应的部分：XCool 版是完全独立 Go 重写，不存在跨语言移植） | 无——读提交/diff 评估，按本仓形态单点吸纳（`internal/freepi/` 是 Go 移植非 vendor）；CLIENT_VERSION 随参考插件推进（服务端有最低版本闸），MERGE.md FreePI 节记基线 | 无——按需单点吸纳 |
+| 上游 | `foxy1402/cline-proxy`（主线） | `misakano7545/workbuddy2api-panel`（主线） | `foxy1402/cline-proxy`（主线，与 cline 同一上游） | `jasonxu114514/opencode2api`（副线，只看更新、吸纳有价值逻辑） | `misakano7545/traework2api-panel`（主线，2026-11-30 换线） | `misakano7545/xiaohuanxiong2api-panel`（主线，2026-11-30 立线） | `misakano7545/loomy2api-panel`（主线，2026-11-30 立线） | `pingmike2/freepi-magpie-plugin`（freepi.ai provider 插件，单文件 index.mjs，Go 移植参考线） | `yetone/magpie`（纯参考不合并） |
+| 对应平台 | Cline | WorkBuddy | OpenCode | OpenCode | TraeWork | xhxwork | loomy | FreePI | 全平台 |
+| 同步面 | 整个仓库网关/zen/cline 核心 | 仅 `modules/workbuddy2api/` vendor 独立 module | 同 cline | 无——读源码/提交评估，单点吸纳，MERGE.md 记基线 | 仅 `modules/traework2api/` vendor 独立 module（`scripts/vendor_misakano_panels.py` 整树拷贝 + 幂等注入） | 仅 `modules/xhx2api/` vendor 独立 module（同上） | 仅 `modules/loomy2api/` vendor 独立 module（同上） | 无——读提交/diff 评估，按本仓形态单点吸纳（`internal/freepi/` 是 Go 移植非 vendor）；CLIENT_VERSION 随参考插件推进（服务端有最低版本闸），MERGE.md FreePI 节记基线 | 无——按需单点吸纳 |
 
 **用户口径记忆**（触发时按这个走）：
 - cline → cline-proxy 主线
 - workbuddy → workbuddy2api-panel 主线
 - opencode → cline-proxy 主线 + opencode2api 副线（查看近期更新、吸纳有价值逻辑；2026-11-12 起主线停滞，副线为主观察面）
-- trae → XCool-603/trae2api 主线 + Trae2api-cn 副线（Python 项目，trae 更换基线前身，查看近期更新、吸纳有价值逻辑）
+- traework → misakano7545/traework2api-panel 主线（2026-11-30 换线，vendor 克隆重建；旧 XCool-603/trae2api 与 Trae2api-cn 副线已随换线退役）
+- xhxwork → misakano7545/xiaohuanxiong2api-panel 主线（2026-11-30 立线，vendor 克隆重建）
+- loomy → misakano7545/loomy2api-panel 主线（2026-11-30 立线，vendor 克隆重建）
 - freepi → pingmike2/freepi-magpie-plugin 移植参考线（版本 bump 吸收 + 闸门/头族变更评估）
 
-判别口诀：提到 cline/Nimbus/win → cline-proxy 主线；提到 WorkBuddy 面板/wb → workbuddy2api-panel 主线；提到 opencode/zen → cline-proxy 主线 + opencode2api 副线两条；提到 trae2api 引擎/vendor/TraeWork 网关 → XCool-603/trae2api 主线 + Trae2api-cn 副线；提到 web_login/授权助手 → Trae helper 比对线；提到 freepi/freepi.ai/FreePI → pingmike2/freepi-magpie-plugin 移植参考线；提到 magpie/某平台的现成实现 → 参考线。
+判别口诀：提到 cline/Nimbus/win → cline-proxy 主线；提到 WorkBuddy 面板/wb → workbuddy2api-panel 主线；提到 opencode/zen → cline-proxy 主线 + opencode2api 副线两条；提到 traework 引擎/vendor/TraeWork 网关 → misakano7545/traework2api-panel 主线；提到 xhxwork → misakano7545/xiaohuanxiong2api-panel 主线；提到 loomy → misakano7545/loomy2api-panel 主线；提到 freepi/freepi.ai/FreePI → pingmike2/freepi-magpie-plugin 移植参考线；提到 magpie/某平台的现成实现 → 参考线。
 
 **多条线都要更新时**：先做 fork 主线（改动大冲突多），再做两条 vendor 主线，最后做 Trae helper 比对、freepi 移植线与 opencode2api/magpie 副线评估。副线与移植参考线绝不 merge、不 vendor，只做「看近期更新、评估吸纳有价值逻辑」：读提交/源码，零吸纳写结论并记基线（MERGE.md 对应平台节），有价值的单点移植到本仓架构。
 
@@ -84,17 +86,25 @@ python scripts/sync_workbuddy.py --seal     # 冲突清零后登记新基线
 
 脚本前置条件与失败处理见 workbuddy-vendor.md。
 
-**TraeWork vendor 线**（2026-11-04 起，XCool-603/trae2api）：
+**TraeWork / xhxwork / loomy vendor 线**（2026-11-30 起，misakano7545 面板族）：
+
+三树统一由 `scripts/vendor_misakano_panels.py` 管理（整树拷贝 + 幂等注入，无三方合并——
+首次立线直接克隆重建，基线待首次上游同步时随 sync 流程建立）：
 
 ```bash
-# 源树 = D:/下载/Github/trae2api（git clone，已含上游全史 + textcall 本地修复 WIP；2026-11-27 勘误：原文本含字面 tab 且目录名 xcool 已不存在，与 scripts/vendor_trae2api.py SOURCE_ROOT 对齐）
-python scripts/sync_trae2api.py --report   # dry-run：看会合并什么
-python scripts/sync_trae2api.py            # 实际合并；冲突解决后 --seal 登记基线
-python scripts/sync_trae2api.py --pull     # 先 ff-only 拉上游（注意：源树 WIP 与上游同文件冲突时 pull 会失败，先在上游提交或还原）
-python scripts/sync_trae2api.py --seal     # 解决冲突后登记新基线
+# 源树 = D:/下载/Github/{traework2api,xiaohuanxiong2api,loomy2api}-panel-misakano
+python scripts/vendor_misakano_panels.py            # 全量 vendor 重建（三树）
+python scripts/vendor_misakano_panels.py traework2api # 只重建单树
 ```
 
-- 机制：`vendor_trae2api.py` 整树拷贝 12 子包 + import 前缀重写 + **幂等改写**（出口接管 `traectl.StoreHTTPClient`、反代开关 `pool.RoutingAllowed`、`AccountAddedHook`/`SetLabel`、console fetch 基址 `/admin/trae2api/api`、契约测试候选路径）+ `scripts/trae2api-afree.patch` 重放（另一会话的 textcall 兜底修复；以 chat.go 出现 `newTextCallFilter(` 判定已应用则跳过）。
+- 机制：整树拷贝 `internal/` 到 `modules/<x>/internal/`（独立 module，module 路径与上游
+  一致 import 零改写）+ 幂等注入（panel app.js fetch 基址 `/panel/api/`→`api/`、
+  pool `RoutingAllowed`/`AccountAddedHook` 钩子、traework 的 upstream discovery 钩子）+
+  根门面 `afree_bridge.go` 由 EXTRA_ROOT_PRESERVE 保留。cmd/server/config.go 按 wb 同款
+  拷为 `internal/config` 库包（package main → package config）。
+- 上游更新这些树时：重跑本脚本即从源树 HEAD 重建；桥接层需要的符号新增时先在门面补导出
+  （上游重构漂移在编译期暴露），再改桥接层。
+
 - **改写锚点随上游漂移时**：vendor 脚本对计数不匹配直接 RuntimeError 报锚点失效——修 `scripts/vendor_trae2api.py` 的 REWRITES（计数支持元组，写法参照 `vendor_workbuddy.py` 的 EGRESS_REWRITES）。
 - 源树 WIP 白名单：`internal/server/{chat,server}.go` 修改 + `textcall{,_test}.go` 新增是**合法**（与补丁同源）；`internal/` 下出现清单外未提交内容会被拒绝同步。
 - 上游若自行合并了 textcall 修复：补丁 `git apply --check` 失败 → 从 vendor 脚本移除补丁引用并记录台账。

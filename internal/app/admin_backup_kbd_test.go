@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"afree-proxy/internal/trae"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/zen"
 )
 
 // 2026-11-19 备份缺口补齐的导入验证：wkbd 三段（走池/账号意志/shareOptimize）、
-// trae 走池+分域倍率、zen 走池此前不随备份迁移，跨机迁移后全部回落默认值。
+// zen 走池此前不随备份迁移，跨机迁移后全部回落默认值。（trae 两段随 2026-11-30
+// 平台换基线移除。）
 func TestConfigImportPlatformKbdSegments(t *testing.T) {
 	setupBindingTest(t, nil)
 
@@ -21,7 +21,6 @@ func TestConfigImportPlatformKbdSegments(t *testing.T) {
 		k.ShareOptimize = &workbuddy.WkbdShareOptimize{Enabled: true, Cron: "0 3 * * *"}
 	})
 	zen.MutateZenConfigFile(func(z *zen.ZenConfigFileData) { z.ZenUseProxies = kbdBoolPtr(true) })
-	trae.MutateTraeConfig(func(tc *trae.TraeConfigData) { tc.ModelRateFilterCN = kbdFloatPtr(0.1) })
 
 	t.Run("旧备份无新段：现值不动", func(t *testing.T) {
 		body := `{"version":3,"accounts":[]}`
@@ -50,10 +49,7 @@ func TestConfigImportPlatformKbdSegments(t *testing.T) {
 			"workbuddyAccountPrefs": {
 				"uid-one": {"poolEnabled": true, "accountEnabled": false, "nicknameLocked": true}
 			},
-			"zenUseProxies": false,
-			"traeUseProxies": false,
-			"traeRateFilterCN": 0.3,
-			"traeRateFilterIntl": 0.5
+			"zenUseProxies": false
 		}`
 		req := httptest.NewRequest("POST", "/admin/api/config/import", strings.NewReader(body))
 		rr := httptest.NewRecorder()
@@ -73,13 +69,6 @@ func TestConfigImportPlatformKbdSegments(t *testing.T) {
 		}
 		if v := zen.ZenConfigUseProxies(); v == nil || *v != false {
 			t.Fatalf("zenUseProxies 应为 false, got %v", v)
-		}
-		if v := trae.TraeConfigUseProxies(); v == nil || *v != false {
-			t.Fatalf("traeUseProxies 应为 false, got %v", v)
-		}
-		cn, intl := trae.TraeConfigRateFilters()
-		if cn == nil || *cn != 0.3 || intl == nil || *intl != 0.5 {
-			t.Fatalf("trae 分域倍率应还原 cn=0.3 intl=0.5, got %v/%v", cn, intl)
 		}
 	})
 }

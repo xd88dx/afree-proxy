@@ -1,13 +1,17 @@
 package app
 
 import (
+	"encoding/json"
+
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/reqlog"
 
 	"afree-proxy/internal/cline"
-	"afree-proxy/internal/trae"
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/traework"
 	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/zen"
 	"log"
 	"net/http"
@@ -39,7 +43,9 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 	zenKeys := clearOpenCodeKeysForDataDelete()
 	otherKeys := clearOtherKeysForDataDelete()
 	freepiKeys := clearFreepiKeysForDataDelete()
-	traeAccounts := clearTrae2apiAccountsForDataDelete()
+	traeworkAccounts := clearMisakanoAccountsForDataDelete("traework")
+	xhxworkAccounts := clearMisakanoAccountsForDataDelete("xhxwork")
+	loomyAccounts := clearMisakanoAccountsForDataDelete("loomy")
 	sessions := clearZenSessionsForDataDelete()
 	endpoints := clearZenEndpointsForDataDelete()
 	workbuddyAccounts := clearWorkbuddyAccountsForDataDelete()
@@ -58,7 +64,9 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 			"opencodeKeys":      zenKeys,
 			"otherKeys":         otherKeys,
 			"freepiKeys":        freepiKeys,
-			"traeAccounts":      traeAccounts,
+			"traeworkAccounts":  traeworkAccounts,
+			"xhxworkAccounts":   xhxworkAccounts,
+			"loomyAccounts":     loomyAccounts,
 			"sessions":          sessions,
 			"endpoints":         endpoints,
 			"workbuddyAccounts": workbuddyAccounts,
@@ -214,42 +222,44 @@ func clearRequestLogsForDataDelete() {
 	reqlog.ClearForDataDelete()
 }
 
-// clearTrae2apiAccountsForDataDelete 清空 TraeWork 账号：删除全部快照文件 +
-// 清空路由参与表与出口绑定，然后重启 vendored 子系统（渠道按空账号重建）。
-func clearTrae2apiAccountsForDataDelete() int {
-	accountsDir := filepath.Join(traeDataDir(), "accounts")
-	entries, _ := os.ReadDir(accountsDir)
+// clearMisakanoAccountsForDataDelete 清空 misakano 三平台的账号事实：
+// 删 auths/ 凭据文件 + 清路由表 + 池清空（traework/xhxwork 池有 Remove；
+// 统一从平台配置文件删除 routing 段）。返回删除的凭据文件数。
+func clearMisakanoAccountsForDataDelete(platform string) int {
+	var dir string
+	switch platform {
+	case "traework":
+		dir = traework.DataDir()
+	case "xhxwork":
+		dir = xhxwork.DataDir()
+	case "loomy":
+		dir = loomy.DataDir()
+	default:
+		return 0
+	}
+	authsDir := filepath.Join(dir, "auths")
+	entries, _ := os.ReadDir(authsDir)
 	n := 0
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		if err := os.Remove(filepath.Join(accountsDir, e.Name())); err != nil && !os.IsNotExist(err) {
-			log.Printf("trae2api data delete: remove %s failed: %v", e.Name(), err)
+		if err := os.Remove(filepath.Join(authsDir, e.Name())); err != nil && !os.IsNotExist(err) {
+			log.Printf("%s data delete: remove %s failed: %v", platform, e.Name(), err)
 			continue
 		}
 		n++
 	}
-	traeBindingsMu.Lock()
-	loadTraeBindingsLocked()
-	if len(*traeBindings) > 0 {
-		*traeBindings = map[string]trae2apiProxyBinding{}
-		saveTraeBindingsLocked()
-	}
-	traeBindingsMu.Unlock()
-	traeRoutingMu.Lock()
-	loadTraeRoutingLocked()
-	if len(*traeRouting) > 0 {
-		*traeRouting = map[string]bool{}
-		saveTraeRoutingLocked()
-	}
-	traeRoutingMu.Unlock()
-	// displayOrder 随账号关联清空（2026-11-27 审计 S11）：UID 顺序意志残留会
-	// 在重加账号后经 Trae2apiApplyDisplayOrder 回放复活；TraeDisplayOrderSave(nil)
-	// 同步清内存副本与 trae-config.json 段。
-	trae.TraeDisplayOrderSave(nil)
-	if n > 0 {
-		_ = trae2apiRestart()
+	// 路由表清零（tw-config/xhx-config/loomy-config.json 的 routing 段）。
+	cfgPath := filepath.Join(dir, platform+"-config.json")
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		var m map[string]any
+		if json.Unmarshal(raw, &m) == nil {
+			delete(m, "routing")
+			if out, err := json.MarshalIndent(m, "", "  "); err == nil {
+				_ = os.WriteFile(cfgPath, out, 0o600)
+			}
+		}
 	}
 	return n
 }

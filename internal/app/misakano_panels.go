@@ -1,0 +1,410 @@
+package app
+
+// misakano_panels.go —— misakano 面板族三平台（traework/xhxwork/loomy）的
+// app 装配与面板管理 API（2026-11-30 平台基线变更）。
+//
+// 装配职责：
+//   - Start 三个子系统（失败只打日志，平台闸按 nil 子系统 503）；
+//   - 出站接管（applyPlatformEgress，见 traework_egress.go）；
+//   - 面板挂载（/admin/traework/ /admin/xhxwork/ /admin/loomy/，管理会话
+//     Cookie 复用——vendor 面板 APIKey 恒空，门禁在 /admin 会话）。
+//
+// 管理 API（/admin/api/<x>/*）：账号列表/启停（反代开关，新增身份默认禁用）、
+// 删除、批量启停、走池开关、配置读写（引擎 config JSON 透传）、面板摘要
+//（dashboard/统计卡消费）。
+
+import (
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"os"
+
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/panel"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
+)
+
+// initMisakanoPanels Start 三子系统 + 出站接管 + 面板挂载（StartProxy 早期
+// 调用一次，mux 是 /admin 静态路由的宿主）。
+func initMisakanoPanels() {
+	if _, err := traework.Start(); err != nil {
+		log.Printf("traework start: %v", err)
+	}
+	if _, err := xhxwork.Start(); err != nil {
+		log.Printf("xhxwork start: %v", err)
+	}
+	if _, err := loomy.Start(); err != nil {
+		log.Printf("loomy start: %v", err)
+	}
+	applyPlatformEgress()
+}
+
+// MountMisakanoPanels 把三块源面板挂到指定 mux（proxy.go 装配点调用）。
+func MountMisakanoPanels(mux *http.ServeMux) {
+	mux.Handle("/admin/traework/", panel.AdminAuthMiddleware(traeworkAdminHandler()))
+	mux.Handle("/admin/xhxwork/", panel.AdminAuthMiddleware(xhxworkAdminHandler()))
+	mux.Handle("/admin/loomy/", panel.AdminAuthMiddleware(loomyAdminHandler()))
+}
+
+func traeworkAdminHandler() http.HandlerFunc { return traework.Current().AdminHandler() }
+func xhxworkAdminHandler() http.HandlerFunc  { return xhxwork.Current().AdminHandler() }
+func loomyAdminHandler() http.HandlerFunc    { return loomy.Current().AdminHandler() }
+
+// ============ 管理 API handlers ============
+
+// misakanoAccountRow 账号列表行的统一形状（前端三张表共用渲染器）。
+type misakanoAccountRow struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname,omitempty"`
+	Disabled bool   `json:"disabled"`
+	Cooling  bool   `json:"cooling"`
+	Routing  bool   `json:"routing"`
+	Credits  any    `json:"credits,omitempty"`
+	Detail   any    `json:"detail,omitempty"`
+}
+
+// ---- traework ----
+
+func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	rows := make([]misakanoAccountRow, 0, 16)
+	for _, st := range s.Pool.List() {
+		rows = append(rows, misakanoAccountRow{
+			ID:       st.UID,
+			Nickname: st.Nickname,
+			Disabled: st.Disabled,
+			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
+			Routing:  traework.RoutingEnabled(st.UID),
+			Detail:   st,
+		})
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+		"accounts": rows,
+		"routable": traework.RoutableCount(),
+	}})
+}
+
+func handleTraeworkRouting(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UID     string `json:"uid"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
+		return
+	}
+	traework.SetRoutingEnabled(body.UID, *body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+func handleTraeworkRoutingAll(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
+		return
+	}
+	n := traework.SetRoutingAll(*body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"updated": n}})
+}
+
+func handleTraeworkDelete(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID string `json:"uid"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
+		return
+	}
+	if _, ok := s.Pool.Remove(body.UID); !ok {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	// 凭据文件落盘（auths/ 里删文件；引擎 Save 由 flusher 兜底，这里显式触发）。
+	_ = os.Remove(traework.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+		"config":    s.Cfg,
+		"routable":  traework.RoutableCount(),
+		"accounts":  len(s.Pool.List()),
+		"useProxies": traework.UseProxies(),
+	}})
+}
+
+func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
+		return
+	}
+	// 两种形态：{"useProxies": bool}（走池开关快捷保存）或整份引擎 config 补丁。
+	var probe struct {
+		UseProxies *bool `json:"useProxies"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	if probe.UseProxies != nil {
+		traework.SetUseProxies(probe.UseProxies)
+		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		return
+	}
+	restart, err := traework.SaveConfigPatch(raw)
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
+}
+
+// ---- xhxwork（与 traework 同构）----
+
+func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	rows := make([]misakanoAccountRow, 0, 16)
+	for _, st := range s.Pool.List() {
+		rows = append(rows, misakanoAccountRow{
+			ID:       st.UID,
+			Nickname: st.Nickname,
+			Disabled: st.Disabled,
+			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
+			Routing:  xhxwork.RoutingEnabled(st.UID),
+			Detail:   st,
+		})
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+		"accounts": rows,
+		"routable": xhxwork.RoutableCount(),
+	}})
+}
+
+func handleXhxworkRouting(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UID     string `json:"uid"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
+		return
+	}
+	xhxwork.SetRoutingEnabled(body.UID, *body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+func handleXhxworkRoutingAll(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
+		return
+	}
+	n := xhxwork.SetRoutingAll(*body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"updated": n}})
+}
+
+func handleXhxworkDelete(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID string `json:"uid"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
+		return
+	}
+	if _, ok := s.Pool.Remove(body.UID); !ok {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	_ = os.Remove(xhxwork.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+func handleXhxworkConfig(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+		"config":    s.Cfg,
+		"routable":  xhxwork.RoutableCount(),
+		"accounts":  len(s.Pool.List()),
+		"useProxies": xhxwork.UseProxies(),
+	}})
+}
+
+func handleXhxworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
+		return
+	}
+	var probe struct {
+		UseProxies *bool `json:"useProxies"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	if probe.UseProxies != nil {
+		xhxwork.SetUseProxies(probe.UseProxies)
+		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		return
+	}
+	restart, err := xhxwork.SaveConfigPatch(raw)
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
+}
+
+// ---- loomy ----
+
+func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
+	s := loomy.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
+		return
+	}
+	rows := make([]misakanoAccountRow, 0, 16)
+	for _, a := range s.Pool.All() {
+		rows = append(rows, misakanoAccountRow{
+			ID:       a.Name,
+			Disabled: !a.Enabled,
+			Cooling:  a.Paused,
+			Routing:  loomy.RoutingEnabled(a.Name),
+		})
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+		"accounts": rows,
+		"routable": loomy.RoutableCount(),
+	}})
+}
+
+func handleLoomyRouting(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.Name == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name and enabled are required"})
+		return
+	}
+	loomy.SetRoutingEnabled(body.Name, *body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+func handleLoomyRoutingAll(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
+		return
+	}
+	n := loomy.SetRoutingAll(*body.Enabled)
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"updated": n}})
+}
+
+func handleLoomyDelete(w http.ResponseWriter, r *http.Request) {
+	s := loomy.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Name == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
+		return
+	}
+	s.Pool.Remove(body.Name)
+	_ = os.Remove(loomy.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.Name + ".json")
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+func handleLoomyConfig(w http.ResponseWriter, r *http.Request) {
+	s := loomy.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+		"config":    s.Cfg,
+		"routable":  loomy.RoutableCount(),
+		"accounts":  s.Pool.Count(),
+		"useProxies": loomy.UseProxies(),
+	}})
+}
+
+func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
+	s := loomy.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
+		return
+	}
+	var probe struct {
+		UseProxies *bool `json:"useProxies"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	if probe.UseProxies != nil {
+		loomy.SetUseProxies(probe.UseProxies)
+		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		return
+	}
+	if err := loomy.SaveConfigPatch(raw); err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// readJSONBody 限长 JSON 解码（1MB；管理 API 无更大合法体）。
+func readJSONBody(r *http.Request, v any) error {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, v)
+}

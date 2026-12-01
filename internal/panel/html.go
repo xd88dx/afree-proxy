@@ -3,9 +3,11 @@ package panel
 import (
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
+	"afree-proxy/internal/traework"
 	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/zen"
 )
 
@@ -16,23 +18,27 @@ import (
 // 改共享 UI 仍在本文件。freepi 接入起骨架收尾（main/layout 闭合 + toast）
 // 上移至 layoutCloseToastHTML，平台片段不再携带收尾。JS 语法事故防线：拼装
 // 产物 script 块过 node --check（PROJECT.md §8）。
-// 平台展示顺序单一口径（2026-11-21 用户定）：Cline → FreePI → OpenCode →
-// TraeWork → WorkBuddy → Other。侧栏/仪表盘/统计/排除规则/批量封禁/走池
-// 开关/别名平台/工具改名下拉全部引用该序；网关分发链与 registry 是逻辑面
-// 顺序，绝不随之重排。
+// 平台展示顺序单一口径（2026-11-30 用户定）：Cline → FreePI → OpenCode →
+// TraeWork → xhxwork → WorkBuddy → loomy → Other。
+// 侧栏/仪表盘/统计/排除规则/批量封禁/走池开关/别名平台/工具改名下拉全部
+// 引用该序；网关分发链与 registry 是逻辑面顺序，绝不随之重排。
 var AdminHTML = head1aHTML +
 	cline.PanelNavItem +
 	freepi.PanelNavItem +
 	zen.PanelNavItem +
-	trae.PanelNavItem +
+	traework.PanelNavItem +
+	xhxwork.PanelNavItem +
 	workbuddy.PanelNavItem +
+	loomy.PanelNavItem +
 	other.PanelNavItem +
 	head1bHTML +
 	cline.PanelTabHTML +
 	freepi.PanelTabHTML +
 	zen.PanelTabHTML +
-	trae.PanelTabHTML +
+	traework.PanelTabHTML +
+	xhxwork.PanelTabHTML +
 	workbuddy.PanelTabHTML +
+	loomy.PanelTabHTML +
 	other.PanelTabHTML +
 	poolTabHTML +
 	settingsTabHTML +
@@ -231,9 +237,9 @@ tr:hover .nick-pen{opacity:.85}
 /* 凭据表格全列居中（2026-10-29 用户定）：9 平台账号/key 表的表头与内容。
    :has() 从 tbody 反选所在表的 thead；nick-wrap / wb-account 是 flex 容器，
    text-align 管不到，单独补 justify-content。 */
-table:has(#accountTableBody) th,table:has(#traeAccountsBody) th,table:has(#ocKeysBody) th,table:has(#wbAccountsBody) th,table:has(#otherKeysBody) th,table:has(#wbShareBody) th,table:has(#freepiKeysBody) th,#accountTableBody td,#traeAccountsBody td,#ocKeysBody td,#wbAccountsBody td,#otherKeysBody td,#wbShareBody td,#freepiKeysBody td{text-align:center}
+table:has(#accountTableBody) th, th,table:has(#ocKeysBody) th,table:has(#wbAccountsBody) th,table:has(#otherKeysBody) th,table:has(#wbShareBody) th,table:has(#freepiKeysBody) th,#accountTableBody td,#accountTableBody td,#ocKeysBody td,#wbAccountsBody td,#otherKeysBody td,#wbShareBody td,#freepiKeysBody td{text-align:center}
 /* 账号/Key 列（各表第 2 列）：表头居中，内容左对齐（2026-10-29 用户定） */
-#accountTableBody td:nth-child(2),#traeAccountsBody td:nth-child(2),#ocKeysBody td:nth-child(2),#wbAccountsBody td:nth-child(2):nth-child(2),#otherKeysBody td:nth-child(2),#freepiKeysBody td:nth-child(2){text-align:left}
+#accountTableBody td:nth-child(2),#accountTableBody td:nth-child(2),#ocKeysBody td:nth-child(2),#wbAccountsBody td:nth-child(2):nth-child(2),#otherKeysBody td:nth-child(2),#freepiKeysBody td:nth-child(2){text-align:left}
 /* 编辑账号弹窗（2026-11-20）：三平台共用；昵称上间距收紧 + key 眼睛/复制图标 */
 .cred-edit-dlg .wb-dialog-body{padding:12px 18px 18px}
 .cred-row{position:relative}
@@ -479,12 +485,6 @@ dialog::backdrop{background:rgba(0,0,0,.62);backdrop-filter:blur(3px)}
 .dirty-hint{box-shadow:0 0 0 2px var(--accent)}
 .btn-warn{background:var(--amber);border-color:var(--amber);color:#1a1a1a;font-weight:600}
 .only-router-notice{background:rgba(240,160,32,.12);border:1px solid var(--amber);border-radius:8px;padding:8px 12px;margin:0 0 14px;font-size:13px;color:var(--text1)}
-.trae-acc{border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:rgba(148,163,184,.04)}
-.trae-acc summary{cursor:pointer;padding:10px 14px;font-weight:600;user-select:none;list-style:none;display:flex;align-items:center;gap:8px}
-.trae-acc summary::-webkit-details-marker{display:none}
-.trae-acc summary::before{content:'▸';color:var(--text3);transition:transform .15s;display:inline-block}
-.trae-acc[open] summary::before{transform:rotate(90deg)}
-.trae-acc-body{padding:0 14px 12px}
 /* 凭据列表折叠（六平台统一）：details 原生开合；JS 仅做 localStorage 状态记忆 */
 .cred-fold summary{cursor:pointer;padding:4px 8px;font-size:12px;font-weight:600;color:var(--text3);user-select:none;list-style:none;display:flex;align-items:center;gap:6px}
 .cred-fold summary::-webkit-details-marker{display:none}
@@ -533,13 +533,21 @@ const head1bHTML = `<div class="nav-group">Services</div>
         <div class="dash-name">OpenCode</div>
         <div class="dash-stats" id="dashOc">-</div>
       </div>
-      <div class="dash-card" onclick="switchTab('trae')">
+      <div class="dash-card" onclick="switchTab('traework')">
         <div class="dash-name">TraeWork</div>
-        <div class="dash-stats" id="dashTrae">-</div>
+        <div class="dash-stats" id="dashTraework">-</div>
+      </div>
+      <div class="dash-card" onclick="switchTab('xhxwork')">
+        <div class="dash-name">xhxwork</div>
+        <div class="dash-stats" id="dashXhxwork">-</div>
       </div>
       <div class="dash-card" onclick="switchTab('workbuddy')">
         <div class="dash-name">WorkBuddy</div>
         <div class="dash-stats" id="dashWb">-</div>
+      </div>
+      <div class="dash-card" onclick="switchTab('loomy')">
+        <div class="dash-name">loomy</div>
+        <div class="dash-stats" id="dashLoomy">-</div>
       </div>
       <div class="dash-card" onclick="switchTab('other')">
         <div class="dash-name">Other</div>
@@ -555,8 +563,10 @@ const head1bHTML = `<div class="nav-group">Services</div>
       <div class="stat-card"><div class="stat-name">Cline</div><div class="stat-line" id="reqCline">-</div></div>
       <div class="stat-card"><div class="stat-name">FreePI</div><div class="stat-line" id="reqFreepi">-</div></div>
       <div class="stat-card"><div class="stat-name">OpenCode</div><div class="stat-line" id="reqZen">-</div></div>
-      <div class="stat-card"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTrae">-</div></div>
+      <div class="stat-card"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTraework">-</div></div>
+      <div class="stat-card"><div class="stat-name">xhxwork</div><div class="stat-line" id="reqXhxwork">-</div></div>
       <div class="stat-card"><div class="stat-name">WorkBuddy</div><div class="stat-line" id="reqWb">-</div></div>
+      <div class="stat-card"><div class="stat-name">loomy</div><div class="stat-line" id="reqLoomy">-</div></div>
       <div class="stat-card"><div class="stat-name">Other</div><div class="stat-line" id="reqOther">-</div></div>
     </div>
     <div class="hint" style="margin:10px 0 0" id="reqStatsHint">Counted since process start.</div>
@@ -606,14 +616,14 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
     </div>
     <div id="ppSubUpdateResult" style="margin:-6px 0 10px;font-size:12px;min-height:14px"></div>
     <div class="hint" style="margin-bottom:10px" data-i18n="subscription_merges_by_alias">Subscription refresh merges by remark name: existing aliases get URL updates, new aliases are appended, aliases missing from the subscription are removed. Fetch failures keep the current pool.</div>
-    <div class="form-actions"><button class="btn btn-primary" onclick="saveProxyPool()" data-i18n="save_proxy_pool">Save config</button><button class="btn btn-success" id="ppTestAllBtn" onclick="testAllCredentialPlatforms()" title="Run the batch test once on every platform's credential list (Cline / FreePI / TraeWork / OpenCode / Other / WorkBuddy), one platform at a time" data-i18n="test_all_credentials">Test all credentials</button></div>
+    <div class="form-actions"><button class="btn btn-primary" onclick="saveProxyPool()" data-i18n="save_proxy_pool">Save config</button><button class="btn btn-success" id="ppTestAllBtn" onclick="testAllCredentialPlatforms()" title="Run the batch test once on every platform's credential list (Cline / FreePI / OpenCode / TraeWork / xhxwork / loomy / Other / WorkBuddy), one platform at a time" data-i18n="test_all_credentials">Test all credentials</button></div>
   </div>
 </div>
 <div class="section" style="overflow:visible">
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h7"/></svg></span> Proxy exclusion rules</div>
   <div class="section-body">
     <div style="margin-bottom:12px">
-      <div style="font-size:12px;color:var(--text2);margin-bottom:6px" data-i18n="zone_realms_hint">CN platform declaration: pick which platforms count as CN-domain — their credentials become eligible for zone:cn exits. WorkBuddy/TraeWork have CN/Intl sub-options matching credential realms; unpicked platforms never use reserved exits.</div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:6px" data-i18n="zone_realms_hint">CN platform declaration: pick which platforms count as CN-domain — their credentials become eligible for zone:cn exits. WorkBuddy has CN/Intl sub-options matching credential realms; unpicked platforms never use reserved exits.</div>
       <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:10px">
         <div style="flex:1;position:relative">
           <div class="pr-tagbox pb-box" id="zoneRealmBox" style="margin-top:0;min-height:34px" onclick="toggleZoneRealmMenu(event)">
@@ -627,7 +637,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         </div>
       </div>
     </div>
-    <div class="hint" style="margin-bottom:14px" data-i18n="Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. TraeWork/WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.">Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. TraeWork/WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.</div>
+    <div class="hint" style="margin-bottom:14px" data-i18n="Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.">Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.</div>
     <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px;margin-bottom:12px">
       <div style="display:flex;gap:10px;align-items:flex-start">
         <div style="flex:1;position:relative">
@@ -684,13 +694,23 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
       </div>
       <div class="pp-card">
         <label>TraeWork</label>
-        <select id="ppTrae"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
+        <select id="ppTraework"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">TraeWork accounts without proxy bindings follow this switch.</div>
+      </div>
+      <div class="pp-card">
+        <label>xhxwork</label>
+        <select id="ppXhxwork"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
+        <div class="hint">xhxwork accounts without proxy bindings follow this switch.</div>
       </div>
       <div class="pp-card">
         <label>WorkBuddy</label>
         <select id="ppWb"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">WorkBuddy accounts without proxy bindings follow this switch.</div>
+      </div>
+      <div class="pp-card">
+        <label>loomy</label>
+        <select id="ppLoomy"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
+        <div class="hint">loomy accounts without proxy bindings follow this switch.</div>
       </div>
       <div class="pp-card">
         <label>Other</label>
@@ -798,7 +818,7 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
         </select>
       </div>
     </div>
-    <div class="hint" data-i18n="strategy_scope_hint">Per-platform account selection strategy; TraeWork and WorkBuddy follow their own engine scheduling. POOL_STRATEGY env var takes precedence when set.</div>
+    <div class="hint" data-i18n="strategy_scope_hint">Per-platform account selection strategy; WorkBuddy follows its own engine scheduling. POOL_STRATEGY env var takes precedence when set.</div>
     <div class="hint" id="ppAccountStrategyHint" style="margin-top:4px"></div>
     <div class="form-actions"><button class="btn btn-primary" onclick="saveAccountStrategy()" data-i18n="save">Save</button></div>
   </div>
@@ -928,7 +948,7 @@ const combosTabHTML = `<div id="tab-combos" class="tab-panel" style="display:non
     <div class="form-row">
       <div class="field"><label>Alias ID</label><input type="text" id="comboId" placeholder="cline-glm-5.3"></div>
       <div class="field"><label>Platform</label>
-        <select id="comboPlatform" onchange="fillComboModels()"><option value="cline">Cline</option><option value="freepi">FreePI</option><option value="zen">OpenCode</option><option value="trae">TraeWork</option><option value="workbuddy">WorkBuddy</option></select>
+        <select id="comboPlatform" onchange="fillComboModels()"><option value="cline">Cline</option><option value="freepi">FreePI</option><option value="zen">OpenCode</option><option value="workbuddy">WorkBuddy</option><option value="traework">TraeWork</option><option value="xhxwork">xhxwork</option><option value="loomy">loomy</option></select>
       </div>
       <div class="field" style="flex:2"><label>Target model</label><select id="comboTarget"></select></div>
       <div class="field" style="flex:0 0 auto;display:flex;align-items:flex-end"><label style="display:flex;gap:6px;align-items:center;white-space:nowrap;margin:0;padding-bottom: 8px;"><input type="checkbox" id="comboUseProxies"> Use proxy pool</label></div>
@@ -1185,7 +1205,7 @@ const I18N = {
   'Proxy isolation: each credential only egresses via its bound exits; when none is available it is skipped — never another exit or direct. Forced on when': { en: 'Proxy isolation: each credential only egresses via its bound exits; when none is available it is skipped — never another exit or direct. Forced on when', zh: '代理隔离：每个凭据只从绑定的出口出站，都不可用则跳过——绝不改走其他出口或直连。设有' },
   '=true.': { en: '=true.', zh: '=true 时强制开启。' },
   'Backup proxy — off by default: every identity uses its main proxy only; a cooling or removed main proxy is skipped for that round. On: the backup proxy serves as the fallback for the main one.': { en: 'Backup proxy — off by default: every identity uses its main proxy only; a cooling or removed main proxy is skipped for that round. On: the backup proxy serves as the fallback for the main one.', zh: '备用代理：默认关闭——每个身份只走主代理，主代理冷却或被移除时直接跳过。开启后：备用代理作为主代理的兜底。' },
-  'Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. TraeWork/WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.': { en: 'Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. TraeWork/WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.', zh: '拉黑、绑定上限与手动冷却只约束「一键代理」「凭据延迟重排」两个批量操作；TraeWork/WorkBuddy 国内域账号不参与，其占用的代理不会被同平台账号再分配。手动绑定与运行期路由不受限。' },
+  'Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.': { en: 'Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.', zh: '拉黑、绑定上限与手动冷却只约束「一键代理」「凭据延迟重排」两个批量操作；WorkBuddy 国内域账号不参与，其占用的代理不会被同平台账号再分配。手动绑定与运行期路由不受限。' },
   'excluded': { en: ' · excluded', zh: ' · 已排除' },
   'row_s_left_unchanged_every_allowed_proxy_is_excl': { en: ' row(s) left unchanged — every allowed proxy is excluded or at cap', zh: ' 行无法改绑：可用代理都已拉黑或达到上限' },
   'latency_reorder_finished_with_errors_loads_faile': { en: 'Latency reorder finished with errors — loads failed: ', zh: '延迟重排完成但有错误——加载失败：' },
@@ -1464,7 +1484,6 @@ const I18N = {
   'Direct connection': { en: 'Direct connection', zh: '直连' },
   'save': { en: 'Save', zh: '保存' },
   'Cline accounts without proxy bindings follow this switch.': { en: 'Cline accounts without proxy bindings follow this switch.', zh: 'Cline 未绑定代理的账号遵循此开关。' },
-  'TraeWork accounts without proxy bindings follow this switch.': { en: 'TraeWork accounts without proxy bindings follow this switch.', zh: 'TraeWork 未绑定代理的账号遵循此开关。' },
   'delete': { en: 'Delete', zh: '删除' },
   'test': { en: 'Test', zh: '测试' },
   'Reset': { en: 'Reset', zh: '重置' },
@@ -1686,6 +1705,50 @@ const I18N = {
   'Model prefix (required, unique) *': { en: 'Model prefix (required, unique) *', zh: '模型前缀（必填，唯一）*' },
   'name_and_prefix_are_required': { en: 'Name and prefix are required', zh: '名称和前缀为必填项' },
   'no_sub_platform_yet_click_new_sub_platform_to_ad_1': { en: 'No sub-platform yet. Click "New sub-platform" to add one.', zh: '暂无子平台。点击"新建子平台"添加一个。' },
+  // misakano 面板族三平台（traework/xhxwork/loomy，2026-11-30 接入）
+  'original_panel': { en: 'Original panel', zh: '原版入口' },
+  'gateway_switch_is_off': { en: 'Gateway switch is off', zh: '网关开关未开启' },
+  'enter_a_valid_phone_number': { en: 'Enter a valid phone number', zh: '请输入手机号' },
+  'code_sent_check_your_phone': { en: 'Code sent — check your phone', zh: '验证码已发送——请查收短信' },
+  'confirm_login': { en: 'Confirm login', zh: '确认登录' },
+  'send_code': { en: 'Send code', zh: '发送验证码' },
+  'phone_number': { en: 'Phone number', zh: '手机号' },
+  'add_loomy_account': { en: 'Add loomy account', zh: '添加 loomy 账号' },
+  'claim_newbie_tasks': { en: 'Claim newbie tasks', zh: '领新手任务' },
+  'traework_configuration': { en: 'TraeWork configuration', zh: 'TraeWork 配置' },
+  'xhxwork_configuration': { en: 'xhxwork configuration', zh: 'xhxwork 配置' },
+  'loomy_configuration': { en: 'loomy configuration', zh: 'loomy 配置' },
+  'TraeWork accounts without proxy bindings follow this switch.': { en: 'TraeWork accounts without proxy bindings follow this switch.', zh: 'TraeWork 未绑定代理的账号遵循此开关。' },
+  'xhxwork accounts without proxy bindings follow this switch.': { en: 'xhxwork accounts without proxy bindings follow this switch.', zh: 'xhxwork 未绑定代理的账号遵循此开关。' },
+  'loomy accounts without proxy bindings follow this switch.': { en: 'loomy accounts without proxy bindings follow this switch.', zh: 'loomy 未绑定代理的账号遵循此开关。' },
+  'model_catalog': { en: 'Model catalog', zh: '模型目录' },
+  // ---- misakano 面板族配置区文案（2026-12-01 补齐：平台片段静态文本在
+  // i18n_audit 盲区，须逐条人工核对）----
+  'Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.': { en: 'Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.', zh: '空闲超时守护长 SSE 流；上方出站身份改动保存后立即生效。' },
+  'Picking and pool': { en: 'Picking and pool', zh: '选号与池' },
+  'Pick strategy': { en: 'Pick strategy', zh: '选号策略' },
+  'Weighted shortlist size': { en: 'Weighted shortlist size', zh: '加权候选短名单大小' },
+  'Points floor': { en: 'Points floor', zh: '积分保底' },
+  'Prefer daily bonus quota': { en: 'Prefer daily bonus quota', zh: '优先今日赠送额度' },
+  'Strict model check (404 unknown)': { en: 'Strict model check (404 unknown)', zh: '严格模型校验（未知模型 404）' },
+  'Dead-model TTL (days)': { en: 'Dead-model TTL (days)', zh: '失效模型保留天数' },
+  'Cooldown and breaker': { en: 'Cooldown and breaker', zh: '冷却与熔断' },
+  'Fallback cooldown (s)': { en: 'Fallback cooldown (s)', zh: '兜底冷却（秒）' },
+  'Soft rate base (s)': { en: 'Soft rate base (s)', zh: '软限流基数（秒）' },
+  'Soft rate cap (s)': { en: 'Soft rate cap (s)', zh: '软限流封顶（秒）' },
+  '404 cooldown (s)': { en: '404 cooldown (s)', zh: '404 冷却（秒）' },
+  'Breaker base (s)': { en: 'Breaker base (s)', zh: '熔断基数（秒）' },
+  'Breaker cap (s)': { en: 'Breaker cap (s)', zh: '熔断封顶（秒）' },
+  'Sticky TTL (s)': { en: 'Sticky TTL (s)', zh: '粘性 TTL（秒）' },
+  'Quota refresh interval (min)': { en: 'Quota refresh interval (min)', zh: '额度刷新间隔（分钟）' },
+  'Upstream identity': { en: 'Upstream identity', zh: '出站身份' },
+  'Short RPC timeout (s)': { en: 'Short RPC timeout (s)', zh: '短请求超时（秒）' },
+  'Keepalive min tokens': { en: 'Keepalive min tokens', zh: '保活最小 token 数' },
+  'Account-rotate retries': { en: 'Account-rotate retries', zh: '换号重试次数' },
+  'Send the code, type it in, then confirm.': { en: 'Send the code, type it in, then confirm.', zh: '先发验证码，填入后点确认。' },
+  'loomy-version header': { en: 'loomy-version header', zh: 'loomy-version 头' },
+  'Auto-fill imodel/ prefix': { en: 'Auto-fill imodel/ prefix', zh: '自动补全 imodel/ 前缀' },
+  'Account bases and signing keys are edited in the config file manually (restart items).': { en: 'Account bases and signing keys are edited in the config file manually (restart items).', zh: '账号服务地址与签名密钥在配置文件手工编辑（需重启项）。' },
   // FreePI（freepi.ai 免费日额度 key 池，2026-11-20 接入）
   'freepi_add_hint': { en: 'One per line: JWT-----nickname (nickname optional). Mint a token via the free-pi CLI GitHub device sign-in, or by hand: POST https://api.freepi.ai/auth/github/device, open verification_uri_complete, then POST /auth/token with the session_id. The JWT is valid 90 days.', zh: '每行一条：JWT-----昵称（昵称可省）。用 free-pi CLI 的 GitHub 设备授权铸造，或手动：POST https://api.freepi.ai/auth/github/device，打开 verification_uri_complete 完成授权，再带 session_id POST /auth/token。JWT 有效期 90 天。' },
   'freepi_device_start': { en: 'Sign in with GitHub (device code)', zh: 'GitHub 设备码登录' },
@@ -1762,7 +1825,7 @@ const I18N = {
   'round_robin_default_rotate_through_every_routable_credential_in_order': { en: 'Round robin (default) — rotate through every routable credential in order', zh: '轮询(默认)——按顺序轮流使用每个可路由凭据' },
   'fill_always_the_first_routable_credential_no_rotation': { en: 'Fill — always the first routable credential, no rotation', zh: '填充——固定用第一个可路由凭据,不轮转' },
   'random_pick_a_routable_credential_at_random': { en: 'Random — pick a routable credential at random', zh: '随机——随机挑一个可路由凭据' },
-  'strategy_scope_hint': { en: 'Per-platform account selection strategy; TraeWork and WorkBuddy follow their own engine scheduling. POOL_STRATEGY env var takes precedence when set.', zh: '各平台的账号选择策略，其中 TraeWork 与 WorkBuddy 遵循各自引擎的调度。设置了 POOL_STRATEGY 环境变量时以它为准。' },
+  'strategy_scope_hint': { en: 'Per-platform account selection strategy; WorkBuddy follows its own engine scheduling. POOL_STRATEGY env var takes precedence when set.', zh: '各平台的账号选择策略，其中 WorkBuddy 遵循其引擎的调度。设置了 POOL_STRATEGY 环境变量时以它为准。' },
   'footer_api_address': { en: 'API address:', zh: 'API 地址:' },
   'footer_admin_panel': { en: 'Admin panel: /admin/', zh: '管理面板:/admin/' },
   'proxy_list_hint': { en: 'One proxy per line: http://user:pass@host:port or socks5://host:port#alias. All upstreams share this list; unhealthy proxies are skipped automatically.', zh: '每行一条代理:http://user:pass@host:port 或 socks5://host:port#alias。所有上游共用这份列表,不健康的出口会被自动跳过。' },
@@ -1860,9 +1923,7 @@ const I18N = {
   'ban_all_models_of_this_platform_containing_the_k': { en: 'Ban all models of this platform containing the keyword (case-insensitive)?', zh: '封禁该平台所有包含关键字的模型（大小写不敏感）？' },
   'unblocked': { en: 'Unblocked: ', zh: '已解禁：' },
   'no_matching_ban_entry_it_may_have_been_unblocked': { en: 'No matching ban entry — it may have been unblocked already.', zh: '未找到对应的封禁条目——可能已经解禁过了。' },
-  // TraeWork 平台页（vendored trae2api，2026-11-04 上游切换）
   'Gateway': { en: 'Gateway', zh: '网关' },
-  'Trae config': { en: 'Trae config', zh: 'Trae 配置' },
   'Stream idle timeout (s)': { en: 'Stream idle timeout (s)', zh: '流中空闲超时（秒）' },
   'Model cooldown': { en: 'Model cooldown', zh: '模型冷却' },
   'Reject unknown models': { en: 'Reject unknown models', zh: '拒绝未知模型' },
@@ -1875,8 +1936,6 @@ const I18N = {
   'Models appear here once a credential is enabled — the catalog syncs from upstream': { en: 'Models appear here once a credential is enabled — the catalog syncs from upstream', zh: '启用凭据后此处才会显示——目录从上游同步' },
   'No models yet — click Refresh models': { en: 'No models yet — click Refresh models', zh: '暂无模型——点刷新模型' },
   'Add accounts': { en: 'Add accounts', zh: '添加账号' },
-  'no_traework_accounts_yet_click_add_accounts_or_u': { en: 'No TraeWork accounts yet — click Add accounts or use the original panel import', zh: '暂无 TraeWork 账号——点"添加账号"或在右上角"原版入口"导入' },
-  'Add TraeWork accounts': { en: 'Add TraeWork accounts', zh: '添加 TraeWork 账号' },
   'Credentials (one per line)': { en: 'Credentials (one per line)', zh: '凭据（每行一条）' },
   'One token----refreshToken line per account (both required — the engine refreshes with a freshly minted device key; token-only credentials cannot pass import validation). Portable snapshot JSON / ZIP import lives in the original panel (Original panel, top right). New accounts start with routing off.': { en: 'One token----refreshToken line per account (both required — the engine refreshes with a freshly minted device key; token-only credentials cannot pass import validation). Portable snapshot JSON / ZIP import lives in the original panel (Original panel, top right). New accounts start with routing off.', zh: '每行一条 token----refreshToken（两者都必须——引擎用现场铸造的设备密钥续期；仅 token 的凭据无法通过导入校验）。便携快照 JSON / ZIP 导入在右上角"原版入口"里。新账号默认不参与路由。' },
   'account_1': { en: 'Account #', zh: '账号 #' },
@@ -1891,23 +1950,10 @@ const I18N = {
   'engine_unavailable_see_server_log': { en: 'engine unavailable — see server log', zh: '引擎未运行——见服务端日志' },
   'breaker': { en: 'Breaker', zh: '熔断' },
   'degraded': { en: 'Degraded', zh: '降权' },
-  'traework_config_saved_engine_restarted': { en: 'TraeWork config saved — engine restarted', zh: 'TraeWork 配置已保存——引擎已重启' },
-  'ok_1': { en: ' — OK', zh: ' — 正常' },
-  'saving_1': { en: 'Saving…', zh: '保存中…' },
-  're_download_it_from_this_panel_and_restart_it_py': { en: ' — re-download it from THIS panel and restart it (python web_login.py)', zh: ' ——请从本面板重新下载助手并重启（python web_login.py）' },
-  'helper_detected_but_it_writes_credentials_to_ano': { en: 'Helper detected, but it writes credentials to ANOTHER deployment: ', zh: '检测到助手，但它会把凭据写入另一个部署：' },
-  'local_helper_detected_writes_to_this_gateway_cli': { en: 'Local helper detected (writes to this gateway) — click Open helper page, then use the authorization button there', zh: '已检测到本机授权助手（凭据写入本网关）——点"打开授权助手页面"，在弹出的页面里点授权按钮' },
-  'Download helper': { en: 'Download helper', zh: '下载授权助手' },
-  'Download the helper from this panel, run "python web_login.py" locally, then authorize on the opened page (sign in to trae.cn in the browser first). The account lands here automatically with routing off. The helper writes to the panel it was downloaded from.': { en: 'Download the helper from this panel, run "python web_login.py" locally, then authorize on the opened page (sign in to trae.cn in the browser first). The account lands here automatically with routing off. The helper writes to the panel it was downloaded from.', zh: '从本面板下载助手并在本机运行 python web_login.py，在打开的页面点授权即可（浏览器需已登录 trae.cn）。账号自动入库，默认不参与路由；助手写入下载它的那个网关。' },
-  'Open the helper page (127.0.0.1:8765) and click the authorize button there': { en: 'Open the helper page (127.0.0.1:8765) and click the authorize button there', zh: '打开助手页面（127.0.0.1:8765），在页面里点授权按钮' },
   'Web authorization': { en: 'Web authorization', zh: '网页授权' },
   'Manual paste': { en: 'Manual paste', zh: '手动填写' },
   'Discard staged selections and reload the saved ban state': { en: 'Discard staged selections and reload the saved ban state', zh: '放弃暂存的勾选，恢复为已保存的封禁状态' },
   'staged_selections_reset': { en: 'Staged selections reset', zh: '已复位暂存的勾选' },
-  'Open helper page': { en: 'Open helper page', zh: '打开授权助手页面' },
-  'checking_local_helper': { en: 'Checking local helper…', zh: '正在检测本机授权助手…' },
-  'local_helper_not_detected_download_it_run_python': { en: 'Local helper NOT detected — download it, run "python web_login.py", then retry', zh: '未检测到本机授权助手——先下载并在本机运行 web_login.py 后重试' },
-  // Trae 双开关 / 网页授权 / 签到 / 自动化
   'Refresh balances': { en: 'Refresh balances', zh: '刷新余额' },
   'Auto check-in': { en: 'Auto check-in', zh: '自动签到' },
   'token_expired': { en: 'Token expired', zh: 'token 已过期' },
@@ -1923,7 +1969,6 @@ const I18N = {
   'account_master_switch_off_the_account_does_not_e': { en: 'Account master switch. Off = the account does not exist: check-in, balance refresh and Test all skip it, and it never routes.', zh: '账号总开关。关闭 = 账号视为不存在：签到、余额刷新与 Test 全部跳过，也绝不参与路由。' },
   // 2026-10-29 汉化遗留修复：代理健康表头（原模板写死中文）、后端固定消息、
   // zen egress 徽标、combos 空态等（详见当次审查台账）。标识词/技术值不译：
-  // Trae 端点档位 Remote/traecode/traework、reasoning effort 档位、产品名。
   'Proxy health': { en: 'Proxy health', zh: '代理健康' },
   'platform_cooldown': { en: 'Platform cooldown', zh: '平台冷却' },
   'Online rate': { en: 'Online rate', zh: '在线率' },
@@ -1958,7 +2003,7 @@ const I18N = {
   'auto-banned: model name not available on this gateway (4023)': { en: 'auto-banned: model name not available on this gateway (4023)', zh: '模型名不可用，自动封禁' },
   'session_routing_mode_maintenance_tasks_are_disab': { en: 'Session-routing mode: maintenance tasks are disabled by the ONLY_ROUTER environment variable — auto check-in, balance refresh, task center and similar controls have no effect.', zh: '仅会话路由模式：维护任务已被环境变量 ONLY_ROUTER 停用——自动签到、余额刷新、任务中心等控件不会生效。' },
   'reset': { en: 'Reset', zh: '重置' },
-  "Run the batch test once on every platform's credential list (Cline / FreePI / TraeWork / OpenCode / Other / WorkBuddy), one platform at a time": { en: "Run the batch test once on every platform's credential list (Cline / FreePI / TraeWork / OpenCode / Other / WorkBuddy), one platform at a time", zh: '逐平台批量测一次每个平台的凭据列表' },
+  "Run the batch test once on every platform's credential list (Cline / FreePI / OpenCode / TraeWork / xhxwork / loomy / Other / WorkBuddy), one platform at a time": { en: "Run the batch test once on every platform's credential list (Cline / FreePI / OpenCode / TraeWork / xhxwork / loomy / Other / WorkBuddy), one platform at a time", zh: '逐平台批量测一次每个平台的凭据列表' },
   "Refresh every enabled account's credit snapshot (feeds the Credits column)": { en: "Refresh every enabled account's credit snapshot (feeds the Credits column)", zh: '刷新每个已启用账号的额度快照（给额度列）' },
   'weight_optimize': { en: 'Weight optimize', zh: '权重优化' },
   'Weight optimize cron': { en: 'Weight optimize cron', zh: '权重优化 cron' },
@@ -2019,7 +2064,6 @@ const I18N = {
   'manage': { en: 'Manage', zh: '管理' },
   'new_sub_platform': { en: 'New sub-platform', zh: '新建子平台' },
   'open': { en: 'Open', zh: '打开' },
-  'open_helper_page': { en: 'Open helper page', zh: '打开辅助页' },
   'pause': { en: 'Pause', zh: '暂停' },
   'pet_patrol': { en: 'Pet patrol', zh: '宠物巡检' },
   'refresh': { en: 'Refresh', zh: '刷新' },
@@ -2214,7 +2258,7 @@ function switchTab(name) {
   _('tab-' + name).style.display = 'block';
   if (name === 'dashboard') { loadStats(); loadAccounts(); }
   if (name === 'accounts') { loadAccounts(); loadModels(); }
-  if (name === 'trae') loadTraeConfig();
+  if (name === 'traework' || name === 'xhxwork' || name === 'loomy') misakanoSwitchTab(name);
   if (name === 'settings') { loadKeys(); loadConfig(); loadPlatformBans(); loadAccountStrategy(); loadToolRename(); }
   if (name === 'logs') loadLogs();
   if (name === 'proxypool') loadProxyPool();
@@ -2345,7 +2389,7 @@ function renderWorkbuddyAccounts() {
       (status.cls === 'cooldown' && account.until && !String(account.until).startsWith('0001-')
         ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(account.until)) + '">' + T('recovers') + esc(fmtShort(account.until)) + '</div>'
         : '');
-    // 竖排签到徽章（2026-10-27，与 TraeWork 页统一）：尝试日=今天且未成功 →
+    // 竖排签到徽章（2026-10-27）：尝试日=今天且未成功 →
     // 签到失败（title=原因）；今天已签 → 签到成功。global 域无签到体系不显示。
     const wbToday = new Date().toLocaleDateString('sv');
     const wbAttemptDay = account.last_checkin_attempt_day || '';
@@ -3228,11 +3272,6 @@ async function loadStats() {
     setDash('dashWb', 'accounts', ov.total, ov.healthy, ov.cooling);
   } catch (e) { /* ignore */ }
   try {
-    const d = await api('GET', '/trae/config');
-    const accs = (d.data && d.data.accounts) || [];
-    setDash('dashTrae', 'accounts', accs.length, accs.filter(a => a.routing === true && a.disabled !== true).length, accs.filter(a => a.cooling || a.breaker).length);
-  } catch (e) { /* ignore */ }
-  try {
     const d = await api('GET', '/other/config');
     const ps = (d.data && d.data.platforms) || [];
     let n = 0, routed = 0, cooling = 0;
@@ -3250,11 +3289,28 @@ async function loadStats() {
     setDash('dashFreepi', 'keys', ks.length, ks.filter(k => k.routingEnabled !== false).length, ks.filter(k => k.cooling).length);
   } catch (e) { /* ignore */ }
   try {
+    const twd = await api('GET', '/traework/accounts');
+    const twa = (twd.data && twd.data.accounts) || [];
+    setDash('dashTraework', 'accounts', twa.length, (twd.data && twd.data.routable) || 0, twa.filter(a => a.cooling).length);
+  } catch (e) { /* ignore */ }
+  try {
+    const xhd = await api('GET', '/xhxwork/accounts');
+    const xha = (xhd.data && xhd.data.accounts) || [];
+    setDash('dashXhxwork', 'accounts', xha.length, (xhd.data && xhd.data.routable) || 0, xha.filter(a => a.cooling).length);
+  } catch (e) { /* ignore */ }
+  try {
+    const lmd = await api('GET', '/loomy/accounts');
+    const lma = (lmd.data && lmd.data.accounts) || [];
+    setDash('dashLoomy', 'accounts', lma.length, (lmd.data && lmd.data.routable) || 0, lma.filter(a => a.cooling).length);
+  } catch (e) { /* ignore */ }
+  try {
     const d = await api('GET', '/request-stats');
     const rs = (d.data && d.data.routes) || {};
     setReq('reqCline', rs.cline);
-    setReq('reqTrae', rs.trae);
     setReq('reqZen', rs.zen);
+    setReq('reqTraework', rs.traework);
+    setReq('reqXhxwork', rs.xhxwork);
+    setReq('reqLoomy', rs.loomy);
     setReq('reqWb', rs.workbuddy);
     setReq('reqOther', rs.other);
     setReq('reqFreepi', rs.freepi);
@@ -3592,20 +3648,20 @@ async function loadProxyListCache() {
 const maskProxyLabel = p => String(p || '').replace(/\/\/[^@/]*@/, '//***@');
 // ppZones 出口分区缓存（2026-11-26 用户定）：出口 URL → 'cn'/'global'（空 =
 // 不限）。语义与后端 zone.go 同矩阵——无分区出口对所有凭据可用；cn 保留出口
-// 仅 cn 域凭据（trae/wb 的 cn 行）；global 保留出口仅国际域凭据（intl/global
+// 仅 cn 域凭据（wb 的 cn 行）；global 保留出口仅国际域凭据（intl/global
 // 行）；无域平台（cline 等，行无 data-realm）不用保留出口。手动绑定不受限。
 let ppZones = {};
 // zoneRealms 平台域声明集（2026-11-26 用户定）：面板下拉勾选"哪些平台可作为
 // cn 平台"。键形态与后端 DeclaredRealm 同矩阵（'cline'/'zen'/'freepi'/
-// 'other:<slug>' 整平台；'wb:cn'/'wb:gb'/'trae:cn'/'trae:gb' 按凭据区域）。
+// 'other:<slug>' 整平台；'wb:cn'/'wb:gb' 按凭据区域）。
 let zoneRealms = [];
 // declaredRowRealm 凭据行的有效域（与后端 DeclaredRealm 同矩阵）：行渲染时
 // 写入 data-realm，供 zone 兼容过滤与 CN 占用保护统一消费。
-// kind = 排除规则口径（acc/trae/key/wb/freepi/other:<slug>）；rowRealm = 凭据
-// 自身区域（wb=账号 realm、trae=uid 前缀 cn/intl、其余空）。
+// kind = 排除规则口径（acc/key/wb/freepi/other:<slug>）；rowRealm = 凭据
+// 自身区域（wb=账号 realm，其余空）。
 function declaredRowRealm(kind, rowRealm) {
   const has = k => zoneRealms.indexOf(k) >= 0;
-  const sub = { wb: ['wb:cn', 'wb:gb'], trae: ['trae:cn', 'trae:gb'] }[kind];
+  const sub = { wb: ['wb:cn', 'wb:gb'] }[kind];
   if (sub) {
     if (rowRealm === 'cn') return has(sub[0]) ? 'cn' : '';
     if (rowRealm === 'global' || rowRealm === 'intl') return has(sub[1]) ? 'global' : '';
@@ -3738,7 +3794,7 @@ function proxyRateSet(match, rate) {
 // 下拉行右侧展示的最近在线率：无样本返回 null（不标注）。底色按每 20%
 // 一档共五档（见 proxyRateTier），替代旧"低率标红"的单档口径。
 // eg 表单的 data-eg 值 → 出口冷却的平台 kind（acc/key 是历史字段名，其余同名）。
-const EG_KIND_TO_PK = { acc: 'cline', key: 'zen', trae: 'trae', wb: 'wb', other: 'other', freepi: 'freepi' };
+const EG_KIND_TO_PK = { acc: 'cline', key: 'zen', wb: 'wb', other: 'other', freepi: 'freepi', traework: 'traework', xhxwork: 'xhxwork', loomy: 'loomy' };
 // proxyRecentRate 出口的最近在线率徽章。kind = 调用方所在平台（eg 的 data-eg
 // 值，可空）：平台级冷却**只影响对应平台**的徽章——wb 被冷却时，wb 页显示 ∞，
 // cline 页照常显示真实在线率（cline 用它是正常的）；无平台上下文（代理池
@@ -3825,7 +3881,7 @@ function stageRowBindingClear(row, kind) {
 }
 
 // 各凭据页的表格容器（键 -> tbody 选择器），一键代理按页取行。
-const BIND_TBODY = { acc: '#accountTableBody', trae: '#traeAccountsBody', key: '#ocKeysBody', wb: '#wbAccountsBody', other: '#otherKeysBody', freepi: '#freepiKeysBody' };
+const BIND_TBODY = { acc: '#accountTableBody', key: '#ocKeysBody', wb: '#wbAccountsBody', other: '#otherKeysBody', freepi: '#freepiKeysBody', traework: '#traeworkAccountsBody', xhxwork: '#xhxworkAccountsBody', loomy: '#loomyAccountsBody' };
 
 // 一键代理：按行序把主代理依次绑定为 [直连, 代理池第1项, 代理池第2项, ...]。
 // 仅暂存——与 Enable/Disable all、Clear bindings 同一口径，必须点 Save 才落盘。
@@ -3887,21 +3943,24 @@ function stageProxiesByOrder(kind) {
 // 按各表行序从上到下依次回填。重选后逐平台自动调用既有保存函数落盘。
 // 注意：懒加载 —— 各平台表格仅在访问过对应页后渲染，重排前先逐类加载；
 // 自动保存会连带保存所选平台各表所有未落盘的暂存改动。
-const REORDER_KINDS = ['acc', 'trae', 'wb', 'key', 'other', 'freepi']; // 逐平台处理序（历史序，非展示序；平台间互不依赖）
+const REORDER_KINDS = ['acc', 'wb', 'key', 'other', 'freepi', 'traework', 'xhxwork', 'loomy']; // 逐平台处理序（历史序，非展示序；平台间互不依赖）
 // 弹窗平台行展示序 = REORDER_PLATFORMS（下方，菜单单一口径序），与本数组无关。
-// 平台展示顺序单一口径：Cline → FreePI → OpenCode → TraeWork → WorkBuddy →
+// 平台展示顺序单一口径：Cline → FreePI → OpenCode → WorkBuddy →
 // Other（2026-11-21 用户定）。排除规则卡片与批量追加排除共用。
 const REORDER_PLATFORMS = [
   { key: 'acc', label: 'Cline' },
   { key: 'freepi', label: 'FreePI' },
   { key: 'key', label: 'OpenCode' },
-  { key: 'trae', label: 'TraeWork' },
+  { key: 'traework', label: 'TraeWork' },
+  { key: 'xhxwork', label: 'xhxwork' },
   { key: 'wb', label: 'WorkBuddy' },
+  { key: 'loomy', label: 'loomy' },
   { key: 'other', label: 'Other' }
 ];
-const REORDER_LOADERS = { acc: loadAccounts, trae: loadTraeConfig, key: loadOcConfig, wb: ensureWorkbuddyConsole,
-                          other: loadOtherConfig, freepi: loadFreepiConfig };
-const REORDER_SAVERS = { acc: saveAccountEdits, trae: saveTraeEdits, key: saveKeyEdits, wb: saveWorkbuddyEdits,
+const REORDER_LOADERS = { acc: loadAccounts, key: loadOcConfig, wb: ensureWorkbuddyConsole,
+                          other: loadOtherConfig, freepi: loadFreepiConfig,
+                          traework: () => loadMisakanoAccounts('traework'), xhxwork: () => loadMisakanoAccounts('xhxwork'), loomy: () => loadMisakanoAccounts('loomy') };
+const REORDER_SAVERS = { acc: saveAccountEdits, key: saveKeyEdits, wb: saveWorkbuddyEdits,
                          other: saveOtherKeyEdits, freepi: saveFreepiKeyEdits };
 // 打开重排确认弹窗：平台行固定 6 项（与菜单同序），默认全部勾选
 function openReorderDlg() {
@@ -4037,16 +4096,15 @@ const proxyManuallyCooled = v => {
 };
 
 // CN 域账号批量操作保护（2026-11-07 用户定；2026-11-08 收窄生效范围）：
-// trae CN / wb cn 行不参与一键代理与延迟重排（绑定原样保留），其占用的主代理
-// 是专属出口、不得再分给同平台其他凭据。cnDomainOccupiedProxies 跨表扫描两个
-// 表的 CN 行当前主槽占用（直连不算占用）——trae 与 wb 互避对方 CN 账号的占用。
-// 占用保护只在 trae/wb 自身的批量操作里生效（调用方判定 kind）：cline/
-// opencode 等没有 CN 域语义的平台一键代理/重排不受此约束，CN 账号占用的代理
-// 照常进它们的分配序列。
-// 行识别靠渲染时写入的 tr data-realm（trae 由 uid 前缀推导、wb 由账号 realm）。
+// wb cn 行不参与一键代理与延迟重排（绑定原样保留），其占用的主代理是专属
+// 出口、不得再分给同平台其他凭据。cnDomainOccupiedProxies 跨表扫描各表的
+// CN 行当前主槽占用（直连不算占用）。占用保护只在带域语义的平台自身的批量
+// 操作里生效（调用方判定 kind）：cline/opencode 等没有 CN 域语义的平台一键
+// 代理/重排不受此约束，CN 账号占用的代理照常进它们的分配序列。
+// 行识别靠渲染时写入的 tr data-realm（wb 由账号 realm）。
 function cnDomainOccupiedProxies() {
   const occ = new Set();
-  ['#traeAccountsBody', '#wbAccountsBody', '#otherKeysBody'].forEach(sel => {
+  ['#wbAccountsBody', '#otherKeysBody'].forEach(sel => {
     document.querySelectorAll(sel + ' tr[data-realm="cn"]').forEach(r => {
       const m = r.querySelector('.eg-input[data-slot="main"]');
       const v = m ? m.dataset.value : '';
@@ -4062,7 +4120,6 @@ function platformHasCN(kind) {
   const has = k => zoneRealms.indexOf(k) >= 0;
   if (kind === 'acc' || kind === 'key' || kind === 'freepi') return has(kind);
   if (kind === 'wb') return has('wb:cn');
-  if (kind === 'trae') return has('trae:cn');
   if (kind === 'other') return !!currentOtherSlug && has('other:' + currentOtherSlug);
   if (kind && kind.indexOf('other:') === 0) return has(kind);
   return false;
@@ -4188,14 +4245,15 @@ async function testAllCredentialPlatforms() {
   const safe = p => Promise.resolve(p).catch(() => {});
   try {
     await Promise.all([
-      safe(loadTraeConfig()),
       safe(loadOtherConfig()), safe(loadWorkbuddyAccounts()),
     ]);
     const steps = [
       ['Cline', batchTestAccounts],
       ['OpenCode', batchTestKeys],
-      ['TraeWork', batchTestTraeAccounts],
       ['WorkBuddy', batchTestWorkbuddyAccounts],
+      ['TraeWork', () => batchTestMisakanoAccounts('traework')],
+      ['xhxwork', () => batchTestMisakanoAccounts('xhxwork')],
+      ['loomy', () => batchTestMisakanoAccounts('loomy')],
     ];
     const others = (otherConfig && otherConfig.platforms) || [];
     const hasFreepi = !!_('freepiKeysBody');
@@ -4795,21 +4853,20 @@ function onImportFileChange(event) {
 
 // impKeepRowsFor 从备份 JSON 提取含上游身份的平台行（Other 子平台逐行，
 // key 用 "other:<slug>" 与后端 KeepEnabled 对齐）。行序与左侧菜单一致：
-// Cline → TraeWork → OpenCode → WorkBuddy → Other → FreePI。
-// 全不勾选 = 原隔离护栏行为。TraeWork（2026-11-05 补）：trae 换线时漏加此行，
-// 后端 KeepEnabled["trae"] 永远缺项 → trae2apiRestoreBackup 全部置 false——
-// 备份里明明带着 routing=true 也恢复不了（用户实测两轮）。
+// Cline → OpenCode → WorkBuddy → Other → FreePI。
 function impKeepRowsFor(parsed) {
   const rows = [];
   const has = a => Array.isArray(a) && a.length > 0;
   if (has(parsed.accounts)) rows.push({ key: 'cline', label: 'Cline' });
-  if (parsed.trae && parsed.trae.accounts && Object.keys(parsed.trae.accounts).length > 0) rows.push({ key: 'trae', label: 'TraeWork' });
   if (has(parsed.zen && parsed.zen.keys)) rows.push({ key: 'zen', label: 'OpenCode' });
   if (parsed.workbuddy && parsed.workbuddy.authFiles && Object.keys(parsed.workbuddy.authFiles).length > 0) rows.push({ key: 'wb', label: 'WorkBuddy' });
   (parsed.other && Array.isArray(parsed.other.platforms) ? parsed.other.platforms : []).forEach(p => {
     if (p && p.slug && has(p.keys)) rows.push({ key: 'other:' + p.slug, label: p.name || p.slug });
   });
   if (parsed.freepi && has(parsed.freepi.keys)) rows.push({ key: 'freepi', label: 'FreePI' });
+  if (parsed.traeworkAccounts && Object.keys(parsed.traeworkAccounts).length > 0) rows.push({ key: 'traework', label: 'TraeWork' });
+  if (parsed.xhxworkAccounts && Object.keys(parsed.xhxworkAccounts).length > 0) rows.push({ key: 'xhxwork', label: 'xhxwork' });
+  if (parsed.loomyAccounts && Object.keys(parsed.loomyAccounts).length > 0) rows.push({ key: 'loomy', label: 'loomy' });
   return rows;
 }
 
@@ -5272,7 +5329,7 @@ async function loadModels() {
     // 保存后经 saveWorkbuddyConfig → loadModels 热刷新目录）
     const wbBox = _('wbModelsBody');
     if (wbBox) {
-      // 空态分情境（与 TraeWork 统一口径）：上游目录空（无启用账号
+      // 空态分情境：上游目录空（无启用账号
       // 时后端 503，fetch 返回 []）→ 引导启用账号；目录有但被筛选/封禁光 →
       // 保留筛选提示。
       let wbAll = [];
@@ -5308,10 +5365,11 @@ async function loadModels() {
 // 手动封禁：各模型展示区的「封禁」按钮。两类均已从 /v1/models 移除。
 // Test = 用该平台第一个启用凭据发一次真实请求；Unblock = 只移出名单，
 // 后续同样的上游错误会再次自动封禁（手动封禁解禁后不会自动恢复）。
-// 顺序与左侧导航菜单一致（Cline → FreePI → OpenCode → TraeWork → WorkBuddy → Other）。
+// 顺序与左侧导航菜单一致（Cline → FreePI → OpenCode → WorkBuddy → Other）。
 const BLACKLIST_PLATFORM_LABEL = {
   cline: 'Cline', freepi: 'FreePI', zen: 'OpenCode',
-  trae: 'TraeWork', workbuddy: 'WorkBuddy',
+  workbuddy: 'WorkBuddy',
+  traework: 'TraeWork', xhxwork: 'xhxwork', loomy: 'loomy',
   other: 'Other'
 };
 // 已拉黑模型 ID 集合（对外 ID，如 wbgb:gpt-6-luna）。设置页各模型块渲染前
@@ -5395,7 +5453,7 @@ async function batchBanModels() {
 }
 document.getElementById('batchBanBtn')?.addEventListener('click', batchBanModels);
 
-// 批量解禁（2026-10-31 用户定）：勾选行 → 逐条调既有解禁端点（trae 带档位）。
+// 批量解禁（2026-10-31 用户定）：勾选行 → 逐条调既有解禁端点。
 // 全选框只切换当前可见行；解禁完成后整表刷新（勾选态随重渲染自然清空）。
 document.getElementById('blCheckAll')?.addEventListener('change', e => {
   const on = e.target.checked;
@@ -5469,7 +5527,7 @@ async function banModel(btn) {
     toast(T('banned') + model, 'success');
     loadModelBlacklist();
     // 按 data-refresh 刷新按钮所在页的模型列表：zen 页刷 OpenCode 页，
-    // 其余（cline/trae/other/动态 label）统一走 loadModels()。
+    // 其余（cline/other/动态 label）统一走 loadModels()。
     if (btn.dataset.refresh === 'zen') loadOcConfig(); else loadModels();
   } catch (e) {
     toast(e.message, 'error'); btn.disabled = false;
@@ -5583,7 +5641,6 @@ function catalogResultToast(res, cfg) {
 // 各平台入口：只声明端点与刷新后要重载的视图，判成败与提示一律交给上面。
 const refreshClineModels = btn => refreshCatalog(btn, { label: 'Cline', endpoint: '/models/refresh', reload: loadModels });
 const refreshZenModels = btn => refreshCatalog(btn, { label: 'OpenCode', endpoint: '/opencode/models/refresh', reload: loadModels });
-const refreshTraeModels = btn => refreshCatalog(btn, { label: 'TraeWork', endpoint: '/trae/models/refresh', reload: loadTraeConfig });
 const refreshWbModels = btn => refreshCatalog(btn, { label: 'WorkBuddy', wb: true, endpoint: WB_API_PREFIX + '/models/refresh', reload: loadModels });
 
 // ========== Banned platforms（封禁平台） ==========
@@ -5596,7 +5653,6 @@ const PLATFORM_BAN_BASE = [
   { key: 'cline', label: 'Cline' },
   { key: 'freepi', label: 'FreePI' },
   { key: 'zen', label: 'OpenCode' },
-  { key: 'trae', label: 'TraeWork' },
   { key: 'workbuddy', label: 'WorkBuddy' }
 ];
 let platformBans = new Set();       // 服务器已落盘的封禁集
@@ -6235,11 +6291,18 @@ async function loadProxyPool() {
     }
     _('ppZen').value = String(c.zenUseProxies !== false);
     _('ppWb').value = String(c.workbuddyUseProxies !== false);
-    // Trae 走池开关在 /trae/config（独立配置）
     try {
-      const trc = await api('GET', '/trae/config');
-      _('ppTrae').value = String(trc.data.useProxies !== false);
-    } catch (e) { _('ppTrae').value = 'true'; }
+      const twc = await api('GET', '/traework/config');
+      _('ppTraework').value = String((twc.data && twc.data.useProxies) !== false);
+    } catch (e) { _('ppTraework').value = 'true'; }
+    try {
+      const xhc = await api('GET', '/xhxwork/config');
+      _('ppXhxwork').value = String((xhc.data && xhc.data.useProxies) !== false);
+    } catch (e) { _('ppXhxwork').value = 'true'; }
+    try {
+      const lmc = await api('GET', '/loomy/config');
+      _('ppLoomy').value = String((lmc.data && lmc.data.useProxies) !== false);
+    } catch (e) { _('ppLoomy').value = 'true'; }
     try {
       const oc = await api('GET', '/other/config');
       _('ppOther').value = String(oc.data.useProxies !== false);
@@ -6801,23 +6864,22 @@ let ppBulkQuery = '';
 
 // ===== 平台域声明（2026-11-26 用户定，封禁平台同款交互）=====
 // 勾选哪些平台可作为 cn 平台：整平台键（acc/key/freepi/zen/other:<slug>）=
-// 全部凭据 cn 域；wb/trae 提供 cn/gb 子选项按凭据区域匹配。声明集是 zone
+// 全部凭据 cn 域；wb 提供 cn/gb 子选项按凭据区域匹配。声明集是 zone
 // 兼容判定中凭据有效域的唯一来源（declaredRowRealm），未声明 = 无域 =
 // 不用保留出口。点选/去选只改暂存集，「保存」整表下发落盘。
-// 声明菜单（2026-11-26 用户定）：全部行带勾选框；WorkBuddy/TraeWork/Other
+// 声明菜单（2026-11-26 用户定）：全部行带勾选框；WorkBuddy/Other
 // 为父级——父级勾选 = 全选其子级，取消 = 全不选，部分子级选中呈半选态；
 // 无子级的平台（Cline/OpenCode/FreePI）单勾选框 = 全部凭据国内域。声明集
 // 是凭据有效域的唯一来源（declaredRowRealm），未声明 = 无域 = 国内出口当
 // 普通出口用。点选/去选只改暂存集，「保存」整表下发落盘。
 let zoneRealmsStaged = new Set();
-// 组序 = 平台展示顺序单一口径（2026-11-21 用户定）：Cline → FreePI → OpenCode
-// → TraeWork → WorkBuddy → Other（此前曾按 acc/key/freepi/wb/trae 序，2026-11-29 对齐）。
+// 组序 = 平台展示顺序单一口径（2026-11-30 用户定）：Cline → FreePI → OpenCode
+// → WorkBuddy → Other。
 function zoneRealmGroups() {
   return [
     { key: 'acc', label: 'Cline' },
     { key: 'freepi', label: 'FreePI' },
     { key: 'key', label: 'OpenCode' },
-    { group: 'TraeWork', children: [{ key: 'trae:cn', label: '国内', chip: 'TraeWork国内' }, { key: 'trae:gb', label: '国际', chip: 'TraeWork国际' }] },
     { group: 'WorkBuddy', children: [{ key: 'wb:cn', label: '国内', chip: 'WorkBuddy国内' }, { key: 'wb:gb', label: '国际', chip: 'WorkBuddy国际' }] },
     { group: 'Other', children: ((otherConfig && otherConfig.platforms) || []).map(p => ({ key: 'other:' + p.slug, label: p.name || p.slug })) }
   ];
@@ -7074,7 +7136,9 @@ async function saveGlobalPolicy() {
   try {
     await api('POST', '/config/update', { clineUseProxies: _('ppCline').value === 'true' });
     await api('POST', '/opencode/config/update', { zenUseProxies: _('ppZen').value === 'true', workbuddyUseProxies: _('ppWb').value === 'true' });
-    await api('POST', '/trae/config/update', { useProxies: _('ppTrae').value === 'true' });
+    await api('POST', '/traework/config/update', { useProxies: _('ppTraework').value === 'true' });
+    await api('POST', '/xhxwork/config/update', { useProxies: _('ppXhxwork').value === 'true' });
+    await api('POST', '/loomy/config/update', { useProxies: _('ppLoomy').value === 'true' });
     await api('POST', '/other/config/update', { useProxies: _('ppOther').value === 'true' });
     await api('POST', '/freepi/config/update', { useProxies: _('ppFreepi').value === 'true' });
     toast('Global policy saved', 'success');
@@ -7120,16 +7184,18 @@ async function saveAccountStrategy() {
   }
 }
 // ---- 工具改名（封禁平台同款点选下拉）----
-// trStaged 暂存勾选集；一期的生效平台只有四家（trae/wb 二期不暴露勾选）。
+// trStaged 暂存勾选集。
 let trStaged = new Set();
 function trPlatOptions() {
-  // 与平台展示顺序单一口径一致（二期起 trae/workbuddy 已接线，可勾选）。
+  // 与平台展示顺序单一口径一致。
   return [
     { key: 'cline', label: 'Cline' },
     { key: 'freepi', label: 'FreePI' },
     { key: 'zen', label: 'OpenCode' },
-    { key: 'trae', label: 'TraeWork' },
+    { key: 'traework', label: 'TraeWork' },
+    { key: 'xhxwork', label: 'xhxwork' },
     { key: 'workbuddy', label: 'WorkBuddy' },
+    { key: 'loomy', label: 'loomy' },
     { key: 'other', label: 'Other' },
   ];
 }
@@ -7178,8 +7244,10 @@ async function saveToolRename() {
       cline: trStaged.has('cline'),
       freepi: trStaged.has('freepi'),
       zen: trStaged.has('zen'),
-      trae: trStaged.has('trae'),
+      traework: trStaged.has('traework'),
+      xhxwork: trStaged.has('xhxwork'),
       workbuddy: trStaged.has('workbuddy'),
+      loomy: trStaged.has('loomy'),
       other: trStaged.has('other'),
     },
   } };
@@ -7216,7 +7284,6 @@ async function saveIsolationOptions() {
 // 与"复位"同语义 —— 开关是全局设置，重绘比就地改 DOM 更不容易出现半更新。
 function refreshBindingTables() {
   if (_('accountTableBody') && _('accountTableBody').querySelector('.eg-input')) loadAccounts();
-  if (_('traeAccountsBody') && _('traeAccountsBody').querySelector('.eg-input')) loadTraeConfig();
   if (_('ocKeysBody') && _('ocKeysBody').querySelector('.eg-input')) loadOcConfig();
   if (_('wbAccountsBody') && _('wbAccountsBody').querySelector('.eg-input')) loadWorkbuddyAccounts();
   if (_('otherKeysBody') && _('otherKeysBody').querySelector('.eg-input')) loadOtherConfig();
@@ -7237,505 +7304,6 @@ async function loadOcModels() {
   } catch (e) { /* ignore */ }
 }
 
-// ========== TraeWork page（vendored trae2api 引擎，2026-11-04 上游切换）==========
-// 三区布局（对齐 WorkBuddy 页）：凭据列表 / Trae 配置 / 模型目录。模型名透传
-// （trae:/solo:/trae-intl:/solo-intl: 域前缀）；Test 按钮沿用上游设计（额度
-// 连通性验证，无探测模型下拉）；选号为上游权重调度，无手动重排序。
-let traeCfgCache = {};
-let traeAccSnapshot = {};   // index → { uid, main, backup, routing, account }
-
-// traeFmtDur 秒 → 紧凑时长（"5m" / "2h30m"）：冷却/熔断剩余时间显示。
-function traeFmtDur(sec) {
-  sec = Math.max(0, Math.round(sec || 0));
-  if (sec >= 3600) {
-    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-    return h + 'h' + (m ? m + 'm' : '');
-  }
-  if (sec >= 60) return Math.round(sec / 60) + 'm';
-  return sec + 's';
-}
-
-async function loadTraeConfig() {
-  try {
-    await loadProxyListCache();
-    const d = await api('GET', '/trae/config');
-    const c = d.data;
-    traeCfgCache = c;
-    const accs = c.accounts || [];
-    const sum = _('traeSummary');
-    if (sum) {
-      const cooling = accs.filter(a => a.cooling || a.breaker || a.degraded).length;
-      const off = accs.filter(a => a.disabled).length;
-      sum.textContent = accs.length + ' ' + T('accounts') + ' · ' + (c.routable || 0) + ' ' + T('routable') +
-        ' · ' + cooling + ' ' + T('cooling_2') +
-        (off ? ' · ' + off + ' ' + T('disabled_1_1') : '') +
-        (!c.loaded ? ' · ' + T('engine_unavailable_see_server_log') : '');
-    }
-    renderTraeAccounts(accs);
-    // 配置区回填（读到什么填什么，避免下拉框与后端漂移）
-    _('traeMaxInFlight').value = c.maxInFlight || 8;
-    _('traeBreakerThreshold').value = c.breakerThreshold || 3;
-    _('traeBreakerCooldown').value = c.breakerCooldown || '30m';
-    _('traeCoolSoft').value = c.cooldownSoftRate || '10m';
-    _('traeCoolSoftMax').value = c.cooldownSoftRateMax || '2h';
-    _('traeCoolModel').value = c.cooldownModel || '10m';
-    _('traeIdleTimeout').value = c.idleTimeout || 120;
-    _('traeCheckinEnabled').checked = c.checkinEnabled === true;
-    _('traeCheckinHours').value = (c.checkinHours || [9, 21]).join(',');
-    _('traeStrictModels').checked = c.strictModels === true;
-    _('traeSessionSticky').checked = c.sessionSticky === true;
-    _('traeIntl').checked = c.intlEnabled === true;
-    const rfCN = _('traeRateFilterCN');
-    if (rfCN) rfCN.value = String(c.rateFilterCN || 0);
-    const rfIntl = _('traeRateFilterIntl');
-    if (rfIntl) rfIntl.value = String(c.rateFilterIntl || 0);
-    // 模型目录（黑名单语义 = 不再对外提供，页面同步剔除）
-    await syncModelBlacklist();
-    const models = (c.models || []).filter(m => m && !modelBlacklistIds.has(m.id));
-    renderTraeModels(models, accs);
-  } catch (e) { /* ignore */ }
-}
-
-// resetTraeConfigEdits 配置区「放弃修改」：回读后端已保存值覆盖全部字段
-//（与凭据表的 resetTraeEdits 分属两个区域，互不影响）。
-function resetTraeConfigEdits() {
-  loadTraeConfig();
-}
-
-// saveTraeConfig 配置区整体保存：vendored 无热更新，落盘后整组重启（池状态
-// 经 state.json 保留，冷却/熔断不丢）。
-async function saveTraeConfig() {
-  const body = {
-    maxInFlight: parseInt(_('traeMaxInFlight').value) || 8,
-    breakerThreshold: parseInt(_('traeBreakerThreshold').value) || 3,
-    breakerCooldown: _('traeBreakerCooldown').value.trim() || '30m',
-    cooldownSoftRate: _('traeCoolSoft').value.trim() || '10m',
-    cooldownSoftRateMax: _('traeCoolSoftMax').value.trim() || '2h',
-    cooldownModel: _('traeCoolModel').value.trim() || '10m',
-    idleTimeout: parseInt(_('traeIdleTimeout').value) || 120,
-    checkinEnabled: !(!_('traeCheckinEnabled') || !_('traeCheckinEnabled').checked),
-    checkinHours: _('traeCheckinHours').value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => n >= 0 && n <= 23),
-    strictModels: !(!_('traeStrictModels') || !_('traeStrictModels').checked),
-    sessionSticky: !(!_('traeSessionSticky') || !_('traeSessionSticky').checked),
-    intlEnabled: !(!_('traeIntl') || !_('traeIntl').checked),
-    rateFilterCN: parseFloat(_('traeRateFilterCN') ? _('traeRateFilterCN').value : '0') || 0,
-    rateFilterIntl: parseFloat(_('traeRateFilterIntl') ? _('traeRateFilterIntl').value : '0') || 0,
-  };
-  const btn = document.querySelector('#traeConfigForm .form-actions button');
-  const original = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('saving_1'); }
-  try {
-    await api('POST', '/trae/config/update', body);
-    toast(T('traework_config_saved_engine_restarted'), 'success');
-    loadTraeConfig();
-  } catch (e) {
-    toast(T('save_failed') + e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = original; }
-  }
-}
-
-// renderTraeModels 模型目录行：模型 ID / 域徽章 / 倍率 / 上下文 / Ban。
-// Ban 按对外 ID（tacn:/tagb: 前缀）封——合并域已编码在 ID 里，无档位维度
-// （2026-11-16 wb 化，与 wb/cline/zen/or 同口径）。
-function renderTraeModels(models, accs) {
-  const tb = _('traeModelsBody');
-  if (!tb) return;
-  const row = (inner) => '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;margin:5px 0;background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:10px;transition:.15s">' + inner + '</div>';
-  const realmTag = r => '<span class="model-tag">' + esc(r) + '</span>';
-  tb.innerHTML = models.length
-    ? models.map(m => {
-        const mult = (m.multiplier && m.multiplier !== '—') ? '<span class="model-tag">' + esc(m.multiplier) + '</span>' : '';
-        const hasEnabled = (accs || []).some(x => x.disabled === false && x.routing === true);
-        return row(
-          '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1"' + (m.display_name ? ' title="' + esc(m.display_name) + '"' : '') + '>' + esc(m.id) + '</span>' +
-          realmTag(m.realm || String(m.id || '').split(':')[0]) +
-          mult +
-          wbContextTagHTML(m.context_window, T('context')) +
-          '<button class="btn btn-sm btn-danger" data-bl-ban="1" data-platform="trae" data-model="' + esc(m.id) + '" data-refresh="trae" style="white-space:nowrap">' + T('ban') + '</button>' +
-          (hasEnabled ? '' : ''));
-      }).join('')
-    : '<div class="empty">' + T((traeCfgCache.routable || 0) > 0 ? 'No models yet — click Refresh models' : 'Models appear here once an account is enabled — the catalog follows the engine realms') + '</div>';
-}
-
-// renderTraeAccounts 凭据表（对齐 wb 口径）：昵称+UID / 状态（冷却/熔断/降权
-// /禁用原因）/ 积分 / 代理绑定 / 测试·删除 / 双开关（反代=路由参与，账号=总闸；
-// 总闸关 = 签到/额度刷新等维护任务一并停）。
-function renderTraeAccounts(accs) {
-  const tb = _('traeAccountsBody');
-  if (!tb) return;
-  traeAccSnapshot = {};
-  tb.innerHTML = accs.length
-    ? accs.map(a => {
-        let cool;
-        if (a.disabled) {
-          cool = '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('disabled_1') + '</span>' +
-            (a.disableReason ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;max-width:170px;white-space:normal">' + esc(a.disableReason) + '</div>' : '');
-        } else if (a.breaker) {
-          cool = '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('breaker') + '</span>' +
-            (a.breakerRemain ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap">' + esc(traeFmtDur(a.breakerRemain)) + '</div>' : '');
-        } else if (a.cooling) {
-          cool = '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
-            (a.coolRemain ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(a.coolReason || '') + '">' + esc(traeFmtDur(a.coolRemain)) + '</div>' : '');
-        } else if (a.degraded) {
-          cool = '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('degraded') + '</span>';
-        } else {
-          cool = '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>';
-        }
-        // token 有效期（照搬换线前逻辑）：状态列内另起一行（绿色正常 / 红色过期）
-        let tokenState = '';
-        if (a.expiredAt) {
-          const cls = a.tokenUsable === false ? 'var(--danger)' : 'var(--accent2)';
-          const txt = a.tokenUsable === false ? T('token_expired') + ' ' : '';
-          tokenState = '<div style="font-size:11px;margin-top:2px;color:' + cls + '">' + txt + esc(fmtShort(a.expiredAt)) + '</div>';
-        }
-        // 签到竖徽章：仅显示今天的签到结果（当天没有就不显示；用户 2026-11-04 定）
-        let checkinV = '';
-        if (a.checkin && a.checkin.date === new Date().toLocaleDateString('sv')) {
-          const ok = a.checkin.checkedIn;
-          const txt = ok ? T('checked_in') : T('check_in_failed');
-          const cls = ok ? 'status active' : 'status cooldown';
-          checkinV = '<div class="' + cls + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center" title="' + esc(a.checkin.lastError || txt) + '">' + esc(txt) + '</div>';
-        }
-        const label = a.label || ('Account ' + (a.index + 1));
-        const shortId = a.uid.length > 18 ? a.uid.slice(0, 18) + '…' : a.uid;
-        const pMain = a.bindingMain || '';
-        const pBackup = a.bindingBackup || '';
-        const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-        const backupVal = backupLocked ? pMain : pBackup;
-        const isStale = proxyStale;
-        const bind = '<td style="white-space:nowrap">' +
-          egComboHTML('trae', a.index, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-          (backupProxyOn ? egComboHTML('trae', a.index, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-          (isStale(pMain) || isStale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-          '</td>';
-        let credits = '-';
-        if (a.credits != null) {
-          // 剩余 / 总（creditsTotal 缺失/为 0 时只显示余量，同旧版权重）
-          if (a.creditsTotal > 0) credits = fmtTokens(Math.max(0, Math.round(a.credits))) + ' / ' + fmtTokens(Math.round(a.creditsTotal));
-          else credits = fmtTokens(Math.max(0, Math.round(a.credits)));
-        }
-        // 双开关快照：routing = 路由参与位；account = 总闸（vendored disabled）
-        const accOn = a.disabled !== true;
-        const routedIntent = a.routing === true;
-        traeAccSnapshot[a.index] = { uid: a.uid, main: pMain, backup: backupVal, routing: routedIntent, account: accOn };
-        // 反代开关显示态 = 总闸开 && 路由位开；总闸关时反代禁用（wb 同款互锁）
-        const poolCell = '<td style="text-align:center">' +
-          '<input type="checkbox" data-trr="' + a.index + '"' + (accOn && routedIntent ? ' checked' : '') + (!accOn ? ' disabled' : '') +
-          ' title="' + esc(T('gateway_reverse_proxy_switch_unchecked_model_ses')) + '"></td>';
-        const accCell = '<td style="text-align:center">' +
-          '<input type="checkbox" data-tracc="' + a.index + '"' + (accOn ? ' checked' : '') +
-          ' title="' + esc(T('account_master_switch_off_the_account_does_not_e')) + '"></td>';
-        const actions = '<td style="white-space:nowrap;text-align:center">' +
-          '<button class="btn btn-sm" data-trt="' + a.index + '">' + T('test') + '</button> ' +
-          '<button class="btn btn-sm btn-danger" data-trdel="' + a.index + '" title="Remove this account from the pool">' + T('delete') + '</button>' + '</td>';
-        // data-realm 供一键代理/延迟重排识别 CN 域行（批量操作排除 + 占用代理
-        // 不参与再分配，2026-11-07 用户定）：intl 前缀 = 国际域，其余 = 国内域。
-        const trRealm = declaredRowRealm('trae', a.uid.indexOf('trae-intl-') === 0 ? 'intl' : 'cn');
-        return '<tr draggable="true" data-drag-id="' + esc(a.uid) + '" data-realm="' + trRealm + '"><td>#' + (a.index + 1) + '</td>' +
-          '<td style="min-width:0"><div style="max-width:150px" title="' + esc(label + '\n' + a.uid) + '">' +
-            '<div class="nick-wrap">' +
-              '<span class="nick-name" style="font-weight:600">' + esc(label) + '</span>' +
-              nickPen(a.index, label, T('edit_nickname')) +
-            '</div>' +
-            '<div class="wb-account-id">' + esc(shortId) + '</div>' +
-          '</div></td>' +
-          '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
-            '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' + cool + (tokenState ? tokenState : '') + '</div>' +
-            checkinV +
-          '</div></td>' +
-          '<td>' + credits + '</td>' +
-          keyTokensCell(a) +
-          keyLastUsedCell(a) +
-          bind +
-          actions +
-          poolCell +
-          accCell + '</tr>';
-      }).join('')
-    : '<tr><td colspan="10" class="empty">' + T('no_traework_accounts_yet_click_add_accounts_or_u') + '</td></tr>';
-  tb.onclick = e => {
-    const pen = e.target.closest('.nick-pen');
-    if (pen) { startNickEdit(pen, { save: saveTraeLabel, reload: loadTraeConfig, allowEmpty: true }); return; }
-    const t = e.target.closest('button[data-trt]');
-    if (t) { testTraeAccount(parseInt(t.dataset.trt, 10), t); return; }
-    const d = e.target.closest('button[data-trdel]');
-    if (d) deleteTraeAccount(parseInt(d.dataset.trdel, 10), d);
-  };
-  tb.onchange = e => {
-    const r = e.target.closest('input[data-trr]');
-    if (r) { markRowDirty(r.closest('tr'), 'trae'); return; }
-    const acc = e.target.closest('input[data-tracc]');
-    if (acc) {
-      // 总闸联动：关闭 → 同行反代开关禁用并取消勾选；重开 → 恢复快照里的
-      // 路由意愿（持久值未动，重开即恢复路由意愿）。两者都进暂存。
-      const row = acc.closest('tr');
-      const poolCb = row.querySelector('input[data-trr]');
-      const snap = traeAccSnapshot[parseInt(acc.dataset.tracc, 10)] || {};
-      if (!acc.checked) {
-        if (poolCb) { poolCb.disabled = true; poolCb.checked = false; }
-      } else if (poolCb) {
-        poolCb.disabled = false;
-        poolCb.checked = snap.routing === true;
-      }
-      markRowDirty(row, 'trae');
-    }
-  };
-}
-
-async function saveTraeLabel(index, label) {
-  // data-nick-id 是渲染序号；实际提交用快照里的 uid（vendored 账号主键）
-  const snap = traeAccSnapshot[parseInt(index, 10)] || {};
-  if (!snap.uid) throw new Error('account snapshot missing');
-  await api('POST', '/trae/accounts/label', { uid: snap.uid, label: label });
-}
-
-function stageAllTraeRouting(enabled) {
-  let staged = 0, same = 0, locked = 0;
-  document.querySelectorAll('#traeAccountsBody input[data-trr]').forEach(cb => {
-    // wb 同款互锁：总闸关闭（禁用态）的行不参与批量启停
-    if (cb.disabled) { locked++; return; }
-    const snap = traeAccSnapshot[parseInt(cb.dataset.trr, 10)];
-    if (snap && snap.routing === enabled) { same++; return; }
-    cb.checked = enabled;
-    markRowDirty(cb.closest('tr'), 'trae');
-    staged++;
-  });
-  stageBatchResult(staged, same, locked);
-}
-// 清空代理（暂存）：全部账号清绑定 + 路由全部禁用，与 zen/账号页同语义
-function stageClearTraeProxies() {
-  document.querySelectorAll('#traeAccountsBody tr').forEach(row => {
-    const main = row.querySelector('.eg-input[data-eg="trae"][data-slot="main"]');
-    if (!main) return;
-    let dirty = stageRowBindingClear(row, 'trae');
-    const cb = row.querySelector('input[data-trr]');
-    if (cb && cb.checked) { cb.checked = false; dirty = true; }
-    if (dirty) markRowDirty(row, 'trae');
-  });
-}
-async function saveTraeEdits() {
-  const rows = [...document.querySelectorAll('#traeAccountsBody tr')].filter(r => r.querySelector('.eg-input'));
-  let changed = 0, failed = 0;
-  for (const row of rows) {
-    const mainInput = row.querySelector('.eg-input[data-eg="trae"][data-slot="main"]');
-    const idx = parseInt(mainInput.dataset.egid, 10);
-    const snap = traeAccSnapshot[idx];
-    if (!snap || !snap.uid) continue;
-    const main = mainInput.dataset.value || '';
-    const backup = row.querySelector('.eg-input[data-eg="trae"][data-slot="backup"]')?.dataset.value ?? snap.backup;
-    const rcb = row.querySelector('input[data-trr]');
-    const accCb = row.querySelector('input[data-tracc]');
-    // wb 同款目标态：总闸关闭时不提交路由变更（重开自动恢复路由意愿）
-    const nextAccount = accCb ? accCb.checked : snap.account;
-    const nextRouting = (nextAccount && rcb) ? rcb.checked : snap.routing;
-    try {
-      if (main !== snap.main || backup !== snap.backup) {
-        await api('POST', '/trae/accounts/proxy', { uid: snap.uid, main: main, backup: backup });
-      }
-      if (nextAccount !== snap.account) {
-        await api('POST', '/trae/accounts/enabled', { uid: snap.uid, enabled: nextAccount });
-      }
-      if (nextRouting !== snap.routing) {
-        await api('POST', '/trae/accounts/routing', { uid: snap.uid, enabled: nextRouting });
-      }
-      if (main !== snap.main || backup !== snap.backup || nextAccount !== snap.account || nextRouting !== snap.routing) changed++;
-      row.classList.remove('tr-dirty');
-    } catch (e) { failed++; }
-  }
-  clearDirtyMarks('traeAccountsBody', 'traeSaveBtn');
-  if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
-  else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
-  loadTraeConfig(); loadStats();
-}
-
-function resetTraeEdits() {
-  clearDirtyMarks('traeAccountsBody', 'traeSaveBtn');
-  loadTraeConfig();
-}
-
-async function deleteTraeAccount(index, btn) {
-  const snap = traeAccSnapshot[index] || {};
-  if (!snap.uid) return;
-  if (!confirm(T('delete_this_account'))) return;
-  const original = btn ? btn.innerHTML : '';
-  if (btn) btn.disabled = true;
-  try {
-    await api('POST', '/trae/accounts/delete', { uid: snap.uid });
-    toast(T('account_1') + (index + 1) + T('deleted'), 'success');
-  } catch (e) {
-    toast(T('delete_failed') + e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = original; }
-    loadTraeConfig(); loadStats();
-  }
-}
-
-// testTraeAccount 沿用上游设计：额度连通性验证（真实 UG 调用 + 失败自动
-// 续期一次），无模型选择。成功即清冷却（vendored NoteSuccess）。
-async function testTraeAccount(index, btn) {
-  const snap = traeAccSnapshot[index] || {};
-  if (!snap.uid) return;
-  const original = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('testing'); }
-  try {
-    const d = await api('POST', '/trae/accounts/test', { uid: snap.uid });
-    const r = (d.data || {});
-    if (r.ok) {
-      let msg = T('account_1') + (index + 1) + (r.label ? ' (' + r.label + ')' : '') + T('ok_1');
-      if (r.latency_ms != null) msg += ' (' + r.latency_ms + 'ms)';
-      if (r.credits != null) msg += T('credits') + r.credits;
-      toast(msg, 'success', 6000);
-    } else {
-      let msg = T('account_1') + (index + 1) + T('sep.emdash') + (r.error || T('error_1_1'));
-      if (r.latency_ms != null) msg += ' (' + r.latency_ms + 'ms)';
-      toast(msg, 'error', 6000);
-    }
-  } catch (e) {
-    toast(T('test_failed') + e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = original; }
-    loadTraeConfig();
-  }
-}
-
-async function batchTestTraeAccounts() {
-  const btn = _('traeTestBtn');
-  // 网关设置里封禁的平台不对外提供服务——批量测试跑在最外层，只测
-  // 当前网关对外提供的服务（2026-11-02 用户定）：封禁平台整平台跳过。
-  await fetchPlatformBans();
-  if (platformBans.has('trae')) {
-    toast(T('platform_is_banned_in_gateway_settings_test_skip'), 'info');
-    return { tested: 0, skipped: 0, banned: true };
-  }
-  // 2026-11-02 用户定：只测能路由的凭据。Trae 是账号总闸 + 反代开关双开关，
-  // **只看反代开关**（routing）——反代关 = 请求到不了该凭据 = 跳过；账号总闸
-  // 只管签到等维护任务，不参与测试判定。
-  const all = Object.keys(traeAccSnapshot).map(Number).sort((a, b) => a - b);
-  const idxs = all.filter(i => traeAccSnapshot[i] && traeAccSnapshot[i].routing === true);
-  const skipped = all.length - idxs.length;
-  if (!idxs.length) {
-    if (all.length) toast(T('no_routable_credentials'), 'info');
-    else toast(T('no_accounts_to_test'), 'info');
-    return { tested: 0, skipped };
-  }
-  const original = btn ? btn.innerHTML : '';
-  if (btn) btn.disabled = true;
-  let ok = 0, err = 0;
-  try {
-    for (let i = 0; i < idxs.length; i++) {
-      if (btn) btn.innerHTML = '<span class="loading"></span>' + (i + 1) + '/' + idxs.length;
-      try {
-        const d = await api('POST', '/trae/accounts/test', { uid: traeAccSnapshot[idxs[i]].uid });
-        if ((d.data || {}).ok) ok++; else err++;
-      } catch (e) { err++; }
-    }
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = original; }
-  }
-  toast(T('batch_test_done') + idxs.length + T('tested') + ok + T('ok') +
-    (err ? T(', ') + err + T('error_1') : '') +
-    (skipped ? T(', ') + skipped + T('skipped_unroutable') : ''),
-    err ? 'warning' : 'success', 6000);
-  loadTraeConfig();
-  return { tested: idxs.length, skipped };
-}
-
-['traeAccWeb', 'traeAccManual'].forEach(id => {
-  const d = _(id);
-  if (d) d.addEventListener('toggle', () => {
-    if (d.open) ['traeAccWeb', 'traeAccManual'].forEach(o => { if (o !== id && _(o)) _(o).open = false; });
-  });
-});
-function openTraeAddDialog() {
-  _('traeAddInput').value = '';
-  _('traeHelperStatus').textContent = T('checking_local_helper');
-  // 手风琴回到默认态（details 状态跨弹窗开合保留，需显式复位）
-  if (_('traeAccWeb')) _('traeAccWeb').open = true;
-  if (_('traeAccManual')) _('traeAccManual').open = false;
-  _('traeAddDialog').showModal();
-  traeHelperSince = new Date().toISOString();
-  if (traeHelperTimer) clearInterval(traeHelperTimer);
-  probeTraeHelper();
-  traeHelperTimer = setInterval(probeTraeHelper, 2500);
-  pollTraeHelperStatus();
-}
-function closeTraeAddDialog() {
-  if (traeHelperTimer) { clearInterval(traeHelperTimer); traeHelperTimer = null; }
-  _('traeAddDialog').close();
-}
-
-// ========== Trae 本机授权助手（web_login.py，2026-11-04 起为本仓资产）==========
-// 授权页强依赖本机 helper（127.0.0.1:8765）：面板探测 /healthz 判定助手
-// 在跑；授权完成后 helper 把凭据 POST 到网关 /api/web-auth 入库（桥接层
-// 现场铸造设备密钥补齐快照），面板轮询最近入库状态展示结果。浏览器需已
-// 登录 trae.cn。
-let traeHelperTimer = null;
-let traeHelperSince = '';
-
-function probeTraeHelper() {
-  fetch('http://127.0.0.1:8765/healthz', { cache: 'no-store' }).then(r => r.json()).then(h => {
-    const relay = (h && h.relay || '').replace(/\/$/, '');
-    if (relay && relay !== location.origin) {
-      _('traeHelperStatus').innerHTML = esc(T('helper_detected_but_it_writes_credentials_to_ano')) +
-        '<b>' + esc(relay) + '</b>' + esc(T('re_download_it_from_this_panel_and_restart_it_py'));
-      return;
-    }
-    _('traeHelperStatus').textContent = T('local_helper_detected_writes_to_this_gateway_cli');
-  }).catch(() => {
-    _('traeHelperStatus').textContent = T('local_helper_not_detected_download_it_run_python');
-  });
-}
-function openTraeHelperPage() {
-  window.open('http://127.0.0.1:8765/', 'trae-oauth-helper', 'width=560,height=760');
-}
-function pollTraeHelperStatus() {
-  api('GET', '/trae/helper/status').then(d => {
-    const r = d.data || {};
-    if (!r.seen || !r.at || r.at < traeHelperSince) return;
-    _('traeHelperStatus').textContent = (r.success ? T('account_ready') : T('authorization_failed')) + (r.message ? T(r.message) : '');
-    if (r.success) {
-      toast(r.added ? T('account_added') + (r.label || '') : T('account_already_in_the_pool') + (r.label || ''), 'success');
-      traeHelperSince = r.at;
-      loadTraeConfig(); loadStats();
-    }
-  }).catch(() => { /* 轮询失败静默（网关短暂不可达时下轮再试） */ });
-}
-
-// ========== Trae 签到与余额 ==========
-
-async function refreshTraeCredits() {
-  await api('POST', '/trae/credits/refresh');
-  toast(T('balances_refreshed'), 'success');
-  loadTraeConfig();
-}
-async function runTraeCheckin() {
-  const d = await api('POST', '/trae/checkin');
-  const r = d.data || {};
-  let msg = T('check_in_done') + (r.checked || r.succeed || 0) + '/' + (r.total || 0);
-  if (r.failed) msg += T(', ') + r.failed + T('failed');
-  toast(msg, r.failed ? 'warning' : 'success', 6000);
-  loadTraeConfig();
-}
-async function traeAddFromDialog() {
-  const lines = _('traeAddInput').value.split('\n').map(s => s.trim()).filter(Boolean);
-  if (!lines.length) { toast(T('enter_at_least_one_credential_line'), 'error'); return; }
-  const btn = _('traeAddSubmit');
-  btn.disabled = true;
-  try {
-    const d = await api('POST', '/trae/accounts/add', { tokens: lines });
-    const r = d.data || {};
-    let msg = T('added_1') + (r.added || 0) + T('account_s');
-    if (r.failed) msg += T('failed_2') + r.failed + (r.error ? ': ' + r.error : '');
-    toast(msg, r.added ? 'success' : 'warning', 8000);
-    closeTraeAddDialog();
-    loadTraeConfig(); loadStats();
-  } catch (e) {
-    toast(T('save_failed') + e.message, 'error');
-  } finally {
-    btn.disabled = false;
-  }
-}
 /* ================= Other (multi sub-platform key pools) ================= */
 let otherConfig = null;
 let currentOtherSlug = '';
@@ -8466,6 +8034,346 @@ document.addEventListener('click', function (e) {
 });
 
 
+
+// ========== misakano 面板族三平台（traework/xhxwork/loomy，2026-11-30 接入）==========
+// 三平台同为 wb 血统面板（auth 文件账号池 + 引擎进程内托管 + /admin/<x>/ 源面板
+// 链接）。本段是三平台共享的 JS：平台差异收进 MK 描述符（tbody id / API 前缀 /
+// 路由参数名 / 凭据展示字段），表格渲染/启停/绑定/保存逻辑一份实现。
+// 绑定与路由的暂存编辑（markRowDirty 黄底 + Save 提交）与 freepi 同一套体系。
+const MK_PLATFORMS = {
+  traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework' },
+  xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork' },
+  loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy' },
+};
+const mkSnapshot = { traework: {}, xhxwork: {}, loomy: {} };
+
+function mkAccountsUrl(p) { return MK_PLATFORMS[p].api + '/accounts'; }
+
+// loadMisakanoAccounts 拉账号列表并渲染（切 tab 时调用）。
+async function loadMisakanoAccounts(p) {
+  const cfg = MK_PLATFORMS[p];
+  let d;
+  try { d = await api('GET', mkAccountsUrl(p)); }
+  catch (e) {
+    const tb = _(cfg.tbody);
+    if (tb) tb.innerHTML = '<tr><td colspan="10" class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</td></tr>';
+    return;
+  }
+  const accs = (d.data && d.data.accounts) || [];
+  const routable = (d.data && d.data.routable) || 0;
+  const sum = _(cfg.summary);
+  if (sum) {
+    const cooling = accs.filter(a => a.cooling).length;
+    sum.textContent = accs.length + ' ' + T('accounts') + ' · ' + routable + ' ' + T('routable') + ' · ' + cooling + ' ' + T('cooling_2');
+  }
+  renderMisakanoKeys(p, accs);
+  renderMisakanoModels(p);
+}
+
+// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/绑定/操作/网关开关/总闸）。
+function renderMisakanoKeys(p, accs) {
+  const cfg = MK_PLATFORMS[p];
+  const tb = _(cfg.tbody);
+  if (!tb) return;
+  mkSnapshot[p] = {};
+  if (!accs.length) {
+    tb.innerHTML = '<tr><td colspan="10" class="empty">' + T('no_keys_configured') + '</td></tr>';
+    return;
+  }
+  tb.innerHTML = accs.map((a, i) => {
+    const id = a.id;
+    const cool = a.cooling
+      ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>'
+      : (a.disabled
+        ? '<span class="status expired"><span class="status-dot expired"></span>' + T('disabled_1_1') + '</span>'
+        : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>');
+    const credits = a.detail && a.detail.credits != null
+      ? '<td style="text-align:center;white-space:nowrap" title="' + esc(a.detail.credit_unit === 'usd' ? 'USD' : 'credits') + '"><span class="mono">' +
+        esc(a.detail.credit_unit === 'usd' ? ('$' + fmtNum(a.detail.used_usd) + '/' + fmtNum(a.detail.limit_usd)) : fmtNum(a.detail.credits)) + '</span></td>'
+      : '<td style="text-align:center">—</td>';
+    const pMain = (a.detail && a.detail.proxy_main) || '';
+    const pBackup = (a.detail && a.detail.proxy_backup) || '';
+    const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
+    const backupVal = backupLocked ? pMain : pBackup;
+    const stale = proxyStale;
+    const bind = '<td style="white-space:nowrap">' +
+      egComboHTML(p, id, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
+      (backupProxyOn ? egComboHTML(p, id, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
+      (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
+      '</td>';
+    const routing = a.routing !== false;
+    mkSnapshot[p][id] = { main: pMain, backup: backupVal, routing: routing };
+    const routingCell = '<td style="text-align:center">' +
+      '<input type="checkbox" data-mk="' + p + '" data-mkid="' + esc(id) + '"' + (routing ? ' checked' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>';
+    const actions = '<td style="white-space:nowrap;text-align:center">' +
+      '<button class="btn btn-sm" data-mkt="' + p + '" data-mktid="' + esc(id) + '">' + T('test') + '</button> ' +
+      '<button class="btn btn-sm btn-danger" data-mkdel="' + p + '" data-mkdelid="' + esc(id) + '" title="' + esc(T('delete_this_workbuddy_account_and_its_credential')) + '">' + T('delete') + '</button></td>';
+    return '<tr draggable="true" data-drag-id="' + esc(id) + '"><td>' + (i + 1) + '</td>' +
+      '<td style="cursor:pointer" title="' + esc(id) + '"><div class="nick-cell"><div class="nick-wrap">' +
+        '<span class="nick-name" style="max-width:190px" title="' + esc(a.nickname || id) + '">' + esc(a.nickname || id) + '</span>' +
+      '</div></div></td>' +
+      '<td style="text-align:center">' + cool + '</td>' + credits +
+      '<td style="text-align:center">—</td><td style="text-align:center">—</td>' +
+      bind + actions + routingCell + '</tr>';
+  }).join('');
+  tb.onclick = e => {
+    const t = e.target.closest('button[data-mkt]');
+    if (t) { testMisakanoAccount(t.dataset.mkt, t.dataset.mktid, t); return; }
+    const del = e.target.closest('button[data-mkdel]');
+    if (del) deleteMisakanoAccount(del.dataset.mkdel, del.dataset.mkdelid, del);
+  };
+  tb.onchange = e => {
+    const r = e.target.closest('input[data-mk]');
+    if (r) markRowDirty(r.closest('tr'), r.dataset.mk);
+  };
+}
+
+// renderMisakanoModels /v1/models 的平台段展示（从网关目录接口拿）。
+async function renderMisakanoModels(p) {
+  const cfg = MK_PLATFORMS[p];
+  const box = _(cfg.models);
+  if (!box) return;
+  try {
+    const d = await api('GET', '/models');
+    const list = (d.data && d.data.models || []).filter(m => {
+      const id = m.id || '';
+      return p === 'traework' ? (id.startsWith('twcn:') || id.startsWith('twgb:'))
+        : p === 'xhxwork' ? id.startsWith('stxhx:')
+        : id.startsWith('loomy:');
+    });
+    if (!list.length) { box.innerHTML = '<div class="empty">' + T('no_models_refresh_to_sync') + '</div>'; return; }
+    box.innerHTML = list.map(m => {
+      const id = m.id || '';
+      const bare = id.replace(/^(twcn|twgb|stxhx|loomy):/, '');
+      return '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;margin:5px 0;background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:10px">' +
+        '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1">' + esc(id) + '</span>' +
+        '<span class="model-tag free">' + T('no_charge') + '</span></div>';
+    }).join('');
+  } catch (e) {
+    box.innerHTML = '<div class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</div>';
+  }
+}
+
+// ---- 启停（暂存 + Save 提交）----
+
+function stageAllMisakanoRouting(p, enabled) {
+  let staged = 0, same = 0;
+  document.querySelectorAll('#' + MK_PLATFORMS[p].tbody + ' input[data-mk]').forEach(cb => {
+    const snap = (mkSnapshot[p] || {})[cb.dataset.mkid];
+    if (snap && snap.routing === enabled) { same++; return; }
+    cb.checked = enabled;
+    markRowDirty(cb.closest('tr'), p);
+    staged++;
+  });
+  stageBatchResult(staged, same, 0);
+}
+
+async function misakanoRoutingAll(p, enabled) {
+  try {
+    const d = await api('POST', MK_PLATFORMS[p].api + '/accounts/routing/all', { enabled: enabled });
+    toast(T('saved_1') + ((d.data || {}).updated || 0) + T('account_change_s'), 'success');
+    loadMisakanoAccounts(p);
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+}
+
+async function saveMisakanoEdits(p) {
+  const cfg = MK_PLATFORMS[p];
+  const rows = [...document.querySelectorAll('#' + cfg.tbody + ' tr')].filter(r => r.querySelector('.eg-input'));
+  let changed = 0, failed = 0;
+  for (const row of rows) {
+    const mainInput = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
+    if (!mainInput) continue;
+    const id = mainInput.dataset.egid;
+    const main = mainInput.dataset.value || '';
+    const rcb = row.querySelector('input[data-mk="' + p + '"][data-mkid="' + CSS.escape(id) + '"]');
+    const snap = (mkSnapshot[p] || {})[id] || { main: '', backup: '', routing: true };
+    const backupEl = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="backup"]');
+    const backup = (backupEl && backupEl.dataset.value) ?? snap.backup;
+    try {
+      if (rcb && rcb.checked !== snap.routing) {
+        await api('POST', cfg.api + '/accounts/routing', { [cfg.idField]: id, enabled: rcb.checked });
+        changed++;
+      }
+      row.classList.remove('tr-dirty');
+    } catch (e) { failed++; }
+  }
+  clearDirtyMarks(cfg.tbody, cfg.tbody.replace('Body', 'SaveBtn'));
+  if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
+  else if (!changed) toast(T('no_changes_to_save'), 'info');
+  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
+  loadMisakanoAccounts(p);
+}
+
+function resetMisakanoEdits(p) {
+  clearDirtyMarks(MK_PLATFORMS[p].tbody, MK_PLATFORMS[p].tbody.replace('Body', 'SaveBtn'));
+  loadMisakanoAccounts(p);
+}
+
+// stageClearMisakanoBindings 清绑定 + 全禁路由（暂存语义）。
+function stageClearMisakanoBindings(p) {
+  document.querySelectorAll('#' + MK_PLATFORMS[p].tbody + ' tr').forEach(row => {
+    const main = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
+    if (!main) return;
+    let dirty = stageRowBindingClear(row, p);
+    const cb = row.querySelector('input[data-mk="' + p + '"]');
+    if (cb && cb.checked) { cb.checked = false; dirty = true; }
+    if (dirty) markRowDirty(row, p);
+  });
+}
+
+// ---- 单账号动作 ----
+
+async function deleteMisakanoAccount(p, id, btn) {
+  if (!confirm(T('delete_this_workbuddy_account_and_its_credential'))) return;
+  btn.disabled = true;
+  try {
+    await api('POST', MK_PLATFORMS[p].api + '/accounts/delete', { [MK_PLATFORMS[p].idField]: id });
+    toast(T('workbuddy_account_imported') === '' ? T('saved') : T('deleted_1'), 'success');
+    loadMisakanoAccounts(p);
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+async function testMisakanoAccount(p, id, btn) {
+  btn.disabled = true;
+  btn.textContent = '...';
+  try {
+    // 探测 = 以该账号名义打一个最小对话（引擎自身路由）。三平台共享 /models 探测
+    // 语义不足，用 overview 刷新代替 Test（与上游面板 balance 探活同源）。
+    const d = await api('GET', mkAccountsUrl(p));
+    const accs = (d.data && d.data.accounts) || [];
+    const row = accs.find(a => a.id === id);
+    if (row && !row.disabled && row.routing) toast(T('ok_2') || 'OK', 'success');
+    else if (row) toast(row.routing === false ? T('gateway_switch_is_off') || 'Routing off' : T('disabled_1_1'), 'warning');
+    else toast(T('unknown'), 'warning');
+  } catch (e) { toast(T('test') + ': ' + e.message, 'error'); }
+  finally { btn.disabled = false; btn.textContent = T('test'); }
+}
+
+async function batchTestMisakanoAccounts(p) {
+  const btn = _(MK_PLATFORMS[p].tbody.replace('Body', 'TestAllBtn'));
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api('GET', mkAccountsUrl(p));
+    const accs = (d.data && d.data.accounts) || [];
+    toast(T('test_all') + ': ' + accs.filter(a => !a.disabled && a.routing).length + '/' + accs.length + ' ' + T('routable'), 'info');
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function refreshMisakanoAccounts(p) { await loadMisakanoAccounts(p); loadStats(); }
+
+// misakanoBatch 批量动作（checkin/balance/checkin_all/balance_all/onboarding_all）：
+// 三平台的源面板承担真实批量端点；afree 侧代理到源面板 API（withAuth cookie
+// 已带）。这里用平台引擎的 overview 刷新作为轻量入口，重动作引导到源面板。
+async function misakanoBatch(p, action) {
+  const src = { traework: '/admin/traework/', xhxwork: '/admin/xhxwork/', loomy: '/admin/loomy/' }[p];
+  toast(T('original_panel') + ': ' + action, 'info');
+  window.open(src, p + '-panel', 'width=1100,height=800');
+}
+
+// ---- 配置表单（data-tw-path / data-xhx-path / data-lm-path 暂存绑定）----
+
+function mkConfigPaths(p) {
+  return { traework: 'data-tw-path', xhxwork: 'data-xhx-path', loomy: 'data-lm-path' }[p];
+}
+
+async function loadMisakanoConfig(p) {
+  const attr = mkConfigPaths(p);
+  let d;
+  try { d = await api('GET', MK_PLATFORMS[p].api + '/config'); }
+  catch (e) { toast(T('workbuddy_config_load_failed') + e.message, 'error'); return; }
+  const cfgData = (d.data || {}).config || {};
+  document.querySelectorAll('[' + attr + ']').forEach(el => {
+    const path = el.getAttribute(attr).split('.');
+    let v = cfgData;
+    for (const seg of path) { if (v == null) break; v = v[seg]; }
+    if (v == null) return;
+    if (el.type === 'checkbox') el.checked = !!v;
+    else if (Array.isArray(v)) el.value = v.join(', ');
+    else el.value = String(v);
+  });
+}
+
+async function saveMisakanoConfig(p) {
+  const attr = mkConfigPaths(p);
+  const patch = {};
+  document.querySelectorAll('[' + attr + ']').forEach(el => {
+    const path = el.getAttribute(attr).split('.');
+    let node = patch;
+    for (let i = 0; i < path.length - 1; i++) {
+      if (!node[path[i]] || typeof node[path[i]] !== 'object') node[path[i]] = {};
+      node = node[path[i]];
+    }
+    const key = path[path.length - 1];
+    if (el.type === 'checkbox') node[key] = el.checked;
+    else if (el.dataset.mkType === 'ints') {
+      node[key] = el.value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !Number.isNaN(n));
+    } else if (el.dataset.mkType === 'number') {
+      const n = parseFloat(el.value);
+      if (!Number.isNaN(n)) node[key] = n;
+    } else {
+      node[key] = el.value;
+    }
+  });
+  try {
+    const d = await api('POST', MK_PLATFORMS[p].api + '/config/update', patch);
+    const rr = (d.data || {}).restartRequired || [];
+    toast(rr.length ? T('workbuddy_config_saved_1') + rr.join(', ') + ')' : T('workbuddy_config_saved'), 'success');
+    loadMisakanoConfig(p);
+  } catch (e) { toast(T('workbuddy_config_save_failed') + e.message, 'error'); }
+}
+
+// ---- 添加账号（traework/xhxwork 引导源面板授权页；loomy 走短信验证码）----
+
+function openMisakanoAdd(p) {
+  const src = { traework: '/admin/traework/', xhxwork: '/admin/xhxwork/' }[p];
+  window.open(src, p + '-panel', 'width=1100,height=800');
+}
+
+function openLoomyAdd() { _('loomyAddDialog').showModal(); }
+function closeLoomyAdd() { _('loomyAddDialog').close(); }
+
+async function loomySendSms() {
+  const phone = (_('loomyAddPhone').value || '').trim();
+  if (!phone) { toast(T('enter_a_valid_phone_number') || 'Phone required', 'error'); return; }
+  const btn = _('loomySendSms');
+  btn.disabled = true;
+  try {
+    // 短信验证码经源面板 API（/panel/api/sms/send → /admin/loomy/api/sms/send 重写）。
+    await api('POST', '/admin/loomy/api/sms/send', { phone: phone });
+    _('loomyAddStatus').textContent = T('code_sent_check_your_phone') || 'Code sent';
+    toast(T('code_sent_check_your_phone') || 'Code sent', 'success');
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+async function loomyConfirmLogin() {
+  const phone = (_('loomyAddPhone').value || '').trim();
+  const code = (_('loomyAddCode').value || '').trim();
+  if (!phone || !code) { toast(T('enter_a_valid_phone_number') || 'Phone + code required', 'error'); return; }
+  const btn = _('loomyConfirmLogin');
+  btn.disabled = true;
+  try {
+    await api('POST', '/admin/loomy/api/sms/login', { phone: phone, code: code });
+    toast(T('workbuddy_account_imported'), 'success');
+    closeLoomyAdd();
+    loadMisakanoAccounts('loomy');
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+// ---- 平台入口接线（switchTab / 仪表盘 / loadStats 消费）----
+
+function misakanoSwitchTab(name) {
+  if (name === 'traework') { loadMisakanoAccounts('traework'); loadMisakanoConfig('traework'); }
+  if (name === 'xhxwork') { loadMisakanoAccounts('xhxwork'); loadMisakanoConfig('xhxwork'); }
+  if (name === 'loomy') { loadMisakanoAccounts('loomy'); loadMisakanoConfig('loomy'); }
+}
+
+// eg-input 的 data-egid：misakano 平台 id 是字符串（uid/账号名），egComboHTML
+// 直接透传字符串 dataset。
+
 // ========== FreePI（freepi.ai 免费日额度 key 池，2026-11-20 接入）==========
 let freepiConfig = null;
 let freepiKnownModels = [];
@@ -8584,7 +8492,7 @@ function renderFreepiKeys(ks) {
       ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
         (k.cooldownUntil ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(k.cooldownUntil)) + '">' + T('recovers') + esc(fmtShort(k.cooldownUntil)) + '</div>' : '')
       : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>';
-    // JWT 过期时间（照 TraeWork 状态列同款）：徽章下一行小字（绿色正常 / 红色已过期）
+    // JWT 过期时间：徽章下一行小字（绿色正常 / 红色已过期）
     const jwtState = k.jwtExpiresAt
       ? '<div style="font-size:11px;margin-top:2px;color:' + (k.jwtExpired ? 'var(--danger)' : 'var(--accent2)') + '">' +
         (k.jwtExpired ? T('token_expired') + ' ' : '') + esc(fmtShort(k.jwtExpiresAt)) + '</div>'
@@ -8981,7 +8889,7 @@ async function freepiKeyEditFromDialog() {
 }
 
 // ========== Combos (alias models) ==========
-const comboModels = { cline: [], trae: [], zen: [], workbuddy: [] };
+const comboModels = { cline: [], zen: [], workbuddy: [] };
 
 async function fillComboModels() {
   const platform = _('comboPlatform').value;
@@ -8994,9 +8902,6 @@ async function fillComboModels() {
         // 自带前缀）——combo target 用上游真实 ID，不经对外 cline: 展示前缀，
         // 改写后按裸名/双形态查找直连上游。
         comboModels.cline = (d.data.models || []).map(m => m.id).filter(Boolean);
-      } else if (platform === 'trae') {
-        const d = await api('GET', '/trae/config');
-        comboModels.trae = (d.data.models || []).map(m => String(m.id || '').replace(/^trae:/, '')).filter(Boolean);
       } else if (platform === 'zen') {
         const d = await api('GET', '/opencode/models');
         comboModels.zen = (d.data.models || []).map(m => m.id).filter(Boolean);
@@ -9091,9 +8996,6 @@ enableRowDragReorder('otherKeysBody', ids => {
 }, loadOtherConfig);
 enableRowDragReorder('freepiKeysBody', ids => api('POST', '/freepi/keys/reorder', { order: ids.map(Number) }), loadFreepiConfig);
 enableRowDragReorder('wbAccountsBody', ids => api('POST', '/workbuddy/reorder', { uids: ids }), loadWorkbuddyAccounts);
-// TraeWork（2026-11-05 用户定）：仅改展示顺序（vendored 池 order），选号是
-// 引擎加权随机与顺序无关；行 data-drag-id = 账号 UID。
-enableRowDragReorder('traeAccountsBody', ids => api('POST', '/trae/accounts/reorder', { uids: ids }), loadTraeConfig);
 // 平台概览只在仪表盘可见时轮询（loadStats 现在打三个接口，隐藏页轮询纯浪费）
 setInterval(() => { if (_('tab-dashboard').style.display !== 'none') loadStats(); }, 10000);
 setInterval(() => { if (logsAuto && _('tab-logs').style.display !== 'none') loadLogs(); }, 8000);

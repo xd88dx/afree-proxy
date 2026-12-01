@@ -25,7 +25,7 @@ import sys
 
 APP_FILES = "internal/app/*.go"
 PANEL_SOURCES = ["internal/panel/html.go"] + [
-    "internal/%s/panel_tab.html" % p for p in ("cline", "zen", "trae", "workbuddy", "other", "freepi")
+    "internal/%s/panel_tab.html" % p for p in ("cline", "zen", "workbuddy", "other", "freepi", "traework", "xhxwork", "loomy")
 ]
 WB_VENDOR_GLOB = "modules/workbuddy2api/internal/panel/*.go"
 
@@ -110,6 +110,9 @@ def _hit(path, routes):
 def audit_front_calls(routes):
     fails, skips = [], []
     reg_admin = {r for r in routes if r.startswith("/admin/api")}
+    # misakano 三平台源面板 API（/admin/<x>/ = vendor panel 重写挂载，路由在
+    # vendor 树内非主 mux；与 wbCall 同源的面板直调，豁免主路由闭合检查）。
+    panel_prefixes = ("/admin/traework/api/", "/admin/xhxwork/api/", "/admin/loomy/api/")
     for p in PANEL_SOURCES:
         src = read(p)
         for m in re.finditer(r"""api\(\s*'(?:GET|POST|PUT|DELETE)'\s*,\s*['"]([^'"]+)['"]""", src):
@@ -118,6 +121,9 @@ def audit_front_calls(routes):
                 skips.append(path)
                 continue
             full = "/admin/api" + path if path.startswith("/") else path
+            if full.startswith(panel_prefixes) or path.startswith(panel_prefixes):
+                skips.append(path)
+                continue
             if not _hit(full, reg_admin):
                 fails.append("front call %r (%s) has no matching /admin/api route" % (path, p))
     return fails, skips

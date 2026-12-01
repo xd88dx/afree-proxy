@@ -44,6 +44,11 @@ const (
 	KindWorkbuddy = "workbuddy"
 	KindFreepi    = "freepi"
 	KindOther     = "other"
+	// KindTraework / KindXhxwork / KindLoomy misakano 面板族三平台
+	// （2026-11-30；KindTrae 常量保留给旧引擎历史语义）。
+	KindTraework = "traework"
+	KindXhxwork  = "xhxwork"
+	KindLoomy    = "loomy"
 )
 
 // Build 由真名清单构建映射；平台未启用/未开改名/无工具时返回 nil（调用方

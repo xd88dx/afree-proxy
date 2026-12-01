@@ -4,7 +4,7 @@
 
 ## 1. 这是什么
 
-单一 Go 二进制网关（`module afree-proxy`），一个服务同时承载多个平台的反代与账号池：Cline、OpenCode（zen）、TraeWork、WorkBuddy，以及 Other 等 OpenAI 兼容上游。（OpenRouter 已随 2026-11-16 平台删除移除）生产容器名 `afree`（跑在 iStore 上，见 §6），端口 3457。
+单一 Go 二进制网关（`module afree-proxy`），一个服务同时承载多个平台的反代与账号池：Cline、OpenCode（zen）、TraeWork、xhxwork、WorkBuddy、loomy，以及 Other 等 OpenAI 兼容上游。（OpenRouter 已随 2026-11-16 平台删除移除）生产容器名 `afree`（跑在 iStore 上，见 §6），端口 3457。
 
 ## 2. 先判平台归属，再动手
 
@@ -14,7 +14,9 @@
 | -------------- | ----------------------------------------------------------------------------------------------- | ------------------- |
 | Cline          | `internal/cline/`（账号池/认证/上游调用/模型目录）；`/v1` 通用转发在 `internal/gateway/`       | —                   |
 | OpenCode (zen) | `internal/zen/`（key 池/会话/端点学习/egress 钉定）；面板 `internal/app/admin_zen.go`；`internal/kit/http.go` 的 `DecodeResponse` | `oc*`、`ZEN_*`      |
-| TraeWork       | `modules/trae2api/`（vendor 独立 module）+ 其根门面 `afree_bridge.go`；域 `internal/trae/`，桥接 `internal/app/trae_bridge.go`、面板 `internal/app/trae_handlers.go` | `trae*`（桥接层）；选号=引擎权重调度，`TRAE_STRATEGY` 已作废 |
+| TraeWork       | `modules/traework2api/`（vendor 独立 module，**misakano7545/traework2api-panel**，2026-11-30 换基线）+ 根门面 `afree_bridge.go`；域 `internal/traework/`，桥接 `internal/app/misakano_panels.go`，面板 `internal/traework/panel_nav.html`+`panel_tab.html` | `traework*`；对外前缀 `twcn:`/`twgb:`（2026-11-30 用户定，区别于旧引擎 `tacn:`/`tagb:`） |
+| xhxwork        | `modules/xhx2api/`（vendor 独立 module，**misakano7545/xiaohuanxiong2api-panel**，workbuddy2api 严格派生）+ 根门面；域 `internal/xhxwork/`，桥接同上；面板 `internal/xhxwork/panel_*.html` | `xhxwork*`；对外前缀 `stxhx:`（引擎 realm 恒 cn） |
+| loomy          | `modules/loomy2api/`（vendor 独立 module，**misakano7545/loomy2api-panel**，零依赖）+ 根门面；域 `internal/loomy/`，桥接同上；面板 `internal/loomy/panel_*.html` | `loomy*`；对外前缀 `loomy:`（模型名原样透传上游，含 imodel/ provider 前缀） |
 | WorkBuddy      | `modules/workbuddy2api/`（vendor 独立 module）+ 其根门面 `afree_bridge.go`；域 `internal/workbuddy/`，桥接 `internal/app/wb_bridge.go`、面板 `internal/app/wb_handlers.go` | `wb*`               |
 | FreePI         | `internal/freepi/`（key 池四件套，单平台形态）；桥接 `internal/app/freepi.go`、网关 `internal/gateway/freepi_serve.go` | `freepi*`           |
 
@@ -29,8 +31,10 @@
 - **cline**：`foxy1402/cline-proxy`（主线），`git merge --no-ff --no-commit <上游哈希>`。
 - **workbuddy**：`misakano7545/workbuddy2api-panel`（主线），`python scripts/sync_workbuddy.py`（三方 vendor 合并，基线 `scripts/workbuddy-vendor-baseline.json`；源工作树为 `D:\下载\Github\workbuddy2api-panel-misakano`，脚本以源树 HEAD 为上游）。vendor 树落点 `modules/workbuddy2api/internal/`（2026-11-17 起独立 module、import 零改写；主 module 经根门面 `afree_bridge.go` 消费）。
 - **opencode**：`foxy1402/cline-proxy`（主线，与 cline 同步一起）+ `jasonxu114514/opencode2api`（副线，只看更新、吸纳有价值逻辑，不 merge 不 vendor；2026-11-21 起主线停滞，副线为主观察面）。
-- **trae（主线）**：`XCool-603/trae2api`（2026-11-04 起换线，Go 零依赖），**vendor 三方合并**——`scripts/vendor_trae2api.py` 整树拷贝 12 子包到 `modules/trae2api/internal/`（2026-11-17 起独立 module、import 零改写）+ 幂等改写（出口接管/反代开关/新增身份钩子/console 挂载基址），`scripts/sync_trae2api.py` 三方合并，基线 `scripts/trae2api-vendor-baseline.json`；上游本地修复（textcall 兜底）以 `scripts/trae2api-afree.patch` 重放。模型名合并域透传（2026-11-07 起）：对外 `tacn:`（CN Trae+SOLO）/`tagb:`（Intl，随 intl 配置），内部四 realm 仅实现细节。旧四前缀 `trae:`/`solo:`/`trae-intl:`/`solo-intl:` 废除（strict-gate 404）。
-- **trae（副线）**：`autumnsentiment/Trae2api-cn`（Python 项目，trae 更换基线前身），只看更新、吸纳有价值逻辑（XCool-603/trae2api 与 Trae2api-cn 是完全独立的 Go/Python 双实现，副线逻辑无跨语言直接移植形态，多以「上游行为取证 + 本仓形态差异结论」记录）。`web_login.py` 在主线里跑 helper 比对的额外职责还在（`scripts/check_trae_helper.py`，模板已迁 `internal/trae/trae2api_helper_script.go`）。
+- **traework（主线，2026-11-30 换线）**：`misakano7545/traework2api-panel`（Sliverkiss/traework2api 延续分支，wb 同族面板）——**vendor 克隆重建**（`scripts/vendor_misakano_panels.py` 整树拷贝到 `modules/traework2api/internal/` + 幂等注入：panel app.js fetch 基址、upstream discovery 钩子、pool 选号/新增身份钩子）。对外前缀 `twcn:`/`twgb:` → 引擎 `cn:`/`intl:`。旧线（XCool-603/trae2api、`tacn:`/`tagb:`、`modules/trae2api/`、`internal/trae/`）随 2026-11-30 平台下线全部移除，数据目录 `data/trae2api/` 直接删除。
+- **xhxwork（主线，2026-11-30 立线）**：`misakano7545/xiaohuanxiong2api-panel`（workbuddy2api 严格派生，只换上游适配层）——vendor 克隆重建（同 `scripts/vendor_misakano_panels.py`，池钩子注入）。对外前缀 `stxhx:` → 引擎 `cn:`。
+- **loomy（主线，2026-11-30 立线）**：`misakano7545/loomy2api-panel`（讯飞 Loomy 多账号网关，零第三方依赖，结构与 wb 族有差异）——vendor 克隆重建（同脚本，池钩子注入）。对外前缀 `loomy:`，模型名剥前缀后原样透传。
+- trae 旧副线（Trae2api-cn、helper 比对线）随 2026-11-30 平台换线一并退役（旧引擎已删除，比对对象不存在）。
 - **freepi（2026-11-21 立线）**：`pingmike2/freepi-magpie-plugin`（主线，freepi.ai 的 magpie/OpenCode provider 插件，单文件 index.mjs）——**Go 移植参考线**（非 vendor 非 merge）：`internal/freepi/` 按移植时点对齐插件协议逻辑，后续看上游增量、按本仓形态单点吸纳（CLIENT_VERSION 随参考插件推进——freepi.ai 服务端有最低版本闸）。台账在 `MERGE.md` FreePI 节。
 - **magpie（2026-11-06 用户立项，全平台纯参考）**：`yetone/magpie`（订阅聚合网关，覆盖约 70 agent/全主流平台）——**纯参考不合并**，按需单点吸纳 + `MERGE.md` magpie 节记基线增量回溯；也是上游行为取证的旁证源（其 gateway 测试文件质量高，zen 免费层关停即靠它定案）。详见技能 §2.5。
 
@@ -40,7 +44,7 @@
 
 ```bash
 # workspace 模式下 ./... 只匹配主 module 包——vendor 两树必须显式列出（漏了就是假绿）
-GOALL='./... github.com/misakano7545/workbuddy2api-panel/... trae2api/...'
+GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...'
 go build $GOALL && go vet $GOALL   # 必须全绿
 go test $GOALL -count=1            # 除下述既有失败外应全绿
 ```
@@ -207,6 +211,23 @@ print("extra_in_live:", [str(p.relative_to(live)) for p in live.rglob("*")
 ```
 
 行为自证:接管是否真的生效,看 `DISABLE_DIRECT=true` 下直连绑定账号的额度查询——日志应出现 `no usable egress (bound exits down or isolation denies direct)`(fail-closed),而不是静默成功。
+### misakano 面板族三平台移植要点（traework/xhxwork/loomy，2026-11-30）
+
+- 三树统一走 `scripts/vendor_misakano_panels.py`（整树拷贝 + 幂等注入，EXTRA_ROOT_PRESERVE
+  保留 `afree_bridge.go` 门面）；门面只导出桥接层需要的类型/函数/钩子。
+- vendor 注入点（REWRITES，锚点计数强校验）：panel app.js fetch 基址
+  （`/panel/api/`→`api/`）；pool 反代开关钩子 `RoutingAllowed`（pickLocked 候选过滤，
+  含兜底路径）与新增身份钩子 `AccountAddedHook`（**仅 routing 表无既有记录时落 false**——
+  池每次启动从 auths 目录重新 Add 会重放钩子，无条件写 false 会覆盖用户设置，2026-12-01 修）。
+- 引擎侧 APIKey/api_keys 恒空（`Start()` 装配强制），真门禁在 afree 网关；出站由 app 层
+  整体替换 upstream.HTTP/StreamHTTP（动态出口 RoundTripper，DISABLE_DIRECT fail-closed）。
+- 面板挂载 `/admin/<x>/`：挂载层必须补 `r2.RemoteAddr = "127.0.0.1:0"`——vendor 面板
+  「空密钥 = 仅本机」闸在容器网桥环境下判 RemoteAddr 非环回而 401。
+- 模型目录翻译：traework 的 vendored `modelList()` 动态拉取失败时回落 staticModels（裸名），
+  引擎 `resolveModel` 口径裸名=cn 域，网关侧按同口径翻译；loomy 模型缓存冷时拉取失败回落
+  兜底表（7 个 imodel/ 模型）。
+- 源面板 API（`/admin/<x>/api/*`）不进主 mux，endpoint 审计按 panel_prefixes 豁免。
+
 ### 全局策略适配清单（每平台必查）
 | 策略 | trae 适配点 |
 |---|---|
@@ -320,6 +341,13 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 | `<option>` 选项文案 | 元素上加 `data-i18n`，不要只靠文本节点匹配 |
 
 新词条一律用**语义 slug**（`account_rotation_strategy`、`proxy_isolation_hint`），不要拿整句英文当键——整句键在标点被改动后会静默失配。slug 词条与旧「原文当键」的词条可以共存（同一个词典对象）。
+
+**审计脚本扫描范围（2026-12-01 修复盲区）**：`i18n_audit.py` / `i18n_reverse_audit.py` /
+`endpoint_audit.py` 的平台片段扫描清单必须包含**全部**平台包的 `panel_tab.html` /
+`panel_nav.html`。此前清单只含 cline/zen/workbuddy/other/freepi，新平台接入后若不补进
+清单，其片段的静态文本（label/h3/option 文案）永远逃过叶子检查——静默漏检。新平台接入时
+先补扫描清单，再跑正向审计，最后用浏览器切中文界面逐页核对一次（脚本只查词典键覆盖，
+不查运行时实际翻译效果）。
 
 **提交前必须跑**（退出码非 0 即视为未完成）：
 

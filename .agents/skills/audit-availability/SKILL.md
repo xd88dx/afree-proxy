@@ -25,7 +25,7 @@ newapi 的渠道全部指向 afree 网关（`host.docker.internal:3457`），用
 
 ```python
 # 从 sqlite 读 channels.model_mapping，json 解析，汇总 values() 去重
-# 目标形态即平台前缀：cline: freepi: opcd: wbcn: wbgb: tacn: tagb:（+运营自定义的 Other 子平台前缀）
+# 目标形态即平台前缀：cline: freepi: opcd: wbcn: wbgb: twcn: twgb: stxhx: loomy:（+运营自定义的 Other 子平台前缀）
 #（freepi 2026-11-20 接入；2026-11-28 前缀硬切改名：cline-free/→cline:、zen:→opcd:）
 ```
 
@@ -38,7 +38,7 @@ newapi 的渠道全部指向 afree 网关（`host.docker.internal:3457`），用
 | --- | --- | --- |
 | `opcd:`（旧 `zen:`） | `afree-opcd` | **已知例外**：渠道沿用引擎名 opcd，不是 afree-zen |
 | `cline:`（旧 `cline-free/`） | `afree-cline` | 以 newapi sqlite 实际为准 |
-| 其余（`wbcn:`/`wbgb:`/`tacn:`/`tagb:`/`freepi:`，及运营自定义的 Other 子平台前缀） | `afree-<前缀去冒号>` | 默认规则，首次核对后回填此表 |
+| 其余（`wbcn:`/`wbgb:`/`twcn:`/`twgb:`/`stxhx:`/`loomy:`/`freepi:`，及运营自定义的 Other 子平台前缀） | `afree-<前缀去冒号>` | 默认规则，首次核对后回填此表 |
 
 - **旧→新对照（newapi `model_mapping` 批量改值用，2026-11-28 硬切后旧值 404）**：`zen:<id>` → `opcd:<id>`；`cline-free/<id>` → `cline:<id>`（id 部分去掉 `cline-free/` 前缀后原样保留，含多级斜杠如 `nvidia/nemotron-3.5-lightning-free`）。
 

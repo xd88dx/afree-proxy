@@ -2,6 +2,9 @@ package gateway
 
 import (
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/workbuddy"
 
@@ -29,54 +32,11 @@ func loadCombosLocked() {
 	g := loadGlobalConfigLocked()
 	list := append([]*gwconfig.Combo(nil), g.Combos...)
 	globalCfgMu.Unlock()
-	needsSave := false
 	for _, c := range list {
 		if c != nil && c.ID != "" && c.Target != "" {
-			// 存量迁移（2026-11-07 合并域化后）：trae 平台的 combo target 若是
-			// 废除的旧四前缀 trae:/solo:/trae-intl:/solo-intl:，归一化为合并域
-			// 对外 id（tacn:/tagb:），落盘一次。intl 域旧 target 在 intl 关闭时
-			// 不归一化（解析不到，避免误改）。
-			if c.Platform == "trae" {
-				migrated, ok := migrateTraeComboTarget(c.Target)
-				if ok {
-					c.Target = migrated
-					needsSave = true
-				}
-			}
 			combosList = append(combosList, c)
 		}
 	}
-	if needsSave {
-		saveCombosLocked()
-	}
-}
-
-// migrateTraeComboTarget 把 combo 中 trae 平台的旧前缀 target 归一化为合并域
-// 对外 id（2026-11-07 合并域化后存量 combo 迁移，调用方持有 CombosMu）。
-// 已是合并域形态或解析不到时返回原值与 false。
-func migrateTraeComboTarget(target string) (string, bool) {
-	legacy := map[string]string{
-		"trae": traeMergedCN, "solo": traeMergedCN,
-		"trae-intl": traeMergedIntl, "solo-intl": traeMergedIntl,
-	}
-	for prefix, merged := range legacy {
-		p := prefix + ":"
-		if strings.HasPrefix(target, p) {
-			bare := strings.TrimPrefix(target, p)
-			if bare == "" {
-				return target, false
-			}
-			if merged == traeMergedIntl && !trae2apiIntlEnabled() {
-				return target, false
-			}
-			migrated := merged + ":" + bare
-			if trae2apiModelExists(migrated) {
-				return migrated, true
-			}
-			return target, false
-		}
-	}
-	return target, false
 }
 
 func saveCombosLocked() {
@@ -115,7 +75,7 @@ func resolveCombo(id string) *gwconfig.Combo {
 // 共用同一份口径——新平台接入时两处一起改。
 func comboPlatformValid(platform string) bool {
 	switch platform {
-	case "cline", "zen", "workbuddy", "trae", "freepi":
+	case "cline", "zen", "workbuddy", "freepi", "traework", "xhxwork", "loomy":
 		return true
 	}
 	return false
@@ -173,13 +133,21 @@ func validateCombo(id, platform, target string) error {
 		if !found {
 			return fmt.Errorf("target %q is not in the current WorkBuddy model list", target)
 		}
-	case "trae":
-		if !trae2apiModelExists(target) {
-			return fmt.Errorf("target %q is not a known Trae model (cross-platform selection is not allowed)", target)
-		}
 	case "freepi":
 		if _, ok := freepi.ResolveModel(target); !ok {
 			return fmt.Errorf("target %q is not in the FreePI catalog (cross-platform selection is not allowed)", target)
+		}
+	case "traework":
+		if !traework.IsPlatformModel(target) {
+			return fmt.Errorf("target %q is not a known TraeWork model (cross-platform selection is not allowed)", target)
+		}
+	case "xhxwork":
+		if !xhxwork.IsPlatformModel(target) {
+			return fmt.Errorf("target %q is not a known xhxwork model (cross-platform selection is not allowed)", target)
+		}
+	case "loomy":
+		if !loomy.IsPlatformModel(target) {
+			return fmt.Errorf("target %q is not a known loomy model (cross-platform selection is not allowed)", target)
 		}
 	}
 	return nil
@@ -260,12 +228,6 @@ func ImportCombosBackup(in []*gwconfig.Combo) int {
 		}
 		if !comboPlatformValid(c.Platform) {
 			continue
-		}
-		if c.Platform == "trae" {
-			if migrated, ok := migrateTraeComboTarget(c.Target); ok {
-				c = &gwconfig.Combo{ID: c.ID, Platform: c.Platform, Target: migrated,
-					UseProxies: c.UseProxies, CreatedAt: c.CreatedAt}
-			}
 		}
 		if c.Target == "" {
 			continue

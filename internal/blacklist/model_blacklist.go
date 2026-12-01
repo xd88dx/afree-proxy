@@ -2,7 +2,6 @@ package blacklist
 
 import (
 	"afree-proxy/internal/gwconfig"
-	"afree-proxy/internal/trae"
 	"afree-proxy/internal/workbuddy"
 
 	"log"
@@ -56,9 +55,13 @@ const (
 	PlatWorkBuddy = "workbuddy"
 	PlatZen       = "zen"
 	PlatCline     = "cline"
-	PlatTrae      = "trae"
 	PlatOther     = "other"
 	PlatFreepi    = "freepi"
+	// PlatTraework / PlatXhxwork / PlatLoomy misakano 面板族三平台
+	// （2026-11-30 平台基线变更）。
+	PlatTraework = "traework"
+	PlatXhxwork  = "xhxwork"
+	PlatLoomy    = "loomy"
 )
 
 var (
@@ -209,14 +212,6 @@ func UnblockModel(platform, model string) bool {
 	return existed
 }
 
-// TraeModelBannedIn trae 平台模型在指定合并域（tacn/tagb）是否被封禁
-// （/v1/models 摘除用）。封禁无 scope 维度（2026-11-16 wb 化）：对外 ID
-// tacn:<bare>/tagb:<bare> 本身编码域，等值匹配即可区分——国内版拉黑不会
-// 连带国际版同 bare 模型（两域上游独立供给）。
-func TraeModelBannedIn(merged, bare string) bool {
-	return IsModelBlacklisted(merged + ":" + bare)
-}
-
 // ModelBlacklistSnapshot 面板表格数据（按加入时间倒序）。
 func ModelBlacklistSnapshot() []map[string]any {
 	EnsureModelBlacklistLoaded()
@@ -296,10 +291,14 @@ func PlatformOfModel(model string) string {
 		// cline 改名前的旧对外前缀（feed 数据键仍在用）。裸名
 		// （z-ai/glm-5.3-flash 等 live feed 直出的 ID）仍返回空串不猜。
 		return PlatCline
-	case trae.Trae2apiPlatformModel(model):
-		return PlatTrae
 	case strings.HasPrefix(model, "freepi:"):
 		return PlatFreepi
+	case strings.HasPrefix(model, "twcn:"), strings.HasPrefix(model, "twgb:"):
+		return PlatTraework
+	case strings.HasPrefix(model, "stxhx:"):
+		return PlatXhxwork
+	case strings.HasPrefix(model, "loomy:"):
+		return PlatLoomy
 	}
 	if i := strings.IndexByte(model, ':'); i > 0 {
 		if p := other.PlatformByPrefix(model[:i]); p != nil {

@@ -151,6 +151,7 @@ func SetBinding(c *BindingConfig) {
 var ProxyRuleKinds = map[string]bool{
 	"acc": true, "trae": true, "key": true, "wb": true,
 	"other": true, "freepi": true,
+	"traework": true, "xhxwork": true, "loomy": true,
 }
 
 // OtherRuleKindRe 匹配 Other 子平台粒度的规则 kind（other:<slug>）。面板把

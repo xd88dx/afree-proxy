@@ -17,7 +17,7 @@
   - 字典键结尾不能带空格——HTML 需要可见尾随空格时用 `&#x20;`。
   - `egComboHTML(kind,id,slot,value,title,disabled)` 的 title 参数**原始透传**,调用方必须传 `T('...')`。
   - 静态文案与 JS 动态串同文案时共用同一词条(先查重再加)。
-- 允许不译:model id、key 前缀、纯示例值(`0.5`/`22`/`4096`)、单位、纯技术标识、域前缀名(`tacn:`/`wbcn:`)、reasoning 档位(`xhigh`…`minimal`)、产品名(`Token Factory`)。
+- 允许不译:model id、key 前缀、纯示例值(`0.5`/`22`/`4096`)、单位、纯技术标识、域前缀名(`twcn:`/`wbcn:`)、reasoning 档位(`xhigh`…`minimal`)、产品名(`Token Factory`)。
 - 提交前必须跑(退出码非 0 = 有缺口):
   ```bash
   python scripts/i18n_audit.py           # 五遍:T() 键 / data-i18n 键 / 含内联标签的文本块 / title·placeholder 裸英文 / 静态叶子文本裸英文

@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"afree-proxy/internal/blacklist"
+	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
+	"afree-proxy/internal/traework"
 	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
 )
 
 func RoutePlatformKeyOf(model string) string {
@@ -27,10 +29,14 @@ func RoutePlatformKeyOf(model string) string {
 		// opcd: 现行前缀（2026-11-28 由 zen: 改名）；zen: 旧形态仅用于存量
 		// 数据/日志分类，对外请求面由目录闸硬切。
 		return blacklist.PlatZen
-	case trae.Trae2apiPlatformModel(model):
-		return blacklist.PlatTrae
 	case strings.HasPrefix(model, "freepi:"):
 		return blacklist.PlatFreepi
+	case traework.IsPlatformModel(model):
+		return blacklist.PlatTraework
+	case xhxwork.IsPlatformModel(model):
+		return blacklist.PlatXhxwork
+	case loomy.IsPlatformModel(model):
+		return blacklist.PlatLoomy
 	case strings.HasPrefix(model, "cline:"):
 		// cline: 新对外前缀（2026-11-28 由 cline-free/ 改名）。cline-free/
 		// 旧形态与裸名一样落冒号分支之外的兜底（无冒号 → Cline）。

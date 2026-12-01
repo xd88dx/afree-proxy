@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"trae2api"
 
 	"afree-proxy/internal/kit"
 )
@@ -257,11 +256,6 @@ func ShouldCooldownExit(kind, proxyURL string, err error) (string, bool) {
 
 func IsTransportLayerFailure(err error) bool {
 	if err == nil {
-		return false
-	}
-	// vendored trae2api 的业务错误（续期协议错误等）不算传输层失败。
-	var tre *trae2api.RefreshError
-	if errors.As(err, &tre) {
 		return false
 	}
 	if IsTransportFailureExtras != nil && !IsTransportFailureExtras(err) {

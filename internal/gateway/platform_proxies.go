@@ -9,9 +9,11 @@ package gateway
 import (
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
+	"afree-proxy/internal/traework"
 	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/zen"
 )
 
@@ -28,12 +30,16 @@ func platformUseProxies(kind string) *bool {
 		}
 		copied := *v
 		return &copied
-	case "trae":
-		return trae.TraeConfigUseProxies()
 	case "other":
 		return other.CurrentUseProxies()
 	case "freepi":
 		return freepi.CurrentUseProxies()
+	case "traework":
+		return traework.UseProxies()
+	case "xhxwork":
+		return xhxwork.UseProxies()
+	case "loomy":
+		return loomy.UseProxies()
 	case "zen":
 		return zen.ZenConfigUseProxies()
 	case "workbuddy":
@@ -47,14 +53,18 @@ func setPlatformUseProxies(kind string, v *bool) {
 	switch kind {
 	case "cline":
 		cline.MutateConfig(func(p *cline.AccountPool) { p.UseProxies = v })
-	case "trae":
-		trae.MutateTraeConfig(func(t *trae.TraeConfigData) { t.UseProxies = v })
 	case "zen":
 		zen.MutateZenConfigFile(func(z *zen.ZenConfigFileData) { z.ZenUseProxies = v })
 	case "other":
 		other.SetConfigUseProxies(v)
 	case "freepi":
 		freepi.SetConfigUseProxies(v)
+	case "traework":
+		traework.SetUseProxies(v)
+	case "xhxwork":
+		xhxwork.SetUseProxies(v)
+	case "loomy":
+		loomy.SetUseProxies(v)
 	case "workbuddy":
 		workbuddy.MutateWkbdConfig(func(k *workbuddy.WkbdConfigData) { k.UseProxies = v })
 	}

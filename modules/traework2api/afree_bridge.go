@@ -1,0 +1,90 @@
+// Package twbridge 是 afree 桥接层（internal/traework*.go）消费 vendored
+// traework2api-panel 的唯一门面。vendor 树是独立 Go module（module 路径与
+// 上游一致，import 零改写），Go 的 internal 可见性规则禁止主 module 直接
+// import 本 module 的 internal/*——本文件就是那个被刻意收窄的消费契约：
+// 桥接层需要的类型/函数/钩子在此显式列出，上游重构漂移在编译期暴露。
+//
+// 命名规则：类型取「域前缀 + 符号」避免跨包撞名（config.Config→TWConfig），
+// 函数统一 var 别名保持签名逐字节精确；钩子用 setter 收口（vendor 侧为包级
+// var，var 别名会拷贝初值、后续赋值不回传）。
+//
+// 本文件是 afree 自有文件（vendor 脚本 EXTRA_ROOT_PRESERVE 登记项），上游
+// 没有它；re-vendor 不丢。新增消费面时先在这里补导出，再改桥接层。
+package twbridge
+
+import (
+	"net/http"
+
+	"traework2api/internal/auth"
+	"traework2api/internal/config"
+	"traework2api/internal/panel"
+	"traework2api/internal/pool"
+	"traework2api/internal/reqlog"
+	"traework2api/internal/scheduler"
+	"traework2api/internal/server"
+	"traework2api/internal/session"
+	"traework2api/internal/upstream"
+	"traework2api/internal/usage"
+)
+
+// ---- 类型别名（alias 携带全部方法与字段）----
+
+type (
+	Auth         = auth.Auth
+	TWConfig     = config.Config
+	Panel        = panel.Panel
+	PanelConfig  = panel.Config
+	Pool         = pool.Pool
+	PoolStatus   = pool.Status
+	SessionRouter = session.Router
+	SessionCfg   = session.Config
+	UsageRec     = usage.Recorder
+	Sched        = scheduler.Scheduler
+	SchedCfg     = scheduler.Config
+	Handler      = server.Handler
+	ServerCfg    = server.Config
+	UpClient     = upstream.Client
+	ReqlogCfg    = reqlog.Config
+	ReqlogRec    = reqlog.Recorder
+	PanelRing    = panel.Ring
+	TWRuntime    = server.Runtime
+	TWLimit      = pool.Limits
+)
+
+// ---- 函数（var 别名保持签名逐字节精确）----
+
+var (
+	AuthLoadDir      = auth.LoadDir
+	AuthRealmCN      = auth.RealmCN
+	AuthRealmIntl    = auth.RealmIntl
+	ConfigDefault    = config.Default
+	ConfigLoad       = config.Load
+	ConfigParseBody  = config.ParseBody
+	ConfigSaveFile   = config.SaveFile
+	PanelNew         = panel.New
+	PanelNewRing     = panel.NewRing
+	PoolNew          = pool.New
+	ReqlogNew        = reqlog.New
+	SessionNew       = session.New
+	UsageNew         = usage.New
+	SchedNew         = scheduler.New
+	ServerNewHandler = server.NewHandler
+	UpstreamNew      = upstream.New
+	UpSetIdentity    = upstream.SetIdentity
+	UpSetDevice      = upstream.SetDevice
+	ConfigRestart    = config.RestartFields
+)
+
+// ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----
+
+// SetPoolRoutingAllowed 注入反代开关钩子（pool.RoutingAllowed）：返回 false
+// 的账号不参与选号。装配时挂接 afree 侧 routing 表（新增身份默认禁用）。
+func SetPoolRoutingAllowed(f func(uid string) bool) { pool.RoutingAllowed = f }
+
+// SetAccountAddedHook 注入新增身份钩子（pool.AccountAddedHook）：auth 文件
+// 入池成功后回调宿主——新增身份默认禁用的初始落点。
+func SetAccountAddedHook(f func(uid string)) { pool.AccountAddedHook = f }
+
+// SetUpstreamDiscoveryHTTP 注入发现出站钩子（upstream.DiscoveryHTTPClient）：
+// host 发现请求经宿主解析的出口客户端发出。
+func SetUpstreamDiscoveryHTTP(f func() *http.Client) { upstream.DiscoveryHTTPClient = f }

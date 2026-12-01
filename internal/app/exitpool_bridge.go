@@ -26,7 +26,6 @@ const (
 	pkZen    = exitpool.KindZen
 	pkOther  = exitpool.KindOther
 	pkFreepi = exitpool.KindFreepi
-	pkTrae   = exitpool.KindTrae
 	pkWb     = exitpool.KindWb
 )
 

@@ -293,7 +293,7 @@ func TestConfigBackupVersionOK(t *testing.T) {
 
 func TestComboPlatformValid(t *testing.T) {
 
-	for _, p := range []string{"cline", "zen", "workbuddy", "trae"} {
+	for _, p := range []string{"cline", "zen", "workbuddy", "freepi", "traework", "xhxwork", "loomy"} {
 
 		if !comboPlatformValid(p) {
 

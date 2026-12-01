@@ -176,8 +176,6 @@ func ruleKindsFor(cooldownKind string) ([]string, bool) {
 		return []string{"key"}, true
 	case KindWb:
 		return []string{"wb"}, true
-	case KindTrae:
-		return []string{"trae"}, true
 	case KindFreepi:
 		return []string{"freepi"}, true
 	case KindOther:

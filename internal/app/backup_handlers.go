@@ -18,7 +18,6 @@ import (
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/zen"
 )
@@ -81,17 +80,13 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 		WorkBuddy:              backup.ExportWorkbuddyBackup(),
 		Other:                  other.Get(),
 		Freepi:                 freepi.Get(),
-		Trae:                   trae.Trae2apiBackupSnapshot(),
 		WorkBuddyProxies:       backup.ExportWorkbuddyProxyBindings(),
-		TraeProxies:            exportTrae2apiProxyBindings(),
-		TraeDisplayOrder:       traeDisplayOrderForBackup(),
 		ModelBlacklist:         backup.ExportModelBlacklist(),
 		PlatformBlacklist:      blacklist.ExportPlatformBlacklist(),
 		ZenDepAliases:          backup.ExportZenDepAliases(),
 		ClineStreamRequired:    backup.ExportClineStreamRequired(),
 		ToolRename:             gwconfig.GetToolRename(),
 		ZenUseProxies:          gateway.PlatformUseProxies("zen"),
-		TraeUseProxies:         gateway.PlatformUseProxies("trae"),
 		WorkBuddyUseProxies:    gateway.PlatformUseProxies("workbuddy"),
 		FreepiUseProxies:       gateway.PlatformUseProxies("freepi"),
 		WorkBuddyAccountPrefs:  backup.ExportWorkbuddyAccountPrefs(),
@@ -104,11 +99,6 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 			Freepi:      freepi.StateSnapshotJSON(),
 			ProxyHealth: proxyHealthBackupSnapshot(),
 		},
-	}
-	// trae 分域倍率筛选（trae-config.json，2026-11-07 立项）：nil = 未配置。
-	if cn, intl := trae.TraeConfigRateFilters(); cn != nil || intl != nil {
-		cb.TraeRateFilterCN = cn
-		cb.TraeRateFilterIntl = intl
 	}
 	data, err := json.MarshalIndent(cb, "", "  ")
 	if err != nil {
@@ -371,22 +361,11 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		freepi.Set(fcfg)
 		imported["freepiKeys"] = nKeys
 	}
-	if len(cb.Trae) > 0 {
-		// TraeWork（vendored trae2api）同口径：导入账号默认全部禁用（反代开关
-		// 显式 false），弹窗勾选"沿用启用状态"才保留备份内开关表。旧引擎形态
-		// 的 trae 段（无 config 键）视为 legacy，忽略并提示。
-		n, err := trae.Trae2apiRestoreBackup(cb.Trae, cb.KeepEnabled["trae"])
-		if err != nil {
-			log.Printf("  config import: trae2api restore skipped: %v", err)
-		} else if n > 0 {
-			imported["traeAccounts"] = n
-		}
-	}
 	if len(cb.WorkBuddyProxies) > 0 {
 		imported["workBuddyProxies"] = backup.ImportWorkbuddyProxyBindings(cb.WorkBuddyProxies)
 	}
-	// ---- wkbd/trae/zen 平台增量段（2026-11-19 补：走池开关只有 cline 进备份、
-	// wb 账号意志与 shareOptimize、trae 分域倍率此前全部不随备份迁移）----
+	// ---- wkbd/zen 平台增量段（2026-11-19 补：走池开关只有 cline 进备份、
+	// wb 账号意志与 shareOptimize 此前全部不随备份迁移）----
 	// 注意：WorkBuddyAccountPrefs 必须在 wb auths 段（下方 ImportWorkbuddyBackup
 	// 的 AuthLoadDir 重扫）之前落盘，重扫经 AccountPrefProvider 把意志带回内存。
 	if cb.WorkBuddyAccountPrefs != nil {
@@ -413,30 +392,9 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		gateway.SetPlatformUseProxies("zen", cb.ZenUseProxies)
 		imported["zenUseProxies"] = 1
 	}
-	if cb.TraeUseProxies != nil {
-		gateway.SetPlatformUseProxies("trae", cb.TraeUseProxies)
-		imported["traeUseProxies"] = 1
-	}
 	if cb.WorkBuddyUseProxies != nil {
 		gateway.SetPlatformUseProxies("workbuddy", cb.WorkBuddyUseProxies)
 		imported["workbuddyUseProxies"] = 1
-	}
-	if cb.TraeRateFilterCN != nil || cb.TraeRateFilterIntl != nil {
-		trae.MutateTraeConfig(func(tc *trae.TraeConfigData) {
-			if cb.TraeRateFilterCN != nil {
-				tc.ModelRateFilterCN = cb.TraeRateFilterCN
-			}
-			if cb.TraeRateFilterIntl != nil {
-				tc.ModelRateFilterIntl = cb.TraeRateFilterIntl
-			}
-		})
-		imported["traeRateFilters"] = 1
-	}
-	if len(cb.TraeProxies) > 0 {
-		imported["trae.TraeProxies"] = importTrae2apiProxyBindings(cb.TraeProxies)
-	}
-	if len(cb.TraeDisplayOrder) > 0 {
-		imported["trae.TraeDisplayOrder"] = importTrae2apiDisplayOrder(cb.TraeDisplayOrder)
 	}
 
 	// ---- state 段（2026-11-03 三层口径）：全量快照按层分流。账号事实（冷却表/

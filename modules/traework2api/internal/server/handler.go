@@ -1,0 +1,1333 @@
+// Package server 暴露 OpenAI 兼容 HTTP 接口，内部驱动 pool 挑号 + upstream 转发。
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"traework2api/internal/auth"
+	"traework2api/internal/httpauth"
+	"traework2api/internal/pool"
+	"traework2api/internal/prompt"
+	"traework2api/internal/reqlog"
+	"traework2api/internal/session"
+	"traework2api/internal/upstream"
+	"traework2api/internal/usage"
+)
+
+// Config handler 依赖。
+type Config struct {
+	Pool         *pool.Pool
+	Upstream     *upstream.Client
+	APIKey       string        // 空 = 不鉴权
+	MaxRotate    int           // 单请求最多换号次数，默认 3
+	RefreshSkew  time.Duration // token 预刷新窗口，默认 24h
+	DefaultModel string        // 默认 glm-5.2
+	PromptMode   string        // passthrough / custom / append
+	PromptText   string        // custom/append 用的提示词文本
+	// MaxFunction 开启 Max 上下文时把出站 function 换到哪个面（默认 chat_v3）。
+	//
+	// 为什么必须换面：Max 变体只在部分上游面上**声明**了更大的窗口。2026-10-15 全表实测
+	// （782 条明细）——solo_work_lite（本面板默认面）12 个 __max 条目、0 个窗口更大；
+	// solo_coder 36 个、0 个；而 chat_v3 20 个里 20 个更大（116k→1000k）。
+	// 换面不影响可调用性（本仓 2026-10-04 已实测 function 不是约束：4 模型 × 4 轴 16/16 全 200）。
+	MaxFunction string
+	Session     *session.Router // 可选，会话粘性（同一会话粘同一账号）
+	Panel       http.Handler    // 可选，/panel/
+	Usage       *usage.Recorder // 可选，逐请求用量台账（按 账号×模型×时间片 分桶）
+	// RequestLog 可选，请求级指标/归档（nil = 不记录）。RequestClientInfo 决定事件里
+	// 是否填调用来源（IP/UA）——比 token 计数敏感，运营可自行决定是否落盘。
+	RequestLog        *reqlog.Recorder
+	RequestClientInfo bool
+	// 冷却/熔断/在途等池参数不在这里：它们在 pool.Limits（pool.ApplyLimits 热改），
+	// 由 pool 自己持有，避免"参数在 handler、执行在 pool"的两处漂移。
+}
+
+// maxBodyBytes 请求体大小上限（8MB），超过返回 413。
+const maxBodyBytes = 8 << 20
+
+// errBodyTooLarge 请求体超过 maxBodyBytes。
+var errBodyTooLarge = errors.New("request body too large")
+
+// readCappedBody 读请求体并限长：三套入站协议共用同一口限（超限返回 errBodyTooLarge）。
+// 用 LimitReader 在**读取前**就截断——早期 /v1/responses、/v1/messages 直接 io.ReadAll，
+// 原始超大体先整个进内存才轮到检查，是持 key 即可触发的内存 DoS。
+func readCappedBody(r *http.Request) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxBodyBytes {
+		return nil, errBodyTooLarge
+	}
+	return body, nil
+}
+
+// Handler 主路由。
+type Handler struct {
+	cfg  Config
+	mux  *http.ServeMux
+	rtMu sync.RWMutex
+
+	// paidMu 同时护两张表：
+	//   paidFree   账号 uid → 是否 Free 付费身份（懒查一次，进程内缓存）
+	//   planDenied "realm/模型" → 上游真回过 1005 的模型（进程内，不落盘）
+	paidMu     sync.Mutex
+	paidFree   map[string]bool
+	planDenied map[string]time.Time
+}
+
+// NewHandler 构建 handler。
+func NewHandler(cfg Config) *Handler {
+	if cfg.MaxRotate <= 0 {
+		cfg.MaxRotate = 3
+	}
+	if cfg.RefreshSkew <= 0 {
+		cfg.RefreshSkew = 24 * time.Hour
+	}
+	if cfg.DefaultModel == "" {
+		cfg.DefaultModel = upstream.DefaultConfigName
+	}
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), paidFree: map[string]bool{}, planDenied: map[string]time.Time{}}
+	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
+	h.mux.HandleFunc("POST /v1/responses", h.withAuth(h.responses))
+	h.mux.HandleFunc("POST /v1/messages", h.withAnthropicAuth(h.messages))
+	h.mux.HandleFunc("POST /messages", h.withAnthropicAuth(h.messages))
+	// Claude Code 每轮都问一次输入 token 数（上下文预算），上游没有对应端点，
+	// 本地估算；缺这条会回 404，客户端只能退回自己的粗估。
+	h.mux.HandleFunc("POST /v1/messages/count_tokens", h.withAnthropicAuth(h.countTokens))
+	h.mux.HandleFunc("POST /messages/count_tokens", h.withAnthropicAuth(h.countTokens))
+	h.mux.HandleFunc("GET /v1/models", h.withAuth(h.models))
+	h.mux.HandleFunc("GET /status", h.withAuth(h.status))
+	h.mux.HandleFunc("GET /healthz", h.healthz)
+	if cfg.Panel != nil {
+		mountPanel(h.mux, cfg.Panel)
+	}
+	return h
+}
+
+func mountPanel(mux *http.ServeMux, p http.Handler) {
+	mux.Handle("/panel/", p)
+	mux.HandleFunc("/panel", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/panel/", http.StatusPermanentRedirect)
+	})
+}
+
+// MountPanel 在 NewHandler 之后挂上面板。
+func (h *Handler) MountPanel(p http.Handler) {
+	if h != nil && p != nil {
+		mountPanel(h.mux, p)
+	}
+}
+
+// Models 复用 /v1/models 的动态缓存与静态回退。
+func (h *Handler) Models() []map[string]any { return h.modelList() }
+
+// Runtime handler 侧可热改的设置（池参数在 pool 里，见 Config 注释）。
+type Runtime struct {
+	DefaultModel string
+	PromptMode   string
+	PromptText   string
+	// MaxFunction 空 = 用 DefaultMaxFunction（chat_v3）。
+	MaxFunction string
+	// APIKey 空 = 不鉴权。整份 Runtime 一起套用，所以"面板里把密钥清空"也能立即生效。
+	APIKey string
+}
+
+// DefaultMaxFunction 未配置时用哪个面上发 Max（客户端自己的主对话面）。
+const DefaultMaxFunction = "chat_v3"
+
+// maxSuffix /v1/models 里 Max 档的公开模型名后缀（<模型>-max）：选了它就等于开 Max。
+// 上游内部的 __max 变体名不外发（那两个是不同层的东西，混用会让客户端抄到上游内部名）。
+const maxSuffix = "-max"
+
+// ApplyRuntime 立即改默认模型、出站提示词改写与 API 密钥（面板保存配置时调用）。
+func (h *Handler) ApplyRuntime(rt Runtime) {
+	h.rtMu.Lock()
+	defer h.rtMu.Unlock()
+	if rt.DefaultModel != "" {
+		h.cfg.DefaultModel = rt.DefaultModel
+	}
+	h.cfg.PromptMode, h.cfg.PromptText = rt.PromptMode, rt.PromptText
+	h.cfg.MaxFunction = rt.MaxFunction
+	h.cfg.APIKey = rt.APIKey
+}
+
+func (h *Handler) runtime() Runtime {
+	h.rtMu.RLock()
+	defer h.rtMu.RUnlock()
+	return Runtime{
+		DefaultModel: h.cfg.DefaultModel,
+		PromptMode:   h.cfg.PromptMode,
+		PromptText:   h.cfg.PromptText,
+		MaxFunction:  h.cfg.MaxFunction,
+		APIKey:       h.cfg.APIKey,
+	}
+}
+
+// maxFunction 出站 Max 用哪个面；没配就是 chat_v3。
+func (h *Handler) maxFunction() string {
+	if fn := strings.TrimSpace(h.runtime().MaxFunction); fn != "" {
+		return fn
+	}
+	return DefaultMaxFunction
+}
+
+// applyPrompt 出站前按模式改写系统提示词；passthrough（默认）原样返回。
+func (h *Handler) applyPrompt(body []byte) []byte {
+	rt := h.runtime()
+	switch rt.PromptMode {
+	case "custom":
+		return prompt.Rewrite(body, rt.PromptText)
+	case "append":
+		return prompt.Append(body, rt.PromptText)
+	}
+	return body
+}
+
+// authOK 校验 Bearer 密钥；未设密钥（want 空）= 放行（仅本机）。
+// 各入站协议的 withAuth 包装只负责把失败写成自己协议形状的错误体，比较逻辑只此一份。
+func (h *Handler) authOK(r *http.Request) bool {
+	// 密钥随配置热改（面板改了立刻用新的），所以每次都从 runtime 读，不缓存到局部闭包。
+	want := h.runtime().APIKey
+	if want == "" {
+		return true
+	}
+	return httpauth.VerifyBearer(r, want)
+}
+
+func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !h.authOK(r) {
+			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *Handler) healthz(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}
+
+func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"accounts": h.cfg.Pool.List(),
+	})
+}
+
+// ---------------------------------------------------------------------------
+// 模型映射
+// ---------------------------------------------------------------------------
+
+// mapModel 将客户端传入的 model 映射为 config_name（SPEC §4.5）：
+//
+//	"glm-5.2"（config_name）        → 直接转发
+//	"glm-5.2__dev"（内部名）        → 去掉后缀映射回 config_name
+//	"auto" / ""                     → 默认模型
+//	其他未知                        → 400
+func (h *Handler) mapModel(model, realm string) (string, error) {
+	model = strings.TrimSpace(model)
+	if model == "" || model == "auto" {
+		// 网页端的「TraeWork Auto Model」= 各地区各自的旗舰：国际账号上没有 glm-5.2，
+		// 反之国内账号上没有 gpt-5.2。国内版保留面板里可配的默认模型。
+		if realm == auth.RealmIntl {
+			return upstream.DefaultConfigNameIntl, nil
+		}
+		return h.runtime().DefaultModel, nil
+	}
+	// 去掉内部名后缀（__dev / __max 等）
+	base := model
+	if i := strings.Index(model, "__"); i >= 0 {
+		base = model[:i]
+	}
+	if canon, ok := h.resolveKnownModel(base); ok {
+		return canon, nil
+	}
+	// 宽松匹配：下划线 → 横线，大小写不敏感（deepseek_v4_pro → DeepSeek-V4-Pro）
+	norm := normalizeModelName(base)
+	if canon, ok := h.resolveKnownModel(norm); ok {
+		return canon, nil
+	}
+	// 上游表里没有：查客户端别名（claude-* / gpt-4o …），照社区实现的别名表做法。
+	if alias, ok := aliasModel(realm, norm); ok {
+		return alias, nil
+	}
+	return "", fmt.Errorf("unknown model %q", model)
+}
+
+// normalizeModelName 将下划线命名的内部名归一化为 config_name 风格（横线分隔）。
+func normalizeModelName(s string) string {
+	parts := strings.Split(s, "_")
+	for i, p := range parts {
+		if p == "" {
+			continue
+		}
+		parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+	}
+	return strings.Join(parts, "-")
+}
+
+// resolveKnownModel 在模型表里按「大小写不敏感」找这个裸名，命中就返回**表里的规范 id**。
+// 列表 id 带 realm 前缀（见 modelList），剥掉前缀再比：客户端带不带前缀都认。
+// 客户端抄的是网页端显示名（GPT-5.4 / MiniMax-M2.7 / GLM-5.2），大小写跟表里不一样；
+// 出站必须用表里的规范名，否则上游回 4001。
+func (h *Handler) resolveKnownModel(model string) (string, bool) {
+	for _, m := range h.modelList() {
+		id, _ := m["id"].(string)
+		if _, bare := resolveModel(id); strings.EqualFold(bare, model) {
+			return bare, true
+		}
+	}
+	return "", false
+}
+
+// 静态官方模型表（上游拉取失败时的回退快照）。
+// 只列账号可选的官方模型：与 upstream.pickOfficialModels 同一口径，
+// 不含 is_invisible_to_user 的内部子代理、custom_model_* 槽位与 summary。
+// context_length 取上游 context_window_tokens.dev。
+// 快照口径 = 版本码 20260811（k3 已放量）；上游的可见集合会随版本码/灰度漂移，
+// 动态拉取始终是权威来源，这里只是拉不到时的兜底。
+var staticModels = []map[string]any{
+	{"id": "Doubao-Seed-Evolving", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 256000},
+	{"id": "Doubao-Seed-2.1-Pro", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 256000},
+	{"id": "Doubao-Seed-2.1-Turbo", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 256000},
+	{"id": "step-5-preview", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "glm-5.3", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "glm-5.2", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "deepseek-v4.1-flash", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "DeepSeek-V4-Flash-Official", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "DeepSeek-V4-Pro-Official", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "kimi-k3", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "kimi-k2.7-code", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "kimi-k2.6", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "minimax-m3", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "qwen3.8-max", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+	{"id": "qwen-3.7-plus", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
+}
+
+// dynamicModelsCache 动态模型缓存（成功 1h / 失败负缓存 5min）。
+var dynamicModelsCache struct {
+	sync.RWMutex
+	ids []upstream.ModelInfo
+	// realmByModel 模型 → 归属地区（国际版模型国内号接不了，选号要用它过滤）。
+	realmByModel map[string]string
+	// pickOnlyByModel 批量视图独有（聊天配置表里没有）的模型：出站要去掉 config_name，
+	// 否则上游 4001。见 upstream.ModelInfo.PickOnly 的实测说明。
+	pickOnlyByModel map[string]bool
+	// fnByModel 模型 → 所属通道（solo_work_lite / solo_coder）：出站 function 跟着模型走。
+	fnByModel map[string]string
+	// maxVariantByModel 模型 → 上游给的 __max 变体名（**只在真有更大窗口时才登记**）。
+	// 键是裸 config_name，值形如 "glm-5.2__max"（原样取自上游表，不拼）。
+	maxVariantByModel map[string]string
+	// paidOnlyByModel 订阅专享模型（上游 identity_list 里没有 Free 身份）：
+	// Free 号调它必回 1005，请求入口就拒，别烧上游也别冷却账号。
+	// 键是 "realm/模型"：同一个名字两个地区档位可以不同（intl:glm-5.2 要订阅、cn:glm-5.2 免费），
+	// 按裸名存会把 intl 的付费身份覆盖掉。
+	paidOnlyByModel map[string]bool
+	fetched         time.Time
+	lastFail        time.Time
+}
+
+const (
+	dynamicModelsTTL        = time.Hour
+	modelsFetchFailCooldown = 5 * time.Minute
+)
+
+func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"object": "list",
+		"data":   h.modelList(),
+	})
+}
+
+// modelList 动态获取模型列表并包装成 OpenAI 格式；失败回退静态表。
+// applyRate 写入基准倍率，并把「倍率 0」翻成显式 free 标记。
+//
+// 上游用把基准倍率压到 0 表示限时免费；倍率 0 本来就在载荷里，但前端用真值判断
+// （0 在 JS 里是假值）会把它渲染成「—」，唯一的信息正好被抹掉。nil = 上游没给，
+// 与「给了 0」是两件事，不能一起当限免。
+func applyRate(entry map[string]any, rate *float64) {
+	if rate == nil {
+		return
+	}
+	entry["credit_rate"] = *rate
+	if *rate == 0 {
+		entry["free"] = true
+	}
+}
+
+func (h *Handler) modelList() []map[string]any {
+	if infos := h.fetchDynamicModels(); len(infos) > 0 {
+		out := make([]map[string]any, 0, len(infos))
+		for _, mi := range infos {
+			// realm 前缀是网关路由协议（见 resolve_model.go）：两侧都带前缀，
+			// 客户端把 id 原样回传就带上了地区，不用猜。
+			// 地区取自条目自身：同名模型两个地区各有一条，裸名反查会混。
+			realm := mi.Realm
+			if realm == "" {
+				realm = auth.RealmCN
+			}
+			entry := map[string]any{
+				"id":             realm + ":" + mi.ID,
+				"object":         "model",
+				"created":        1753600000,
+				"owned_by":       "trae-solo",
+				"context_length": mi.ContextWindow,
+			}
+			if entry["context_length"] == 0 {
+				entry["context_length"] = 131072
+			}
+			// 思考相关字段按上游原值透出（OpenAI 客户端忽略未知键，面板用它显示「能力 / 思考」）。
+			if mi.Capability != "" {
+				entry["capability"] = mi.Capability
+			}
+			if mi.Thinking != "" {
+				entry["thinking"] = mi.Thinking
+			}
+			if mi.Effort != "" {
+				entry["reasoning_effort_config"] = mi.Effort
+			}
+			// 面板模型页要用的字段：展示名 / 最大输出 / 所属通道（仅面板消费，网关客户端忽略）。
+			if mi.Name != "" {
+				entry["name"] = mi.Name
+			}
+			if mi.MaxTokens > 0 {
+				entry["max_output_tokens"] = mi.MaxTokens
+			}
+			if mi.Function != "" {
+				entry["function"] = mi.Function
+			}
+			// 客户端选择器视图带来的权威元数据（面板消费）：声明上下文双口径、积分倍率、
+			// 多模态、以及「客户端已隐藏但本仓仍放行」的上代标记。
+			if mi.ContextMax > 0 {
+				entry["context_length_max"] = mi.ContextMax
+			}
+			// Max 可用性（网关客户端据此决定要不要发 max_context / __max 后缀）。
+			// 只有上游真给了更大的窗口才报 true —— solo_work_lite 那 12 个「有 __max 名、
+			// 窗口没变大」的条目报 false，否则客户端开了也不增长，属于骗人。
+			if mi.MaxAvailable() {
+				entry["max_available"] = true
+				entry["max_model"] = mi.MaxModelName
+			}
+			applyRate(entry, mi.Rate)
+			if mi.SupportsImage != nil {
+				entry["supports_image"] = *mi.SupportsImage
+			}
+			if mi.Legacy {
+				entry["legacy"] = true
+				entry["legacy_reason"] = mi.LegacyWhy
+			}
+			// 订阅专享：上游 identity_list 里没有 Free(0)。Free 号调它必 1005，
+			// 面板据此打「需订阅」标记，别让用户以为是自己配错了。
+			if mi.PaidOnly {
+				entry["paid_only"] = true
+			}
+			out = append(out, entry)
+			// Max 档另列一条 <模型>-max：客户端直接选这个名字就能开大窗口，不必发
+			// max_context —— 那个字段在 /v1/responses 与 /v1/messages 的键白名单里会被
+			// 丢掉（选模型名在三个入站面上都生效）。
+			if mi.MaxAvailable() {
+				twin := make(map[string]any, len(entry)+1)
+				for k, v := range entry {
+					twin[k] = v
+				}
+				twin["id"] = realm + ":" + mi.ID + maxSuffix
+				twin["context_length"] = mi.ContextMax
+				twin["max"] = true
+				out = append(out, twin)
+			}
+		}
+		return out
+	}
+	return staticModels
+}
+
+// fetchDynamicModels 拉模型列表（get_detail_param），缓存 1h。
+// 池里出现过的每个地区（realm）各拉一份并合并：国内版与国际版的模型表不是同一张，
+// 只拉一边会让另一边的模型在 /v1/models 与 mapModel 校验里凭空消失。
+func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
+	dynamicModelsCache.RLock()
+	if len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL {
+		out := dynamicModelsCache.ids
+		dynamicModelsCache.RUnlock()
+		return out
+	}
+	if !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown {
+		dynamicModelsCache.RUnlock()
+		return nil
+	}
+	dynamicModelsCache.RUnlock()
+
+	var merged []upstream.ModelInfo
+	realmByModel := map[string]string{}
+	fnByModel := map[string]string{}
+	pickOnlyByModel := map[string]bool{}
+	maxVariantByModel := map[string]string{}
+	paidOnlyByModel := map[string]bool{}
+	seen := map[string]bool{}
+	done := map[string]bool{} // 已拿到模型表的地区（同地区只取第一份成功的）
+	var failed []string       // 拉取失败的账号，末尾统一记一次日志
+	for _, acct := range h.realmReps() {
+		realm := acct.Realm()
+		if done[realm] {
+			continue
+		}
+		// 只读探询不占在途名额：这里若带租约，几次列模型就会把账号占到不可用。
+		infos, err := h.cfg.Upstream.FetchModels(acct)
+		if err != nil {
+			// 单个账号失败不能放弃整个地区：一个失效号曾让国际版 46 个模型全部从
+			// /v1/models 消失，而日志里一个字都没有。继续试同地区的下一个账号。
+			failed = append(failed, realm+"/"+acct.UID)
+			continue
+		}
+		done[realm] = true
+		for _, mi := range infos {
+			// 订阅专享按「地区/模型」登记：同名模型两个地区档位可以不同
+			// （intl:glm-5.2 要订阅、cn:glm-5.2 免费）。
+			if mi.PaidOnly {
+				paidOnlyByModel[realm+"/"+mi.ID] = true
+			}
+			// 同名模型在两个地区**都可能存在，且不是同一个东西**（deepseek-v4.1-flash /
+			// minimax-m2.7 / kimi-k2.5 …）。按裸名去重会把后到的地区整份吃掉：实测 intl
+			// 版这三个模型因此从 /v1/models 彻底消失（客户端能选、代理没有）。
+			// 所以每个 (地区, 模型) 各留一条，地区随条目自己走（ModelInfo.Realm）。
+			key := realm + "/" + mi.ID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			mi.Realm = realm
+			merged = append(merged, mi)
+			// 裸名归属只记先到的那个，给「不带前缀」的请求兜底（老客户端零回归）。
+			if _, ok := realmByModel[mi.ID]; !ok {
+				realmByModel[mi.ID] = realm
+			}
+			fnByModel[key] = mi.Function
+			if mi.PickOnly {
+				pickOnlyByModel[key] = true
+			}
+			// 只登记「真有更大窗口」的：max_available=false 的模型进不了这张表，
+			// 客户端就算发了 max_context 也只会被如实忽略（不会发一个上游认不出的名字）。
+			if mi.MaxAvailable() {
+				maxVariantByModel[key] = mi.MaxModelName
+			}
+		}
+	}
+	if len(failed) > 0 {
+		log.Printf("[models] %d 个账号拉模型表失败（同地区已换号重试）: %s",
+			len(failed), strings.Join(failed, ", "))
+	}
+	if len(merged) == 0 {
+		dynamicModelsCache.Lock()
+		dynamicModelsCache.lastFail = time.Now()
+		dynamicModelsCache.Unlock()
+		return nil
+	}
+	dynamicModelsCache.Lock()
+	dynamicModelsCache.ids = merged
+	dynamicModelsCache.realmByModel = realmByModel
+	dynamicModelsCache.fnByModel = fnByModel
+	dynamicModelsCache.pickOnlyByModel = pickOnlyByModel
+	dynamicModelsCache.maxVariantByModel = maxVariantByModel
+	dynamicModelsCache.paidOnlyByModel = paidOnlyByModel
+	dynamicModelsCache.fetched = time.Now()
+	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.Unlock()
+	return merged
+}
+
+// modelRealm 该模型归属的地区；未知返回空（= 不限制选号，交给上游判）。
+// modelPickOnly 该模型是不是「只在客户端批量视图里可见」（聊天配置表没有它）。
+// 是的话出站必须去掉 config_name：传了上游回 4001。
+func (h *Handler) modelPickOnly(realm, model string) bool {
+	dynamicModelsCache.RLock()
+	defer dynamicModelsCache.RUnlock()
+	return dynamicModelsCache.pickOnlyByModel[realm+"/"+model]
+}
+
+func (h *Handler) modelRealm(model string) string {
+	dynamicModelsCache.RLock()
+	defer dynamicModelsCache.RUnlock()
+	return dynamicModelsCache.realmByModel[model]
+}
+
+// modelFunction 该模型属于哪条出站通道（solo_work_lite / solo_coder）；未知返回空（用默认）。
+func (h *Handler) modelFunction(realm, model string) string {
+	dynamicModelsCache.RLock()
+	defer dynamicModelsCache.RUnlock()
+	return dynamicModelsCache.fnByModel[realm+"/"+model]
+}
+
+// modelMaxVariant 该模型的 Max 变体名（形如 "glm-5.2__max"）；没有更大窗口时返回空。
+//
+// 返回的是**上游表里的原值**，不是拼出来的——全表 417 条变体名里 99 条不满足 ID+后缀
+// （见 upstream.variantNames 的实测说明）。取不到就是空，调用方按「该模型没有 Max」处理。
+func (h *Handler) modelMaxVariant(realm, model string) string {
+	dynamicModelsCache.RLock()
+	defer dynamicModelsCache.RUnlock()
+	return dynamicModelsCache.maxVariantByModel[realm+"/"+model]
+}
+
+// modelPaidOnly 该模型在该地区是不是订阅专享：目录说（identity_list 里没有 Free），
+// 或者上游真回过 1005（h.planDenied）。
+func (h *Handler) modelPaidOnly(realm, model string) bool {
+	key := realm + "/" + model
+	dynamicModelsCache.RLock()
+	known := dynamicModelsCache.paidOnlyByModel[key]
+	dynamicModelsCache.RUnlock()
+	if known {
+		return true
+	}
+	h.paidMu.Lock()
+	defer h.paidMu.Unlock()
+	return time.Since(h.planDenied[key]) < planDeniedTTL
+}
+
+// planDeniedTTL 学到「1005 = 订阅专享」的有效期。与模型目录同一量级：
+// 上游可能改了档位（限免活动、放量），永久记着会让一个模型再也调不回来。
+const planDeniedTTL = time.Hour
+
+// markPaidOnly 把「上游真的回了 1005」的模型学成订阅专享。
+// 存在 handler 上而不是目录缓存里：目录每小时整体替换，且它是全局状态（测试之间会串）。
+func (h *Handler) markPaidOnly(realm, model, uid string) {
+	key := realm + "/" + model
+	h.paidMu.Lock()
+	h.planDenied[key] = time.Now()
+	h.paidMu.Unlock()
+	log.Printf("WARN: %s 调 %s 被上游 1005 拒（模型级权益），已记为订阅专享，不罚号", uid, key)
+}
+
+// accountFree 该账号是不是 Free 付费身份。查一次记住，查不到不记（下次还能再试）。
+//
+// 只有请求订阅专享模型时才会走到这里，所以每个账号一生最多问一次 pay_status，
+// 不在热路径上。锁内发 HTTP 是故意的：这能保证 50 个并发请求只问一次上游，
+// 代价是这一个请求多等一次往返（~200ms），而重复问会触发上游 3004 突发限流。
+func (h *Handler) accountFree(a *auth.Auth) bool {
+	h.paidMu.Lock()
+	defer h.paidMu.Unlock()
+	if v, ok := h.paidFree[a.UID]; ok {
+		return v
+	}
+	id, known, err := h.cfg.Upstream.PayIdentity(a)
+	if err != nil || !known {
+		// 不知道就按「不是 Free」放行——老行为，最多的代价是这一次白跑。
+		return false
+	}
+	free := id == 0
+	h.paidFree[a.UID] = free
+	return free
+}
+
+// realmHasPaidAccount 该地区有没有订阅档账号。有的话订阅专享模型还能试它。
+func (h *Handler) realmHasPaidAccount(realm string) bool {
+	for _, st := range h.cfg.Pool.List() {
+		a := h.cfg.Pool.AuthByUID(st.UID)
+		if a == nil || a.Realm() != realm {
+			continue
+		}
+		if !h.accountFree(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// setModelNameInBody 只换出站 model（变体名），config_name 保持裸名不动。
+//
+// 2026-10-15 实测：body{config_name:"glm-5.2", model:"glm-5.2__dev"|"glm-5.2__max"}
+// 在 solo_work_lite / chat_v3 / solo_agent 三个面上都是 200 + 正文 + usage，
+// 也就是说「变体住 model、slot 名住 config_name」这个形状上游认。
+func setModelNameInBody(body []byte, modelName string) []byte {
+	if strings.TrimSpace(modelName) == "" {
+		return body
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return body
+	}
+	obj["model"] = modelName
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// setFunctionInBody 把出站 function 换成该模型所属通道（PrepareBody 不覆盖显式 function）。
+func setFunctionInBody(body []byte, fn string) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return body
+	}
+	obj["function"] = fn
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// realmReps 池里每个地区的**候选账号**（按 UID 升序，跳过禁用/暂停的号）。
+//
+// 拉模型表只读 token，不看冷却，所以冷却中的号照样能用；但**禁用/暂停的号凭据多半已失效**，
+// 它们若排在地区首位且只取一个，整个地区的模型表会静默消失（见 fetchDynamicModels 的逐号重试）。
+func (h *Handler) realmReps() []*auth.Auth {
+	var out []*auth.Auth
+	for _, st := range h.cfg.Pool.List() {
+		if st.Disabled || st.Paused {
+			continue
+		}
+		if a := h.cfg.Pool.AuthByUID(st.UID); a != nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// chat
+// ---------------------------------------------------------------------------
+
+// setModelInBody 出站 model/config_name 一起在这里定（PrepareBody 不再补默认值，见那边注释）。
+//
+// pickOnly=true 表示该模型只在客户端批量视图里可见、账号聊天配置表里没有它：**必须不带
+// config_name**——实测传 config_name=<自己> 上游回 4001「param is invalid」，不传正常出正文
+// （2026-10-04，glm-5.3-flash / qwen3.8-flash / kimi-k2.8-preview / glm-5.3-flashx）。
+// 聊天配置表里有的模型（glm-5.2 等）仍照旧带 config_name=model，不动现有报文形状。
+func setModelInBody(body []byte, configName string, pickOnly bool) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return body
+	}
+	obj["model"] = configName
+	if pickOnly {
+		delete(obj, "config_name")
+	} else if _, has := obj["config_name"]; !has {
+		obj["config_name"] = configName
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// setSlotInBody 把 body 换成「槽位 + 具体模型」：上游拿 config_name 找槽位、
+// 拿 model 找槽位里的具体模型（PrepareBody 不再覆盖显式 config_name）。
+func setSlotInBody(body []byte, r upstream.SlotRoute) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return body
+	}
+	obj["config_name"] = r.Slot
+	obj["model"] = r.Model
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// chatRequest 请求体里要用的几个字段（解析一次，别在多处重复 peek）。
+type chatRequest struct {
+	Stream bool   `json:"stream"`
+	Model  string `json:"model"`
+	// MaxContext 网关侧显式开 Max 上下文（客户端原生写法是在模型名后加 __max，
+	// 两种等价，见 chatCompletions 里的判定）。未知字段，OpenAI 客户端会忽略。
+	MaxContext bool `json:"max_context"`
+	// Tools 只用来数个数（面板「工具」列要的是声明量）：工具名与参数不入日志。
+	Tools []json.RawMessage `json:"tools"`
+}
+
+func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	body, err := readCappedBody(r)
+	if errors.Is(err, errBodyTooLarge) {
+		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body exceeds 8MB limit")
+		return
+	}
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "read body: "+err.Error())
+		return
+	}
+	var peek chatRequest
+	_ = json.Unmarshal(body, &peek)
+	// SSE 一旦对客户端开口（首帧心跳的注释帧也算），错误就只能以协议内 error 帧收尾，
+	// 不能再回 JSON 错误体（见 ssecommit.go）。包在最外层：upstream 的注释帧/正文帧与
+	// handler 的错误体都经过同一份「是否已开口」记录。
+	if peek.Stream {
+		w = &sseCommitWriter{ResponseWriter: w}
+	}
+	// 不传 model 时补全默认模型：mapModel 虽然也会兜底到默认 config_name，但那一步
+	// 只决定**发出去**用什么，shownModel 仍是空 → 运行日志的 model 列、响应体的
+	// model 字段都空着（升级后一直在冒这种「cn: 」空行）。补全后两处都有名字。
+	if strings.TrimSpace(peek.Model) == "" {
+		peek.Model = h.runtime().DefaultModel
+	}
+	// 声明数先落账：后面任何一步失败（400/换号耗尽）也留得下「这轮本来要用工具」。
+	if tr := traceFrom(r); tr != nil {
+		tr.ToolsDeclared = len(peek.Tools)
+	}
+
+	// 地区前缀（[realm:]model）在这里剥掉：后面 mapModel / 出站 body / 台账都用裸名。
+	realm, bareModel := resolveModel(peek.Model)
+	// 请求记录 = 最终地区 + 客户端要的名字（-max 后缀下面会被剥掉，先留一份）。realm 要等
+	// 两次兜底才定死，所以闭包复写：mapModel 报 400 提前返回时也要带上名字。
+	shownModel := bareModel
+	setTraceModel := func() {
+		if tr := traceFrom(r); tr != nil {
+			tr.Model = realm + ":" + shownModel
+		}
+	}
+	prefixed := bareModel != peek.Model
+	if !prefixed {
+		// 裸名：按模型表里该名字的归属地区兜底（表里没有 = 国内版，老客户端零回归）。
+		if r := h.modelRealm(strings.TrimSpace(bareModel)); r != "" {
+			realm = r
+		}
+	}
+
+	// 会话键必须在改写提示词之前取：改写会动 messages，之后取会让键漂移。
+	sessKey := session.ExtractKey(body)
+
+	// Max 上下文判定必须在 mapModel 之前：mapModel 会把 __max 后缀剥掉（那是内部名），
+	// 剥完就再也看不出客户端要的是 Max 档。三种等价写法都认：max_context:true、
+	// 上游内部名后缀 __max、以及 /v1/models 单独列出的公开名 <模型>-max。
+	bareModel = strings.TrimSpace(bareModel)
+	maxOn := peek.MaxContext ||
+		strings.HasSuffix(strings.ToLower(bareModel), "__max")
+	if low := strings.ToLower(bareModel); strings.HasSuffix(low, maxSuffix) {
+		// -max 也是模型真名的一部分（Qwen3.8-Max 在上游表里 ID 就叫 qwen3.8-max）。
+		// 剥完不是已知模型就说明它是真名，别剥——剥了会变成不存在的 qwen3.8，直接 400。
+		stripped := low[:len(low)-len(maxSuffix)]
+		if _, known := h.resolveKnownModel(stripped); known {
+			bareModel, maxOn = stripped, true
+		}
+	}
+
+	configName, err := h.mapModel(bareModel, realm)
+	if err != nil {
+		setTraceModel()
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	// 裸名经别名落到别的地区（如 Gemini-3.1-Pro-Preview → gemini-3.1-pro）：地区以模型为准，
+	// 否则会拿国内号去接国际模型。带前缀的请求_prefix 权威，不动。
+	if !prefixed {
+		if r := h.modelRealm(configName); r != "" {
+			realm = r
+		}
+	}
+
+	// 订阅专享模型 + 该地区全是 Free 号：入口就拒。
+	//
+	// 上游对这类模型回 1005「plan 权益不足」，而 1005 在老逻辑里是「账号没额度」→ 冷却整号
+	// 12 小时。实测（2026-10-21，单国际号）4 个免费模型连打 4/4 全 200，再打一次
+	// gpt-6.1-sol 就把整个号冷却到次日，剩下 34 个能用的国际模型一起 503。
+	// 计划是按模型给的，罚却是按号罚的，这里把它挡在发请求之前。
+	// 例外：走国际版槽位旁路的模型（gpt-6-sol / gpt-6-luna）。目录里的 identity_list 只描述
+	// 「直调这个模型名」那条路，槽位里挂的是 openai/gpt-5.6-sol|luna，Free 号实测能出正文。
+	// 闸门按目录判会把这条路一起挡掉（本地实测：升级前 200/2.9s，升级后 403）。
+	_, slotRouted := upstream.IntlSlotRoute(configName)
+	if h.modelPaidOnly(realm, configName) && !h.realmHasPaidAccount(realm) && !(slotRouted && realm == auth.RealmIntl) {
+		log.Printf("拒绝订阅专享模型 %s：%s 地区没有订阅档账号（Free 号调它必 1005，不罚号）", configName, realm)
+		writeOpenAIError(w, http.StatusForbidden, "model_requires_subscription",
+			"model "+configName+" requires a paid Trae subscription; every account in this realm is a Free plan")
+		return
+	}
+
+	// 台账用**解析后的**上游模型名（config_name）：客户端可能发 cn:glm-5.2 或别名，
+	// 按入站原样分桶会把同一个模型在面板上拆成多行，别名还查不到单价（积分显示 —）。
+	// 请求记录（tr.Model）记 realm + 客户端裸名 —— 面板上直接看得出这次走的是国内还是国际，
+	// 两边口径不同是故意的。
+	setTraceModel()
+	peek.Model = configName
+
+	body = setModelInBody(body, configName, h.modelPickOnly(realm, configName))
+	body = h.applyPrompt(body)
+	// 国际版：没开档位的模型走租户槽位（config_name=槽位 + model=具体模型）。
+	if route, ok := upstream.IntlSlotRoute(configName); ok && realm == auth.RealmIntl {
+		body = setSlotInBody(body, route)
+	}
+	// 出站通道跟着模型走：网页端那批（gemini-3.1-pro / minimax-m2.7 / kimi-k2.5 …）在
+	// solo_coder 通道，发在 Work 通道会被判 4001。
+	if fn := h.modelFunction(realm, configName); fn != "" {
+		body = setFunctionInBody(body, fn)
+	}
+	// Max 上下文：两种开法等价——模型名后缀 __max（客户端原生写法，mapModel 会把后缀
+	// 剥掉，所以判定必须在剥之前用 bareModel）或请求体 max_context:true。
+	//
+	// 没有更大窗口的模型**如实忽略**并留日志，不报错也不硬发：上游表里 solo_work_lite
+	// 面有 12 个条目带 __max 名却与 dev 同窗口，发了等于没发，报错又会让客户端白挂。
+	if maxOn {
+		if v := h.modelMaxVariant(realm, configName); v != "" {
+			body = setModelNameInBody(body, v)
+			// Max 只在部分面上被声明（chat_v3 20/20 更大；solo_work_lite 0/12）。
+			// 面上换到哪儿由 max_function 配，默认 chat_v3。function 不是可调用性约束
+			// （本仓 2026-10-04 实测 4 模型 × 4 轴 16/16 全 200），只影响窗口声明。
+			body = setFunctionInBody(body, h.maxFunction())
+			log.Printf("[max] uid入站模型=%s 出站 model=%s function=%s", configName, v, h.maxFunction())
+		} else {
+			log.Printf("WARN: [max] %s 没有更大的 Max 窗口（上游表无 __max 或与 dev 同窗口），本请求按默认档发出", configName)
+		}
+	}
+
+	tried := map[string]bool{}
+	var lastErr error
+	for i := 0; i < h.cfg.MaxRotate; i++ {
+		// 按地区选号：国际版模型只有国际号能做，反之亦然。
+		acct, release := h.acquireAccount(tried, sessKey, realm)
+		if acct == nil {
+			break
+		}
+		tried[acct.UID] = true
+		if tr := traceFrom(r); tr != nil && tr.Account == "" {
+			tr.Account = accountLabel(acct.UID, acct.Nickname)
+		}
+		// defer 而不是顺序调用：attempt 内任何 panic（上游客户端、续写器）都会跳过顺序
+		// 调用，把这一号的在途名额永久漏掉；闭包让每个号各 defer 一次。
+		var done bool
+		var err error
+		func() {
+			defer release()
+			done, err = h.attempt(w, acct, body, peek, sessKey, traceFrom(r), shownModel)
+		}()
+		if done {
+			return
+		}
+		if err != nil {
+			// 调用方参数错（4xx，与账号无关，同 4001/4011 那一类）：如实回上游状态码，
+			// 不再换号——换号只会把每个号都罚一次降权，最后还谎报成「号都不可用」。
+			var ue *upstream.Error
+			if errors.As(err, &ue) && (ue.Kind == upstream.ErrClient || ue.Kind == upstream.ErrNone) {
+				// 参数类错误只回原话，出站报文形状要留一行：上游说「param is invalid」
+				// 时，没有形状就只能猜是哪个字段（2026-11-04 astrbot 4001 实测）。
+				t := traceFrom(r)
+				tid := ""
+				if t != nil {
+					tid = t.ID
+				}
+				log.Printf("WARN: 上游请求级错误 rid=%s model=%s status=%d err=%s body=%s",
+					tid, shownModel, ue.Status, ue.Msg, bodyShape(body))
+				writeOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)
+				return
+			}
+			lastErr = err
+		}
+	}
+	// 上游明确说是「这个模型/通道不行」（4001 参数、4011 通道限流…，Kind()==ErrNone）时，
+	// 别再报「账号都不可用」——号是好的，是请求本身被上游拒了。照实回上游的原话。
+	// 实测 2026-09-28：coder 通道 4011 期间，同一账号的 Work 通道照常出正文。
+	if lastErr != nil {
+		var se *upstream.SOLOStreamError
+		if errors.As(lastErr, &se) && se.Kind() == upstream.ErrNone {
+			t := traceFrom(r)
+			tid := ""
+			if t != nil {
+				tid = t.ID
+			}
+			log.Printf("WARN: 上游请求级错误 rid=%s model=%s err=%s body=%s",
+				tid, shownModel, se.Error(), bodyShape(body))
+			writeOpenAIError(w, http.StatusTooManyRequests, "upstream_rejected", se.Error())
+			return
+		}
+	}
+	msg := "all accounts unavailable (cooling/disabled)"
+	if lastErr != nil {
+		msg += ": " + lastErr.Error()
+	}
+	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+}
+
+// bodyShape 描述出站报文形状：上游回「param is invalid」时，状态码与文案都指不出是
+// 哪个字段，只有键名、角色序列、消息里多余字段、内容块类型、工具名能定位。
+// 只列形状，正文不进日志。
+func bodyShape(body []byte) string {
+	var obj map[string]any
+	if json.Unmarshal(body, &obj) != nil {
+		return fmt.Sprintf("%dB(不可解析)", len(body))
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	roles := map[string]int{}
+	odd := map[string]int{}
+	parts := map[string]int{}
+	msgs, _ := obj["messages"].([]any)
+	for _, mi := range msgs {
+		m, _ := mi.(map[string]any)
+		roles[fmt.Sprint(m["role"])]++
+		for k := range m {
+			switch k {
+			case "role", "content", "tool_calls", "tool_call_id", "name":
+			default:
+				odd["msg."+k]++
+			}
+		}
+		if arr, ok := m["content"].([]any); ok {
+			for _, pi := range arr {
+				p, _ := pi.(map[string]any)
+				parts[fmt.Sprint(p["type"])]++
+			}
+		}
+	}
+	names := make([]string, 0, 8)
+	if ts, ok := obj["tools"].([]any); ok {
+		for _, ti := range ts {
+			t, _ := ti.(map[string]any)
+			fn, _ := t["function"].(map[string]any)
+			names = append(names, fmt.Sprint(fn["name"]))
+		}
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("%dB keys=%v msgs=%d roles=%v 多余字段=%v 内容块=%v tools=%v",
+		len(body), keys, len(msgs), roles, odd, parts, names)
+}
+
+// acquireAccount 挑一个账号并占用在途名额：会话粘性命中优先，否则按权重挑。
+//
+// 返回的 release 必须在这次尝试结束（无论成败）后调用一次——在途名额泄漏会把账号
+// 慢慢挤出池（达到 max_in_flight 后不再可选）。
+func (h *Handler) acquireAccount(tried map[string]bool, sessKey, realm string) (*auth.Auth, func()) {
+	if sessKey != "" && h.cfg.Session != nil {
+		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] {
+			if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
+				if realm == "" || a.Realm() == realm {
+					return a, func() { h.cfg.Pool.Release(uid) }
+				}
+				// 粘住的号地区不符（换模型/换地区了）→ 还回在途名额再解绑，别白占着。
+				h.cfg.Pool.Release(uid)
+			}
+			// 粘住的号不可用（冷却/禁用/在途满/地区不符）→ 解绑，本轮重新分配。
+			h.cfg.Session.Unbind(sessKey)
+		}
+	}
+	a := h.cfg.Pool.PickRealmExcluding(realm, tried)
+	if a == nil {
+		return nil, func() {}
+	}
+	uid := a.UID
+	return a, func() { h.cfg.Pool.Release(uid) }
+}
+
+// attempt 对一个账号跑一次完整尝试：预刷新 token → 出站 → 分类记账 → 写响应。
+//
+// done=true 表示响应已写给客户端，调用方必须停止轮转；err 非 nil 表示这次尝试失败、
+// 可以换下一个号（错误只用于最终 503 的说明文案）。
+// shown 是回给客户端的模型名（剥掉地域前缀的客户端名字，可能带 -max）；peek.Model
+// 到这一步已是内部 config_name，只能进台账，不能拿去回显。
+func (h *Handler) attempt(w http.ResponseWriter, acct *auth.Auth, body []byte, peek chatRequest, sessKey string, tr *reqTrace, shown string) (bool, error) {
+	refreshed, err := h.cfg.Upstream.RefreshTokenIfNeeded(acct, h.cfg.RefreshSkew)
+	if err != nil {
+		var ue *upstream.Error
+		if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+			// 一次 401 不杀号：连续 NoteSessionDead 达阈值才禁用（阈值见 pool）。
+			h.cfg.Pool.NoteSessionDead(acct.UID)
+		} else {
+			// token 刷新失败不是一次对话调用，不计用量；但账号本身有问题，按罚号记一次。
+			h.cfg.Pool.NoteError(acct.UID)
+		}
+		return false, err
+	}
+	if refreshed {
+		if err := acct.SaveAtomic(); err != nil {
+			// refreshToken 每次换票都**轮换**：新值只有落盘成功才算真到手。写失败就只留在
+			// 内存里，重启后拿旧 token 去换 → 上游判失效 → 账号被自动禁用，日志里查不到原因。
+			log.Printf("token 落盘失败 uid=%s（重启后需重新登录该账号）: %v", acct.UID, err)
+		}
+		// 刷新成功 = 号还活着，清连续失效计数（没有真刷新就不清，否则每请求清零，
+		// 连续计数永远到不了禁用阈值）。
+		h.cfg.Pool.ClearSessionDead(acct.UID)
+	}
+
+	attemptStart := time.Now()
+	rc, status, respBody, terr := h.cfg.Upstream.ChatStream(acct, body)
+	if terr != nil {
+		h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+		h.cfg.Pool.NoteError(acct.UID)
+		return false, terr
+	}
+	if status >= 400 {
+		kind := upstream.Classify(status, string(respBody))
+		h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+		h.noteFailure(acct.UID, peek.Model, kind)
+		return false, &upstream.Error{Kind: kind, Status: status, Msg: string(respBody)}
+	}
+
+	if peek.Stream {
+		h.cfg.Pool.NoteSuccess(acct.UID)
+		// 截断自动续写（见 upstream/continue.go）：SOLO 32000 硬截断（done 仍报 stop）
+		// 时同账号同模型补发「已输出内容+续写指令」，多段拼成一条客户端可见流；
+		// 续写失败/显式限额/工具分片 → 自动降级为旧行为（截断终态）。
+		cont := upstream.NewContinueReader(h.cfg.Upstream, acct, body, rc)
+		// 流内业务错误（1005 plan/5xx 等）→ 冷却账号，错误信息注入 SSE。
+		streamErr := false
+		stat := &upstream.StreamStat{}
+		usg, serr := upstream.StreamWithErrorModel(w, cont, func(se *upstream.SOLOStreamError) {
+			streamErr = true
+			h.handleStreamError(acct.UID, peek.Model, se)
+		}, stat, shown)
+		cont.Close()
+		rc.Close()
+		if tr != nil {
+			tr.ToolCalls = stat.ToolCalls
+		}
+		// 空流（上游 200 但零模型事件）：这次尝试一个字节都没写给客户端，
+		// 换号重试比把空回复当成功更合适（照 Trae2api-cn 的「首事件前空响应可重试」）。
+		// 注意不能算 NoteError：空转不是账号故障，罚它会白白把好号熔断掉。
+		if errors.Is(serr, upstream.ErrEmptyStream) {
+			h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+			return false, serr
+		}
+		// 首包门（照 agent2api forward.rs 的 prefetch_head）：流内错误落在第一帧、
+		// 一个字节都还没写出时，solosse 只把它交回来、不写下发 —— 这次尝试对客户端
+		// 完全透明，换号重试即可（账号已在 onErr 里按分类罚过）。
+		if serr != nil {
+			var se *upstream.SOLOStreamError
+			if errors.As(serr, &se) {
+				h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+				return false, serr
+			}
+		}
+		// 传输层失败（读错误 / 首字节超时 / 上游断连）：一个字节都没写给客户端就换号——
+		// 这条流对客户端还不存在，换号是最干净的恢复（首帧心跳之后 committed 也为真，
+		// 所以换号窗口的判据必须是「客户端已经看到内容」，见 ssecommit.go）。
+		// 已经开过口就只能就地收尾；solosse 在上抛前已补了截断终态，客户端拿到的是
+		// 一个说得清的结果（finish_reason=length），不会停在半截。
+		if serr != nil {
+			if c, ok := w.(interface{ committed() bool }); ok && !c.committed() {
+				h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+				return false, serr
+			}
+		}
+		// 流内 error 事件走 onErr 回调后 serr 仍是 nil，所以成败要看**两处**：返回的 err
+		// 与回调有没有触发过。不看回调会把 1005 记成成功；反过来拿「有没有 token_usage」
+		// 当判据又会把「正文完整但没给 usage」的回复记成失败并解绑会话粘性。
+		ok := serr == nil && !streamErr
+		h.noteUsage(acct.UID, peek.Model, attemptStart, ok, usg, tr)
+		if ok {
+			h.bindSession(sessKey, acct.UID)
+		} else if sessKey != "" && h.cfg.Session != nil {
+			h.cfg.Session.Unbind(sessKey)
+		}
+		return true, nil
+	}
+
+	// 非流式也走续写器：`Aggregate` 的 finish_reason 初值就是 "stop"，且它没有
+	// 「见过 done 吗」的概念 —— 上游干净 EOF 不给 done、或撞 cap 假报 stop 时，
+	// 非流式会把半个回答当完整答复写回（流式那侧的三种救援一个都不生效）。
+	// ContinueReader 产出的是 SOLO SSE，Aggregate 正好吃这个格式；它补的
+	// done{"finish_reason":"length"} 会被聚合成 length，客户端据此知道输出被截断。
+	cont := upstream.NewContinueReader(h.cfg.Upstream, acct, body, rc)
+	resp, err := upstream.Aggregate(cont)
+	cont.Close()
+	rc.Close() // 已完全消费，立即释放上游连接（防轮转 continue 泄漏 body）
+	if err != nil {
+		var se *upstream.SOLOStreamError
+		if errors.As(err, &se) {
+			// 流内错误与 HTTP 级错误走同一张分类表（noteFailure），避免两处口径漂移。
+			h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+			h.noteFailure(acct.UID, peek.Model, se.Kind())
+			return false, err
+		}
+		if errors.Is(err, upstream.ErrEmptyStream) {
+			// 同上：空转可换号重试，但不算账号故障（不 NoteError）。
+			h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+			return false, err
+		}
+		h.noteUsage(acct.UID, peek.Model, attemptStart, false, nil, tr)
+		writeOpenAIError(w, http.StatusBadGateway, "upstream_parse", err.Error())
+		return true, err
+	}
+	h.cfg.Pool.NoteSuccess(acct.UID)
+	if tr != nil {
+		tr.ToolCalls = toolCallCount(resp)
+	}
+	h.noteUsage(acct.UID, peek.Model, attemptStart, true, usageOf(resp), tr)
+	h.bindSession(sessKey, acct.UID)
+	// 上游聚合响应里 model 恒为空串（SOLO 不透传）；OpenAI 规范要求回显客户端要的
+	// 模型名，部分 SDK 会拿它做校验/路由，空着会踩坑。
+	resp["model"] = shown
+	writeJSON(w, http.StatusOK, resp)
+	return true, nil
+}
+
+// noteFailure 按错误类型记账（HTTP 级与流内错误共用这一张表）：
+//   - 1005 权益不足 → 计划硬冷却（plan_credit）；
+//   - 429/4008 限流 → 软冷却（指数退避到 soft_rate_max）；
+//   - 401 session 失效 → 连续达阈值才禁用；
+//   - 5xx → 熔断计数；
+//   - 其余 4xx（参数/404 等）→ 降权计数，不罚号；
+//   - ErrNone（模型/参数问题，如 4001）→ 不记账：与账号无关，写进去只会污染状态。
+func (h *Handler) noteFailure(uid, model string, kind upstream.ErrKind) {
+	switch kind {
+	case upstream.ErrNone:
+		// no-op
+	case upstream.ErrClient:
+		// 调用方 4xx（参数/未识别的业务码，11101 这类）与账号无关：罚号只会把好号推向
+		// 降权→熔断，而真正该做的是把上游状态码如实回给调用方（见 chatCompletions 的
+		// fail-fast 分支）。
+		// no-op
+	case upstream.ErrPlanLimit:
+		// 1005 是**模型级**拒绝（「这个模型的权益你的档没有」），不是账号没额度：
+		// 实测同一账号上，订阅专享模型回 1005 的同时几十个免费模型照常 200
+		// （intl:gpt-6.1-sol、intl:Dola-Seed-2.0-Code 各一次，两次都把整个地区冷了 12h，
+		// 其中一次让国际号 17 天没成功过一次）。
+		// 计划按模型给、罚却按号罚，罚错的代价是整个地区不可用，罚对只省一次失败调用，
+		// 所以一律不罚号：把这个模型学成「该地区订阅专享」，下一轮入口直接 403。
+		realm := ""
+		if a := h.cfg.Pool.AuthByUID(uid); a != nil {
+			realm = a.Realm()
+		}
+		h.markPaidOnly(realm, model, uid)
+	case upstream.ErrSoftRate:
+		h.cfg.Pool.CooldownSoft(uid, "429 rate limit")
+	case upstream.ErrSessionDead:
+		h.cfg.Pool.NoteSessionDead(uid)
+	case upstream.ErrServer:
+		h.cfg.Pool.NoteError(uid)
+	default:
+		h.cfg.Pool.NoteDegrade(uid)
+	}
+}
+
+// bindSession 会话粘性绑定：只有真的产出回复才绑，失败继续留在池里轮换。
+func (h *Handler) bindSession(sessKey, uid string) {
+	if sessKey != "" && h.cfg.Session != nil {
+		h.cfg.Session.Bind(sessKey, uid)
+	}
+}
+
+// handleStreamError 流式响应中的上游业务错误 → pool 状态机。
+//
+// 与 HTTP 级错误同一张分类表：Kind() 现在能区分「模型/参数问题」（ErrNone，不记账）
+// 与「限流/会话失效/服务端」，所以不再需要"一律按罚号计数"的粗口径。
+func (h *Handler) handleStreamError(uid, model string, se *upstream.SOLOStreamError) {
+	h.noteFailure(uid, model, se.Kind())
+}
+
+// noteUsage 把一次出站尝试记进用量台账。
+//
+// 失败尝试也要记（请求数与失败数）——重试放大正是靠这一列才在面板里看得见；
+// 但「刷新 token 失败」不记：那不是一次对话调用，记进去只会让用量虚高。
+// ok 以「上游是否给了 usage」为准：流内 error 事件（如 1005）响应体正常写完、
+// 函数返回 nil，只有 token_usage 才证明这次真的产出了回复。
+func (h *Handler) noteUsage(uid, model string, started time.Time, ok bool, upstreamUsage map[string]any, tr *reqTrace) {
+	// 延迟下界 1ms：本地极快响应算 TPS 时不能除以 0。
+	latencyMs := time.Since(started).Milliseconds()
+	if latencyMs < 1 {
+		latencyMs = 1
+	}
+	d := usage.Delta{LatencyMs: latencyMs, HasLatency: true}
+	if pt, has := numField(upstreamUsage, "prompt_tokens"); has {
+		d.PromptTokens, d.HasPromptTokens = pt, true
+	}
+	if ct, has := numField(upstreamUsage, "completion_tokens"); has {
+		d.CompletionTokens, d.HasCompletion = ct, true
+		if ct > 0 {
+			d.TokensPerSecond, d.HasTPS = float64(ct)*1000/float64(latencyMs), true
+		}
+	}
+	if tt, has := numField(upstreamUsage, "total_tokens"); has {
+		d.TotalTokens, d.HasTotal = tt, true
+	}
+	// 缓存命中：SOLO 的 token_usage 用 cache_read_input_tokens 报命中量。
+	// 上游没报这个键就是没有缓存信息（不是 0% 命中），HasCacheHit 保持 false。
+	if ch, has := numField(upstreamUsage, "cache_read_input_tokens"); has {
+		d.CacheHitTokens, d.HasCacheHit = ch, true
+	}
+	// 请求记录（面板「运行日志」页的请求表）与用量台账吃同一个 Delta：token/积分/缓存命中
+	// 在这里一次性带上，避免两处各算一遍再对不上。失败尝试同样带 token（上游有时在错误
+	// 响应里也回了 usage），积分则由单价估算——和台账的「积分≈」是同一套口径。
+	//
+	// 先喂请求记录、再写台账：台账 recorder 为 nil（未接用量）时请求记录仍要有 token，
+	// 否则这两件事被隐式绑在一起——「没用量台账」会顺带让运行日志的请求行也变成 tok=-。
+	tr.addUsage(model, d)
+	if h.cfg.Usage == nil {
+		return
+	}
+	h.cfg.Usage.Add(time.Now(), uid, model, d, ok)
+}
+
+// toolCallCount 数非流式聚合响应里 choices[0].message.tool_calls 的条数。
+// 两种组包形态都要认：路径不同组出来的值可能是 []any（JSON 直读）或 []map[string]any，
+// 只认一种会恒记 0（线上冒烟抓到过）。
+func toolCallCount(resp map[string]any) int {
+	choices, _ := resp["choices"].([]any)
+	if len(choices) == 0 {
+		return 0
+	}
+	c0, _ := choices[0].(map[string]any)
+	msg, _ := c0["message"].(map[string]any)
+	switch tc := msg["tool_calls"].(type) {
+	case []any:
+		return len(tc)
+	case []map[string]any:
+		return len(tc)
+	}
+	return 0
+}
+
+// usageOf 取聚合响应里的 usage（上游没给时为 nil，不伪造）。
+func usageOf(resp map[string]any) map[string]any {
+	m, _ := resp["usage"].(map[string]any)
+	return m
+}
+
+// numField 读 usage 里的整数字段：JSON 解出来是 float64，探针/测试里可能是 int。
+func numField(m map[string]any, key string) (int64, bool) {
+	if m == nil {
+		return 0, false
+	}
+	switch v := m[key].(type) {
+	case float64:
+		return int64(v), true
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, _ := json.Marshal(v)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func writeOpenAIError(w http.ResponseWriter, status int, code, msg string) {
+	// 流已经开口（首帧注释帧/正文帧已写出）：状态码改不动了，只能在协议内收尾。
+	// 往 SSE 流里追加裸 JSON 就是「客户端莫名断流」的另一种形态（见 ssecommit.go）。
+	if c, ok := w.(interface{ committed() bool }); ok && c.committed() {
+		writeSSEErrorFrame(w, status, code, msg)
+		return
+	}
+	writeJSON(w, status, map[string]any{
+		"error": map[string]any{
+			"message": msg,
+			"type":    "api_error",
+			"code":    code,
+		},
+	})
+}

@@ -18,14 +18,20 @@ require (
 )
 
 // vendored 上游树以独立 module 引入（module 路径与上游一致，import 零改写）；
-// replace 指向本仓内目录，go.work 汇总三者便于本地 `go test ./...`。
+// replace 指向本仓内目录，go.work 汇总各 module 便于本地 `go test ./...`。
 // 门面是唯一消费入口：modules/*/afree_bridge.go（Go internal 规则天然禁止
 // 主 module 直接 import vendor 的 internal/*）。
 require (
-	github.com/misakano7545/workbuddy2api-panel v0.0.0-00010101000000-000000000000
-	trae2api v0.0.0-00010101000000-000000000000
+	github.com/misakano7545/loomy2api-panel       v0.0.0-00010101000000-000000000000
+	github.com/misakano7545/workbuddy2api-panel   v0.0.0-00010101000000-000000000000
+	github.com/misakano7545/xiaohuanxiong2api-panel v0.0.0-00010101000000-000000000000
+	traework2api                                  v0.0.0-00010101000000-000000000000
 )
+
+replace github.com/misakano7545/loomy2api-panel => ./modules/loomy2api
 
 replace github.com/misakano7545/workbuddy2api-panel => ./modules/workbuddy2api
 
-replace trae2api => ./modules/trae2api
+replace github.com/misakano7545/xiaohuanxiong2api-panel => ./modules/xhx2api
+
+replace traework2api => ./modules/traework2api

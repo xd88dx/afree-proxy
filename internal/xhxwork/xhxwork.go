@@ -1,0 +1,536 @@
+// Package xhxwork xhxwork 平台域层（2026-11-30 立项：misakano7545/
+// xiaohuanxiong2api-panel，workbuddy2api 严格派生——只把上游适配层换成商汤
+// 小浣熊；wb 同族面板形态）。
+//
+// 装配：vendored server+panel 进程内启动（不占额外端口），config 落
+// DATA_DIR/xhxwork/config.json，运行态同目录（auths/ 凭据、data/state.json
+// 池状态、usage 台账）。afree 特色接线经门面钩子注入：出口接管（upstream
+// 客户端整体替换）、反代开关选号过滤、新增身份默认禁用、APIKey 恒空。
+// 网关分发：对外 stxhx: 前缀翻译为引擎 cn: 前缀（引擎 realm 协议保留，
+// 小浣熊只有国内站点，Realm 恒 "cn"）进进程内管道。
+package xhxwork
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"afree-proxy/internal/kit"
+
+	xhbridge "github.com/misakano7545/xiaohuanxiong2api-panel"
+)
+
+// Version vendored 引擎版本（面板 Version 字段展示用）。
+const Version = "xhx2api-panel"
+
+// DataDir 子系统目录：DATA_DIR/xhxwork/。
+func DataDir() string { return kit.ResolveDataPath("xhxwork") }
+
+// ConfigPath 配置落 data/xhxwork/config.json。
+func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
+
+// Subsystem 进程内子系统（装配根唯一实例）。
+type Subsystem struct {
+	Mu     sync.Mutex
+	Cfg    *xhbridge.XHXConfig
+	Pool   *xhbridge.Pool
+	Up     *xhbridge.UpClient
+	Srv    *xhbridge.Handler
+	Pnl    *xhbridge.Panel
+	Cancel context.CancelFunc
+}
+
+var (
+	subMu sync.Mutex
+	sub   *Subsystem
+)
+
+// Current 返回当前子系统（未装配返回 nil）。
+func Current() *Subsystem {
+	subMu.Lock()
+	defer subMu.Unlock()
+	return sub
+}
+
+// ============ 前缀协议（对外 stxhx: ↔ 引擎 cn:）============
+
+const (
+	// Prefix 对外网关前缀（2026-11-30 用户定）。
+	Prefix = "stxhx"
+	// engineRealm 引擎侧 realm 前缀（小浣熊单站点恒 "cn"）。
+	engineRealm = "cn"
+)
+
+// ToEngineModel 对外 ID（stxhx:x）→ 引擎 ID（cn:x）。
+func ToEngineModel(id string) (string, bool) {
+	rest, ok := strings.CutPrefix(id, Prefix+":")
+	if !ok {
+		return id, false
+	}
+	return engineRealm + ":" + rest, true
+}
+
+// FromEngineModel 引擎 ID（cn:x）→ 对外 ID（stxhx:x）。
+func FromEngineModel(id string) (string, bool) {
+	rest, ok := strings.CutPrefix(id, engineRealm+":")
+	if !ok {
+		return id, false
+	}
+	return Prefix + ":" + rest, true
+}
+
+// IsPlatformModel 报告 id 是否本平台对外 ID。
+func IsPlatformModel(id string) bool { return strings.HasPrefix(id, Prefix+":") }
+
+// ============ 路由参与表（xhx-config.json 的 routing 段）============
+
+type xhxConfigData struct {
+	UseProxies *bool           `json:"useProxies,omitempty"`
+	Routing    map[string]bool `json:"routing,omitempty"`
+}
+
+var (
+	xhCfgMu     sync.Mutex
+	xhCfgLoaded bool
+	xhCfg       xhxConfigData
+)
+
+func xhConfigPath() string { return filepath.Join(DataDir(), "xhx-config.json") }
+
+func loadXhConfigLocked() {
+	if xhCfgLoaded {
+		return
+	}
+	xhCfgLoaded = true
+	raw, err := os.ReadFile(xhConfigPath())
+	if err != nil {
+		return
+	}
+	_ = json.Unmarshal(raw, &xhCfg)
+}
+
+func saveXhConfigLocked() {
+	raw, _ := json.MarshalIndent(&xhCfg, "", "  ")
+	_ = os.MkdirAll(DataDir(), 0o700)
+	_ = os.WriteFile(xhConfigPath(), raw, 0o600)
+}
+
+// RoutingEnabled 报告 uid 是否参与路由（查表缺失 = 启用兼容）。
+func RoutingEnabled(uid string) bool {
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	if v, ok := xhCfg.Routing[uid]; ok {
+		return v
+	}
+	return true
+}
+
+// SetRoutingEnabled 改写单个 uid 的反代开关并落盘。
+func SetRoutingEnabled(uid string, enabled bool) {
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	if xhCfg.Routing == nil {
+		xhCfg.Routing = map[string]bool{}
+	}
+	xhCfg.Routing[uid] = enabled
+	saveXhConfigLocked()
+}
+
+// SetRoutingAll 批量设置并落盘，返回受影响 uid 数。
+func SetRoutingAll(enabled bool) int {
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	s := Current()
+	if s == nil {
+		return 0
+	}
+	n := 0
+	for _, st := range s.Pool.List() {
+		if xhCfg.Routing[st.UID] != enabled {
+			n++
+		}
+		xhCfg.Routing[st.UID] = enabled
+	}
+	saveXhConfigLocked()
+	return n
+}
+
+// UseProxies 走池开关（nil = 缺省走池）。
+func UseProxies() *bool {
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	if xhCfg.UseProxies == nil {
+		v := true
+		return &v
+	}
+	copied := *xhCfg.UseProxies
+	return &copied
+}
+
+// SetUseProxies 改走池开关并落盘。
+func SetUseProxies(v *bool) {
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	xhCfg.UseProxies = v
+	saveXhConfigLocked()
+}
+
+// accountAdded 新增身份钩子：显式落 false（新增身份默认禁用铁律）。
+func accountAdded(uid string) {
+	// 仅当 routing 表无既有记录时落 false（新增身份默认禁用铁律）；重启重放
+	// （池从 auths 目录重新 Add）时保留用户既有设置（2026-12-01 修）。
+	xhCfgMu.Lock()
+	defer xhCfgMu.Unlock()
+	loadXhConfigLocked()
+	if xhCfg.Routing == nil {
+		xhCfg.Routing = map[string]bool{}
+	}
+	if _, exists := xhCfg.Routing[uid]; !exists {
+		xhCfg.Routing[uid] = false
+		saveXhConfigLocked()
+	}
+	log.Printf("[xhxwork] account added (routing disabled by default): %s", uid)
+}
+
+// RoutableCount 参与路由的账号数（registry Routable / 请求闸共用）。
+func RoutableCount() int {
+	s := Current()
+	if s == nil || s.Pool == nil {
+		return 0
+	}
+	n := 0
+	for _, st := range s.Pool.List() {
+		if st.Disabled {
+			continue
+		}
+		if RoutingEnabled(st.UID) {
+			n++
+		}
+	}
+	return n
+}
+
+// ============ 出口接管 ============
+
+// ============ 装配 ============
+
+// Start 装配子系统。失败返回 error（装配根打日志，平台闸按 nil 子系统 503）。
+func Start() (*Subsystem, error) {
+	subMu.Lock()
+	defer subMu.Unlock()
+	if sub != nil {
+		return sub, nil
+	}
+	dir := DataDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("xhxwork: mkdir data dir: %w", err)
+	}
+	authDir := filepath.Join(dir, "auths")
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		return nil, fmt.Errorf("xhxwork: mkdir auth dir: %w", err)
+	}
+	stateFile := filepath.Join(dir, "data", "state.json")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0o700); err != nil {
+		return nil, fmt.Errorf("xhxwork: mkdir state dir: %w", err)
+	}
+	cfgPath := ConfigPath()
+
+	cfg := xhbridge.ConfigDefault()
+	if _, err := os.Stat(cfgPath); err == nil {
+		loaded, err := xhbridge.ConfigLoad(cfgPath)
+		if err != nil {
+			return nil, fmt.Errorf("xhxwork: load config: %w", err)
+		}
+		cfg = loaded
+	} else {
+		_ = xhbridge.ConfigSaveFile(cfgPath, cfg)
+	}
+	// afree 鉴权分层：引擎 APIKey 恒空（真门禁在 afree 网关）。
+	cfg.APIKey = ""
+	cfg.AuthDir = authDir
+	cfg.StateFile = stateFile
+	cfg.Listen = ""
+
+	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
+	xhbridge.SetAccountAddedHook(accountAdded)
+	xhbridge.SetPoolRoutingAllowed(RoutingEnabled)
+
+	p := xhbridge.PoolNew(stateFile)
+	applyLimits(p, cfg)
+
+	auths, err := xhbridge.AuthLoadDir(cfg.AuthDir)
+	if err != nil {
+		log.Printf("xhxwork: load auth dir: %v", err)
+	}
+	p.SyncToDir(auths)
+
+	up := xhbridge.UpstreamNew()
+	up.SetTimeouts(
+		time.Duration(cfg.Upstream.TimeoutSeconds)*time.Second,
+		time.Duration(cfg.Upstream.HeaderTimeoutSeconds)*time.Second,
+		time.Duration(cfg.Upstream.IdleTimeoutSeconds)*time.Second,
+	)
+	up.SetIdentity(cfg.Upstream.UserAgent, cfg.Upstream.ClientVersion)
+
+	sess := xhbridge.SessionNew(xhbridge.SessionCfg{
+		Enabled:    cfg.SessionSticky.Enabled,
+		TTL:        cfg.SessionTTL,
+		GCInterval: cfg.SessionGCInterval,
+	})
+
+	usageRec := xhbridge.UsageNew(filepath.Join(dir, "usage.jsonl"))
+	usageRec.Start()
+
+	srv := xhbridge.ServerNewHandler(xhbridge.ServerCfg{
+		Pool:         p,
+		Upstream:     up,
+		APIKey:       "",
+		DefaultModel: cfg.DefaultModel,
+		PromptMode:   cfg.Prompt.Mode,
+		PromptText:   cfg.PromptText,
+		Session:      sess,
+		Usage:        usageRec,
+	})
+
+	sch := xhbridge.SchedNew(xhbridge.SchedCfg{
+		Pool:                   p,
+		Upstream:               up,
+		CheckinHours:           cfg.Schedule.CheckinHours,
+		KeepaliveHours:         cfg.Schedule.KeepaliveHours,
+		CheckinEnabled:         cfg.Schedule.CheckinEnabled,
+		KeepaliveEnabled:       cfg.Schedule.KeepaliveEnabled,
+		BalanceRefreshInterval: cfg.BalanceRefreshInt,
+	})
+
+	logs := xhbridge.PanelNewRing(400)
+	pn := xhbridge.PanelNew(xhbridge.PanelConfig{
+		Pool:       p,
+		Upstream:   up,
+		Scheduler:  sch,
+		AuthDir:    authDir,
+		APIKey:     "",
+		BindAll:    false,
+		Version:    Version,
+		Logs:       logs,
+		Models:     srv.Models,
+		Usage:      usageRec,
+		ConfigPath: cfgPath,
+		LoadConfig: func() (any, error) {
+			subMu.Lock()
+			defer subMu.Unlock()
+			return sub.Cfg.Clone(), nil
+		},
+		SaveConfig: func(raw []byte) ([]string, error) {
+			return saveConfig(raw)
+		},
+	})
+	srv.MountPanel(pn)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go sch.Run(ctx)
+
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Cancel: cancel}
+	sub = s
+	return s, nil
+}
+
+// applyLimits 配置 → 池参数（上游 main.limitsOf 同款转换）。
+func applyLimits(p *xhbridge.Pool, c *xhbridge.XHXConfig) {
+	p.ApplyLimits(xhbridge.XHXLimit{
+		MaxInFlight:        c.Pool.MaxInFlight,
+		BreakerThreshold:   c.Pool.BreakerThreshold,
+		BreakerCooldown:    c.BreakerCooldownDur,
+		BreakerCooldownMax: c.BreakerCooldownMaxD,
+		DegradeThreshold:   c.Pool.DegradeThreshold,
+		DegradeCooldown:    c.DegradeCooldownDur,
+		DegradeCooldownMax: c.DegradeCooldownMaxD,
+		IdleWeightPerHour:  c.Pool.IdleWeightPerHour,
+		IdleWeightMax:      c.Pool.IdleWeightMax,
+		ExpiringSoon:       c.ExpiringSoonDur,
+		PlanCooldown:       c.PlanCreditDur,
+		SoftCooldown:       c.SoftRateDur,
+		SoftCooldownMax:    c.SoftRateMaxDur,
+	})
+}
+
+// SaveConfigPatch 管理API（/admin/api/xhxwork/config/update）保存引擎配置
+// 补丁：ParseBody → 落盘 → 热生效，返回 restartRequired 字段列表。
+func SaveConfigPatch(raw []byte) ([]string, error) { return saveConfig(raw) }
+
+// saveConfig 面板保存配置：ParseBody → 落盘 → 热生效。
+func saveConfig(raw []byte) ([]string, error) {
+	subMu.Lock()
+	defer subMu.Unlock()
+	if sub == nil {
+		return nil, fmt.Errorf("xhxwork: subsystem not started")
+	}
+	bound := sub.Cfg.Clone()
+	next, err := xhbridge.ConfigParseBody(bound, raw)
+	if err != nil {
+		return nil, err
+	}
+	next.APIKey = ""
+	if err := xhbridge.ConfigSaveFile(ConfigPath(), next); err != nil {
+		return nil, err
+	}
+	*sub.Cfg = *next
+	applyLimits(sub.Pool, next)
+	sub.Up.SetTimeouts(
+		time.Duration(next.Upstream.TimeoutSeconds)*time.Second,
+		time.Duration(next.Upstream.HeaderTimeoutSeconds)*time.Second,
+		time.Duration(next.Upstream.IdleTimeoutSeconds)*time.Second,
+	)
+	sub.Up.SetIdentity(next.Upstream.UserAgent, next.Upstream.ClientVersion)
+	sub.Srv.ApplyRuntime(xhbridge.XHXRuntime{
+		DefaultModel: next.DefaultModel,
+		PromptMode:   next.Prompt.Mode,
+		PromptText:   next.PromptText,
+	})
+	return xhbridge.ConfigRestart(bound, next), nil
+}
+
+// AdminHandler 把源面板挂到 /admin/xhxwork/ 下（wb 同款路径重写）。
+func (s *Subsystem) AdminHandler() http.HandlerFunc {
+	if s == nil || s.Pnl == nil {
+		return func(rw http.ResponseWriter, r *http.Request) {
+			http.NotFound(rw, r)
+		}
+	}
+	h := s.Pnl.ServeHTTP
+	return func(rw http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/admin/xhxwork")
+		if rest == "" {
+			rest = "/"
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/panel" + rest
+		r2.URL.RawPath = ""
+		// 挂载点在 afree /admin 会话门禁之后，vendor 面板自身的
+		// 「空密钥 = 仅本机」闸在此冗余；容器网络下真实 RemoteAddr 是
+		// Docker 网桥地址（非环回），统一补环回地址让该闸按本机语义放行。
+		r2.RemoteAddr = "127.0.0.1:0"
+		h(rw, r2)
+	}
+}
+
+// ServeChat 进程内转发：body 已读，model 前缀翻译后进引擎 /v1/chat/completions。
+func (s *Subsystem) ServeChat(rw http.ResponseWriter, r *http.Request, body []byte) {
+	if s == nil || s.Srv == nil {
+		writeErr(rw, http.StatusServiceUnavailable, "xhxwork subsystem unavailable")
+		return
+	}
+	var obj map[string]any
+	_ = json.Unmarshal(body, &obj)
+	model, _ := obj["model"].(string)
+	engineModel, ok := ToEngineModel(model)
+	if !ok {
+		writeErr(rw, http.StatusBadRequest, "model must carry the stxhx: prefix")
+		return
+	}
+	obj["model"] = engineModel
+	if _, has := obj["stream"]; !has {
+		obj["stream"] = false
+	}
+	body, err := json.Marshal(obj)
+	if err != nil {
+		writeErr(rw, http.StatusInternalServerError, "marshal: "+err.Error())
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+		inprocessBase+"/v1/chat/completions", io.NopCloser(strings.NewReader(string(body))))
+	if err != nil {
+		writeErr(rw, http.StatusInternalServerError, "request: "+err.Error())
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := inprocessHTTP.Do(req)
+	if err != nil {
+		writeErr(rw, http.StatusBadGateway, "engine call: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	rw.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	rw.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(rw, resp.Body)
+}
+
+// inprocess 管道 client：请求直接进引擎 Handler（无网络环回）。
+// InprocessHTTP / InprocessBase 网关跨端点路径复用的进程内管道。
+var (
+	InprocessHTTP = inprocessHTTP
+	InprocessBase = inprocessBase
+)
+
+var (
+	inprocessHTTP = &http.Client{
+		Transport: inprocessRoundTripper{},
+		Timeout:   0,
+	}
+	inprocessBase = "http://xhxwork-inprocess"
+)
+
+type inprocessRoundTripper struct{}
+
+func (inprocessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	s := Current()
+	if s == nil || s.Srv == nil {
+		return nil, fmt.Errorf("xhxwork subsystem unavailable")
+	}
+	rec := &captureResponse{}
+	s.Srv.ServeHTTP(rec, req)
+	return rec.response(req), nil
+}
+
+type captureResponse struct {
+	code    int
+	header  http.Header
+	buf     strings.Builder
+	flushed bool
+}
+
+func (c *captureResponse) Header() http.Header {
+	if c.header == nil {
+		c.header = http.Header{}
+	}
+	return c.header
+}
+
+func (c *captureResponse) Write(b []byte) (int, error) { return c.buf.Write(b) }
+
+func (c *captureResponse) WriteHeader(code int) { c.code = code }
+
+func (c *captureResponse) Flush() { c.flushed = true }
+
+func (c *captureResponse) response(req *http.Request) *http.Response {
+	if c.code == 0 {
+		c.code = http.StatusOK
+	}
+	return &http.Response{
+		StatusCode: c.code,
+		Status:     fmt.Sprintf("%d %s", c.code, http.StatusText(c.code)),
+		Header:     c.header,
+		Body:       io.NopCloser(strings.NewReader(c.buf.String())),
+		Request:    req,
+	}
+}
+
+func writeErr(rw http.ResponseWriter, code int, msg string) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(code)
+	_ = json.NewEncoder(rw).Encode(map[string]any{
+		"error": map[string]string{"message": msg, "type": "api_error"},
+	})
+}

@@ -1,0 +1,63 @@
+// Package lmbridge 是 afree 桥接层消费 vendored loomy2api-panel（loomy 平台）
+// 的唯一门面。vendor 树是独立 Go module（module 路径与上游一致，import 零
+// 改写），Go 的 internal 可见性规则禁止主 module 直接 import 本 module 的
+// internal/*——本文件就是那个被刻意收窄的消费契约：桥接层需要的类型/函数/
+// 钩子在此显式列出，上游重构漂移在编译期暴露。
+//
+// 命名规则：类型取「域前缀 + 符号」避免跨包撞名（config.Config→LMConfig），
+// 函数统一 var 别名保持签名逐字节精确；钩子用 setter 收口（vendor 侧为包级
+// var，var 别名会拷贝初值、后续赋值不回传）。
+//
+// 本文件是 afree 自有文件（vendor 脚本 EXTRA_ROOT_PRESERVE 登记项），上游
+// 没有它；re-vendor 不丢。新增消费面时先在这里补导出，再改桥接层。
+package lmbridge
+
+import (
+	"github.com/misakano7545/loomy2api-panel/internal/account"
+	"github.com/misakano7545/loomy2api-panel/internal/config"
+	"github.com/misakano7545/loomy2api-panel/internal/panel"
+	"github.com/misakano7545/loomy2api-panel/internal/pool"
+	"github.com/misakano7545/loomy2api-panel/internal/server"
+	"github.com/misakano7545/loomy2api-panel/internal/upstream"
+	"github.com/misakano7545/loomy2api-panel/internal/usage"
+)
+
+// ---- 类型别名（alias 携带全部方法与字段）----
+
+type (
+	LMConfig    = config.Config
+	Panel       = panel.Panel
+	Pool        = pool.Pool
+	Account     = pool.Account
+	Identity    = account.Identity
+	Handler     = server.Handler
+	UpClient    = upstream.Client
+	UpResponse  = upstream.Response
+	AccClient   = account.Client
+	UsageLedger = usage.Ledger
+)
+
+// ---- 函数（var 别名保持签名逐字节精确）----
+
+var (
+	ConfigDefaults  = config.Defaults
+	ConfigLoad      = config.Load
+	PoolNew         = pool.New
+	PoolLoadAccs    = pool.LoadAccounts
+	PoolOptions     = panel.PoolOptions
+	PanelNew        = panel.New
+	ServerNew       = server.New
+	UpstreamNew     = upstream.NewClient
+	AccountNew      = account.NewClient
+	UsageNew        = usage.New
+)
+
+// ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----
+
+// SetPoolRoutingAllowed 注入反代开关钩子（pool.RoutingAllowed）：返回 false
+// 的账号不参与选号。装配时挂接 afree 侧 routing 表（新增身份默认禁用）。
+func SetPoolRoutingAllowed(f func(name string) bool) { pool.RoutingAllowed = f }
+
+// SetAccountAddedHook 注入新增身份钩子（pool.AccountAddedHook）：账号首次
+// 入池回调宿主——新增身份默认禁用的初始落点。
+func SetAccountAddedHook(f func(name string)) { pool.AccountAddedHook = f }

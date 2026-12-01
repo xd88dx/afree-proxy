@@ -725,7 +725,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	if caller, ok := resolvePlatformChatCaller(chatModel); ok {
 		// 工具改名二期：trae 一并接入（引擎只搬运名字，textcall 假名自洽）。
 		kind := toolRenameKind(ModelRoutePlatformKey(chatModel))
-		if kind == toolrename.KindFreepi || kind == toolrename.KindOther || kind == toolrename.KindTrae {
+		if kind == toolrename.KindFreepi || kind == toolrename.KindOther {
 			w = toolRenameApplyChat(kind, chat, w)
 		}
 		handleResponsesViaChat(w, r, chat, chatModel, isStream, caller)

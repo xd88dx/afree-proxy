@@ -43,6 +43,29 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-11-30 — 平台基线变更：XCool-603/trae2api → misakano7545/traework2api-panel
+
+- 基线：旧线 `XCool-603/trae2api`（`modules/trae2api/` vendor 树 + `internal/trae/` 域包，
+  对外前缀 `tacn:`/`tagb:`）随平台下线**全部移除**，数据目录 `data/trae2api/` 直接删除
+  （凭据格式为 EC P-256 设备密钥快照，与新引擎 JWT auth 文件互不兼容，无迁移路径，用户定直接删）。
+- 新线：`misakano7545/traework2api-panel`（Sliverkiss/traework2api 延续分支，wb 同族面板，
+  本地克隆 HEAD `57eb6d9`）。**vendor 克隆重建**（`scripts/vendor_misakano_panels.py`）：
+  整树拷贝 `internal/` 到 `modules/traework2api/internal/`，独立 module（module 路径
+  `traework2api`，import 零改写）；根门面 `modules/traework2api/afree_bridge.go` 为唯一消费面。
+- 对外前缀：`twcn:`/`twgb:` → 引擎 `cn:`/`intl:`（用户定，区别于旧 `tacn:`/`tagb:`）。
+- afree 本地化注入（vendor REWRITES 幂等登记）：panel app.js fetch 基址
+  （`/panel/api/`→`api/`）、upstream host 发现出站钩子（`DiscoveryHTTPClient`）、
+  pool 反代开关钩子（`RoutingAllowed`，pickLocked 候选过滤）、新增身份钩子
+  （`AccountAddedHook`，仅 routing 表无既有记录时落 false——重启重放不覆盖用户设置）。
+- 域包 `internal/traework/`：装配（config 落 `data/traework/config.json`，APIKey 恒空）、
+  进程内管道分发、路由表住 `traework-config.json`（routing/useProxies）、面板挂载
+  `/admin/traework/`（挂载层补 `RemoteAddr` 环回地址——vendor 面板空密钥本机闸在
+  容器网桥环境下需要它，已修）。
+- 模型目录翻译兼容裸名：vendored `modelList()` 动态拉取失败时回落 staticModels（裸名），
+  引擎 `resolveModel` 口径裸名=cn 域，网关侧按同口径翻译为 `twcn:`（2026-12-01 修）。
+- 验证：go build/vet/test 全绿；i18n/endpoint 审计 0 缺口；浏览器视觉验证三页面渲染、
+  真实对话请求（twcn:glm-5.2）200、统计桶/用量观测正常。
+
 ### 2026-11-23 — 复核（XCool 零新提交；Trae2api-cn 副线 1 新提交零吸纳）
 
 - **XCool-603/trae2api**：main 仍 `b63408d`（0.2.6），与基线一致，未合并。
@@ -150,6 +173,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 - vendor 主线：XCool-603/trae2api 仍为 `b63408d`（0.2.6，2026-11-09），无新提交，本次未涉及。
 - Trae2api-cn：HEAD 仍 `f6eeeba`，helper 比对基线沿用 2026-11-27（上游未动 web_login.py，无需重跑）。
+
+## xhxwork
+
+### 2026-11-30 — 立线：misakano7545/xiaohuanxiong2api-panel
+
+- 上游：`misakano7545/xiaohuanxiong2api-panel`（workbuddy2api 严格派生，只换上游适配层，
+  本地克隆 HEAD `0a13c1a`）。**vendor 克隆重建**（同 `scripts/vendor_misakano_panels.py`，
+  `modules/xhx2api/`，module 路径与上游一致 import 零改写；根门面 `afree_bridge.go`）。
+- 对外前缀 `stxhx:` → 引擎 `cn:`（小浣熊单站点，realm 恒 cn）。
+- afree 本地化注入与 traework 同清单（panel fetch 基址、pool 两钩子）。
+- 域包 `internal/xhxwork/`：装配、路由表住 `xhx-config.json`、面板挂载 `/admin/xhxwork/`。
+- 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
 
@@ -530,6 +565,23 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 版本号：`WorkbuddyVersion` 2026.11.29-misakano+afree → 2026.11.30-misakano+afree（基线注释同步 833fee87）。
 - 验证：go build/vet 三模块全绿；全量 `go test -count=1` 无失败；`go test -race ./internal/app/` ok（39.9s）。
 - 基线 seal `833fee87d7ea`（上游 main）。
+
+## loomy
+
+### 2026-11-30 — 立线：misakano7545/loomy2api-panel
+
+- 上游：`misakano7545/loomy2api-panel`（讯飞 Loomy 多账号网关，零第三方依赖，结构与 wb
+  族有差异：config/account/bridge 包、手机号+密码/短信登录、失效模型台账、新手任务直领），
+  本地克隆 HEAD `609d437`。**vendor 克隆重建**（`modules/loomy2api/`，import 零改写；
+  根门面 `afree_bridge.go`）。
+- 对外前缀 `loomy:`，模型名剥前缀后原样透传上游（含 `imodel/` provider 前缀）。
+- afree 本地化注入：pool 反代开关（`Acquire` 主路径 + 兜底 + 粘性命中三处过滤）与新增身份
+  钩子（`Add` 首加回调，仅无既有记录时落 false）。
+- 域包 `internal/loomy/`：装配（api_keys 恒空）、/v1/models 段（模型缓存冷时拉取+兜底表）、
+  面板挂载 `/admin/loomy/`（挂载层补 RemoteAddr，同款修复）、配置热更新经 `SetEgressRebind`
+  回调重挂动态出口。
+- 验证：构建全绿、审计零缺口、真实请求（loomy:imodel/deepseek-v4-flash-0731 非流式 +
+  loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
 

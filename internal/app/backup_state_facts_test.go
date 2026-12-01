@@ -11,7 +11,6 @@ import (
 //   - cool（冷却表）= 账号事实，备份携带即整体替换；
 //   - keyTokens = 本机统计，永远保留本机值。
 //
-// trae 段不走本函数（2026-11-04 起由 trae2apiRestoreBackup 全段处理）。
 func TestMergeStateFactsJSON(t *testing.T) {
 	t.Run("standard shape (other)", func(t *testing.T) {
 		local := json.RawMessage(`{"cool":{"k1":"2026-01-01T00:00:00Z"},"keyTokens":{"k1":{"Today":9}}}`)

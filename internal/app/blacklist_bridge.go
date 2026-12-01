@@ -20,7 +20,6 @@ const (
 	platWorkBuddy = blacklist.PlatWorkBuddy
 	platZen       = blacklist.PlatZen
 	platCline     = blacklist.PlatCline
-	platTrae      = blacklist.PlatTrae
 	platOther     = blacklist.PlatOther
 	platFreepi    = blacklist.PlatFreepi
 )
@@ -67,7 +66,6 @@ func BanModel(platform, model string) bool { return blacklist.BanModel(platform,
 
 func UnblockModel(platform, model string) bool { return blacklist.UnblockModel(platform, model) }
 
-func TraeModelBannedIn(merged, bare string) bool { return blacklist.TraeModelBannedIn(merged, bare) }
 
 func businessCodeOf(body string) string { return blacklist.BusinessCodeOf(body) }
 

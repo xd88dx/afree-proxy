@@ -17,7 +17,6 @@ import (
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/zen"
 )
@@ -100,7 +99,6 @@ func ZenBackupSnapshot() *zen.ZenConfigData {
 type StateBackup struct {
 	Cline       *cline.PoolUsageData `json:"cline,omitempty"`
 	Zen         *zen.ZenUsageFile    `json:"zen,omitempty"`
-	Trae        json.RawMessage      `json:"trae,omitempty"`
 	Other       json.RawMessage      `json:"other,omitempty"`
 	Freepi      json.RawMessage      `json:"freepi,omitempty"`
 	ProxyHealth *exitpool.HealthFile `json:"proxyHealth,omitempty"`
@@ -135,26 +133,28 @@ type ConfigBackup struct {
 	Other *other.Config `json:"other,omitempty"`
 	// Freepi 平台配置（freepi-config.json，2026-11-20 接入）。
 	Freepi *freepi.Config `json:"freepi,omitempty"`
-	// Trae 账号池平台（2026-11-04 起 vendored trae2api 引擎）：config =
-	// data/trae2api/config.json 原文（2026-11-05 迁入子系统目录），routing =
-	// 反代开关表，accounts = 快照文件
-	// 名 → 快照 JSON（data/trae2api/accounts/*.json）。旧引擎的 trae.Config
-	// 形态不再兼容，旧备份的 trae 段导入时忽略。
-	Trae json.RawMessage `json:"trae,omitempty"`
 	// WorkBuddyProxies WorkBuddy 账号代理绑定（wkbd-config.json 的 bindings 段，
 	// 2026-11-17 配置重组前住 proxy-config.json 的 WorkBuddy 段）。
 	// 2026-10-14 补：WorkbuddyBackup 原只覆盖 vendor config.json 与 auths
 	// 凭据，漏了出口绑定，导入后该文件仍留旧值（而非本机值），跨机迁移出错。
 	WorkBuddyProxies map[string]workbuddy.WorkbuddyProxyBinding `json:"workBuddyProxies,omitempty"`
-	// TraeProxies TraeWork 账号出口绑定（trae-config.json 的 bindings 段，
-	// 2026-11-16 前住 proxy-config.json 的 trae2apiBindings 段）。2026-11-05
-	// 补：trae 换线时未随 wb 的 2026-10-14 教训补齐，导出→删卷→导入后绑定
-	// 丢失（用户实测）。
-	TraeProxies map[string]trae.Trae2apiProxyBinding `json:"traeProxies,omitempty"`
-	// TraeDisplayOrder TraeWork 凭据展示顺序（trae-config.json 的
-	// displayOrder 段，UID 列表）。2026-11-05 补：顺序此前是进程内
-	// 展示态，导出→导入（或重启）后回到 UID 序（用户实测）。
-	TraeDisplayOrder []string `json:"traeDisplayOrder,omitempty"`
+	// TraeworkAccounts / XhxworkAccounts / LoomyAccounts misakano 三平台
+	// 备份段（2026-11-30 平台基线变更）：config = 引擎 config.json 原文，
+	// xconfig = 平台意志文件（tw-config/xhx-config/loomy-config.json 原文），
+	// accounts = auths/ 凭据文件名 → 原文。
+	TraeworkConfig   json.RawMessage `json:"traeworkConfig,omitempty"`
+	TraeworkXConfig  json.RawMessage `json:"traeworkXConfig,omitempty"`
+	TraeworkAccounts map[string]json.RawMessage `json:"traeworkAccounts,omitempty"`
+	XhxworkConfig    json.RawMessage `json:"xhxworkConfig,omitempty"`
+	XhxworkXConfig   json.RawMessage `json:"xhxworkXConfig,omitempty"`
+	XhxworkAccounts  map[string]json.RawMessage `json:"xhxworkAccounts,omitempty"`
+	LoomyConfig      json.RawMessage `json:"loomyConfig,omitempty"`
+	LoomyXConfig     json.RawMessage `json:"loomyXConfig,omitempty"`
+	LoomyAccounts    map[string]json.RawMessage `json:"loomyAccounts,omitempty"`
+	// TraeworkUseProxies / XhxworkUseProxies / LoomyUseProxies 走池开关。
+	TraeworkUseProxies *bool `json:"traeworkUseProxies,omitempty"`
+	XhxworkUseProxies  *bool `json:"xhxworkUseProxies,omitempty"`
+	LoomyUseProxies    *bool `json:"loomyUseProxies,omitempty"`
 	// ModelBlacklist 模型封禁表（afree-config.json 的 modelBlacklist 段）。2026-10-19 补：
 	// 导出导入一直漏了封禁数据，跨机迁移后 /v1/models 把已确认不可调用的
 	// 模型重新暴露给客户端，每次选中都吃一轮无谓失败。
@@ -174,11 +174,6 @@ type ConfigBackup struct {
 	// ZenUseProxies zen 走池开关（zen-config.json 独立段）。2026-11-19 补：
 	// 走池开关只有 cline 进备份，其余四平台跨机迁移后回落默认值。
 	ZenUseProxies *bool `json:"zenUseProxies,omitempty"`
-	// TraeUseProxies / TraeRateFilterCN / TraeRateFilterIntl trae 走池开关与
-	// 分域倍率筛选（trae-config.json，2026-11-17 迁入）。2026-11-19 补。
-	TraeUseProxies     *bool    `json:"traeUseProxies,omitempty"`
-	TraeRateFilterCN   *float64 `json:"traeRateFilterCN,omitempty"`
-	TraeRateFilterIntl *float64 `json:"traeRateFilterIntl,omitempty"`
 	// WorkBuddyUseProxies / WorkBuddyAccountPrefs / WorkBuddyShareOptimize
 	// wkbd-config.json 的走池开关、账号意志与权重优化定时任务。2026-11-19 补：
 	// 账号意志（反代/总开关/昵称锁）唯一持久层在此，漏备份即跨机迁移后意志

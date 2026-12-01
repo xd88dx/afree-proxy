@@ -23,8 +23,8 @@ if len(sys.argv) > 1:
     _paths = [sys.argv[1]]
 else:
     _paths = ["internal/panel/html.go"] + [
-        "internal/%s/panel_tab.html" % p for p in ("cline", "zen", "trae", "workbuddy", "other", "freepi")
-    ] + ["internal/%s/panel_nav.html" % p for p in ("cline", "zen", "trae", "workbuddy", "other", "freepi")]
+        "internal/%s/panel_tab.html" % p for p in ("cline", "zen", "workbuddy", "other", "freepi", "traework", "xhxwork", "loomy")
+    ] + ["internal/%s/panel_nav.html" % p for p in ("cline", "zen", "workbuddy", "other", "freepi", "traework", "xhxwork", "loomy")]
 src = "\n".join(io.open(p, encoding="utf-8").read() for p in _paths)
 path = ",".join(_paths)
 
@@ -86,6 +86,7 @@ SKIP = {"script", "style", "svg", "path", "circle", "rect", "text", "tspan", "he
 ALLOWED = {
     "TraeWork", "WorkBuddy", "OpenCode",
     "Cline", "Cursor", "Claude Code", "Token Factory", "AFree Proxy",
+    "xhxwork", "loomy",
 }
 # 工具过滤 textarea 的默认示例值（工具名，用户照着填的模板，不译）
 TOOL_NAME_SAMPLES = {"CronCreate", "CreateWorkflow", "EnterPlanMode", "ExitPlanMode", "AskUserQuestion"}

@@ -16,7 +16,6 @@ import (
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
 	"afree-proxy/internal/workbuddy"
 )
 
@@ -359,80 +358,19 @@ func (freepiFailoverBindings) RebindAll(from, to string) int {
 	return n
 }
 
-// ---- trae（绑定住 trae-config.json bindings 段）----
+// ---- misakano 面板族三平台（traework/xhxwork/loomy）：配置住各自
+// <x>-config.json 的 useProxies/routing 段，绑定面与 freepi 同构（无 per-key
+// 绑定表，Failover Pairs 恒空——绑定操作走 egCombo 暂存语义时暂不覆盖）----
 
-type traeFailoverBindings struct{}
+// passthroughFailoverBindings misakano 三平台占位适配器：绑定住引擎内部
+// （vendor upstream client 字段按平台级动态出口解析），差分改绑面不覆盖。
+type passthroughFailoverBindings struct{}
 
-func (traeFailoverBindings) Pairs() []exitpool.Binding {
-	trae.TraeBindingsMu.Lock()
-	defer trae.TraeBindingsMu.Unlock()
-	trae.LoadTraeBindingsLocked()
-	var out []exitpool.Binding
-	for _, b := range trae.TraeBindings {
-		if b.Main != "" || b.Backup != "" {
-			out = append(out, exitpool.Binding{Main: b.Main, Backup: b.Backup})
-		}
-	}
-	return out
-}
-
-// Entries 带凭据标识与域：realm 按 uid 前缀推导（trae-intl- = 国际版，
-// 其余 = cn，与面板行渲染 data-realm 同口径，html.go:7138）。
-func (traeFailoverBindings) Entries() []exitpool.BindingEntry {
-	trae.TraeBindingsMu.Lock()
-	defer trae.TraeBindingsMu.Unlock()
-	trae.LoadTraeBindingsLocked()
-	var out []exitpool.BindingEntry
-	for uid, b := range trae.TraeBindings {
-		if b.Main != "" || b.Backup != "" {
-			realm := "cn"
-			if strings.HasPrefix(uid, "trae-intl-") {
-				realm = "intl"
-			}
-			out = append(out, exitpool.BindingEntry{Key: uid, Main: b.Main, Backup: b.Backup, Realm: exitpool.DeclaredRealm("trae", realm), Kind: "trae"})
-		}
-	}
-	return out
-}
-
-// traeRealmOf trae 凭据原始区域：uid 前缀 trae-intl- = 国际版，其余 cn。
-func traeRealmOf(uid string) string {
-	if strings.HasPrefix(uid, "trae-intl-") {
-		return "intl"
-	}
-	return "cn"
-}
-
-// Rebind 差分改绑：声明国内域的凭据槽位跳过（2026-11-26 用户定）。
-func (traeFailoverBindings) Rebind(from, to string) int { return traeRebind(from, to, true) }
-
-// RebindAll 无域过滤的改绑（订阅迁移用）。
-func (traeFailoverBindings) RebindAll(from, to string) int { return traeRebind(from, to, false) }
-
-func traeRebind(from, to string, skipCN bool) int {
-	trae.TraeBindingsMu.Lock()
-	defer trae.TraeBindingsMu.Unlock()
-	trae.LoadTraeBindingsLocked()
-	n := 0
-	for uid, b := range trae.TraeBindings {
-		if skipCN && exitpool.DeclaredRealm("trae", traeRealmOf(uid)) == "cn" {
-			continue
-		}
-		if b.Main != "" && exitpool.SameAlias(b.Main, from) {
-			b.Main = to
-			n++
-		}
-		if b.Backup != "" && exitpool.SameAlias(b.Backup, from) {
-			b.Backup = to
-			n++
-		}
-		trae.TraeBindings[uid] = b
-	}
-	if n > 0 {
-		trae.SaveTraeBindingsLocked()
-	}
-	return n
-}
+func (passthroughFailoverBindings) Pairs() []exitpool.Binding              { return nil }
+func (passthroughFailoverBindings) Entries() []exitpool.BindingEntry       { return nil }
+func (passthroughFailoverBindings) RebindMain(ruleKind, from, to string) int { return 0 }
+func (passthroughFailoverBindings) Rebind(from, to string) int             { return 0 }
+func (passthroughFailoverBindings) RebindAll(from, to string) int          { return 0 }
 
 // RegisterFailoverAdapters 装配根注册：各平台适配器 + other 子平台枚举。
 // 由 app 启动序列调用（Setup 内，代理域初始化后）。
@@ -440,8 +378,14 @@ func RegisterFailoverAdapters() {
 	exitpool.RegisterFailoverBindings("acc", clineFailoverBindings{})
 	exitpool.RegisterFailoverBindings("key", zenFailoverBindings{})
 	exitpool.RegisterFailoverBindings("wb", wbFailoverBindings{})
-	exitpool.RegisterFailoverBindings("trae", traeFailoverBindings{})
 	exitpool.RegisterFailoverBindings("freepi", freepiFailoverBindings{})
+	// misakano 三平台：绑定语义住平台配置（useProxies 全局开关 + 引擎内
+	// per-account 出站字段），afree 差分改绑不覆盖引擎内部绑定——注册空
+	// 适配器占位（Pairs/Entries 恒空、Rebind no-op），让 failover 修复段
+	// 跳过三平台而不是误报"无适配器"。
+	exitpool.RegisterFailoverBindings("traework", passthroughFailoverBindings{})
+	exitpool.RegisterFailoverBindings("xhxwork", passthroughFailoverBindings{})
+	exitpool.RegisterFailoverBindings("loomy", passthroughFailoverBindings{})
 	exitpool.RegisterFailoverBindings("other", otherFailoverBindings{})
 	exitpool.RegisterOtherRuleKinds(func() []string {
 		var out []string
@@ -604,25 +548,3 @@ func (freepiFailoverBindings) RebindMain(ruleKind, from, to string) int {
 	return n
 }
 
-func (traeFailoverBindings) RebindMain(ruleKind, from, to string) int {
-	trae.TraeBindingsMu.Lock()
-	defer trae.TraeBindingsMu.Unlock()
-	trae.LoadTraeBindingsLocked()
-	n := 0
-	for uid, b := range trae.TraeBindings {
-		// 行级域过滤（2026-11-26 修）：声明国内域的凭据槽位跳过——URL 级替换
-		// 会把同出口上的 cn 冻结行一并改走，违背"国内凭据不参与自动化"。
-		if exitpool.DeclaredRealm("trae", traeRealmOf(uid)) == "cn" {
-			continue
-		}
-		if mainSlotMatch(b.Main, b.Backup, from, to) {
-			b.Main = to
-			n++
-			trae.TraeBindings[uid] = b
-		}
-	}
-	if n > 0 {
-		trae.SaveTraeBindingsLocked()
-	}
-	return n
-}

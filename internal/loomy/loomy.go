@@ -1,0 +1,499 @@
+// Package loomy loomy 平台域层（2026-11-30 立项：misakano7545/loomy2api-panel，
+// 讯飞 Loomy 多账号网关，wb 同族面板形态但配置/账号协议自研）。
+//
+// 装配：vendored server+panel 进程内启动（不占额外端口），config 落
+// DATA_DIR/loomy/config.json，运行态同目录（auths/ 凭据、state.json 池状态、
+// usage.jsonl 台账）。afree 特色接线经门面钩子注入：出口接管（upstream.HTTP
+// 整体替换）、反代开关选号过滤、新增身份默认禁用、api_keys 恒空（鉴权归
+// afree 网关）。
+// 网关分发：对外 loomy: 前缀剥掉后进引擎 /v1/chat/completions（引擎模型名
+// 原样透传上游，imodel/ provider 前缀是上游目录自身形态）。
+package loomy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"afree-proxy/internal/kit"
+
+	lmbridge "github.com/misakano7545/loomy2api-panel"
+)
+
+// Version vendored 引擎版本（面板 Version 字段展示用）。
+const Version = "loomy2api-panel"
+
+// Prefix 对外网关前缀（2026-11-30 用户定）。
+const Prefix = "loomy"
+
+// DataDir 子系统目录：DATA_DIR/loomy/。
+func DataDir() string { return kit.ResolveDataPath("loomy") }
+
+// ConfigPath 配置落 data/loomy/config.json。
+func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
+
+// UpClient vendored upstream.Client 类型别名（app 层 egress rebind 回调签名用）。
+type UpClient = lmbridge.UpClient
+
+// Subsystem 进程内子系统（装配根唯一实例）。
+type Subsystem struct {
+	Mu   sync.Mutex
+	Cfg  *lmbridge.LMConfig
+	Pool *lmbridge.Pool
+	Up   *lmbridge.UpClient
+	Srv  *lmbridge.Handler
+	Pnl  *lmbridge.Panel
+}
+
+var (
+	subMu sync.Mutex
+	sub   *Subsystem
+)
+
+// Current 返回当前子系统（未装配返回 nil）。
+func Current() *Subsystem {
+	subMu.Lock()
+	defer subMu.Unlock()
+	return sub
+}
+
+// StripModel 对外 ID（loomy:x）→ 引擎裸名（x）。非本平台前缀返回原值与 false。
+func StripModel(id string) (string, bool) {
+	return strings.CutPrefix(id, Prefix+":")
+}
+
+// PrefixedModel 引擎裸名 → 对外 ID。
+func PrefixedModel(id string) string { return Prefix + ":" + id }
+
+// IsPlatformModel 报告 id 是否本平台对外 ID。
+func IsPlatformModel(id string) bool { return strings.HasPrefix(id, Prefix+":") }
+
+// ============ 路由参与表（loomy-config.json 的 routing 段）============
+
+type lmConfigData struct {
+	UseProxies *bool           `json:"useProxies,omitempty"`
+	Routing    map[string]bool `json:"routing,omitempty"`
+}
+
+var (
+	lmCfgMu     sync.Mutex
+	lmCfgLoaded bool
+	lmCfg       lmConfigData
+)
+
+func lmConfigPath() string { return filepath.Join(DataDir(), "loomy-config.json") }
+
+func loadLmConfigLocked() {
+	if lmCfgLoaded {
+		return
+	}
+	lmCfgLoaded = true
+	raw, err := os.ReadFile(lmConfigPath())
+	if err != nil {
+		return
+	}
+	_ = json.Unmarshal(raw, &lmCfg)
+}
+
+func saveLmConfigLocked() {
+	raw, _ := json.MarshalIndent(&lmCfg, "", "  ")
+	_ = os.MkdirAll(DataDir(), 0o700)
+	_ = os.WriteFile(lmConfigPath(), raw, 0o600)
+}
+
+// RoutingEnabled 报告账号名是否参与路由（查表缺失 = 启用兼容）。
+func RoutingEnabled(name string) bool {
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	if v, ok := lmCfg.Routing[name]; ok {
+		return v
+	}
+	return true
+}
+
+// SetRoutingEnabled 改写单个账号的反代开关并落盘。
+func SetRoutingEnabled(name string, enabled bool) {
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	if lmCfg.Routing == nil {
+		lmCfg.Routing = map[string]bool{}
+	}
+	lmCfg.Routing[name] = enabled
+	saveLmConfigLocked()
+}
+
+// SetRoutingAll 批量设置并落盘，返回受影响账号数。
+func SetRoutingAll(enabled bool) int {
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	s := Current()
+	if s == nil {
+		return 0
+	}
+	n := 0
+	for _, a := range s.Pool.All() {
+		if lmCfg.Routing[a.Name] != enabled {
+			n++
+		}
+		lmCfg.Routing[a.Name] = enabled
+	}
+	saveLmConfigLocked()
+	return n
+}
+
+// UseProxies 走池开关（nil = 缺省走池）。
+func UseProxies() *bool {
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	if lmCfg.UseProxies == nil {
+		v := true
+		return &v
+	}
+	copied := *lmCfg.UseProxies
+	return &copied
+}
+
+// SetUseProxies 改走池开关并落盘。
+func SetUseProxies(v *bool) {
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	lmCfg.UseProxies = v
+	saveLmConfigLocked()
+}
+
+// accountAdded 新增身份钩子：显式落 false（新增身份默认禁用铁律）。
+func accountAdded(name string) {
+	// 仅当 routing 表无既有记录时落 false（新增身份默认禁用铁律）；loomy 池
+	// 每次启动从 auths 目录重新 Add，钩子会重放——无记录才设默认，重启不
+	// 覆盖用户既有设置（2026-12-01 修）。
+	lmCfgMu.Lock()
+	defer lmCfgMu.Unlock()
+	loadLmConfigLocked()
+	if lmCfg.Routing == nil {
+		lmCfg.Routing = map[string]bool{}
+	}
+	if _, exists := lmCfg.Routing[name]; !exists {
+		lmCfg.Routing[name] = false
+		saveLmConfigLocked()
+	}
+	log.Printf("[loomy] account added (routing disabled by default): %s", name)
+}
+
+// RoutableCount 参与路由的账号数（registry Routable / 请求闸共用）。
+func RoutableCount() int {
+	s := Current()
+	if s == nil || s.Pool == nil {
+		return 0
+	}
+	n := 0
+	for _, a := range s.Pool.All() {
+		if !a.Enabled {
+			continue
+		}
+		if RoutingEnabled(a.Name) {
+			n++
+		}
+	}
+	return n
+}
+
+// ============ 出口接管 ============
+
+// ============ 装配 ============
+
+// Start 装配子系统。失败返回 error（装配根打日志，平台闸按 nil 子系统 503）。
+func Start() (*Subsystem, error) {
+	subMu.Lock()
+	defer subMu.Unlock()
+	if sub != nil {
+		return sub, nil
+	}
+	dir := DataDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("loomy: mkdir data dir: %w", err)
+	}
+	authDir := filepath.Join(dir, "auths")
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		return nil, fmt.Errorf("loomy: mkdir auth dir: %w", err)
+	}
+	stateFile := filepath.Join(dir, "state.json")
+	cfgPath := ConfigPath()
+
+	cfg := lmbridge.ConfigDefaults()
+	if _, err := os.Stat(cfgPath); err == nil {
+		loaded, err := lmbridge.ConfigLoad(cfgPath)
+		if err != nil {
+			return nil, fmt.Errorf("loomy: load config: %w", err)
+		}
+		cfg = loaded
+	} else {
+		_ = os.WriteFile(cfgPath, []byte(defaultConfigJSON(cfg)), 0o600)
+	}
+	// afree 鉴权分层：引擎 api_keys 恒空（真门禁在 afree 网关）；监听/目录/
+	// 状态文件由装配决定。
+	cfg.APIKeys = nil
+	cfg.AuthDir = authDir
+	cfg.StateFile = stateFile
+	cfg.Listen = ""
+	cfg.LogDir = filepath.Join(dir, "logs")
+
+	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
+	lmbridge.SetAccountAddedHook(accountAdded)
+	lmbridge.SetPoolRoutingAllowed(RoutingEnabled)
+
+	p := lmbridge.PoolNew(stateFile)
+
+	if accounts, err := lmbridge.PoolLoadAccs(authDir); err == nil && len(accounts) > 0 {
+		p.SyncToDir(accounts)
+	} else if err != nil {
+		log.Printf("loomy: load auth dir: %v", err)
+	}
+	p.SetOptions(lmbridge.PoolOptions(cfg))
+
+	upTimeout := time.Duration(cfg.TimeoutSecond) * time.Second
+	up := lmbridge.UpstreamNew(cfg.Upstream, cfg.LoomyVersion, cfg.Proxy, upTimeout)
+
+	akID, akSecret := cfg.AccessKey()
+	accClient := lmbridge.AccountNew(cfg.AccountBase, cfg.AccountAppID, akID, akSecret, cfg.Proxy)
+
+	ledger := lmbridge.UsageNew(filepath.Join(dir, "usage.jsonl"), cfg.UsageMaxEntries)
+	ledger.Prune(30)
+
+	h := lmbridge.ServerNew(cfg, p, up, ledger)
+
+	pn := lmbridge.PanelNew(cfg, p, accClient, up, ledger, h.Models, Version)
+
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: h, Pnl: pn}
+	sub = s
+	return s, nil
+}
+
+// defaultConfigJSON 缺省配置落盘（第一次启动生成可编辑文件；不写 api_key——
+// 鉴权归 afree 网关，引擎侧无需密钥）。
+func defaultConfigJSON(c *lmbridge.LMConfig) string {
+	raw, _ := json.MarshalIndent(c, "", "  ")
+	return string(raw)
+}
+
+// SaveConfigPatch 管理API（/admin/api/loomy/config/update）保存引擎配置
+// 补丁：读旧文件 merge 新 JSON → 落盘 → 热生效（重读生效项）。
+func SaveConfigPatch(raw []byte) error {
+	subMu.Lock()
+	defer subMu.Unlock()
+	if sub == nil {
+		return fmt.Errorf("loomy: subsystem not started")
+	}
+	// 落盘新配置（merge 语义：Load 时按 JSON 键覆盖默认，写整份 Clone+补丁）。
+	next, err := lmbridge.ConfigLoad(ConfigPath())
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, next); err != nil {
+		return err
+	}
+	next.APIKeys = nil
+	if err := os.WriteFile(ConfigPath(), mustJSON(next), 0o600); err != nil {
+		return err
+	}
+	// 热生效：池参数与上游客户端重建（结构体字段替换；与 applyPlatformEgress
+	// 协同——新 Up 对象要重新挂动态出口）。
+	*sub.Cfg = *next
+	sub.Pool.SetOptions(lmbridge.PoolOptions(next))
+	upTimeout := time.Duration(next.TimeoutSecond) * time.Second
+	sub.Up = lmbridge.UpstreamNew(next.Upstream, next.LoomyVersion, next.Proxy, upTimeout)
+	if egressRebind != nil {
+		egressRebind(sub.Up)
+	}
+	return nil
+}
+
+// egressRebind app 层注入：配置热更新后把新 upstream client 重新挂动态出口。
+var egressRebind func(*lmbridge.UpClient)
+
+// SetEgressRebind app 装配点注入。
+func SetEgressRebind(f func(*lmbridge.UpClient)) { egressRebind = f }
+
+func mustJSON(v any) []byte {
+	raw, _ := json.MarshalIndent(v, "", "  ")
+	return raw
+}
+
+// AdminHandler 把源面板挂到 /admin/loomy/ 下（wb 同款路径重写：面板路由
+// 固定 /panel/ 前缀）。
+func (s *Subsystem) AdminHandler() http.HandlerFunc {
+	if s == nil || s.Pnl == nil {
+		return func(rw http.ResponseWriter, r *http.Request) {
+			http.NotFound(rw, r)
+		}
+	}
+	h := s.Pnl.ServeHTTP
+	return func(rw http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/admin/loomy")
+		if rest == "" {
+			rest = "/"
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/panel" + rest
+		r2.URL.RawPath = ""
+		// 挂载点在 afree /admin 会话门禁之后，vendor 面板自身的
+		// 「空密钥 = 仅本机」闸在此冗余；容器网络下真实 RemoteAddr 是
+		// Docker 网桥地址（非环回），统一补环回地址让该闸按本机语义放行。
+		r2.RemoteAddr = "127.0.0.1:0"
+		h(rw, r2)
+	}
+}
+
+// ServeChat 进程内转发：body 已读，loomy: 前缀剥掉后进引擎 /v1/chat/completions。
+// 引擎自身做选号/冷却/粘性/错误分类，模型名原样透传上游。
+func (s *Subsystem) ServeChat(rw http.ResponseWriter, r *http.Request, body []byte) {
+	if s == nil || s.Srv == nil {
+		writeErr(rw, http.StatusServiceUnavailable, "loomy subsystem unavailable")
+		return
+	}
+	var obj map[string]any
+	_ = json.Unmarshal(body, &obj)
+	model, _ := obj["model"].(string)
+	bare, ok := StripModel(model)
+	if !ok {
+		writeErr(rw, http.StatusBadRequest, "model must carry the loomy: prefix")
+		return
+	}
+	obj["model"] = bare
+	if _, has := obj["stream"]; !has {
+		obj["stream"] = false
+	}
+	body, err := json.Marshal(obj)
+	if err != nil {
+		writeErr(rw, http.StatusInternalServerError, "marshal: "+err.Error())
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+		inprocessBase+"/v1/chat/completions", io.NopCloser(strings.NewReader(string(body))))
+	if err != nil {
+		writeErr(rw, http.StatusInternalServerError, "request: "+err.Error())
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := inprocessHTTP.Do(req)
+	if err != nil {
+		writeErr(rw, http.StatusBadGateway, "engine call: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	rw.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	rw.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(rw, resp.Body)
+}
+
+// inprocess 管道 client：请求直接进引擎 Routes mux（无网络环回）。
+// InprocessHTTP / InprocessBase 网关跨端点路径复用的进程内管道。
+var (
+	InprocessHTTP = inprocessHTTP
+	InprocessBase = inprocessBase
+)
+
+var (
+	inprocessHTTP = &http.Client{
+		Transport: inprocessRoundTripper{},
+		Timeout:   0,
+	}
+	inprocessBase = "http://loomy-inprocess"
+)
+
+type inprocessRoundTripper struct{}
+
+func (inprocessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	s := Current()
+	if s == nil || s.Srv == nil {
+		return nil, fmt.Errorf("loomy subsystem unavailable")
+	}
+	rec := &captureResponse{}
+	s.Srv.Routes().ServeHTTP(rec, req)
+	return rec.response(req), nil
+}
+
+type captureResponse struct {
+	code    int
+	header  http.Header
+	buf     strings.Builder
+	flushed bool
+}
+
+func (c *captureResponse) Header() http.Header {
+	if c.header == nil {
+		c.header = http.Header{}
+	}
+	return c.header
+}
+
+func (c *captureResponse) Write(b []byte) (int, error) { return c.buf.Write(b) }
+
+func (c *captureResponse) WriteHeader(code int) { c.code = code }
+
+func (c *captureResponse) Flush() { c.flushed = true }
+
+func (c *captureResponse) response(req *http.Request) *http.Response {
+	if c.code == 0 {
+		c.code = http.StatusOK
+	}
+	return &http.Response{
+		StatusCode: c.code,
+		Status:     fmt.Sprintf("%d %s", c.code, http.StatusText(c.code)),
+		Header:     c.header,
+		Body:       io.NopCloser(strings.NewReader(c.buf.String())),
+		Request:    req,
+	}
+}
+
+func writeErr(rw http.ResponseWriter, code int, msg string) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(code)
+	_ = json.NewEncoder(rw).Encode(map[string]any{
+		"error": map[string]string{"message": msg, "type": "api_error"},
+	})
+}
+
+// ============ 模型目录（afree /v1/models loomy 段）============
+
+// ModelEntries 引擎模型缓存 → afree 目录条目（loomy: 前缀化）。
+// 无可用账号凭据时返回 nil（"列出来的必须调得通"）。
+func ModelEntries() []map[string]any {
+	s := Current()
+	if s == nil || s.Srv == nil || RoutableCount() == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	models := s.Srv.Models.Cached()
+	if len(models) == 0 {
+		// 缓存冷：同步拉一次（拿任意可用账号的 session；失败给回退目录）。
+		models = s.Srv.Models.Get(ctx, "")
+	}
+	out := make([]map[string]any, 0, len(models))
+	for _, m := range models {
+		if s.Pool != nil && s.Pool.ModelDead(m.ID) {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id":      PrefixedModel(m.ID),
+			"object":  "model",
+			"created": time.Now().UnixMilli(),
+			"status":  "active",
+			"cost":    "free",
+		})
+	}
+	return out
+}

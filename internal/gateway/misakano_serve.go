@@ -1,0 +1,257 @@
+package gateway
+
+// misakano 面板族三平台（traework/xhxwork/loomy）网关分发壳（2026-11-30
+// 平台基线变更）。chat 主路径走 proxy.go 分支的 handleXxxChat；跨端点路径
+// （anthropic/responses）走 resolvePlatformChatCallerRaw 的平台调用器；模型
+// 目录条目给 /v1/models。
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"net/http"
+	"time"
+
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
+)
+
+// 域包进程内管道 client/base 别名（域包各自持有 captureResponse 管道；
+// 网关经这里访问避免重复实现）。
+var (
+	traeworkInprocessHTTP = traework.InprocessHTTP
+	traeworkInprocessBase = traework.InprocessBase
+	xhxworkInprocessHTTP  = xhxwork.InprocessHTTP
+	xhxworkInprocessBase  = xhxwork.InprocessBase
+	loomyInprocessHTTP    = loomy.InprocessHTTP
+	loomyInprocessBase    = loomy.InprocessBase
+)
+
+func bytesReader(b []byte) io.Reader { return io.NopCloser(strings.NewReader(string(b))) }
+
+// ============ chat 分发（proxy.go 主路径）============
+
+func handleTraeworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
+	sub := traework.Current()
+	if sub == nil {
+		rejectPlatformChat(w, "TraeWork subsystem unavailable")
+		return
+	}
+	if traework.RoutableCount() == 0 {
+		rejectPlatformChat(w, "No routable TraeWork accounts. Enable one on the TraeWork page.")
+		return
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
+		return
+	}
+	sub.ServeChat(w, r, body)
+}
+
+func handleXhxworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
+	sub := xhxwork.Current()
+	if sub == nil {
+		rejectPlatformChat(w, "xhxwork subsystem unavailable")
+		return
+	}
+	if xhxwork.RoutableCount() == 0 {
+		rejectPlatformChat(w, "No routable xhxwork accounts. Enable one on the xhxwork page.")
+		return
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
+		return
+	}
+	sub.ServeChat(w, r, body)
+}
+
+func handleLoomyChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
+	sub := loomy.Current()
+	if sub == nil {
+		rejectPlatformChat(w, "loomy subsystem unavailable")
+		return
+	}
+	if loomy.RoutableCount() == 0 {
+		rejectPlatformChat(w, "No routable loomy accounts. Enable one on the loomy page.")
+		return
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
+		return
+	}
+	sub.ServeChat(w, r, body)
+}
+
+func rejectPlatformChat(w http.ResponseWriter, msg string) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error": map[string]string{"message": msg, "type": "api_error"},
+	})
+}
+
+// ============ 跨端点调用器（anthropic/responses 路径）============
+
+// misakanoCaller 三平台统一调用器工厂：进程内进引擎 /v1/chat/completions
+// （引擎吐 OpenAI SSE/JSON，由外层缓冲/翻译层统一处理，与 wb 同构）。
+func misakanoCaller(kind string, isModel func(string) bool, routable func() int,
+	current func() bool, serve func(http.ResponseWriter, *http.Request, map[string]any),
+	unavailableMsg, noAccountMsg string) (platformChatCall, bool) {
+	if !isModel(kind) {
+		// isModel 语义：入参是完整模型 ID 判定。这里由闭包自己判前缀。
+		return nil, false
+	}
+	_ = routable
+	_ = current
+	_ = serve
+	_ = unavailableMsg
+	_ = noAccountMsg
+	return nil, false
+}
+
+// traeworkCaller / xhxworkCaller / loomyCaller 跨端点路径的平台调用器。
+func traeworkCaller(model string) (platformChatCall, bool) {
+	if !traework.IsPlatformModel(model) {
+		return nil, false
+	}
+	if traework.Current() == nil {
+		return rejectCaller("TraeWork subsystem unavailable", false), true
+	}
+	if traework.RoutableCount() == 0 {
+		return rejectCaller("No routable TraeWork accounts. Add accounts on the TraeWork page.", true), true
+	}
+	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		params["stream"] = stream
+		return callInprocess(traeworkInprocessHTTP, traeworkInprocessBase, params)
+	}), true
+}
+
+func xhxworkCaller(model string) (platformChatCall, bool) {
+	if !xhxwork.IsPlatformModel(model) {
+		return nil, false
+	}
+	if xhxwork.Current() == nil {
+		return rejectCaller("xhxwork subsystem unavailable", false), true
+	}
+	if xhxwork.RoutableCount() == 0 {
+		return rejectCaller("No routable xhxwork accounts. Add accounts on the xhxwork page.", true), true
+	}
+	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		params["stream"] = stream
+		return callInprocess(xhxworkInprocessHTTP, xhxworkInprocessBase, params)
+	}), true
+}
+
+func loomyCaller(model string) (platformChatCall, bool) {
+	if !loomy.IsPlatformModel(model) {
+		return nil, false
+	}
+	if loomy.Current() == nil {
+		return rejectCaller("loomy subsystem unavailable", false), true
+	}
+	if loomy.RoutableCount() == 0 {
+		return rejectCaller("No routable loomy accounts. Add accounts on the loomy page.", true), true
+	}
+	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		params["stream"] = stream
+		return callInprocess(loomyInprocessHTTP, loomyInprocessBase, params)
+	}), true
+}
+
+// misakanoStreamCaller 包一层缓冲语义说明：三引擎的 SSE 都从引擎 mux 原样
+// 返回（captureResponse 聚合后再整体吐出——进程内管道无真流，但外层
+// bufferedStreamCaller 按「一次性读全」的响应工作，语义与 wb 的 ServeChat
+// 一致），usageFn 恒 nil（记账由引擎 usage 台账自行落）。
+func misakanoStreamCaller(model string, do func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error)) platformChatCall {
+	return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		return do(ctx, params, stream)
+	}
+}
+
+// callInprocess 组请求 → 域包管道 client → 非 200 收敛为 upstreamHTTPError。
+func callInprocess(client *http.Client, base string, params map[string]any) (*http.Response, func(map[string]any), error) {
+	body, err := json.Marshal(params)
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		base+"/v1/chat/completions", bytesReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		return nil, nil, &upstreamHTTPError{Status: resp.StatusCode, Body: string(b)}
+	}
+	return resp, nil, nil
+}
+
+// ============ 模型目录条目（/v1/models 各平台段）============
+
+func traeworkModelEntries() []map[string]any {
+	sub := traework.Current()
+	if sub == nil || traework.RoutableCount() == 0 {
+		return nil
+	}
+	var out []map[string]any
+	for _, m := range sub.Srv.Models() {
+		id, _ := m["id"].(string)
+		// vendored modelList 动态拉取失败时回落 staticModels（裸名）；引擎
+		// resolveModel 的口径是裸名 = cn 域，按同口径翻译（2026-12-01）。
+		var eng string
+		if strings.Contains(id, ":") {
+			var ok bool
+			eng, ok = traework.FromEngineModel(id)
+			if !ok {
+				continue
+			}
+		} else {
+			eng = traework.PrefixCN + ":" + id
+		}
+		out = append(out, map[string]any{
+			"id":      eng,
+			"object":  "model",
+			"created": time.Now().UnixMilli(),
+			"status":  "active",
+			"cost":    "free",
+		})
+	}
+	return out
+}
+
+func xhxworkModelEntries() []map[string]any {
+	sub := xhxwork.Current()
+	if sub == nil || xhxwork.RoutableCount() == 0 {
+		return nil
+	}
+	var out []map[string]any
+	for _, m := range sub.Srv.Models() {
+		id, _ := m["id"].(string)
+		eng, ok := xhxwork.FromEngineModel(id)
+		if !ok {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id":      eng,
+			"object":  "model",
+			"created": time.Now().UnixMilli(),
+			"status":  "active",
+			"cost":    "free",
+		})
+	}
+	return out
+}
+
+func loomyModelEntries() []map[string]any {
+	return loomy.ModelEntries()
+}
+

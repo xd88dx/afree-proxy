@@ -1,0 +1,141 @@
+<div id="tab-loomy" class="tab-panel" style="display:none">
+<h2 style="margin-bottom:4px">loomy</h2>
+<div class="hint" id="loomySummary" style="margin:0 0 16px">Loading...</div>
+
+<div class="section">
+  <div class="section-body" style="padding:6px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 6px 10px">
+      <span class="wb-toolbar">
+        <button class="btn btn-sm" onclick="refreshMisakanoAccounts('loomy')" title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('loomy','checkin_all')" data-i18n="check_in_all">Check in all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('loomy','balance_all')" data-i18n="refresh_credits">Refresh credits</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('loomy','onboarding_all')" title="Claim the 8 newbie tasks (10000 points total) on every enabled account" data-i18n="claim_newbie_tasks">Claim newbie tasks</button>
+      </span>
+      <span class="wb-toolbar">
+        <a class="btn btn-sm" href="/admin/loomy/" target="_blank" rel="noopener" data-i18n="original_panel">Original panel</a>
+      </span>
+    </div>
+    <details class="cred-fold" id="credFoldLoomy" open>
+      <summary><span data-i18n="credential_list">Credential list</span></summary>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:44px">#</th>
+            <th data-i18n="Account">Account</th>
+            <th data-i18n="Status">Status</th>
+            <th data-i18n="Credits">Credits</th>
+            <th title="Counted locally by this proxy" data-i18n="Today/Total tokens">Today/Total tokens</th>
+            <th data-i18n="Last used">Last used</th>
+            <th title="Main exit first, backup as fallback; both down = row skipped (isolation)." data-i18n="Proxy binding">Proxy binding</th>
+            <th style="text-align:center" data-i18n="Actions">Actions</th>
+            <th style="text-align:center" data-i18n="gateway_switch" data-i18n-title="gateway_reverse_proxy_switch_unchecked_model_ses" title="Gateway (reverse proxy) switch: unchecked = model sessions never route to this account.">Gateway switch</th>
+            <th style="text-align:center" data-i18n="account_switch" data-i18n-title="account_switch_off_the_account_does_not_exist_c" title="Account master switch. Off = the account does not exist: check-in and all other maintenance tasks skip it, and it never routes.">Account switch</th>
+          </tr>
+        </thead>
+        <tbody id="loomyAccountsBody">
+          <tr><td colspan="10" class="empty">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+    </details>
+    <div style="display:flex;align-items:center;gap:8px;margin:10px 6px 4px">
+      <div style="flex:1;display:flex;gap:8px;justify-content:flex-start">
+        <button class="btn btn-primary btn-sm" onclick="openLoomyAdd()" data-i18n="add_account">Add account</button>
+      </div>
+      <div style="flex:1;display:flex;gap:8px;justify-content:center">
+        <button class="btn btn-sm" onclick="misakanoRoutingAll('loomy', true)" data-i18n="enable_all">Enable all</button>
+        <button class="btn btn-sm" onclick="misakanoRoutingAll('loomy', false)" data-i18n="disable_all">Disable all</button>
+        <button class="btn btn-sm" onclick="refreshProxyHealthCache().then(() => stageProxiesByOrder('loomy'))" title="Bind main proxy by row order (staged - click Save to apply)">Bind proxies in order</button>
+        <button class="btn btn-sm" onclick="stageClearMisakanoBindings('loomy')" title="Stage only - click Save to apply. Clears bindings and disables every row." data-i18n="clear_bindings">Clear bindings</button>
+        <button class="btn btn-sm" id="loomyTestAllBtn" onclick="batchTestMisakanoAccounts('loomy')" title="Run the Test probe on every row." data-i18n="test_all">Test all</button>
+      </div>
+      <div style="flex:1;display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn btn-sm btn-warn" id="loomyResetBtn" onclick="resetMisakanoEdits('loomy')" title="Discard staged changes and reload the last saved state" data-i18n="discard">Discard</button>
+        <button class="btn btn-primary btn-sm" id="loomySaveBtn" onclick="saveMisakanoEdits('loomy')" data-i18n="save">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 7v10"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+    <span data-i18n="loomy_configuration">loomy configuration</span>
+    <span style="flex:1"></span>
+    <span class="auto-pill" id="loomyConfigNote" data-i18n="managed_by_the_admin_session">Managed by the admin session</span>
+  </div>
+  <div class="section-body">
+    <div class="wb-config-grid">
+      <div class="wb-config-group">
+        <h3>Picking and pool</h3>
+        <div class="wb-field"><label for="lmStrategy">Pick strategy</label>
+          <select id="lmStrategy" data-lm-path="strategy">
+            <option value="weighted">weighted</option>
+            <option value="round_robin">round_robin</option>
+            <option value="balance">balance</option>
+            <option value="lru">lru</option>
+          </select>
+        </div>
+        <div class="wb-field"><label for="lmPickTopN">Weighted shortlist size</label><input id="lmPickTopN" data-lm-path="pick_top_n" data-mk-type="number" min="1" placeholder="5"></div>
+        <div class="wb-field"><label for="lmMaxInflight">Max in-flight / account</label><input id="lmMaxInflight" data-lm-path="max_inflight_per_account" data-mk-type="number" min="0" placeholder="0 = unlimited"></div>
+        <div class="wb-field"><label for="lmBalanceFloor">Points floor</label><input id="lmBalanceFloor" data-lm-path="balance_floor" data-mk-type="number" min="0" placeholder="0 = off"></div>
+        <div class="wb-switch"><input type="checkbox" id="lmPreferDaily" data-lm-path="prefer_daily_quota"><label for="lmPreferDaily">Prefer daily bonus quota</label></div>
+        <div class="wb-switch"><input type="checkbox" id="lmStrictModel" data-lm-path="strict_model_check"><label for="lmStrictModel">Strict model check (404 unknown)</label></div>
+        <div class="wb-field"><label for="lmDeadTTL">Dead-model TTL (days)</label><input id="lmDeadTTL" data-lm-path="dead_model_ttl_days" data-mk-type="number" min="0" placeholder="30"></div>
+      </div>
+      <div class="wb-config-group">
+        <h3>Cooldown and breaker</h3>
+        <div class="wb-field"><label for="lmCooldown">Fallback cooldown (s)</label><input id="lmCooldown" data-lm-path="cooldown_seconds" data-mk-type="number" min="1" placeholder="300"></div>
+        <div class="wb-field"><label for="lmSoftBase">Soft rate base (s)</label><input id="lmSoftBase" data-lm-path="soft_rate_base_seconds" data-mk-type="number" min="1" placeholder="600"></div>
+        <div class="wb-field"><label for="lmSoftMax">Soft rate cap (s)</label><input id="lmSoftMax" data-lm-path="soft_rate_max_seconds" data-mk-type="number" min="1" placeholder="7200"></div>
+        <div class="wb-field"><label for="lmNotFound">404 cooldown (s)</label><input id="lmNotFound" data-lm-path="not_found_cooldown_seconds" data-mk-type="number" min="1" placeholder="60"></div>
+        <div class="wb-field"><label for="lmBreakerThreshold">Breaker threshold</label><input id="lmBreakerThreshold" data-lm-path="breaker_threshold" data-mk-type="number" min="1" placeholder="5"></div>
+        <div class="wb-field"><label for="lmBreakerBase">Breaker base (s)</label><input id="lmBreakerBase" data-lm-path="breaker_cooldown_seconds" data-mk-type="number" min="1" placeholder="60"></div>
+        <div class="wb-field"><label for="lmBreakerMax">Breaker cap (s)</label><input id="lmBreakerMax" data-lm-path="breaker_cooldown_max_seconds" data-mk-type="number" min="1" placeholder="1800"></div>
+        <div class="wb-field"><label for="lmStickyTTL">Sticky TTL (s)</label><input id="lmStickyTTL" data-lm-path="sticky_ttl_seconds" data-mk-type="number" min="0" placeholder="1800"></div>
+        <div class="wb-field"><label for="lmQuotaRefresh">Quota refresh interval (min)</label><input id="lmQuotaRefresh" data-lm-path="quota_refresh_minutes" data-mk-type="number" min="1" placeholder="30"></div>
+      </div>
+      <div class="wb-config-group">
+        <h3>Upstream identity</h3>
+        <div class="wb-field"><label for="lmTimeout">Short RPC timeout (s)</label><input id="lmTimeout" data-lm-path="timeout_seconds" data-mk-type="number" min="1" placeholder="3600"></div>
+        <div class="wb-field"><label for="lmKeepalive">Keepalive min tokens</label><input id="lmKeepalive" data-lm-path="keepalive_min_tokens" data-mk-type="number" min="0" placeholder="1500"></div>
+        <div class="wb-field"><label for="lmMaxRetries">Account-rotate retries</label><input id="lmMaxRetries" data-lm-path="max_retries" data-mk-type="number" min="0" placeholder="2"></div>
+        <div class="wb-field"><label for="lmVersion">loomy-version header</label><input id="lmVersion" data-lm-path="loomy_version" placeholder="0.9.38"></div>
+        <div class="wb-switch"><input type="checkbox" id="lmStripPrefix" data-lm-path="strip_model_prefix"><label for="lmStripPrefix">Auto-fill imodel/ prefix</label></div>
+        <div class="hint" style="margin-top:6px">Account bases and signing keys are edited in the config file manually (restart items).</div>
+      </div>
+    </div>
+    <div class="form-actions" style="justify-content:flex-end">
+      <button type="button" class="btn" onclick="loadMisakanoConfig('loomy')" data-i18n="discard_changes">Discard changes</button>
+      <button type="button" class="btn btn-primary" id="lmSaveConfig" onclick="saveMisakanoConfig('loomy')" data-i18n="save_configuration">Save configuration</button>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></span> <span data-i18n="model_catalog">Model catalog</span> <span class="probe-pill" data-models-info style="font-weight:normal"></span></div>
+  <div class="section-body">
+    <div id="loomyModelsBody">Loading...</div>
+  </div>
+</div>
+</div>
+
+<dialog id="loomyAddDialog">
+  <div class="wb-dialog-head">
+    <span data-i18n="add_loomy_account">Add loomy account</span>
+    <button class="btn btn-sm" onclick="closeLoomyAdd()" data-i18n="close">Close</button>
+  </div>
+  <div class="wb-dialog-body">
+    <div class="form-row" style="margin-bottom:8px">
+      <div class="field"><label for="loomyAddPhone" data-i18n="phone_number">Phone number</label><input id="loomyAddPhone" placeholder="+86..."></div>
+    </div>
+    <div class="wb-link-row">
+      <input type="text" id="loomyAddCode" placeholder="SMS code">
+      <button class="btn btn-sm" id="loomySendSms" onclick="loomySendSms()" data-i18n="send_code">Send code</button>
+    </div>
+    <div class="hint" id="loomyAddStatus">Send the code, type it in, then confirm.</div>
+    <div class="wb-dialog-actions">
+      <button class="btn btn-primary" id="loomyConfirmLogin" onclick="loomyConfirmLogin()" data-i18n="confirm_login">Confirm login</button>
+    </div>
+  </div>
+</dialog>

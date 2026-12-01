@@ -22,6 +22,12 @@ const (
 	KindTrae      = "trae"
 	KindOther     = "other"
 	KindFreepi    = "freepi"
+	// KindTraework / KindXhxwork / KindLoomy misakano 面板族三平台
+	// （2026-11-30 平台基线变更；KindTrae 常量名保留给旧引擎历史语义，
+	// 新 TraeWork 用 KindTraework）。
+	KindTraework = "traework"
+	KindXhxwork  = "xhxwork"
+	KindLoomy    = "loomy"
 )
 
 // Platform 平台能力点接口。各平台包提供实现，装配根注册。

@@ -50,24 +50,25 @@ description: 在 afree-proxy 中新增一个上游平台的完整迁移配方—
 | 代理池相关 | egComboHTML 主/备双槽绑定、proxy/clear 语义、出口观测 | backend §6 |
 | 克隆一个 key 池平台 | internal/other 四件套抽取单平台形态 + app 桥接接线清单 | backend §9 |
 
-## 4. 平台对照速查表（amd/tkhb 列已随 2026-11-15、OpenRouter 列已随 2026-11-16 平台删除移除）
+## 4. 平台对照速查表（amd/tkhb 列已随 2026-11-15、OpenRouter 列已随 2026-11-16 平台删除移除；旧 TraeWork 的 XCool 引擎随 2026-11-30 换基线移除，并入 misakano 三平台列）
 
-| | Cline | OpenCode(zen) | WorkBuddy | TraeWork | Other | **FreePI** |
+| | Cline | OpenCode(zen) | WorkBuddy | **traework/xhxwork/loomy**（misakano 面板族，2026-11-30） | Other | **FreePI** |
 |---|---|---|---|---|---|---|
-| 形态 | 原生账号池 | key 池（app 层） | vendor 独立 module（`modules/workbuddy2api/` + 根门面） | vendor 独立 module + 桥接（`modules/trae2api/` 树 + 根门面 `afree_bridge.go` + `internal/app/trae*.go`） | key 池四件套 + 多子平台（`internal/other/`，platforms 数组） |  key 池四件套单平台（`internal/freepi/`，无子平台维度） |
-| 凭据 | refreshToken/API key（Account） | API key 列表（zen keys） | auth 文件目录 | 便携快照目录（`data/trae2api/accounts/*.json`，含设备密钥；8765 helper / token----refreshToken 粘贴 / 原版面板导入三通道） | 各子平台 key |  free-pi CLI 铸造的 JWT（90 天） |
-| 启停字段 | `Account.PoolEnabled *bool` | key `routingEnabled` | `auth.poolEnabled *bool` | 账号总闸=vendored `disabled` + 反代开关=`trae-config.json routing`（2026-11-17 配置重组迁入；查表缺失=启用，新增身份经 `AccountAddedHook` 显式落 false） | `KeyRoutingEnabled map[string]bool`（按子平台） |  `KeyRoutingEnabled`（缺项=参与） |
-| 默认禁用点 | `pool.go addAccount` | `reconcileZenKeyRouting` | vendor `panel/login.go`+`import.go` | vendor 注入 `accountstore.AccountAddedHook`（trae.go `traeAccountAdded`） | `internal/other/config.go` Reconcile（新增 key 默认 false） |  包内 `ReconcileRouting`（新增 key 默认 false） |
-| 启停 API | `/accounts/pool/enabled{,/all}` | `/opencode/keys/routing{,/all}` | `/workbuddy/enabled` | `/trae/accounts/enabled` + `/trae/accounts/routing{,/all}` | `/other/keys/routing{,/all}` |  `/freepi/keys/routing{,/all}` |
-| 绑定代理 | `/accounts/proxy(/clear)` | `/opencode/keys/proxy(/clear)` | 行内 egCommit 暂存 | `/trae/accounts/proxy(/clear)` | `/other/keys/proxy(/clear)`（按 slug） |  `/freepi/keys/proxy(/clear)` |
-| 选号过滤 | `pool.go accountPoolEnabled` | zen 轮转跳过禁用 key | wbpool ServableForRealm | vendor 注入 `pool.RoutingAllowed` 钩子（trae.go `traeRoutingAllowed`） | internal/other `Platform.RoutingEnabled` | `PickKey` 过滤 RoutingEnabled + per-key 在途（concurrent 闸对策） |
-| 平台设置 | /admin/api/config | /admin/api/opencode/config | wbConfigForm→vendor API | `/trae/config{,/update}` | `/other/config{,/update}` + `/other/platforms`（子平台增删） |  `/freepi/config{,/update}` |
-| 前端 tbody | `accountTableBody` | `ocKeysBody` | `wbAccountsBody` | `traeAccountsBody` | `otherKeysBody` + `otherPlatformBody` |  `freepiKeysBody` |
-| 快照变量 | `accSnapshot` | `keySnapshot` | `wbSnapshot` | `traeAccSnapshot` | `otherKeySnapshot` |  `freepiKeySnapshot` |
-| 网关前缀 | `cline:`（2026-11-28 由 `cline-free/` 改名） | `opcd:`（同批由 `zen:` 改名） | `wbcn:`/`wbgb:` | `tacn:`/`tagb:`（合并域，tagb 随 intl.enabled），bare 合并去重、交集以 trae 为主 | 子平台自定前缀（如 `acme:`） |  `freepi:` |
-| 添加入口弹窗 | `accAddDialog` | `zenKeyAddDialog` | `wbAddDialog` | `traeAddDialog` | `otherKeyAddDialog`/`otherPlatformDialog` |  `freepiKeyAddDialog` |
-| 走池下拉 | `ppCline` | `ppZen` | `ppWb` | `ppTrae` | `ppOther` |  `ppFreepi` |
-| 仪表盘卡/统计桶 | dashCline/reqCline | dashOc/reqZen | dashWb/reqWb | dashTrae/reqTrae | dashOther/reqOther |  dashFreepi/reqFreepi |
+| 形态 | 原生账号池 | key 池（app 层） | vendor 独立 module（`modules/workbuddy2api/` + 根门面） | vendor 独立 module（`modules/{traework2api,xh2api,loomy2api}/` + 根门面 `afree_bridge.go`；`scripts/vendor_misakano_panels.py` 整树拷贝 + 幂等注入）+ 域包 `internal/{traework,xhxwork,loomy}/` + app 桥接 | key 池四件套 + 多子平台（`internal/other/`，platforms 数组） |  key 池四件套单平台（`internal/freepi/`，无子平台维度） |
+| 凭据 | refreshToken/API key（Account） | API key 列表（zen keys） | auth 文件目录 | auth 文件目录（traework/xhxwork 为 JWT+refreshToken 自动轮换；loomy 为手机号+密码/短信登录 14 天 session） | 各子平台 key |  free-pi CLI 铸造的 JWT（90 天） |
+| 启停字段 | `Account.PoolEnabled *bool` | key `routingEnabled` | `auth.poolEnabled *bool` | 账号总闸=vendored `disabled` + 反代开关=`<x>-config.json routing`（查表缺失=启用；`AccountAddedHook` 仅在表无既有记录时落 false——重启重放不覆盖用户设置） | `KeyRoutingEnabled map[string]bool`（按子平台） |  `KeyRoutingEnabled`（缺项=参与） |
+| 默认禁用点 | `pool.go addAccount` | `reconcileZenKeyRouting` | vendor `panel/login.go`+`import.go` | vendor 注入 `pool.AccountAddedHook`（装配时挂接，路由表初始化落 false） | `internal/other/config.go` Reconcile（新增 key 默认 false） |  包内 `ReconcileRouting`（新增 key 默认 false） |
+| 启停 API | `/accounts/pool/enabled{,/all}` | `/opencode/keys/routing{,/all}` | `/workbuddy/enabled` | `/<x>/accounts/routing{,/all}`（`<x>`=traework/xhxwork/loomy） | `/other/keys/routing{,/all}` |  `/freepi/keys/routing{,/all}` |
+| 绑定代理 | `/accounts/proxy(/clear)` | `/opencode/keys/proxy(/clear)` | 行内 egCommit 暂存 | 行内 egCombo 暂存（同 wb 三件套）；出站由 app 层动态出口 RoundTripper 接管 | `/other/keys/proxy(/clear)`（按 slug） |  `/freepi/keys/proxy(/clear)` |
+| 选号过滤 | `pool.go accountPoolEnabled` | zen 轮转跳过禁用 key | wbpool ServableForRealm | vendor 注入 `pool.RoutingAllowed` 钩子（pickLocked 候选过滤，含兜底/粘性路径） | internal/other `Platform.RoutingEnabled` | `PickKey` 过滤 RoutingEnabled + per-key 在途（concurrent 闸对策） |
+| 平台设置 | /admin/api/config | /admin/api/opencode/config | wbConfigForm→vendor API | `/<x>/config{,/update}`（引擎 config JSON 透传补丁 + restartRequired 透传） | `/other/config{,/update}` + `/other/platforms`（子平台增删） |  `/freepi/config{,/update}` |
+| 前端 tbody | `accountTableBody` | `ocKeysBody` | `wbAccountsBody` | `traeworkAccountsBody`/`xhxworkAccountsBody`/`loomyAccountsBody`（三平台共享一套渲染 JS：`MK_PLATFORMS` 描述符） | `otherKeysBody` + `otherPlatformBody` |  `freepiKeysBody` |
+| 快照变量 | `accSnapshot` | `keySnapshot` | `wbSnapshot` | `mkSnapshot[<x>]`（per-platform 快照） | `otherKeySnapshot` |  `freepiKeySnapshot` |
+| 网关前缀 | `cline:`（2026-11-28 由 `cline-free/` 改名） | `opcd:`（同批由 `zen:` 改名） | `wbcn:`/`wbgb:` | `twcn:`/`twgb:` → 引擎 `cn:`/`intl:`（traework）；`stxhx:` → `cn:`（xhxwork，单站点）；`loomy:` → 裸名原样透传（loomy） | 子平台自定前缀（如 `acme:`） |  `freepi:` |
+| 添加入口弹窗 | `accAddDialog` | `zenKeyAddDialog` | `wbAddDialog` | traework/xhxwork 引导源面板授权页（`openMisakanoAdd`）；loomy 短信验证码弹窗（`loomyAddDialog`） | `otherKeyAddDialog`/`otherPlatformDialog` |  `freepiKeyAddDialog` |
+| 走池下拉 | `ppCline` | `ppZen` | `ppWb` | `ppTraework`/`ppXhxwork`/`ppLoomy` | `ppOther` |  `ppFreepi` |
+| 仪表盘卡/统计桶 | dashCline/reqCline | dashOc/reqZen | dashWb/reqWb | dashTraework/dashXhxwork/dashLoomy，reqTraework/reqXhxwork/reqLoomy（统计桶名=route 名） | dashOther/reqOther |  dashFreepi/reqFreepi |
+| 源面板挂载 | — | — | `/admin/workbuddy/` | `/admin/{traework,xhxwork,loomy}/`（挂载层补 `RemoteAddr=127.0.0.1:0`，vendor 空密钥本机闸在容器网桥环境需要） | — | — |
 
 ## 5. 验证清单
 

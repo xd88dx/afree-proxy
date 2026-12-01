@@ -25,6 +25,9 @@ import (
 
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/reqlog"
@@ -2045,7 +2048,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if caller, ok := resolvePlatformChatCaller(req.Model); ok {
 		// 工具改名二期：trae 一并接入。
 		kind := toolRenameKind(ModelRoutePlatformKey(req.Model))
-		if kind == toolrename.KindFreepi || kind == toolrename.KindOther || kind == toolrename.KindTrae {
+		if kind == toolrename.KindFreepi || kind == toolrename.KindOther {
 			w = toolRenameApplyChat(kind, openAIReq, w)
 		}
 		handleAnthropicViaChat(w, r, req, openAIReq, toolSchemas, caller)
@@ -3087,10 +3090,12 @@ func servedModelEntries() []map[string]any {
 			"output":  zm["output"],
 		})
 	}
-	// 合并 Trae 模型（vendored trae2api 域前缀：trae:/solo:/trae-intl:/solo-intl:）。
-	data = append(data, trae2apiModelEntries()...)
 	// 合并 WorkBuddy 模型（wbcn:/wbgb: 前缀，vendor 层翻译源项目 realm）。
 	data = append(data, workbuddyModelEntries()...)
+	// 合并 misakano 面板族三平台模型（2026-11-30）。
+	data = append(data, traeworkModelEntries()...)
+	data = append(data, xhxworkModelEntries()...)
+	data = append(data, loomyModelEntries()...)
 	// 合并 Other 子平台勾选模型（各子平台自定义前缀）。
 	data = append(data, otherModelList()...)
 	// combo 别名模型（仪表盘自定义的虚拟模型 ID）。展示门控同平台段：
@@ -3118,10 +3123,7 @@ func servedModelEntries() []map[string]any {
 			if BannedPlatformOf(id) != "" {
 				continue
 			}
-			// TraeWork 平台模型不走这里的通用黑名单过滤：封禁按合并域隔离
-			// （tacn/tagb，2026-11-07 起；存量内部 realm 记录经
-			// TraeModelBannedIn 兼容判定），由 trae2apiModelEntries 内部过滤。
-			if !isTrae2apiModel(id) && IsModelBlacklisted(id) {
+			if IsModelBlacklisted(id) {
 				continue
 			}
 		}
@@ -3297,10 +3299,14 @@ func classifyReqRoute(r *http.Request, model string) (route, labelRoute string) 
 		route = "zen"
 	case shouldServeWorkBuddy(model):
 		route = "workbuddy"
-	case trae2apiPlatformModel(model):
-		route = "trae"
 	case strings.HasPrefix(model, freepi.ModelPrefix+":"):
 		route = "freepi"
+	case traework.IsPlatformModel(model):
+		route = "traework"
+	case xhxwork.IsPlatformModel(model):
+		route = "xhxwork"
+	case loomy.IsPlatformModel(model):
+		route = "loomy"
 	case otherHit:
 		route = "other"
 		labelRoute = otherPlatform.Prefix
@@ -3504,26 +3510,31 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TraeWork 路由（vendored trae2api）：域前缀模型名透传，进程内进
-	// vendored /v1/chat/completions（OpenAI 原生 SSE，无需聚合翻译）。
-	// 用 marshaled params（combo 别名可能改写过 model）。
-	if shouldServeTrae2api(model) {
-		// 工具改名二期：trae 接入——改写在网关入口完成（引擎只搬运名字，
-		// 内部 textcall 注册名来自请求工具，假名自洽闭环），响应出口还原。
-		w = toolRenameApplyChat(toolrename.KindTrae, params, w)
-		rewritten, err := json.Marshal(params)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
-			return
-		}
-		serveTrae2apiChat(w, r, rewritten)
-		return
-	}
-
 	// FreePI 路由：freepi:<model-id>（freepi.ai 免费日额度 key 池，2026-11-20）
 	if strings.HasPrefix(model, freepi.ModelPrefix+":") {
 		w = toolRenameApplyChat(toolrename.KindFreepi, params, w)
 		handleFreepiChat(w, r, params)
+		return
+	}
+
+	// TraeWork 路由：twcn:/twgb: 前缀（misakano traework2api 引擎，2026-11-30）
+	if traework.IsPlatformModel(model) {
+		w = toolRenameApplyChat(toolrename.KindTraework, params, w)
+		handleTraeworkChat(w, r, params)
+		return
+	}
+
+	// xhxwork 路由：stxhx: 前缀（misakano xiaohuanxiong2api 引擎，2026-11-30）
+	if xhxwork.IsPlatformModel(model) {
+		w = toolRenameApplyChat(toolrename.KindXhxwork, params, w)
+		handleXhxworkChat(w, r, params)
+		return
+	}
+
+	// loomy 路由：loomy: 前缀（misakano loomy2api 引擎，2026-11-30）
+	if loomy.IsPlatformModel(model) {
+		w = toolRenameApplyChat(toolrename.KindLoomy, params, w)
+		handleLoomyChat(w, r, params)
 		return
 	}
 

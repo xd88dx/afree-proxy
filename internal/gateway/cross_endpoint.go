@@ -52,9 +52,15 @@ func resolvePlatformChatCaller(model string) (platformChatCall, bool) {
 // resolvePlatformChatCallerRaw 未包缓冲的平台调用器（trae 聚合产物可能缺
 // [DONE]，由外层 bufferedStreamCaller 统一判完成并重试）。
 func resolvePlatformChatCallerRaw(model string) (platformChatCall, bool) {
-	// TraeWork 路由（vendored trae2api）：域前缀模型名透传，进程内进
-	// vendored /v1/chat/completions（OpenAI 原生 SSE，无需聚合翻译）。
-	if caller, ok := trae2apiCaller(model); ok {
+	// misakano 面板族三平台路由（2026-11-30）：twcn:/twgb:/stxhx:/loomy: 前缀
+	// 进各自引擎（与 wb 同构的进程内管道 + 缓冲语义）。
+	if caller, ok := traeworkCaller(model); ok {
+		return caller, true
+	}
+	if caller, ok := xhxworkCaller(model); ok {
+		return caller, true
+	}
+	if caller, ok := loomyCaller(model); ok {
 		return caller, true
 	}
 	// FreePI 路由（freepi: 前缀，单平台 key 池）：目录成员判定 + 有凭据闸。

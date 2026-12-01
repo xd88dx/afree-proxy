@@ -13,7 +13,6 @@ import (
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/trae"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/zen"
 )
@@ -29,7 +28,6 @@ func AllowBanned() bool                          { return gwconfig.AllowBanned()
 func StreamMaxAttempts() int                     { return gwconfig.StreamMaxAttempts() }
 func normalizeModelEntryFields(m map[string]any) { cline.NormalizeModelEntryFields(m) }
 func shouldServeWorkBuddy(m string) bool         { return workbuddy.ShouldServeWorkBuddy(m) }
-func shouldServeTrae2api(m string) bool          { return trae.ShouldServeTrae2api(m) }
 func syncZenModels() (int, error)                { return zen.SyncZenModels() }
 func zenModelList() []map[string]any             { return zen.ZenModelList() }
 func estimateJSON(v any) int                     { return zen.EstimateJSON(v) }
@@ -50,10 +48,6 @@ func TakeUsedKey(resp *http.Response) string                { return takeUsedKey
 func ClassifyReqRoute(r *http.Request, model string) (string, string) {
 	return classifyReqRoute(r, model)
 }
-func ServeTrae2apiChat(rw http.ResponseWriter, r *http.Request, body []byte) {
-	serveTrae2apiChat(rw, r, body)
-}
-
 // ---- zen/cline/gwconfig 侧别名（moved 文本原名直呼；桥接自各域导出面）----
 
 type (
@@ -67,11 +61,6 @@ var globalCfgMu = &gwconfig.GlobalCfgMu
 
 func loadGlobalConfigLocked() *gwconfig.GlobalConfigData { return gwconfig.LoadGlobalConfigLocked() }
 
-const (
-	traeMergedCN   = trae.TraeMergedCN
-	traeMergedIntl = trae.TraeMergedIntl
-)
-
 func getZenConfig() *ZenConfigData                { return zen.GetZenConfig() }
 func resolveZenModel(id string) (*ZenModel, bool) { return zen.ResolveZenModel(id) }
 func zenKeyStatus() []map[string]any              { return zen.ZenKeyStatus() }
@@ -83,8 +72,6 @@ type globalConfigData = gwconfig.GlobalConfigData
 func modelInClineList(id string) bool                 { return cline.ModelInClineList(id) }
 func mutateGlobalConfig(fn func(*globalConfigData))   { gwconfig.MutateGlobalConfig(fn) }
 func resolveZenFreeModel(id string) (*ZenModel, bool) { return zen.ResolveZenFreeModel(id) }
-func trae2apiIntlEnabled() bool                       { return trae.Trae2apiIntlEnabled() }
-func trae2apiModelExists(id string) bool              { return trae.Trae2apiModelExists(id) }
 
 func maybeCompact(params map[string]any, m *ZenModel, sessionID string) CompactOutcome {
 	return zen.MaybeCompact(params, m, sessionID)
@@ -141,23 +128,12 @@ const PlatWorkBuddy = blacklist.PlatWorkBuddy
 
 func clineModelCooling(id string) bool        { return cline.ClineModelCooling(id) }
 func poolKeysSnapshot() []string              { return gwconfig.GlobalClientKeys() }
-func trae2apiModelEntries() []map[string]any  { return trae.Trae2apiModelEntries() }
-func trae2apiPlatformModel(model string) bool { return trae.Trae2apiPlatformModel(model) }
-func isTrae2apiModel(model string) bool       { return trae.IsTrae2apiModel(model) }
 
 func poolAccountCount() int { return cline.PoolAccountCount() }
 
-func trae2apiCurrent() *trae.Trae2apiSubsystem       { return trae.Trae2apiCurrent() }
-func trae2apiRoutableCount() int                     { return trae.Trae2apiRoutableCount() }
-func traeNormalizeStreamDefault(body []byte) []byte  { return trae.TraeNormalizeStreamDefault(body) }
-func trae2apiTranslateMergedBody(body []byte) []byte { return trae.Trae2apiTranslateMergedBody(body) }
-func bytesReader(b []byte) io.Reader                 { return trae.BytesReader(b) }
 
-var traeInprocessHTTP = trae.TraeInprocessHTTP
 
-const traeInprocessBase = trae.TraeInprocessBase
 
-func trae2apiTranslateMerged(model string) string { return trae.Trae2apiTranslateMerged(model) }
 
 func ServedModelGate(model string) (int, string) { return servedModelGate(model) }
 func WorkbuddyModelEntries() []map[string]any    { return workbuddyModelEntries() }
@@ -247,7 +223,6 @@ func NewTextCallGateway(w http.ResponseWriter, names []string, model string) *Te
 	return newTextCallGateway(w, names, model)
 }
 
-func MigrateTraeComboTarget(target string) (string, bool) { return migrateTraeComboTarget(target) }
 
 func ZenAutoBanRegion(err error, zm *ZenModel) { zenAutoBanRegion(err, zm) }
 
@@ -292,10 +267,6 @@ func RouteModel(id string) string { return routeModel(id) }
 func ShouldServeWorkBuddy(m string) bool { return shouldServeWorkBuddy(m) }
 
 func SyncZenModels() (int, error) { return syncZenModels() }
-
-func Trae2apiRoutableCount() int { return trae2apiRoutableCount() }
-
-func TraeNormalizeStreamDefault(body []byte) []byte { return traeNormalizeStreamDefault(body) }
 
 func UsageTokens(u map[string]any, params map[string]any) int64 { return usageTokens(u, params) }
 

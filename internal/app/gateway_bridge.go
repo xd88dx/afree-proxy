@@ -145,14 +145,6 @@ func newTextCallGateway(w http.ResponseWriter, names []string, model string) *ga
 	return gateway.NewTextCallGateway(w, names, model)
 }
 
-func migrateTraeComboTarget(target string) (string, bool) {
-	return gateway.MigrateTraeComboTarget(target)
-}
-
-func serveTrae2apiChat(rw http.ResponseWriter, r *http.Request, body []byte) {
-	gateway.ServeTrae2apiChat(rw, r, body)
-}
-
 func zenAutoBanRegion(err error, zm *ZenModel) { gateway.ZenAutoBanRegion(err, zm) }
 
 func repairToolArguments(args string) string { return gateway.RepairToolArguments(args) }

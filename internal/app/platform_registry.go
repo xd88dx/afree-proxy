@@ -2,8 +2,11 @@ package app
 
 import (
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/platform"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
 )
 
 // ============================================================================
@@ -37,14 +40,6 @@ func (clinePlatform) Routable() bool {
 		}
 	}
 	return false
-}
-
-type traePlatform struct{}
-
-func (traePlatform) Kind() string { return platform.KindTrae }
-func (traePlatform) Routable() bool {
-	// 账号总闸开（disabled=false）且反代开关开的账号数 > 0。
-	return trae2apiRoutableCount() > 0
 }
 
 type workbuddyPlatform struct{}
@@ -86,6 +81,24 @@ func registerStaticPlatforms() {
 	registerStaticPlatformsInto(platformRegistry)
 }
 
+// traeworkPlatform 新 TraeWork 适配器（misakano traework2api 引擎）。
+type traeworkPlatform struct{}
+
+func (traeworkPlatform) Kind() string { return platform.KindTraework }
+func (traeworkPlatform) Routable() bool { return traework.RoutableCount() > 0 }
+
+// xhxworkPlatform 小浣熊适配器（misakano xiaohuanxiong2api 引擎）。
+type xhxworkPlatform struct{}
+
+func (xhxworkPlatform) Kind() string { return platform.KindXhxwork }
+func (xhxworkPlatform) Routable() bool { return xhxwork.RoutableCount() > 0 }
+
+// loomyPlatform 讯飞 Loomy 适配器（misakano loomy2api 引擎）。
+type loomyPlatform struct{}
+
+func (loomyPlatform) Kind() string { return platform.KindLoomy }
+func (loomyPlatform) Routable() bool { return loomy.RoutableCount() > 0 }
+
 // freepiPlatform FreePI 静态适配器：Routable = 有参与路由的 key。
 type freepiPlatform struct{}
 
@@ -103,7 +116,6 @@ func (freepiPlatform) Routable() bool {
 // registerStaticPlatformsInto 把静态平台注册进指定表（重建路径复用）。
 func registerStaticPlatformsInto(r *platform.Registry) {
 	r.Register(clinePlatform{})
-	r.Register(traePlatform{})
 	r.Register(workbuddyPlatform{})
 	r.Register(zenPlatform{})
 	r.Register(freepiPlatform{})

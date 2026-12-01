@@ -95,7 +95,7 @@ func StartProxy(host string, port int) error {
 	loadClineStreamLearned()
 	initOther()
 	initFreepi()
-	initTrae()
+	initMisakanoPanels()
 	reqlog.LoadRequestLogsFromFile()
 	go cleanupCompactStates()
 	StartProxySubscriptionWorker() // 代理订阅自动更新（cron 驱动，配置热生效）
@@ -136,6 +136,9 @@ func StartProxy(host string, port int) error {
 
 	// Admin API (frontend + REST)
 	registerAdminRoutes(mux)
+	// misakano 面板族三平台（traework/xhxwork/loomy）源面板挂载（子系统在
+	// 上方 initMisakanoPanels 已 Start；失败只打日志，平台闸按 nil 503）。
+	MountMisakanoPanels(mux)
 	if workbuddySub != nil {
 		// WorkBuddy 面板挂在 /admin/workbuddy/：复用管理会话 Cookie（Path=/admin）
 		// 统一鉴权；面板自身 api_key 置空，避免出现第二套密钥门。
@@ -159,10 +162,6 @@ func StartProxy(host string, port int) error {
 		// 成功落盘过（2026-11-19 用户实测「保存失败 HTTP 404」暴露）。
 		mux.HandleFunc("/admin/api/workbuddy/wkbd/share-optimize", panel.AdminCORS(panel.AdminAuthMiddleware(handleWkbdShareOptimize)))
 	}
-	// TraeWork 原版入口（vendored trae2api console）：新标签页打开 /admin/trae2api/，
-	// 复用管理会话 Cookie；console fetch 基址已在 vendor 阶段改写。
-	mux.Handle("/admin/trae2api/", trae2apiConsoleHandler())
-
 	// modelsHandler：/v1/models 输出（servedModelEntries + 字段归一化）。
 	mux.HandleFunc("/v1/models", gateway.APIKeyAuth(gateway.HandleModels))
 	mux.HandleFunc("/models", gateway.APIKeyAuth(gateway.HandleModels))
@@ -180,10 +179,6 @@ func StartProxy(host string, port int) error {
 	responsesHandler := gateway.APIKeyAuth(gateway.HandleResponses)
 	mux.HandleFunc("/v1/responses", withModelBlacklistScan(responsesHandler))
 	mux.HandleFunc("/responses", withModelBlacklistScan(responsesHandler))
-
-	// Trae 本机授权助手对接：凭据入库（原版 helper 转发路径）+ 助手脚本下载
-	mux.HandleFunc("/api/web-auth", handleTraeWebAuth)
-	mux.HandleFunc("/trae/oauth/helper", handleTraeHelperDownload)
 
 	addr := fmt.Sprintf("%s:%d", host, port)
 	proxyListenAddress = addr

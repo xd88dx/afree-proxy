@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trae2api"
 
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/exitpool"
@@ -192,7 +191,6 @@ func TestIsTransportLayerFailure(t *testing.T) {
 		{"nil", nil, false},
 		{"network dial", transport, true},
 		{"context canceled", context.Canceled, true}, // 传输层判定；取消过滤在 recordProxyOutcome 内
-		{"trae2api RefreshError", &trae2api.RefreshError{HTTPStatus: 429, Code: 4023}, false},
 		{"other HTTPError", &other.HTTPError{Status: 400}, false},
 		{"cline StatusError", &cline.StatusError{Status: 401}, false},
 	}

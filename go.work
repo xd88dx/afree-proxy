@@ -2,6 +2,8 @@ go 1.26.0
 
 use (
 	.
-	./modules/trae2api
+	./modules/loomy2api
+	./modules/traework2api
 	./modules/workbuddy2api
+	./modules/xhx2api
 )
