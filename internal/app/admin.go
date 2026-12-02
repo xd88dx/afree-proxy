@@ -164,6 +164,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/traework/accounts/enable", panel.AdminCORS(auth(handleTraeworkAccountEnable)))
 	mux.HandleFunc("/admin/api/traework/accounts/nickname", panel.AdminCORS(auth(handleTraeworkAccountNickname)))
 	mux.HandleFunc("/admin/api/traework/accounts/delete", panel.AdminCORS(auth(handleTraeworkDelete)))
+	mux.HandleFunc("/admin/api/traework/accounts/proxy", panel.AdminCORS(auth(handleTraeworkProxy)))
 	mux.HandleFunc("/admin/api/traework/config", panel.AdminCORS(auth(handleTraeworkConfig)))
 	mux.HandleFunc("/admin/api/traework/config/update", panel.AdminCORS(auth(handleTraeworkConfigUpdate)))
 	mux.HandleFunc("/admin/api/xhxwork/accounts", panel.AdminCORS(auth(handleXhxworkAccounts)))
@@ -172,6 +173,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/xhxwork/accounts/enable", panel.AdminCORS(auth(handleXhxworkAccountEnable)))
 	mux.HandleFunc("/admin/api/xhxwork/accounts/nickname", panel.AdminCORS(auth(handleXhxworkAccountNickname)))
 	mux.HandleFunc("/admin/api/xhxwork/accounts/delete", panel.AdminCORS(auth(handleXhxworkDelete)))
+	mux.HandleFunc("/admin/api/xhxwork/accounts/proxy", panel.AdminCORS(auth(handleXhxworkProxy)))
 	mux.HandleFunc("/admin/api/xhxwork/config", panel.AdminCORS(auth(handleXhxworkConfig)))
 	mux.HandleFunc("/admin/api/xhxwork/config/update", panel.AdminCORS(auth(handleXhxworkConfigUpdate)))
 	mux.HandleFunc("/admin/api/loomy/accounts", panel.AdminCORS(auth(handleLoomyAccounts)))
@@ -180,6 +182,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/loomy/accounts/enable", panel.AdminCORS(auth(handleLoomyAccountEnable)))
 	mux.HandleFunc("/admin/api/loomy/accounts/nickname", panel.AdminCORS(auth(handleLoomyAccountNickname)))
 	mux.HandleFunc("/admin/api/loomy/accounts/delete", panel.AdminCORS(auth(handleLoomyDelete)))
+	mux.HandleFunc("/admin/api/loomy/accounts/proxy", panel.AdminCORS(auth(handleLoomyProxy)))
 	mux.HandleFunc("/admin/api/loomy/config", panel.AdminCORS(auth(handleLoomyConfig)))
 	mux.HandleFunc("/admin/api/loomy/config/update", panel.AdminCORS(auth(handleLoomyConfigUpdate)))
 	mux.HandleFunc("/admin/zen/", func(w http.ResponseWriter, r *http.Request) {

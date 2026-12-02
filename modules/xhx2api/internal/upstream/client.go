@@ -237,6 +237,11 @@ type Client struct {
 	// 兜底「上游一直不返首字节」的悬挂。
 	StreamHTTP *http.Client
 
+	// ProxyFor 按账号解析出站 RoundTripper(afree 注入,2026-12-02 L2 绑定):
+	//   ok=false → fail-closed;tr!=nil → 走宿主 RT(绑定出口/直连哨兵);
+	//   tr==nil → 回落共享 client(afree 动态出口,平台级走池)。nil=上游原样。
+	ProxyFor func(a *auth.Auth) (tr http.RoundTripper, ok bool)
+
 	timeoutMu   sync.RWMutex
 	idleTimeout time.Duration
 
@@ -659,6 +664,9 @@ func (c *Client) GetUserInfo(a *auth.Auth) (uid, nickname, enterpriseID string, 
 // turnTitle 非空时作为 X-RACCOON-Turn-Title 发出去。这不是装饰：上游会把标题写进
 // 积分流水的 event_name（「任务消耗 · <title>」），于是每一笔扣费都能反查到是哪一次
 // 请求——积分对账（见 upstream.RecentBills / panel.reconcileCredits）完全靠它。
+// errNoUsableEgress 账号绑定出口全不可用(fail-closed,不回退直连/池)。
+var errNoUsableEgress = errors.New("xhx upstream: no usable egress proxy for account (fail-closed)")
+
 func (c *Client) ChatStream(a *auth.Auth, body []byte, turnTitle string) (io.ReadCloser, int, []byte, error) {
 	url := c.llmBase() + ChatPath
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
@@ -683,8 +691,24 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte, turnTitle string) (io.Rea
 	}
 
 	c.timeoutMu.RLock()
-	resp, err := c.streamClient().Do(req)
+	sc := c.streamClient()
 	c.timeoutMu.RUnlock()
+	var resp *http.Response
+	if c.ProxyFor != nil {
+		// 账号钉定出口(afree L2):tr=nil=未绑定/直连 → 回落共享 client(平台级);
+		// tr!=nil → 绑定出口 RT;ok=false → fail-closed。
+		tr, ok := c.ProxyFor(a)
+		if !ok {
+			return nil, 502, nil, &Error{Kind: ErrServer, Status: 502, Msg: errNoUsableEgress.Error()}
+		}
+		if tr == nil {
+			resp, err = sc.Do(req)
+		} else {
+			resp, err = (&http.Client{Transport: tr, Timeout: 0}).Do(req)
+		}
+	} else {
+		resp, err = sc.Do(req)
+	}
 	if err != nil {
 		return nil, 502, nil, &Error{Kind: ErrServer, Status: 502, Msg: "无法连接小浣熊，请检查网络或代理设置"}
 	}

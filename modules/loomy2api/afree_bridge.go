@@ -13,6 +13,8 @@
 package lmbridge
 
 import (
+	"net/http"
+
 	"github.com/misakano7545/loomy2api-panel/internal/account"
 	"github.com/misakano7545/loomy2api-panel/internal/config"
 	"github.com/misakano7545/loomy2api-panel/internal/panel"
@@ -58,6 +60,11 @@ var (
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----
+
+// SetServerEgressHook 注入 per-账号出口解析钩子(server.EgressRTHook,
+// 2026-12-02 L2c):按账号名返回 RoundTripper,vendor chat 出站钉定;nil 函数 =
+// 上游原样。
+func SetServerEgressHook(f func(name string) (http.RoundTripper, bool)) { server.EgressRTHook = f }
 
 // SetPoolRoutingAllowed 注入反代开关钩子（pool.RoutingAllowed）：返回 false
 // 的账号不参与选号。装配时挂接 afree 侧 routing 表（新增身份默认禁用）。

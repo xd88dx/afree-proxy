@@ -69,8 +69,6 @@ for mm in re.finditer(r'\bT\("((?:[^"\\]|\\.)*)"\)', src):
 missing_t = sorted(u for u in used if u not in keys)
 
 html_part = src[: src.index("<script>")]
-attr_keys = {mm.group(1) for mm in re.finditer(r'data-i18n(?:-title|-placeholder)?="([^"]+)"', html_part)}
-missing_attr = sorted(k for k in attr_keys if k not in keys)
 
 
 def norm(s):
@@ -134,6 +132,12 @@ for part_name, part_text in (
     parser = P()
     parser.feed(part_text)
     html_trees.append((part_name, part_text, parser))
+
+# data-i18n 键收集同样须覆盖全部片段(平台 tab 的键此前被截断漏检,2026-12-02):
+attr_keys = set()
+for _pn, _pt, _ptr in html_trees:
+    attr_keys |= {mm.group(1) for mm in re.finditer(r'data-i18n(?:-title|-placeholder)?="([^"]+)"', _pt)}
+missing_attr = sorted(k for k in attr_keys if k not in keys)
 
 
 def full_text(n):

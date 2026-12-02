@@ -95,6 +95,9 @@ func IsPlatformModel(id string) bool { return strings.HasPrefix(id, Prefix+":") 
 type xhxConfigData struct {
 	UseProxies *bool           `json:"useProxies,omitempty"`
 	Routing    map[string]bool `json:"routing,omitempty"`
+	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
+	// 键 = uid;读写经 egress_binding.go 的绑定层(XhProxyMu)。
+	Bindings map[string]XhxworkProxyBinding `json:"bindings,omitempty"`
 }
 
 var (
@@ -103,7 +106,9 @@ var (
 	xhCfg       xhxConfigData
 )
 
-func xhConfigPath() string { return filepath.Join(DataDir(), "xhx-config.json") }
+// xhConfigPath 平台意志文件落**顶层** xhxwork-config.json（2026-12-02 L1 布局统一，
+// 与 wb 顶层 wkbd-config.json 同款）。旧子目录落点由 MigrateDataFile 一次性搬迁。
+func xhConfigPath() string { return kit.ResolveDataPath("xhx-config.json") }
 
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
 func XConfigPath() string { return xhConfigPath() }
@@ -121,6 +126,8 @@ func loadXhConfigLocked() {
 	if xhCfgLoaded {
 		return
 	}
+	// 旧子目录落点 → 顶层（2026-12-02 L1，一次性搬迁）。
+	kit.MigrateDataFile(filepath.Join(DataDir(), "xhx-config.json"), xhConfigPath())
 	xhCfgLoaded = true
 	raw, err := os.ReadFile(xhConfigPath())
 	if err != nil {

@@ -84,6 +84,7 @@ type Subsystem struct {
 	Cfg  *lmbridge.LMConfig
 	Pool *lmbridge.Pool
 	Up   *lmbridge.UpClient
+	Acc  *lmbridge.AccClient // 账号服务客户端(余额/配额维护流量);afree 侧挂动态出口(2026-12-02 L4)
 	Srv  *lmbridge.Handler
 	Pnl  *lmbridge.Panel
 }
@@ -116,6 +117,9 @@ func IsPlatformModel(id string) bool { return strings.HasPrefix(id, Prefix+":") 
 type lmConfigData struct {
 	UseProxies *bool           `json:"useProxies,omitempty"`
 	Routing    map[string]bool `json:"routing,omitempty"`
+	// Bindings per-账号出口绑定(2026-12-02 L2c,wb wkbd-config.json bindings 同款)。
+	// 键 = 账号名;读写经 egress_binding.go 的绑定层(LmProxyMu)。
+	Bindings map[string]LoomyProxyBinding `json:"bindings,omitempty"`
 }
 
 var (
@@ -124,7 +128,9 @@ var (
 	lmCfg       lmConfigData
 )
 
-func lmConfigPath() string { return filepath.Join(DataDir(), "loomy-config.json") }
+// lmConfigPath 平台意志文件落**顶层** loomy-config.json（2026-12-02 L1 布局统一，
+// 与 wb 顶层 wkbd-config.json 同款）。旧子目录落点由 MigrateDataFile 一次性搬迁。
+func lmConfigPath() string { return kit.ResolveDataPath("loomy-config.json") }
 
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
 func XConfigPath() string { return lmConfigPath() }
@@ -142,6 +148,8 @@ func loadLmConfigLocked() {
 	if lmCfgLoaded {
 		return
 	}
+	// 旧子目录落点 → 顶层（2026-12-02 L1，一次性搬迁）。
+	kit.MigrateDataFile(filepath.Join(DataDir(), "loomy-config.json"), lmConfigPath())
 	lmCfgLoaded = true
 	raw, err := os.ReadFile(lmConfigPath())
 	if err != nil {
@@ -330,7 +338,7 @@ func Start() (*Subsystem, error) {
 
 	pn := lmbridge.PanelNew(cfg, p, accClient, up, ledger, h.Models, Version)
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: h, Pnl: pn}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Acc: accClient, Srv: h, Pnl: pn}
 	sub = s
 	return s, nil
 }

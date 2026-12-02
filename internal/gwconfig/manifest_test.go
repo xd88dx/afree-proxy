@@ -27,35 +27,35 @@ func manifestTestEntries(t *testing.T, layout map[string]string) map[string]Conf
 	return out
 }
 
-// misakano 三平台（2026-11-30 换线）配置态纳管：引擎 config.json、afree 意志
-// 文件（tw-config/xhx-config/loomy-config.json）与 auths/ 凭据都必须进清单；
-// 运行态（state.json / usage.jsonl）不进。
+// misakano 三平台配置态纳管：引擎 config.json 与 auths/ 凭据（平台子目录，须
+// 显式登记）；afree 意志文件已迁顶层（traework-config.json 等，2026-12-02 L1
+// 布局统一，wb 同款），由顶层 glob 收；运行态（state.json / usage.jsonl）不进。
 func TestCollectConfigManifestMisakanoPlatforms(t *testing.T) {
 	entries := manifestTestEntries(t, map[string]string{
+		"traework-config.json":        `{"routing":{"u1":true}}`,
+		"xhxwork-config.json":         `{"useProxies":true}`,
+		"loomy-config.json":           `{"routing":{}}`,
 		"traework/config.json":        `{"api_key":""}`,
-		"traework/tw-config.json":     `{"routing":{"u1":true}}`,
 		"traework/auths/u1.json":      `{"refreshToken":"r"}`,
 		"traework/data/state.json":    `{"pool":"runtime"}`,
 		"traework/usage.jsonl":        "{}\n",
 		"xhxwork/config.json":         `{"api_key":""}`,
-		"xhxwork/xhx-config.json":     `{"useProxies":true}`,
 		"xhxwork/auths/u2.json":       `{}`,
 		"loomy/config.json":           `{"strip_model_prefix":true}`,
-		"loomy/loomy-config.json":     `{"routing":{}}`,
 		"loomy/auths/a.json":          `{}`,
 		"freepi-config.json":          `{}`,
 		"workbuddy/config.json":       `{}`,
 		"workbuddy/model_limits.json": `{"version":1}`,
 	})
 	for _, want := range []string{
+		filepath.FromSlash("traework-config.json"),
+		filepath.FromSlash("xhxwork-config.json"),
+		filepath.FromSlash("loomy-config.json"),
 		filepath.FromSlash("traework/config.json"),
-		filepath.FromSlash("traework/tw-config.json"),
 		filepath.FromSlash("traework/auths/u1.json"),
 		filepath.FromSlash("xhxwork/config.json"),
-		filepath.FromSlash("xhxwork/xhx-config.json"),
 		filepath.FromSlash("xhxwork/auths/u2.json"),
 		filepath.FromSlash("loomy/config.json"),
-		filepath.FromSlash("loomy/loomy-config.json"),
 		filepath.FromSlash("loomy/auths/a.json"),
 		filepath.FromSlash("freepi-config.json"),
 		filepath.FromSlash("workbuddy/model_limits.json"),

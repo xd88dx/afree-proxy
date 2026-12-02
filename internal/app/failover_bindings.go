@@ -15,7 +15,10 @@ import (
 
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/workbuddy"
 )
 
@@ -228,6 +231,96 @@ func wbRebind(from, to string, skipCN bool) int {
 	return n
 }
 
+// ---- misakano traework（per-账号绑定真实现，2026-12-02 L2；照 wbFailoverBindings）----
+
+type traeworkFailoverBindings struct{}
+
+func (traeworkFailoverBindings) Pairs() []exitpool.Binding {
+	var out []exitpool.Binding
+	for _, b := range traework.TraeworkProxyBindingPairs() {
+		if b.Main != "" || b.Backup != "" {
+			out = append(out, exitpool.Binding{Main: b.Main, Backup: b.Backup})
+		}
+	}
+	return out
+}
+
+func (traeworkFailoverBindings) Entries() []exitpool.BindingEntry {
+	var out []exitpool.BindingEntry
+	for _, e := range traework.TraeworkProxyBindingEntries() {
+		out = append(out, exitpool.BindingEntry{Key: e.Key, Main: e.Main, Backup: e.Backup, Realm: e.Realm, Kind: "traework"})
+	}
+	return out
+}
+
+func (traeworkFailoverBindings) Rebind(from, to string) int { return traework.TraeworkRebind(from, to, true) }
+
+func (traeworkFailoverBindings) RebindAll(from, to string) int { return traework.TraeworkRebind(from, to, false) }
+
+func (traeworkFailoverBindings) RebindMain(ruleKind, from, to string) int {
+	return traework.TraeworkRebindMain(ruleKind, from, to)
+}
+
+// ---- misakano xhxwork(per-账号绑定真实现,2026-12-02 L2b;xhx 无 realm 维度)----
+
+type xhxworkFailoverBindings struct{}
+
+func (xhxworkFailoverBindings) Pairs() []exitpool.Binding {
+	var out []exitpool.Binding
+	for _, b := range xhxwork.XhxworkProxyBindingPairs() {
+		if b.Main != "" || b.Backup != "" {
+			out = append(out, exitpool.Binding{Main: b.Main, Backup: b.Backup})
+		}
+	}
+	return out
+}
+
+func (xhxworkFailoverBindings) Entries() []exitpool.BindingEntry {
+	var out []exitpool.BindingEntry
+	for _, e := range xhxwork.XhxworkProxyBindingEntries() {
+		out = append(out, exitpool.BindingEntry{Key: e.Key, Main: e.Main, Backup: e.Backup, Realm: e.Realm, Kind: "xhxwork"})
+	}
+	return out
+}
+
+func (xhxworkFailoverBindings) Rebind(from, to string) int { return xhxwork.XhxworkRebind(from, to, true) }
+
+func (xhxworkFailoverBindings) RebindAll(from, to string) int { return xhxwork.XhxworkRebind(from, to, false) }
+
+func (xhxworkFailoverBindings) RebindMain(ruleKind, from, to string) int {
+	return xhxwork.XhxworkRebindMain(ruleKind, from, to)
+}
+
+// ---- misakano loomy(per-账号绑定真实现,2026-12-02 L2c;键=账号名,无 realm)----
+
+type loomyFailoverBindings struct{}
+
+func (loomyFailoverBindings) Pairs() []exitpool.Binding {
+	var out []exitpool.Binding
+	for _, b := range loomy.LoomyProxyBindingPairs() {
+		if b.Main != "" || b.Backup != "" {
+			out = append(out, exitpool.Binding{Main: b.Main, Backup: b.Backup})
+		}
+	}
+	return out
+}
+
+func (loomyFailoverBindings) Entries() []exitpool.BindingEntry {
+	var out []exitpool.BindingEntry
+	for _, e := range loomy.LoomyProxyBindingEntries() {
+		out = append(out, exitpool.BindingEntry{Key: e.Key, Main: e.Main, Backup: e.Backup, Realm: e.Realm, Kind: "loomy"})
+	}
+	return out
+}
+
+func (loomyFailoverBindings) Rebind(from, to string) int { return loomy.LoomyRebind(from, to, true) }
+
+func (loomyFailoverBindings) RebindAll(from, to string) int { return loomy.LoomyRebind(from, to, false) }
+
+func (loomyFailoverBindings) RebindMain(ruleKind, from, to string) int {
+	return loomy.LoomyRebindMain(ruleKind, from, to)
+}
+
 // ---- other 子平台（绑定住 other-config.json 各平台 KeyBindings）----
 
 type otherFailoverBindings struct{}
@@ -380,13 +473,11 @@ func RegisterFailoverAdapters() {
 	exitpool.RegisterFailoverBindings("key", zenFailoverBindings{})
 	exitpool.RegisterFailoverBindings("wb", wbFailoverBindings{})
 	exitpool.RegisterFailoverBindings("freepi", freepiFailoverBindings{})
-	// misakano 三平台：绑定语义住平台配置（useProxies 全局开关 + 引擎内
-	// per-account 出站字段），afree 差分改绑不覆盖引擎内部绑定——注册空
-	// 适配器占位（Pairs/Entries 恒空、Rebind no-op），让 failover 修复段
-	// 跳过三平台而不是误报"无适配器"。
-	exitpool.RegisterFailoverBindings("traework", passthroughFailoverBindings{})
-	exitpool.RegisterFailoverBindings("xhxwork", passthroughFailoverBindings{})
-	exitpool.RegisterFailoverBindings("loomy", passthroughFailoverBindings{})
+	// misakano 三平台：traework 已补 per-账号绑定真实现（2026-12-02 L2）；
+	// xhxwork/loomy 仍是空适配器占位（绑定住引擎内部，差分改绑不覆盖）。
+	exitpool.RegisterFailoverBindings("traework", traeworkFailoverBindings{})
+	exitpool.RegisterFailoverBindings("xhxwork", xhxworkFailoverBindings{})
+	exitpool.RegisterFailoverBindings("loomy", loomyFailoverBindings{})
 	exitpool.RegisterFailoverBindings("other", otherFailoverBindings{})
 	exitpool.RegisterOtherRuleKinds(func() []string {
 		var out []string

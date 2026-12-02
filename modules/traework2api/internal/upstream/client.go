@@ -197,6 +197,14 @@ type Client struct {
 	// 与 HTTP 共享同一 Transport（连接池复用）。nil 时 ChatStream 回退 HTTP。
 	StreamHTTP *http.Client
 
+	// ProxyFor 按账号解析出站 RoundTripper(afree 注入,2026-12-02 L2 绑定):
+	//   ok=false           → fail-closed,请求直接失败(绑定出口全不可用);
+	//   ok=true && tr!=nil → 走宿主返回的 RT(绑定出口/直连哨兵);
+	//   ok=true && tr==nil → 直连/未绑定,回落 HTTP/StreamHTTP 共享 client
+	//                        (afree 挂的动态出口 RoundTripper,平台级走池)。
+	// nil = 上游原样行为(全部回落共享 client)。
+	ProxyFor func(a *auth.Auth) (tr http.RoundTripper, ok bool)
+
 	// idleTimeout 聊天 SSE 流内空闲上限（0 = 不看门狗）。由 SetTimeouts 更新。
 	idleTimeout time.Duration
 
@@ -468,6 +476,9 @@ func normalizeExpiresAt(v int64) int64 {
 // ChatStream 发 llm_utils_chat 请求并返回原始 SSE body 流（调用方负责 Close）。
 // 非 2xx 时 rc 为 nil、body 为上游响应体（供调用方 Classify）、err 为 nil；
 // 只有传输层失败才返回 err。
+// errNoUsableEgress 账号绑定出口全不可用(fail-closed,不回退直连/池)。
+var errNoUsableEgress = errors.New("traework upstream: no usable egress proxy for account (fail-closed)")
+
 func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {
 	req, err := http.NewRequest(http.MethodPost, c.agentBaseFor(a)+EpChat, bytes.NewReader(PrepareBody(body)))
 	if err != nil {
@@ -482,8 +493,31 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 		hc = c.StreamHTTP
 	}
 	idle := c.idleTimeout
-	resp, err := hc.Do(req)
 	c.timeoutMu.RUnlock()
+	var resp *http.Response
+	if c.ProxyFor != nil {
+		// 账号钉定出口(afree L2):tr=nil=未绑定/直连 → 回落共享 client(平台级);
+		// tr!=nil → 绑定出口 RT;ok=false → fail-closed。钉定 client 不吃
+		// timeoutMu 管的超时(SSE Timeout=0,空闲由调用方 idleTimeoutReader 兜底)。
+		tr, ok := c.ProxyFor(a)
+		if !ok {
+			log.Printf("chat_stream uid=%s: %v", a.UID, errNoUsableEgress)
+			return nil, 0, nil, errNoUsableEgress
+		}
+		if tr == nil {
+			resp, err = hc.Do(req)
+		} else {
+			resp, err = (&http.Client{Transport: tr, Timeout: 0}).Do(req)
+		}
+	} else {
+		c.timeoutMu.RLock()
+		resp, err = hc.Do(req)
+		c.timeoutMu.RUnlock()
+	}
+	if err != nil {
+		log.Printf("chat_stream uid=%s: transport error: %v", a.UID, err)
+		return nil, 0, nil, err
+	}
 	if err != nil {
 		log.Printf("chat_stream uid=%s: transport error: %v", a.UID, err)
 		return nil, 0, nil, err

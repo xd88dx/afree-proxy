@@ -138,6 +138,13 @@ func (c *Client) Do(ctx context.Context, method, suffix, session string, payload
 	}
 	req.Header = c.Headers(session, extra)
 
+	// per-账号出口绑定(afree L2c):ctx 携带宿主 RT(server 层 EgressRTHook 解析)
+	// 时走钉定 client;否则回落共享 client(afree 动态出口,平台级走池)。
+	if tr := egressRTFromContext(ctx); tr != nil {
+		resp, err := (&http.Client{Transport: tr}).Do(req)
+		return wrapResponse(resp, err)
+	}
+
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

@@ -119,6 +119,9 @@ func SetDiscoveryHTTP(f func() *http.Client) { discoveryResolver = f }
 type twConfigData struct {
 	UseProxies *bool           `json:"useProxies,omitempty"`
 	Routing    map[string]bool `json:"routing,omitempty"`
+	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
+	// 键 = uid;读写经 egress_binding.go 的绑定层(twProxyMu)。
+	Bindings map[string]TraeworkProxyBinding `json:"bindings,omitempty"`
 }
 
 var (
@@ -127,7 +130,12 @@ var (
 	twCfg       twConfigData
 )
 
-func twConfigPath() string { return filepath.Join(DataDir(), "tw-config.json") }
+// twConfigPath 平台意志文件落**顶层** trae-config.json(2026-12-02 用户定命名口径:
+// cline/zen/freepi/wkbd/trae/xhx/loomy 接 -config.json;与 wb 顶层 wkbd-config.json
+// 同款——顶层 glob 自动进 config-manifest)。旧子目录落点 tw-config.json 由
+// MigrateDataFile 搬迁;顶层若存在旧 TraeWork 线(2026-11-30 下线)残留的同名
+// 旧文件,先归档为 .bak-traeline 再搬迁(现役子目录数据优先)。
+func twConfigPath() string { return kit.ResolveDataPath("trae-config.json") }
 
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
 func XConfigPath() string { return twConfigPath() }
@@ -145,6 +153,19 @@ func loadTwConfigLocked() {
 	if twCfgLoaded {
 		return
 	}
+	// 旧子目录落点 → 顶层 trae-config.json(2026-12-02 L1+命名统一)。
+	// 顶层若残留旧 TraeWork 线(2026-11-30 下线)的同名文件且子目录仍有现役数据,
+	// 先归档为 .bak-traeline(残留是换线遗漏,现役数据优先);子目录已迁完时顶层
+	// 就是现役文件,绝不能再归档。
+	legacySub := filepath.Join(DataDir(), "tw-config.json")
+	newCfg := twConfigPath()
+	if _, err := os.Stat(newCfg); err == nil {
+		if _, err2 := os.Stat(legacySub); err2 == nil {
+			_ = os.Rename(newCfg, newCfg+".bak-traeline")
+			log.Printf("  archived legacy TraeWork-line %s (2026-11-30 offline; current bindings live in traework/tw-config.json)", newCfg)
+		}
+	}
+	kit.MigrateDataFile(legacySub, newCfg)
 	twCfgLoaded = true
 	raw, err := os.ReadFile(twConfigPath())
 	if err != nil {

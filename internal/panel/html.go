@@ -1768,7 +1768,6 @@ const I18N = {
   'refresh_token_tab': { en: 'refreshToken', zh: 'refreshToken' },
   'sms_login_tab': { en: 'SMS code login', zh: '验证码登录' },
   'SMS code': { en: 'SMS code', zh: '短信验证码' },
-  'mk_routable_local': { en: 'Routable (local state only — no upstream probe)', zh: '可路由（仅本地状态，未发上游探测）' },
   'import_json_tab': { en: 'Import JSON', zh: '导入 JSON' },
   'realm': { en: 'Realm', zh: '地区' },
   'realm_cn': { en: 'CN (China)', zh: '国内版' },
@@ -1816,6 +1815,8 @@ const I18N = {
   'freepi_sticky_hint': { en: 'Keeps each (conversation, model) thread on one key. New threads avoid keys with active sessions. If the pinned key cools down for a long time the thread migrates; a late rejection rolls it back and locks it. Short cooldowns fail fast.', zh: '同一（会话, 模型）线程固定使用一把凭据；新线程避让活跃凭据。粘住的凭据长期冷却时自动迁移，迁移后被拒则回滚并上锁；短冷却快速失败。' },
   'active_sessions_hint': { en: 'Threads bound to this key with activity in the last 10 minutes.', zh: '最近 10 分钟内绑定到该凭据的活跃线程数。' },
   'clear_session_bindings': { en: 'Clear session bindings', zh: '清空会话绑定' },
+  'Active sessions': { en: 'Active sessions', zh: '会话绑定' },
+  'account_switch_off_the_account_does_not_exist_c': { en: 'Account master switch. Off = the account does not exist: check-in and all other maintenance tasks skip it, and it never routes.', zh: '账号总闸。关闭 = 该账号视同不存在:签到与全部维护任务一并跳过,且永不参与路由。' },
   'clear_session_bindings_confirm': { en: 'Clear every thread binding, migration chain and lock? Active threads are re-assigned on their next request.', zh: '清空全部线程绑定、迁移链与锁？活跃线程将在下一次请求时重新分配。' },
   'session_bindings_cleared': { en: 'Session bindings cleared', zh: '会话绑定已清空' },
   'freepi_weight_hint': { en: 'When on, keys are picked weighted-randomly by remaining credits; when off, the global rotation strategy applies, and the background credit refresh stops too.', zh: '开启后按各凭据剩余额度加权随机选号；关闭则使用全局轮转策略，关闭时后台刷新一并停止。' },
@@ -8108,8 +8109,8 @@ document.addEventListener('click', function (e) {
 // 绑定与路由的暂存编辑（markRowDirty 黄底 + Save 提交）与 freepi 同一套体系。
 const MK_PLATFORMS = {
   traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework' },
-  xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork' },
-  loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy' },
+  xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork', proxy: true },
+  loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy', proxy: true },
 };
 const mkSnapshot = { traework: {}, xhxwork: {}, loomy: {} };
 
@@ -8136,17 +8137,18 @@ async function loadMisakanoAccounts(p) {
   renderMisakanoModels(p);
 }
 
-// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/操作/网关开关/总闸）。
-// 出口语义 = 平台级走池开关（代理池页 ppTraework/ppXhxwork/ppLoomy）；引擎无
-// per-request 出站钩子，per-账号绑定不可实现——此前的「绑定」列是保存即丢弃
-// 的死控件，2026-12-02 审计摘除（AGENTS.md 禁止死配置）。
+// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/[绑定]/操作/网关开关/总闸）。
+// 出口语义两层（2026-12-02 L2）：平台级走池开关（代理池页 ppXxx）+ per-账号绑定
+// （cfg.proxy=true 的平台——traework 已接 vendor ProxyFor 钩子，主→备 fail-closed；
+// xhxwork/loomy 尚未实现，proxy=false 不渲染绑定列，避免撒谎控件）。
 function renderMisakanoKeys(p, accs) {
   const cfg = MK_PLATFORMS[p];
   const tb = _(cfg.tbody);
   if (!tb) return;
   mkSnapshot[p] = {};
+  const colspan = cfg.proxy ? 10 : 9;
   if (!accs.length) {
-    tb.innerHTML = '<tr><td colspan="9" class="empty">' + T('no_keys_configured') + '</td></tr>';
+    tb.innerHTML = '<tr><td colspan="' + colspan + '" class="empty">' + T('no_keys_configured') + '</td></tr>';
     return;
   }
   tb.innerHTML = accs.map((a, i) => {
@@ -8162,7 +8164,20 @@ function renderMisakanoKeys(p, accs) {
       : '<td style="text-align:center">—</td>';
     const routing = a.routing !== false;
     const accEnabled = a.disabled !== true;
-    mkSnapshot[p][id] = { routing: routing, account: accEnabled };
+    const pMain = a.proxy_main || '';
+    const pBackup = a.proxy_backup || '';
+    const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
+    const backupVal = backupLocked ? pMain : pBackup;
+    const stale = proxyStale;
+    mkSnapshot[p][id] = { main: pMain, backup: backupVal, routing: routing, account: accEnabled };
+    let bind = '';
+    if (cfg.proxy) {
+      bind = '<td style="white-space:nowrap">' +
+        egComboHTML(p, id, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
+        (backupProxyOn ? egComboHTML(p, id, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
+        (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
+        '</td>';
+    }
     // 账号总开关（与反代开关互锁）：关 = 账号不存在（签到/保活/选号全停）；
     // 反代开关只有总开关开启时可勾（后端同样按账号状态判定）。
     const accCell = '<td style="text-align:center">' +
@@ -8181,7 +8196,7 @@ function renderMisakanoKeys(p, accs) {
       '</div></div></td>' +
       '<td style="text-align:center">' + cool + '</td>' + credits +
       '<td style="text-align:center">—</td><td style="text-align:center">—</td>' +
-      actions + routingCell + accCell + '</tr>';
+      bind + actions + routingCell + accCell + '</tr>';
   }).join('');
   tb.onclick = e => {
     const t = e.target.closest('button[data-mkt]');
@@ -8291,6 +8306,19 @@ async function saveMisakanoEdits(p) {
         await api('POST', cfg.api + '/accounts/routing', { [cfg.idField]: id, enabled: rcb.checked });
         changed++;
       }
+      // per-账号绑定提交（2026-12-02 L2；cfg.proxy 平台才有绑定列）。
+      if (cfg.proxy) {
+        const mainInput = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
+        if (mainInput) {
+          const mainNow = mainInput.dataset.value || '';
+          const backupInput = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="backup"]');
+          const backupNow = backupInput ? (backupInput.dataset.value || '') : '';
+          if (mainNow !== snap.main || backupNow !== snap.backup) {
+            await api('POST', cfg.api + '/accounts/proxy', { [cfg.idField]: id, main: mainNow, backup: backupNow });
+            changed++;
+          }
+        }
+      }
       row.classList.remove('tr-dirty');
     } catch (e) { failed++; }
   }
@@ -8299,6 +8327,16 @@ async function saveMisakanoEdits(p) {
   else if (!changed) toast(T('no_changes_to_save'), 'info');
   else toast(T('saved_1') + changed + T('account_change_s'), 'success');
   loadMisakanoAccounts(p);
+}
+
+// stageClearMisakanoBindings 清绑定（暂存语义，cfg.proxy 平台；2026-12-02 L2 恢复）。
+function stageClearMisakanoBindings(p) {
+  document.querySelectorAll('#' + MK_PLATFORMS[p].tbody + ' tr').forEach(row => {
+    const main = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
+    if (!main) return;
+    let dirty = stageRowBindingClear(row, p);
+    if (dirty) markRowDirty(row, p);
+  });
 }
 
 // saveMisakanoNickname 账号备注（显示名，同 WB 昵称语义）：不改路由/选号，
@@ -8327,31 +8365,40 @@ async function deleteMisakanoAccount(p, id, btn) {
 }
 
 async function testMisakanoAccount(p, id, btn) {
-  btn.disabled = true;
-  btn.textContent = '...';
+  // 真探活（2026-12-02 L3，与 wb Test 同语义）：经挂载的源面板单账号余额端点
+  // 发一次真实上游请求——traework/xhxwork: POST /panel/api/accounts/{uid}/balance、
+  // loomy: POST /panel/api/accounts/{name}/balance（挂载层已补环回 RemoteAddr，
+  // vendor 空密钥闸放行）。成功展示真实余额，死凭据展示上游原话。
+  const original = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('testing'); }
   try {
-    // 可路由性检查（本地快照）：只判总闸/反代开关状态，不发上游探测——
-    // 账号级真探活需逐平台对接源面板 balance 端点（后续任务）；模型级真
-    // 探测走封禁模型的「测试」按钮（MisakanoProbeModel，2026-12-02 已修前缀翻译）。
-    const d = await api('GET', mkAccountsUrl(p));
-    const accs = (d.data && d.data.accounts) || [];
-    const row = accs.find(a => a.id === id);
-    if (row && !row.disabled && row.routing) toast(T('mk_routable_local'), 'success');
-    else if (row) toast(row.routing === false ? T('gateway_switch_is_off') || 'Routing off' : T('disabled_1_1'), 'warning');
-    else toast(T('unknown'), 'warning');
-  } catch (e) { toast(T('test') + ': ' + e.message, 'error'); }
-  finally { btn.disabled = false; btn.textContent = T('test'); }
+    const d = await mkPanelApi('POST', '/admin/' + p + '/api/accounts/' + encodeURIComponent(id) + '/balance');
+    const acc = d.account || d;
+    const bal = acc.credits != null ? fmtNum(acc.credits)
+      : (acc.current_balance != null ? fmtNum(acc.current_balance) : '');
+    toast(T('test_passed') + (bal !== '' ? ' · ' + bal : ''), 'success', 6000);
+  } catch (e) {
+    toast(T('test_failed') + e.message, 'error', 6000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = original; }
+    loadMisakanoAccounts(p);
+  }
 }
 
 async function batchTestMisakanoAccounts(p) {
+  // 批量真探活（2026-12-02 L3）：走源面板全量余额刷新端点
+  // （traework/xhxwork: POST /panel/api/balance；loomy: POST /panel/api/balance_all），
+  // 与 wb 的 balance_all 同语义——完成后刷新账号表展示真实余额/错误。
   const btn = _(MK_PLATFORMS[p].tbody.replace('Body', 'TestAllBtn'));
   if (btn) btn.disabled = true;
   try {
-    const d = await api('GET', mkAccountsUrl(p));
-    const accs = (d.data && d.data.accounts) || [];
-    toast(T('test_all') + ': ' + accs.filter(a => !a.disabled && a.routing).length + '/' + accs.length + ' ' + T('routable'), 'info');
-  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
-  finally { if (btn) btn.disabled = false; }
+    await mkPanelApi('POST', '/admin/' + p + '/api/' + (p === 'loomy' ? 'balance_all' : 'balance'));
+    toast(T('balances_refreshed'), 'success');
+  } catch (e) { toast(T('refresh_failed') + e.message, 'error'); }
+  finally {
+    if (btn) btn.disabled = false;
+    loadMisakanoAccounts(p);
+  }
 }
 
 async function refreshMisakanoAccounts(p) { await loadMisakanoAccounts(p); loadStats(); }

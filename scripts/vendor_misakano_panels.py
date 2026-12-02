@@ -74,528 +74,108 @@ PANEL_FETCH_REWRITE = ("fetch('/panel/api/", "fetch('api/")
 XHX_QR_FETCH_ANCHOR = "const kr = await fetch(d.png, {"
 XHX_QR_FETCH_REWRITE = "const kr = await fetch(d.png.replace(/^\\/panel\\//, ''), {"
 
-# traework2api：discoveryCli 私有字段自行 new，改为宿主钩子注入（nil 回落上游默认）。
-# 锚点取上游 domains.go discoveryHTTP() 的字段读取处；注入点在字段声明处加钩子变量、
-# 在 discoveryHTTP() 的 nil 判定处优先走钩子。
-DISCOVERY_HOOK_VAR = """
-// DiscoveryHTTPClient 出站接管钩子（afree 本地补丁，上游原样 nil）：宿主注入
-// 解析好的出口客户端；nil = 上游原样自建直连客户端（宿主未接管时）。
-var DiscoveryHTTPClient func() *http.Client
-"""
+# xhx2api per-账号出口绑定钩子(2026-12-02 L2b):struct 字段 + ChatStream 分支 +
+# errNoUsableEgress。锚点计数强校验,活树已注入时幂等跳过。
+XHX_PROXYFOR_STRUCT_ANCHOR = "\tStreamHTTP *http.Client\n"
+XHX_PROXYFOR_STRUCT_REWRITE = "\tStreamHTTP *http.Client\n\n\t// ProxyFor \u6309\u8d26\u53f7\u89e3\u6790\u51fa\u7ad9 RoundTripper(afree \u6ce8\u5165,2026-12-02 L2b \u7ed1\u5b9a):\n\t//   ok=false \u2192 fail-closed;tr!=nil \u2192 \u8d70\u5bbf\u4e3b RT(\u7ed1\u5b9a\u51fa\u53e3/\u76f4\u8fde\u54e8\u5175);\n\t//   tr==nil \u2192 \u56de\u843d\u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002nil=\u4e0a\u6e38\u539f\u6837\u3002\n\tProxyFor func(a *auth.Auth) (tr http.RoundTripper, ok bool)\n"
+XHX_PROXYFOR_ERRVAR_ANCHOR = "func (c *Client) ChatStream(a *auth.Auth, body []byte, turnTitle string) (io.ReadCloser, int, []byte, error) {"
+XHX_PROXYFOR_ERRVAR_REWRITE = "// errNoUsableEgress \u8d26\u53f7\u7ed1\u5b9a\u51fa\u53e3\u5168\u4e0d\u53ef\u7528(fail-closed,\u4e0d\u56de\u9000\u76f4\u8fde/\u6c60)\u3002\nvar errNoUsableEgress = errors.New(\"xhx upstream: no usable egress proxy for account (fail-closed)\")\n\nfunc (c *Client) ChatStream(a *auth.Auth, body []byte, turnTitle string) (io.ReadCloser, int, []byte, error) {"
+XHX_PROXYFOR_CHAT_ANCHOR = "\tc.timeoutMu.RLock()\n\tresp, err := c.streamClient().Do(req)\n\tc.timeoutMu.RUnlock()\n\tif err != nil {\n\t\treturn nil, 502, nil, &Error{Kind: ErrServer, Status: 502, Msg: \"\u65e0\u6cd5\u8fde\u63a5\u5c0f\u6d63\u718a\uff0c\u8bf7\u68c0\u67e5\u7f51\u7edc\u6216\u4ee3\u7406\u8bbe\u7f6e\"}\n\t}\n"
+XHX_PROXYFOR_CHAT_REWRITE = "\tc.timeoutMu.RLock()\n\tsc := c.streamClient()\n\tc.timeoutMu.RUnlock()\n\tvar resp *http.Response\n\tif c.ProxyFor != nil {\n\t\t// \u8d26\u53f7\u9489\u5b9a\u51fa\u53e3(afree L2b):tr=nil=\u672a\u7ed1\u5b9a/\u76f4\u8fde \u2192 \u56de\u843d\u5171\u4eab client(\u5e73\u53f0\u7ea7);\n\t\t// tr!=nil \u2192 \u7ed1\u5b9a\u51fa\u53e3 RT;ok=false \u2192 fail-closed\u3002\n\t\ttr, ok := c.ProxyFor(a)\n\t\tif !ok {\n\t\t\treturn nil, 502, nil, &Error{Kind: ErrServer, Status: 502, Msg: errNoUsableEgress.Error()}\n\t\t}\n\t\tif tr == nil {\n\t\t\tresp, err = sc.Do(req)\n\t\t} else {\n\t\t\tresp, err = (&http.Client{Transport: tr, Timeout: 0}).Do(req)\n\t\t}\n\t} else {\n\t\tresp, err = sc.Do(req)\n\t}\n\tif err != nil {\n\t\treturn nil, 502, nil, &Error{Kind: ErrServer, Status: 502, Msg: \"\u65e0\u6cd5\u8fde\u63a5\u5c0f\u6d63\u718a\uff0c\u8bf7\u68c0\u67e5\u7f51\u7edc\u6216\u4ee3\u7406\u8bbe\u7f6e\"}\n\t}\n"
 
-DISCOVERY_ANCHOR = "func (c *Client) discoveryHTTP() *http.Client {"
-DISCOVERY_REWRITE = """func (c *Client) discoveryHTTP() *http.Client {
-\tif DiscoveryHTTPClient != nil {
-\t\tif hc := DiscoveryHTTPClient(); hc != nil {
-\t\t\treturn hc
-\t\t}
-\t}"""
-
-
-
-# traework2api：pool 选号过滤钩子 + 新增身份钩子（afree 本地化，幂等注入）。
-#   - pool.RoutingAllowed：pickLocked 候选过滤（返回 false 的 uid 不参与选号，
-#     含兜底路径——反代开关是硬策略不是健康信号，wb 同口径）。
-#   - pool.AccountAddedHook：SyncToDir 新账号入库回调（新增身份默认禁用的
-#     初始落点；Add 是面板单加路径也挂同一钩子）。
-POOL_ROUTING_VAR = """
-// RoutingAllowed 反代开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
-// uid → 参与路由判定；nil = 上游原样（全部参与）。返回 false 的账号不参与
-// 选号（含兜底路径）——反代开关是硬策略，不是健康信号。
-var RoutingAllowed func(uid string) bool
-
-// AccountAddedHook 新增身份钩子（afree 本地补丁，上游原样 nil）：账号首次
-// 入池回调宿主（新增身份默认禁用的初始落点）。SyncToDir 与 Add 共用。
-var AccountAddedHook func(uid string)
-"""
-
-POOL_PICK_ANCHOR = """		if !e.healthy(now) {
-			continue
-		}
-		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-			continue
-		}"""
-POOL_PICK_REWRITE = """		if !e.healthy(now) {
-			continue
-		}
-		if RoutingAllowed != nil && !RoutingAllowed(uid) {
-			continue
-		}
-		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-			continue
-		}"""
-
-POOL_ADD_ANCHOR = """func (p *Pool) Add(a *auth.Auth) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if e, ok := p.byUID[a.UID]; ok {
-		e.a = a // 保留 credits/cooling 状态
-		return
-	}
-	p.byUID[a.UID] = &entry{a: a}
-}"""
-POOL_ADD_REWRITE = """func (p *Pool) Add(a *auth.Auth) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if e, ok := p.byUID[a.UID]; ok {
-		e.a = a // 保留 credits/cooling 状态
-		return
-	}
-	p.byUID[a.UID] = &entry{a: a}
-	if AccountAddedHook != nil {
-		AccountAddedHook(a.UID)
-	}
-}"""
-
-POOL_SYNC_ANCHOR = """		seen[a.UID] = true
-		if e, ok := p.byUID[a.UID]; ok {
-			e.a = a
-		} else {
-			p.byUID[a.UID] = &entry{a: a}
-		}"""
-POOL_SYNC_REWRITE = """		seen[a.UID] = true
-		if e, ok := p.byUID[a.UID]; ok {
-			e.a = a
-		} else {
-			p.byUID[a.UID] = &entry{a: a}
-			if AccountAddedHook != nil {
-				AccountAddedHook(a.UID)
-			}
-		}"""
+# loomy2api per-账号出口绑定钩子(2026-12-02 L2c):server 新文件 + handler 分支 +
+# upstream Do 分支(ctx 载体)。两个 afree_egress.go 由脚本整体写出(取活树文本)。
+LOOMY_SERVER_FILE = "server/afree_egress.go"
+LOOMY_SERVER_FILE_CONTENT = "package server\n\n// afree_egress.go \u2014\u2014 per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a\u94a9\u5b50(afree \u6ce8\u5165,2026-12-02 L2c;\u7531\n// scripts/vendor_misakano_panels.py \u751f\u6210,re-vendor \u540e\u7531 LOOMY_EGRESS \u6587\u4ef6\u6bb5\u91cd\u5efa)\u3002\n// \u5bbf\u4e3b\u5b9e\u73b0 LoomyEgressRTHook(name) \u2192 (RoundTripper, ok):\n//   ok=false           \u2192 fail-closed(\u7ed1\u5b9a\u51fa\u53e3\u5168\u4e0d\u53ef\u7528,\u8be5\u8d26\u53f7\u672c\u6b21\u8bf7\u6c42\u5931\u8d25);\n//   tr!=nil            \u2192 \u8d70\u5bbf\u4e3b RT(\u7ed1\u5b9a\u51fa\u53e3/\u76f4\u8fde\u54e8\u5175);\n//   tr==nil            \u2192 \u56de\u843d vendor \u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n// nil \u94a9\u5b50 = \u4e0a\u6e38\u539f\u6837\u884c\u4e3a\u3002\n\nimport (\n\t\"context\"\n\t\"net/http\"\n)\n\ntype egressRTKey struct{}\n\n// WithEgressRT \u628a\u672c\u6b21\u51fa\u7ad9\u4f7f\u7528\u7684 RoundTripper \u6302\u8fdb ctx(upstream.Do \u6d88\u8d39)\u3002\nfunc WithEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {\n\treturn context.WithValue(ctx, egressRTKey{}, tr)\n}\n\n// egressRTFrom ctx \u53d6\u51fa\u7ad9 RT;\u65e0 \u2192 nil\u3002\nfunc egressRTFrom(ctx context.Context) http.RoundTripper {\n\tif ctx == nil {\n\t\treturn nil\n\t}\n\ttr, _ := ctx.Value(egressRTKey{}).(http.RoundTripper)\n\treturn tr\n}\n\n// EgressRTHook \u5bbf\u4e3b\u6ce8\u5165\u7684\u6309\u8d26\u53f7\u51fa\u53e3\u89e3\u6790\u94a9\u5b50(nil = \u4e0a\u6e38\u539f\u6837)\u3002\nvar EgressRTHook func(accountName string) (tr http.RoundTripper, ok bool)\n"
+LOOMY_HANDLER_ANCHOR = "\t\ttried = append(tried, acc.Name)\n\t\tstarted := time.Now()\n\n\t\tresp, err := h.Upstream.Do(ctx, http.MethodPost, \"chat/completions\", acc.Session, upReq, extra)\n"
+LOOMY_HANDLER_REWRITE = "\t\ttried = append(tried, acc.Name)\n\t\tstarted := time.Now()\n\n\t\t// per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a(afree L2c):\u94a9\u5b50\u6309\u8d26\u53f7\u540d\u89e3\u6790 RT \u5e76\u6302\u8fdb ctx;\n\t\t// fail-closed \u65f6\u8be5\u8d26\u53f7\u672c\u6b21\u8bf7\u6c42\u5931\u8d25,\u4e0d\u56de\u9000\u5176\u4ed6\u51fa\u53e3/\u76f4\u8fde\u3002\n\t\tif EgressRTHook != nil {\n\t\t\ttr, ok := EgressRTHook(acc.Name)\n\t\t\tif !ok {\n\t\t\t\th.Pool.Release(acc)\n\t\t\t\th.Pool.ReportFailure(acc, 0, \"no usable egress proxy (fail-closed)\", skey, model)\n\t\t\t\tlastErr = fmt.Errorf(\"no usable egress proxy for account %s (fail-closed)\", acc.Name)\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tif tr != nil {\n\t\t\t\tctx = WithEgressRT(ctx, tr)\n\t\t\t}\n\t\t}\n\n\t\tresp, err := h.Upstream.Do(ctx, http.MethodPost, \"chat/completions\", acc.Session, upReq, extra)\n"
+LOOMY_UP_ANCHOR = "\treq.Header = c.Headers(session, extra)\n\n\tresp, err := c.HTTP.Do(req)\n"
+LOOMY_UP_REWRITE = "\treq.Header = c.Headers(session, extra)\n\n\t// per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a(afree L2c):ctx \u643a\u5e26\u5bbf\u4e3b RT(server \u5c42 EgressRTHook \u89e3\u6790)\n\t// \u65f6\u8d70\u9489\u5b9a client;\u5426\u5219\u56de\u843d\u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n\tif tr := egressRTFromContext(ctx); tr != nil {\n\t\tresp, err := (&http.Client{Transport: tr}).Do(req)\n\t\treturn wrapResponse(resp, err)\n\t}\n\n\tresp, err := c.HTTP.Do(req)\n"
+LOOMY_UPSTREAM_HELPER = "package upstream\n\n// afree_egress.go \u2014\u2014 per-\u8d26\u53f7\u51fa\u53e3 RT \u7684 ctx \u8f7d\u4f53(afree \u6ce8\u5165,2026-12-02 L2c;\n// scripts/vendor_misakano_panels.py \u751f\u6210)\u3002server \u5c42\u7ecf WithEgressRT \u6302\u8f7d,\n// Do \u6536\u655b\u70b9\u6d88\u8d39;\u672a\u6302\u8f7d\u65f6\u56de\u843d\u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n\nimport (\n\t\"context\"\n\t\"net/http\"\n)\n\ntype egressRTKey struct{}\n\n// WithEgressRT \u628a\u672c\u6b21\u51fa\u7ad9\u4f7f\u7528\u7684 RoundTripper \u6302\u8fdb ctx\u3002\nfunc WithEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {\n\treturn context.WithValue(ctx, egressRTKey{}, tr)\n}\n\nfunc egressRTFromContext(ctx context.Context) http.RoundTripper {\n\tif ctx == nil {\n\t\treturn nil\n\t}\n\ttr, _ := ctx.Value(egressRTKey{}).(http.RoundTripper)\n\treturn tr\n}\n\n// wrapResponse \u7edf\u4e00\u9519\u8bef\u900f\u4f20\u5f62\u6001(Do \u5206\u652f\u5171\u7528)\u3002\nfunc wrapResponse(resp *http.Response, err error) (*Response, error) {\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn &Response{Status: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil\n}\n"
 
 
-def apply_traework_pool_rewrites(pkg: Path) -> None:
-    path = pkg / "pool" / "pool.go"
-    text = path.read_text(encoding="utf-8")
-    if "var RoutingAllowed func(uid string) bool" in text:
-        return  # 活树已注入（幂等）
-    if text.count(POOL_PICK_ANCHOR) != 1 or text.count(POOL_ADD_ANCHOR) != 1 or text.count(POOL_SYNC_ANCHOR) != 1:
-        raise RuntimeError(
-            f"traework pool.go anchor counts: pick={text.count(POOL_PICK_ANCHOR)} "
-            f"add={text.count(POOL_ADD_ANCHOR)} sync={text.count(POOL_SYNC_ANCHOR)} (each must be 1)")
-    text = text.replace(POOL_PICK_ANCHOR, POOL_PICK_REWRITE, 1)
-    text = text.replace(POOL_ADD_ANCHOR, POOL_ADD_REWRITE, 1)
-    text = text.replace(POOL_SYNC_ANCHOR, POOL_SYNC_REWRITE, 1)
-    # 钩子变量插在文件头部 import 之后：找第一个 top-level 声明前的位置——
-    # 简化为插在 "type Limits struct" 之前（pool.go 稳定锚点）。
-    anchor = "type Limits struct"
-    if text.count(anchor) != 1:
-        raise RuntimeError("traework pool.go Limits anchor not found")
-    text = text.replace(anchor, POOL_ROUTING_VAR + chr(10) + anchor, 1)
-    path.write_text(text, encoding="utf-8", newline=chr(10))
+# traework2api per-账号出口绑定钩子(2026-12-02 L2):Client struct 注入 ProxyFor
+# 字段 + ChatStream 出站分支 + errNoUsableEgress 变量。锚点计数强校验;活树已注入
+# 时文本不含原锚点,幂等跳过。锚点文本为显式转义序列(反斜杠 t / 反斜杠 n)。
+TRAE_PROXYFOR_STRUCT_ANCHOR = "\tStreamHTTP *http.Client\n"
+TRAE_PROXYFOR_STRUCT_REWRITE = (
+    "\tStreamHTTP *http.Client\n"
+    "\n"
+    "\t// ProxyFor \u6309\u8d26\u53f7\u89e3\u6790\u51fa\u7ad9 RoundTripper(afree \u6ce8\u5165,2026-12-02 L2 \u7ed1\u5b9a):\n"
+    "\t//   ok=false           \u2192 fail-closed,\u8bf7\u6c42\u76f4\u63a5\u5931\u8d25(\u7ed1\u5b9a\u51fa\u53e3\u5168\u4e0d\u53ef\u7528);\n"
+    "\t//   ok=true && tr!=nil \u2192 \u8d70\u5bbf\u4e3b\u8fd4\u56de\u7684 RT(\u7ed1\u5b9a\u51fa\u53e3/\u76f4\u8fde\u54e8\u5175);\n"
+    "\t//   ok=true && tr==nil \u2192 \u76f4\u8fde/\u672a\u7ed1\u5b9a,\u56de\u843d HTTP/StreamHTTP \u5171\u4eab client\n"
+    "\t//                        (afree \u6302\u7684\u52a8\u6001\u51fa\u53e3 RoundTripper,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n"
+    "\t// nil = \u4e0a\u6e38\u539f\u6837\u884c\u4e3a(\u5168\u90e8\u56de\u843d\u5171\u4eab client)\u3002\n"
+    "\tProxyFor func(a *auth.Auth) (tr http.RoundTripper, ok bool)\n"
+)
+TRAE_PROXYFOR_CHAT_ANCHOR = (
+    "\tc.timeoutMu.RLock()\n"
+    "\thc := c.HTTP\n"
+    "\tif c.StreamHTTP != nil {\n"
+    "\t\thc = c.StreamHTTP\n"
+    "\t}\n"
+    "\tidle := c.idleTimeout\n"
+    "\tresp, err := hc.Do(req)\n"
+    "\tc.timeoutMu.RUnlock()\n"
+)
+TRAE_PROXYFOR_CHAT_REWRITE = "\tc.timeoutMu.RLock()\n\thc := c.HTTP\n\tif c.StreamHTTP != nil {\n\t\thc = c.StreamHTTP\n\t}\n\tidle := c.idleTimeout\n\tc.timeoutMu.RUnlock()\n\tvar resp *http.Response\n\tif c.ProxyFor != nil {\n\t\t// \u8d26\u53f7\u9489\u5b9a\u51fa\u53e3(afree L2):tr=nil=\u672a\u7ed1\u5b9a/\u76f4\u8fde \u2192 \u56de\u843d\u5171\u4eab client(\u5e73\u53f0\u7ea7);\n\t\t// tr!=nil \u2192 \u7ed1\u5b9a\u51fa\u53e3 RT;ok=false \u2192 fail-closed\u3002\u9489\u5b9a client \u4e0d\u5403\n\t\t// timeoutMu \u7ba1\u7684\u8d85\u65f6(SSE Timeout=0,\u7a7a\u95f2\u7531\u8c03\u7528\u65b9 idleTimeoutReader \u515c\u5e95)\u3002\n\t\ttr, ok := c.ProxyFor(a)\n\t\tif !ok {\n\t\t\tlog.Printf(\"chat_stream uid=%s: %v\", a.UID, errNoUsableEgress)\n\t\t\treturn nil, 0, nil, errNoUsableEgress\n\t\t}\n\t\tif tr == nil {\n\t\t\tresp, err = hc.Do(req)\n\t\t} else {\n\t\t\tresp, err = (&http.Client{Transport: tr, Timeout: 0}).Do(req)\n\t\t}\n\t} else {\n\t\tc.timeoutMu.RLock()\n\t\tresp, err = hc.Do(req)\n\t\tc.timeoutMu.RUnlock()\n\t}\n\tif err != nil {\n\t\tlog.Printf(\"chat_stream uid=%s: transport error: %v\", a.UID, err)\n\t\treturn nil, 0, nil, err\n\t}\n"
+TRAE_PROXYFOR_ERRVAR_ANCHOR = "func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {"
+TRAE_PROXYFOR_ERRVAR_REWRITE = "// errNoUsableEgress \u8d26\u53f7\u7ed1\u5b9a\u51fa\u53e3\u5168\u4e0d\u53ef\u7528(fail-closed,\u4e0d\u56de\u9000\u76f4\u8fde/\u6c60)\u3002\nvar errNoUsableEgress = errors.New(\"traework upstream: no usable egress proxy for account (fail-closed)\")\n\nfunc (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {"
 
 
-
-# ---- xhx2api pool 注入（pool.go 与 traework 同构，锚点文本一致，仅 Limits 锚点不同）----
-
-XHX_ROUTING_VAR = """
-// RoutingAllowed 反代开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
-// uid → 参与路由判定；nil = 上游原样（全部参与）。返回 false 的账号不参与
-// 选号（含兜底路径）——反代开关是硬策略，不是健康信号。
-var RoutingAllowed func(uid string) bool
-
-// AccountAddedHook 新增身份钩子（afree 本地补丁，上游原样 nil）：账号首次
-// 入池回调宿主（新增身份默认禁用的初始落点）。SyncToDir 与 Add 共用。
-var AccountAddedHook func(uid string)
-"""
-
-XHX_LIMITS_ANCHOR = "type Limits struct"
-XHX_PICK_ANCHOR = """		if !e.healthy(now) {
-			continue
-		}
-		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-			continue
-		}"""
-XHX_PICK_REWRITE = """		if !e.healthy(now) {
-			continue
-		}
-		if RoutingAllowed != nil && !RoutingAllowed(uid) {
-			continue
-		}
-		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-			continue
-		}"""
-
-
-def apply_xhx_pool_rewrites(pkg: Path) -> None:
-    path = pkg / "pool" / "pool.go"
-    text = path.read_text(encoding="utf-8")
-    if "var RoutingAllowed func(uid string) bool" in text:
+def apply_traework_proxyfor(pkg: Path) -> None:
+    """ProxyFor 绑定钩子注入(2026-12-02 L2)。幂等:活树已注入时不再含原锚点。"""
+    cl = pkg / "upstream" / "client.go"
+    text = cl.read_text(encoding="utf-8")
+    if "ProxyFor" in text:
         return
-    if text.count(XHX_PICK_ANCHOR) != 1:
-        raise RuntimeError(f"xhx pool.go pick anchor count = {text.count(XHX_PICK_ANCHOR)} (must be 1)")
-    text = text.replace(XHX_PICK_ANCHOR, XHX_PICK_REWRITE, 1)
-    if text.count(XHX_LIMITS_ANCHOR) != 1:
-        raise RuntimeError("xhx pool.go Limits anchor not found")
-    text = text.replace(XHX_LIMITS_ANCHOR, XHX_ROUTING_VAR + chr(10) + XHX_LIMITS_ANCHOR, 1)
-    path.write_text(text, encoding="utf-8", newline=chr(10))
+    if (text.count(TRAE_PROXYFOR_STRUCT_ANCHOR) != 1
+            or text.count(TRAE_PROXYFOR_CHAT_ANCHOR) != 1
+            or text.count(TRAE_PROXYFOR_ERRVAR_ANCHOR) != 1):
+        raise RuntimeError("traework client.go ProxyFor anchors not unique")
+    text = text.replace(TRAE_PROXYFOR_STRUCT_ANCHOR, TRAE_PROXYFOR_STRUCT_REWRITE, 1)
+    text = text.replace(TRAE_PROXYFOR_CHAT_ANCHOR, TRAE_PROXYFOR_CHAT_REWRITE, 1)
+    text = text.replace(TRAE_PROXYFOR_ERRVAR_ANCHOR, TRAE_PROXYFOR_ERRVAR_REWRITE, 1)
+    cl.write_text(text, encoding="utf-8", newline=chr(10))
 
-
-# ---- loomy2api pool 注入：选号过滤（Acquire 主路径 + 兜底路径）+ 新增身份钩子 ----
-
-LOOMY_ROUTING_VAR = """
-// RoutingAllowed 反代开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
-// name → 参与路由判定；nil = 上游原样（全部参与）。返回 false 的账号不参与
-// 选号（含兜底路径）——反代开关是硬策略，不是健康信号。
-var RoutingAllowed func(name string) bool
-
-// AccountAddedHook 新增身份钩子（afree 本地补丁，上游原样 nil）：账号首次
-// 入池回调宿主（新增身份默认禁用的初始落点）。SyncToDir 与 Add 共用。
-var AccountAddedHook func(name string)
-"""
-
-LOOMY_PICK_ANCHOR = """	for _, a := range all {
-		if skip[a.Name] || !a.HealthyForModel(model) || p.floorBlocked(a, model) {
-			continue
-		}
-		candidates = append(candidates, a)
-	}"""
-LOOMY_PICK_REWRITE = """	for _, a := range all {
-		if skip[a.Name] || !a.HealthyForModel(model) || p.floorBlocked(a, model) {
-			continue
-		}
-		if RoutingAllowed != nil && !RoutingAllowed(a.Name) {
-			continue
-		}
-		candidates = append(candidates, a)
-	}"""
-
-LOOMY_FALLBACK_ANCHOR = """		fallback = append(fallback, a)"""
-LOOMY_FALLBACK_REWRITE = """		if RoutingAllowed != nil && !RoutingAllowed(a.Name) {
-			continue
-		}
-		fallback = append(fallback, a)"""
-
-LOOMY_STICKY_ANCHOR = """		if name := p.Sticky().Get(sessionKey); name != "" && !skip[name] {"""
-LOOMY_STICKY_REWRITE = """		if name := p.Sticky().Get(sessionKey); name != "" && !skip[name] && (RoutingAllowed == nil || RoutingAllowed(name)) {"""
-
-LOOMY_ADD_ANCHOR = """	} else {
-		p.order = append(p.order, a.Name)
-	}
-	p.byName[a.Name] = a
-	p.dirty.Store(true)
-}"""
-LOOMY_ADD_REWRITE = """	} else {
-		p.order = append(p.order, a.Name)
-		if AccountAddedHook != nil {
-			AccountAddedHook(a.Name)
-		}
-	}
-	p.byName[a.Name] = a
-	p.dirty.Store(true)
-}"""
-
-LOOMY_HOOKS_ANCHOR = "func (p *Pool) SetOptions(o Options) {"
-LOOMY_HOOKS_REWRITE = None  # 变量插在 SetOptions 定义前
-
-
-def apply_loomy_pool_rewrites(pkg: Path) -> None:
-    path = pkg / "pool" / "pool.go"
-    text = path.read_text(encoding="utf-8")
-    if "var RoutingAllowed func(name string) bool" in text:
+def apply_xhx_proxyfor(pkg: Path) -> None:
+    """xhx ProxyFor 绑定钩子注入(2026-12-02 L2b)。幂等:活树已注入时跳过。"""
+    cl = pkg / "upstream" / "client.go"
+    text = cl.read_text(encoding="utf-8")
+    if "ProxyFor" in text:
         return
-    counts = {
-        "pick": text.count(LOOMY_PICK_ANCHOR),
-        "fallback": text.count(LOOMY_FALLBACK_ANCHOR),
-        "sticky": text.count(LOOMY_STICKY_ANCHOR),
-        "add": text.count(LOOMY_ADD_ANCHOR),
-    }
-    if counts != {"pick": 1, "fallback": 1, "sticky": 1, "add": 1}:
-        raise RuntimeError(f"loomy pool.go anchor counts: {counts} (each must be 1)")
-    text = text.replace(LOOMY_PICK_ANCHOR, LOOMY_PICK_REWRITE, 1)
-    text = text.replace(LOOMY_FALLBACK_ANCHOR, LOOMY_FALLBACK_REWRITE, 1)
-    text = text.replace(LOOMY_STICKY_ANCHOR, LOOMY_STICKY_REWRITE, 1)
-    text = text.replace(LOOMY_ADD_ANCHOR, LOOMY_ADD_REWRITE, 1)
-    if text.count(LOOMY_HOOKS_ANCHOR) != 1:
-        raise RuntimeError("loomy pool.go SetOptions anchor not found")
-    text = text.replace(LOOMY_HOOKS_ANCHOR, LOOMY_ROUTING_VAR + chr(10) + LOOMY_HOOKS_ANCHOR, 1)
-    path.write_text(text, encoding="utf-8", newline=chr(10))
+    if (text.count(XHX_PROXYFOR_STRUCT_ANCHOR) != 1
+            or text.count(XHX_PROXYFOR_CHAT_ANCHOR) != 1
+            or text.count(XHX_PROXYFOR_ERRVAR_ANCHOR) != 1):
+        raise RuntimeError("xhx client.go ProxyFor anchors not unique")
+    text = text.replace(XHX_PROXYFOR_STRUCT_ANCHOR, XHX_PROXYFOR_STRUCT_REWRITE, 1)
+    text = text.replace(XHX_PROXYFOR_CHAT_ANCHOR, XHX_PROXYFOR_CHAT_REWRITE, 1)
+    text = text.replace(XHX_PROXYFOR_ERRVAR_ANCHOR, XHX_PROXYFOR_ERRVAR_REWRITE, 1)
+    cl.write_text(text, encoding="utf-8", newline=chr(10))
 
 
-# ---- 倍率筛选注入（2026-12-01 afree 集成，需求 4；wb pool.model_rate_filter 同语义：
-#      0 = 只列免费；倍率缺失/不可解析一律隐藏（宁缺毋滥）；rate <= 阈值+1e-9 放行）。
-#      落点：config.go 字段+默认值、server/handler.go 过滤+helper、pool/pool.go Limits
-#      热改通道（xhx/traework；loomy 无 Limits，handler 直读 *config.Config 共享指针）。----
+def apply_loomy_egress(pkg: Path) -> None:
+    """loomy 出口绑定注入(2026-12-02 L2c):server 新文件 + handler/upstream 分支。
+    幂等:活树已注入时跳过。"""
+    srv = pkg / "server"
+    handler = srv / "handler.go"
+    htext = handler.read_text(encoding="utf-8")
+    if "EgressRTHook" in htext:
+        return
+    (srv / Path(LOOMY_SERVER_FILE).name).write_text(LOOMY_SERVER_FILE_CONTENT, encoding="utf-8", newline=chr(10))
+    if htext.count(LOOMY_HANDLER_ANCHOR) != 1:
+        raise RuntimeError("loomy handler.go egress anchor not unique")
+    htext = htext.replace(LOOMY_HANDLER_ANCHOR, LOOMY_HANDLER_REWRITE, 1)
+    handler.write_text(htext, encoding="utf-8", newline=chr(10))
+    up = pkg / "upstream" / "client.go"
+    utext = up.read_text(encoding="utf-8")
+    if utext.count(LOOMY_UP_ANCHOR) != 1:
+        raise RuntimeError("loomy upstream client.go egress anchor not unique")
+    utext = utext.replace(LOOMY_UP_ANCHOR, LOOMY_UP_REWRITE, 1)
+    (pkg / "upstream" / "afree_egress.go").write_text(LOOMY_UPSTREAM_HELPER, encoding="utf-8", newline=chr(10))
+    up.write_text(utext, encoding="utf-8", newline=chr(10))
 
-XHX_RATE_STRUCT_ANCHOR = (
-    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
-    '\t} `json:"pool"`'
-)
-XHX_RATE_STRUCT_REWRITE = (
-    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
-    '\t\t// ModelRateFilter 模型倍率筛选阈值（2026-12-01 afree 集成新增，wb 同语义）：\n'
-    '\t\t// 0 = 只列免费；倍率高于阈值的模型从 /v1/models 与面板模型页隐藏，\n'
-    '\t\t// 倍率缺失/不可解析一律隐藏（宁缺毋滥）。\n'
-    '\t\tModelRateFilter float64 `json:"model_rate_filter"`\n'
-    '\t} `json:"pool"`'
-)
-XHX_RATE_DEFAULT_ANCHOR = '\tc.Pool.ExpiringSoon = "168h"\n\tc.SessionSticky.Enabled = true'
-XHX_RATE_DEFAULT_REWRITE = (
-    '\tc.Pool.ExpiringSoon = "168h"\n'
-    '\tc.Pool.ModelRateFilter = 0.2\n'
-    '\tc.SessionSticky.Enabled = true'
-)
-
-XHX_RATE_MODELLIST_ANCHOR = (
-    '\tout := make([]map[string]any, 0, 32)\n'
-    '\tfor _, mi := range h.cfg.Upstream.Catalog() {\n'
-    '\t\tout = append(out, map[string]any{'
-)
-XHX_RATE_MODELLIST_REWRITE = (
-    '\tout := make([]map[string]any, 0, 32)\n'
-    '\t// 倍率筛选阈值（2026-12-01 afree 集成）：走 pool.Limits 快照（面板热改）。\n'
-    '\trateLimit := h.cfg.Pool.Limits().ModelRateFilter\n'
-    '\tfor _, mi := range h.cfg.Upstream.Catalog() {\n'
-    '\t\t// 倍率筛选：高于阈值的模型不对外播报。\n'
-    '\t\tif !afreeRatePass(rateLimit, mi.Credits) {\n'
-    '\t\t\tcontinue\n'
-    '\t\t}\n'
-    '\t\tout = append(out, map[string]any{'
-)
-XHX_RATE_MODELS_ANCHOR = (
-    '\tcatalog := h.cfg.Upstream.Catalog()\n'
-    '\tout := make([]map[string]any, 0, len(catalog))\n'
-    '\tfor _, mi := range catalog {\n'
-    '\t\tentry := map[string]any{'
-)
-XHX_RATE_MODELS_REWRITE = (
-    '\tcatalog := h.cfg.Upstream.Catalog()\n'
-    '\tout := make([]map[string]any, 0, len(catalog))\n'
-    '\t// 倍率筛选阈值：与 /v1/models 同源（pool.Limits 快照，面板热改）。\n'
-    '\trateLimit := h.cfg.Pool.Limits().ModelRateFilter\n'
-    '\tfor _, mi := range catalog {\n'
-    '\t\t// 倍率筛选：与 /v1/models 同判定。\n'
-    '\t\tif !afreeRatePass(rateLimit, mi.Credits) {\n'
-    '\t\t\tcontinue\n'
-    '\t\t}\n'
-    '\t\tentry := map[string]any{'
-)
-XHX_RATE_HELPER_ANCHOR = 'func (h *Handler) models(w http.ResponseWriter, r *http.Request) {'
-XHX_RATE_HELPER_REWRITE = (
-    '// afreeRatePass 倍率筛选判定（2026-12-01 afree 集成新增，wb\n'
-    '// matchesModelRateFilter 同语义）：credits 形如 "x0.5"，解析失败一律隐藏\n'
-    '// （缺失 ≠ 免费，宁缺毋滥），倍率 ≤ 阈值+1e-9 放行。\n'
-    'func afreeRatePass(threshold float64, credits string) bool {\n'
-    '\tvar factor float64\n'
-    '\tif _, err := fmt.Sscanf(credits, "x%g", &factor); err != nil {\n'
-    '\t\treturn false\n'
-    '\t}\n'
-    '\treturn factor <= threshold+1e-9\n'
-    '}\n'
-    '\n'
-    'func (h *Handler) models(w http.ResponseWriter, r *http.Request) {'
-)
-
-XHX_RATE_POOL_LIMITS_ANCHOR = '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n}'
-XHX_RATE_POOL_LIMITS_REWRITE = (
-    '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n'
-    '\tModelRateFilter    float64       // 模型倍率筛选阈值（0 = 只列免费；面板热改，2026-12-01 afree 集成）\n'
-    '}'
-)
-XHX_RATE_POOL_DEFAULT_ANCHOR = '\t\tSoftCooldownMax:    2 * time.Hour,\n\t}'
-XHX_RATE_POOL_DEFAULT_REWRITE = (
-    '\t\tSoftCooldownMax:    2 * time.Hour,\n'
-    '\t\tModelRateFilter:    0.2,\n'
-    '\t}'
-)
-XHX_RATE_POOL_APPLY_ANCHOR = (
-    '\tif l.SoftCooldownMax > 0 {\n'
-    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
-    '\t}\n'
-    '\tp.lim = cur'
-)
-XHX_RATE_POOL_APPLY_REWRITE = (
-    '\tif l.SoftCooldownMax > 0 {\n'
-    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
-    '\t}\n'
-    '\t// ModelRateFilter 同 ExpiringSoon 用 >= 0：配置默认 0.2、键缺席由 Default() 兜底，\n'
-    '\t// 到这里 0 只可能来自显式「只列免费」；跟着 > 0 走会让该设置悄悄失效。\n'
-    '\tif l.ModelRateFilter >= 0 {\n'
-    '\t\tcur.ModelRateFilter = l.ModelRateFilter\n'
-    '\t}\n'
-    '\tp.lim = cur'
-)
-
-
-def apply_xhx_rate_rewrites(pkg: Path) -> None:
-    # 1) config.go（cmd/server/config.go 拷贝件）：Pool 字段 + 默认值
-    cfg = pkg / "config" / "config.go"
-    text = cfg.read_text(encoding="utf-8")
-    if "ModelRateFilter" not in text:
-        if text.count(XHX_RATE_STRUCT_ANCHOR) != 1 or text.count(XHX_RATE_DEFAULT_ANCHOR) != 1:
-            raise RuntimeError(
-                f"xhx config.go rate anchors: struct={text.count(XHX_RATE_STRUCT_ANCHOR)} "
-                f"default={text.count(XHX_RATE_DEFAULT_ANCHOR)} (each must be 1)")
-        text = text.replace(XHX_RATE_STRUCT_ANCHOR, XHX_RATE_STRUCT_REWRITE, 1)
-        text = text.replace(XHX_RATE_DEFAULT_ANCHOR, XHX_RATE_DEFAULT_REWRITE, 1)
-        cfg.write_text(text, encoding="utf-8", newline=chr(10))
-    # 2) server/handler.go：modelList / Models 过滤 + afreeRatePass helper
-    hnd = pkg / "server" / "handler.go"
-    text = hnd.read_text(encoding="utf-8")
-    if "afreeRatePass" not in text:
-        counts = {
-            "modellist": text.count(XHX_RATE_MODELLIST_ANCHOR),
-            "models": text.count(XHX_RATE_MODELS_ANCHOR),
-            "helper": text.count(XHX_RATE_HELPER_ANCHOR),
-        }
-        if counts != {"modellist": 1, "models": 1, "helper": 1}:
-            raise RuntimeError(f"xhx handler.go rate anchor counts: {counts} (each must be 1)")
-        text = text.replace(XHX_RATE_MODELLIST_ANCHOR, XHX_RATE_MODELLIST_REWRITE, 1)
-        text = text.replace(XHX_RATE_MODELS_ANCHOR, XHX_RATE_MODELS_REWRITE, 1)
-        text = text.replace(XHX_RATE_HELPER_ANCHOR, XHX_RATE_HELPER_REWRITE, 1)
-        hnd.write_text(text, encoding="utf-8", newline=chr(10))
-    # 3) pool/pool.go：Limits 字段 + 默认值 + ApplyLimits 热改（显式 0 必须生效）
-    pool = pkg / "pool" / "pool.go"
-    text = pool.read_text(encoding="utf-8")
-    if "ModelRateFilter" not in text:
-        if (text.count(XHX_RATE_POOL_LIMITS_ANCHOR) != 1
-                or text.count(XHX_RATE_POOL_DEFAULT_ANCHOR) != 1
-                or text.count(XHX_RATE_POOL_APPLY_ANCHOR) != 1):
-            raise RuntimeError("xhx pool.go rate anchors not unique")
-        text = text.replace(XHX_RATE_POOL_LIMITS_ANCHOR, XHX_RATE_POOL_LIMITS_REWRITE, 1)
-        text = text.replace(XHX_RATE_POOL_DEFAULT_ANCHOR, XHX_RATE_POOL_DEFAULT_REWRITE, 1)
-        text = text.replace(XHX_RATE_POOL_APPLY_ANCHOR, XHX_RATE_POOL_APPLY_REWRITE, 1)
-        pool.write_text(text, encoding="utf-8", newline=chr(10))
-
-
-# ---- traework2api 倍率筛选注入（分域 CN/Global；其余语义同 xhx）----
-
-TRAE_RATE_STRUCT_ANCHOR = XHX_RATE_STRUCT_ANCHOR  # 两仓 Pool struct 同构
-TRAE_RATE_STRUCT_REWRITE = (
-    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
-    '\t\t// ModelRateFilterCN / ModelRateFilterGlobal 模型倍率筛选阈值（2026-12-01\n'
-    '\t\t// afree 集成新增，wb 同款分域）：0 = 只列免费；倍率高于阈值的模型从\n'
-    '\t\t// /v1/models 与面板模型页隐藏，倍率缺失（nil）一律隐藏（宁缺毋滥）。\n'
-    '\t\tModelRateFilterCN     float64 `json:"model_rate_filter_cn"`\n'
-    '\t\tModelRateFilterGlobal float64 `json:"model_rate_filter_global"`\n'
-    '\t} `json:"pool"`'
-)
-TRAE_RATE_DEFAULT_ANCHOR = XHX_RATE_DEFAULT_ANCHOR
-TRAE_RATE_DEFAULT_REWRITE = (
-    '\tc.Pool.ExpiringSoon = "168h"\n'
-    '\tc.Pool.ModelRateFilterCN = 0.2\n'
-    '\tc.Pool.ModelRateFilterGlobal = 0.2\n'
-    '\tc.SessionSticky.Enabled = true'
-)
-TRAE_RATE_HANDLER_ANCHOR = (
-    '\t\t\tif mi.PaidOnly {\n'
-    '\t\t\t\tentry["paid_only"] = true\n'
-    '\t\t\t}\n'
-    '\t\t\tout = append(out, entry)'
-)
-TRAE_RATE_HANDLER_REWRITE = (
-    '\t\t\tif mi.PaidOnly {\n'
-    '\t\t\t\tentry["paid_only"] = true\n'
-    '\t\t\t}\n'
-    '\t\t\t// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义，\n'
-    '\t\t\t// 分域）：倍率缺失（nil）≠ 免费，一律隐藏；高于该域阈值同样隐藏。\n'
-    '\t\t\t// 阈值走 pool.Limits 快照（面板热改）。静态回落表（fetchDynamicModels\n'
-    '\t\t\t// 失败时）无倍率信息，不筛。\n'
-    '\t\t\tlim := h.cfg.Pool.Limits()\n'
-    '\t\t\trateFilter := lim.ModelRateFilterCN\n'
-    '\t\t\tif realm != auth.RealmCN {\n'
-    '\t\t\t\trateFilter = lim.ModelRateFilterGlobal\n'
-    '\t\t\t}\n'
-    '\t\t\tif mi.Rate == nil || *mi.Rate > rateFilter+1e-9 {\n'
-    '\t\t\t\tcontinue\n'
-    '\t\t\t}\n'
-    '\t\t\tout = append(out, entry)'
-)
-# pool.go DefaultLimits：ModelRateFilterGlobal 键名最长，gofmt 要求整段值列右对齐，
-# 故锚/写都取完整字面量（上游原文 → 重对齐 + 两个新键）。
-TRAE_RATE_POOL_LIMITS_ANCHOR = '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n}'
-TRAE_RATE_POOL_LIMITS_REWRITE = (
-    '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n'
-    '\t// 模型倍率筛选阈值（2026-12-01 afree 集成，wb 同款分域）：0 = 只列免费；面板热改。\n'
-    '\tModelRateFilterCN     float64\n'
-    '\tModelRateFilterGlobal float64\n'
-    '}'
-)
-TRAE_RATE_POOL_DEFAULT_ANCHOR = (
-    '\treturn Limits{\n'
-    '\t\tMaxInFlight:        3,\n'
-    '\t\tBreakerThreshold:   3,\n'
-    '\t\tBreakerCooldown:    10 * time.Minute,\n'
-    '\t\tBreakerCooldownMax: 2 * time.Hour,\n'
-    '\t\tDegradeThreshold:   5,\n'
-    '\t\tDegradeCooldown:    10 * time.Minute,\n'
-    '\t\tDegradeCooldownMax: 2 * time.Hour,\n'
-    '\t\tIdleWeightPerHour:  0.5,\n'
-    '\t\tIdleWeightMax:      5,\n'
-    '\t\tExpiringSoon:       168 * time.Hour,\n'
-    '\t\tPlanCooldown:       12 * time.Hour,\n'
-    '\t\tSoftCooldown:       60 * time.Second,\n'
-    '\t\tSoftCooldownMax:    2 * time.Hour,\n'
-    '\t}'
-)
-TRAE_RATE_POOL_DEFAULT_REWRITE = (
-    '\treturn Limits{\n'
-    '\t\tMaxInFlight:           3,\n'
-    '\t\tBreakerThreshold:      3,\n'
-    '\t\tBreakerCooldown:       10 * time.Minute,\n'
-    '\t\tBreakerCooldownMax:    2 * time.Hour,\n'
-    '\t\tDegradeThreshold:      5,\n'
-    '\t\tDegradeCooldown:       10 * time.Minute,\n'
-    '\t\tDegradeCooldownMax:    2 * time.Hour,\n'
-    '\t\tIdleWeightPerHour:     0.5,\n'
-    '\t\tIdleWeightMax:         5,\n'
-    '\t\tExpiringSoon:          168 * time.Hour,\n'
-    '\t\tPlanCooldown:          12 * time.Hour,\n'
-    '\t\tSoftCooldown:          60 * time.Second,\n'
-    '\t\tSoftCooldownMax:       2 * time.Hour,\n'
-    '\t\tModelRateFilterCN:     0.2,\n'
-    '\t\tModelRateFilterGlobal: 0.2,\n'
-    '\t}'
-)
-TRAE_RATE_POOL_APPLY_ANCHOR = XHX_RATE_POOL_APPLY_ANCHOR
-TRAE_RATE_POOL_APPLY_REWRITE = (
-    '\tif l.SoftCooldownMax > 0 {\n'
-    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
-    '\t}\n'
-    '\t// ModelRateFilterCN/Global 同 ExpiringSoon 用 >= 0：配置默认 0.2、键缺席由\n'
-    '\t// Default() 兜底，到这里 0 只可能来自显式「只列免费」；跟着 > 0 走会让该设置悄悄失效。\n'
-    '\tif l.ModelRateFilterCN >= 0 {\n'
-    '\t\tcur.ModelRateFilterCN = l.ModelRateFilterCN\n'
-    '\t}\n'
-    '\tif l.ModelRateFilterGlobal >= 0 {\n'
-    '\t\tcur.ModelRateFilterGlobal = l.ModelRateFilterGlobal\n'
-    '\t}\n'
-    '\tp.lim = cur'
-)
-
-# traework2api 测试夹具补丁（2026-12-01）：server 包既有测试的 installCatalog
-# 夹具灌 Rate==nil 模型，倍率筛选（同批注入）会把它们全隐藏、20 个测试报
-# unknown model——夹具统一补 Rate=0（免费）。不做成锚点的话 re-vendor 全量
-# 重拷会把夹具打回上游原版、测试复红（2026-12-02 审计 F2）。
-TRAE_TEST_FIXTURE_ANCHOR = (
-    '\tt.Helper()\n'
-    '\trealmByModel := map[string]string{}\n'
-)
-TRAE_TEST_FIXTURE_REWRITE = (
-    '\tt.Helper()\n'
-    '\t// 倍率筛选（2026-12-01 afree 集成）对 Rate==nil 一律隐藏——假夹具不关心倍率，\n'
-    '\t// 统一补 0（免费）让测试模型对该过滤不可见；显式设了 Rate 的夹具保留原值。\n'
-    '\tfor i := range models {\n'
-    '\t\tif models[i].Rate == nil {\n'
-    '\t\t\tzero := 0.0\n'
-    '\t\t\tmodels[i].Rate = &zero\n'
-    '\t\t}\n'
-    '\t}\n'
-    '\trealmByModel := map[string]string{}\n'
-)
-
-
-def apply_traework_test_fixture(pkg: Path) -> None:
-    fx = pkg / "server" / "max_context_test.go"
-    if not fx.is_file():
-        return  # 上游重构删了夹具文件时静默跳过，不阻塞 vendor
-    text = fx.read_text(encoding="utf-8")
-    if "Rate == nil" in text:
-        return  # 幂等：活树已注入
-    if text.count(TRAE_TEST_FIXTURE_ANCHOR) != 1:
-        raise RuntimeError("traework max_context_test.go fixture anchor not unique")
-    text = text.replace(TRAE_TEST_FIXTURE_ANCHOR, TRAE_TEST_FIXTURE_REWRITE, 1)
-    fx.write_text(text, encoding="utf-8", newline=chr(10))
 
 
 def apply_traework_rate_rewrites(pkg: Path) -> None:
@@ -744,6 +324,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
     if name == "loomy2api":
+        # per-账号出口绑定钩子（2026-12-02 L2c）。
+        apply_loomy_egress(pkg)
         try:
             apply_loomy_pool_rewrites(pkg)
             apply_loomy_rate_rewrites(pkg)
@@ -773,6 +355,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_traework_rate_rewrites(pkg)
         # 测试夹具补丁（倍率筛选的测试面配套，见 TRAE_TEST_FIXTURE_ANCHOR 注释）。
         apply_traework_test_fixture(pkg)
+        # per-账号出口绑定钩子(2026-12-02 L2)。
+        apply_traework_proxyfor(pkg)
     if name == "xhx2api":
         # cmd/server/config.go 同款拷贝（xhx 无独立测试文件）。
         cfg_dir = pkg / "config"
@@ -784,6 +368,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         copied += 1
         # 倍率筛选注入须在 config.go 拷贝完成后执行（锚点在拷贝件上）。
         apply_xhx_rate_rewrites(pkg)
+        # per-账号出口绑定钩子（2026-12-02 L2b）。
+        apply_xhx_proxyfor(pkg)
 
     for rel_name, content in root_preserved.items():
         (pkg.parent / rel_name).write_bytes(content)

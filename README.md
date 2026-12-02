@@ -178,7 +178,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `cline-config.json`                                                                                      | Cline 全部：账号池（账号凭据、请求头）、走池开关、「必须流式」学习表、「仅展示插件免费」开关                            |
 | `zen-config.json`                                                                                        | OpenCode zen 全部：key 池与配置、key 代理绑定（`keyBindings`）、走池开关、egress 钉定表、死模型别名 + 端点学习结果      |
 | `other-config.json`                                                                                      | 其余各子平台账号/key 池、启用状态、代理绑定、平台专属开关                                                               |
-| `traework/tw-config.json` / `xhxwork/xhx-config.json` / `loomy/loomy-config.json`                        | misakano 三平台 afree 增量（平台意志文件）：走池开关、反代路由开关表                                                  |
+| `trae-config.json` / `xhx-config.json` / `loomy-config.json`（顶层，命名口径 cline/zen/freepi/wkbd/trae/xhx/loomy）                | misakano 三平台 afree 增量（平台意志文件）：走池开关、反代路由开关表（2026-12-02 L1 迁顶层，启动时自动搬旧子目录文件） |
 | `wkbd-config.json`                                                                                       | WorkBuddy afree 增量：出口绑定、账号意志（反代开关/账号总开关/昵称锁）、权重优化定时任务、走池开关                      |
 | `freepi-config.json`                                                                                    | FreePI key 池与配置：模型路由白名单 routedModels、权重优化开关/间隔、会话粘性、并发/重试（2026-11-20 接入） |
 | `traework/config.json` + `auths/`、`xhxwork/config.json` + `auths/`、`loomy/config.json` + `auths/`（各平台子目录） / `workbuddy/config.json` + `workbuddy/auths/` + `workbuddy/model_limits.json` | vendor 子系统自管：misakano 三平台引擎配置与凭据（JWT 自动轮换）、WorkBuddy 部署配置与授权凭据（纯凭据）、模型限流映射策略（预算/命中动作/降级链）     |
@@ -194,7 +194,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额快照与线程粘性绑定（stickySessions；迁移链/锁不落盘） |
 | `workbuddy/state.json`、`workbuddy/request-logs/`                                                        | WorkBuddy vendor 运行态/请求日志（vendor 目录结构）                                                                     |
 
-**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/、意志文件——2026-12-02 审计纳管；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
+**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/(子目录显式登记)与顶层意志文件 traework-config.json 等(glob 自动收,2026-12-02 审计纳管;L1 命名统一后顶层为 trae/xhx/loomy-config.json)；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
 
 设计要点：token 记账/冷却/状态等使用痕迹**不进** `*-config.json`——配置文件保持"仅面板操作才变"，外部按 manifest 监测配置零噪声。**平台配置内聚**（2026-11-17 配置重组）：每个平台的凭据、走池开关、出口绑定、平台专属开关都住在自己的一份 `*-config.json` 里（afree 对 vendor 子系统的增量配置用 `trae-config.json` / `wkbd-config.json` 与 vendor 目录分治）；`proxy-config.json` 只剩代理域本体。凭据的代理绑定表（`keyBindings`）跟着凭据池留在各自的平台文件里（键是凭据明文，不重复存放）。冷却是 2026-10-28 起的持久化决策：重启后冷却保留（落 `*-state.json`），避免刚被限流的凭据立即回池。
 
@@ -266,7 +266,7 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── platform/            平台契约（Platform 接口 + Registry）
 │   ├── cline/               Cline 平台域：账号池/WorkOS 认证/上游调用/免费模型目录/cline-config
 │   ├── zen/                 OpenCode(zen) 平台域：key 池/会话铸造/端点学习/egress 钉定/zen-config
-│   ├── traework/            TraeWork 域（misakano traework2api）：引擎装配、twcn:/twgb: 前缀翻译、tw-config
+│   ├── traework/            TraeWork 域（misakano traework2api）：引擎装配、twcn:/twgb: 前缀翻译（意志文件 trae-config.json 在顶层）
 │   ├── xhxwork/             XhxWork 域（misakano xiaohuanxiong2api）：引擎装配、stxhx: 前缀翻译、xhx-config
 │   ├── loomy/               Loomy 域（misakano loomy2api）：引擎装配、loomy: 前缀剥壳、loomy-config
 │   ├── workbuddy/           WorkBuddy 域：子系统装配、wbcn:/wbgb: 域、wkbd-config

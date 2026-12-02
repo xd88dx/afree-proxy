@@ -530,6 +530,21 @@ func (h *Handler) collectStream(ctx context.Context, req map[string]any, model, 
 		tried = append(tried, acc.Name)
 		started := time.Now()
 
+		// per-账号出口绑定(afree L2c):钩子按账号名解析 RT 并挂进 ctx;
+		// fail-closed 时该账号本次请求失败,不回退其他出口/直连。
+		if EgressRTHook != nil {
+			tr, ok := EgressRTHook(acc.Name)
+			if !ok {
+				h.Pool.Release(acc)
+				h.Pool.ReportFailure(acc, 0, "no usable egress proxy (fail-closed)", skey, model)
+				lastErr = fmt.Errorf("no usable egress proxy for account %s (fail-closed)", acc.Name)
+				continue
+			}
+			if tr != nil {
+				ctx = WithEgressRT(ctx, tr)
+			}
+		}
+
 		resp, err := h.Upstream.Do(ctx, http.MethodPost, "chat/completions", acc.Session, upReq, extra)
 		if err != nil {
 			h.Pool.Release(acc)

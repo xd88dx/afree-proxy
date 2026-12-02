@@ -27,6 +27,8 @@ import (
 	"afree-proxy/internal/kit"
 
 	"afree-proxy/internal/loomy"
+
+	lmbridge "github.com/misakano7545/loomy2api-panel"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/xhxwork"
 )
@@ -111,6 +113,10 @@ func applyTraeworkEgress() {
 	if s == nil || s.Up == nil {
 		return
 	}
+	// per-账号绑定(2026-12-02 L2):vendored ProxyFor 钩子实现(tr=nil 回落共享
+	// 动态出口;tr!=nil 绑定出口;fail-closed),观测入口同步注入。
+	traework.SetRecordProxy(exitpool.RecordProxyOutcome)
+	s.Up.ProxyFor = traework.TraeworkEgressRT
 	// traework upstream 有 HTTP/StreamHTTP/BalanceCli 三个公开客户端字段。
 	// StreamHTTP nil 时 ChatStream 回落 HTTP——只给 HTTP 挂动态出口、StreamHTTP
 	// 也挂；BalanceCli 短超时语义保留（15s），同样走动态出口。
@@ -136,6 +142,9 @@ func applyXhxworkEgress() {
 	if s == nil || s.Up == nil {
 		return
 	}
+	// per-账号绑定(2026-12-02 L2b):vendored ProxyFor 钩子实现(traework 同构)。
+	xhxwork.SetRecordProxyXhx(exitpool.RecordProxyOutcome)
+	s.Up.ProxyFor = xhxwork.XhxworkEgressRT
 	// 同 traework：短超时从引擎配置读（2026-12-02 审计修复）。
 	short := time.Duration(s.Cfg.Upstream.TimeoutSeconds) * time.Second
 	if short <= 0 {
@@ -151,6 +160,16 @@ func applyLoomyEgress() {
 		return
 	}
 	s.Up.HTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindLoomy}}
+	// 账号服务客户端（余额/配额维护流量）同挂动态出口——此前它按引擎 cfg.Proxy
+	// 直出，走池开关/隔离/DISABLE_DIRECT 对它不生效（2026-12-02 审计 L4 修复，
+	// 与 traework/xhxwork 的 s.Up 接管口径对齐）。Timeout 30s 保留 vendor 原值。
+	if s.Acc != nil {
+		s.Acc.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: egressRoundTripper{kind: exitpool.KindLoomy}}
+	}
+	// per-账号绑定(2026-12-02 L2c):vendored server.EgressRTHook 实现(按账号名
+	// 返回 RT;fail-closed 由 vendor chat 出站换账号兜底),观测入口同步注入。
+	loomy.SetRecordProxyLm(exitpool.RecordProxyOutcome)
+	lmbridge.SetServerEgressHook(loomy.LoomyEgressRT)
 }
 
 // initLoomyEgressRebind loomy 配置热更新后的新 upstream client 重新挂出口。

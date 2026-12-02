@@ -388,25 +388,25 @@ grep -o 'placeholder="[^"]\+"' internal/panel/html.go | sed 's/^placeholder="//;
 
 来自 docs/AUDIT-2026-12-02-ccd974e-to-HEAD.md §5 与用户质询确认的遗留项。每项附已核实的代码事实与处理方案;**动手前按各项「判据」复核现场,不得凭本台账直接改**。
 
-### L1 misakano 三平台 afree 增量配置迁顶层(用户已定性:布局选错层)
+### L1 misakano 三平台 afree 增量配置迁顶层(用户已定性:布局选错层)——**已实施(2026-12-02)**:域包 XConfigPath() 指向顶层 trae/xhx/loomy-config.json(命名口径 cline/zen/freepi/wkbd/trae/xhx/loomy);kit.MigrateDataFile 搬旧子目录文件;旧线 trae-config.json 残留自动归档 .bak-traeline(归档条件=顶层残留+子目录现役并存,重跑不误归档现役文件);manifest 顶层 glob 自动纳管。
 
 - **事实**:wb/旧 trae 的 afree 增量在顶层(`wkbd-config.json`/`trae-config.json`),manifest 顶层 glob(`*-config.json`)自动纳管;misakano 增量被 4eb0ae9 放进平台子目录(`traework/tw-config.json`/`xhxwork/xhx-config.json`/`loomy/loomy-config.json`,名字另起),glob 收不到→显式登记是唯一防线,漏登记即监测失明(2026-12-02 审计缺陷 D 的根因)。域包缓存路径:traework.go twConfigPath/xhxwork.go xhConfigPath/loomy.go lmConfigPath。
 - **方案**:三域包 `<x>ConfigPath()` 改顶层 `kit.ResolveDataPath("<platform>-config.json")`;Start 装载前加一次旧路径搬迁(子目录文件存在且顶层不存在→rename,保留旧文件兜底);`internal/app/misakano_backup.go` 的 XConfigPath 包装与 admin_data 清理段自然跟随;manifest 保留显式登记(防御性,删不删皆可——顶层 glob 会收);README/PROJECT 数据目录表同步。
 - **判据**:迁移后生产/测试 DATA_DIR 顶层出现三个新 config 文件、子目录旧文件不再被读写;manifest entries 含新路径;备份导出回放闭环。
 
-### L2 misakano per-账号代理绑定补实现(用户已定性:移植遗漏,非不可实现)
+### L2 misakano per-账号代理绑定补实现(用户已定性:移植遗漏,非不可实现)——**已实施(2026-12-02)**:vendor 三树出站钩子(traework/xhx client.ProxyFor 返回 RT、loomy server.EgressRTHook+upstream ctx 载体;chat/SSE 主路径钉定,维护流量平台级——与 wb 全出站钉定的差异记录在案);afree 三域包绑定层(顶层意志文件 bindings 段;traework/xhxwork 键=uid、loomy 键=账号名)+面板 accounts/proxy 端点+绑定列恢复(三平台 proxy=true)+failover 适配器真实现(Pairs/Entries/Rebind/RebindAll/RebindMain);vendor 锚点登记 vendor_misakano_panels.py(重放验证 traework 逐字节一致)。
 
 - **事实**:wb 绑定能力来自 vendor 上游自带 `ProxyFor ProxyFunc` 钩子(modules/workbuddy2api/internal/upstream/client.go:964,per-request 按 *auth.Auth 解析);misakano 三树无此机制,但出站收敛点各仅 1-2 处(traework doJSON:312/doJSONBalance:1497、xhx httpClient:423/streamClient:686、loomy HTTP.Do:141),且出站方法均持 *auth.Auth(ChatStream/FetchModels/RefreshToken/Checkin*)。2026-12-02 审计按「禁止死配置」摘除了 UI(三 tab 绑定列+两按钮,report §C),注释误写「不可实现」已勘正。
 - **方案**:①vendor 三树注入 ProxyFunc 式钩子(var 钩子 + 收敛点判定,锚点登记进 scripts/vendor_misakano_panels.py,EXTRA_ROOT_PRESERVE 不覆盖);②afree 绑定存储(意志文件 bindings 段,键=uid/账号名);③恢复面板绑定列+saveMisakanoEdits 提交+accounts/proxy 端点;④failover_bindings.go 三平台适配器换真实现(Pairs/Rebind/RebindAll);⑤ruleKindsFor 已放行无需再动;⑥测试(解析/主备 fail-closed/与走池开关交互/禁用账号跳过)。
 - **判据**:面板选出口→保存→重载仍在;请求经绑定出口发出(recordProxyOutcome 可见);换订阅出口后绑定跟随 Reanchor。
 
-### L3 misakano 账号级真探活(Test 按钮)
+### L3 misakano 账号级真探活(Test 按钮)——**已实施(2026-12-02)**:前端直调挂载源面板单账号 balance 端点(traework/xhxwork POST /panel/api/accounts/{uid}/balance、loomy POST /panel/api/accounts/{name}/balance,挂载层已补环回),成功展示真实余额、死凭据展示上游原话;批量走 balance/balance_all 与 wb 的 balance_all 同语义;mk_routable_local 死键清理。
 
 - **事实**:testMisakanoAccount(html.go)现只读本地快照报「可路由(仅本地状态,未发上游探测)」;vendor 真探活端点已确认存在:traework2api 与 xhx2api 面板均有 `POST /panel/api/accounts/{uid}/balance`(panel.go:100/109,单账号余额探测);loomy 是 account 服务客户端(accClient,余额/配额接口)。模型级真探测已由 MisakanoProbeModel 覆盖(黑名单 Test 面,2026-12-02 修)。
 - **方案**:afree 侧加 `POST /admin/api/<x>/accounts/test` 端点:traework/xhx 经 mkPanelApi 代理到 vendor 单账号 balance 端点(带 withAuth cookie,挂载层已补环回);loomy 经 accClient 余额接口(或引导源面板);前端 testMisakanoAccount 改调新端点,结果按 vendor 响应展示(真余额/真实错误)。批量 Test all 同理走 vendor `POST /panel/api/balance`。
 - **判据**:Test 按钮返回真实上游数据;死凭据报上游原话而非「可路由」。
 
-### L4 loomy accClient 出口盲区
+### L4 loomy accClient 出口盲区——**已实施(2026-12-02)**:Subsystem 暴露 Acc 字段,applyLoomyEgress 对 accClient.HTTP 挂动态出口 RoundTripper(Timeout 30s 保留 vendor 原值)。
 
 - **事实**:loomy 账号服务客户端(account.NewClient,account.go:85-94)自建 `&http.Client{Timeout:30s}` 走 `cfg.Proxy`(引擎配置的静态代理),不经 afree 动态出口——走池开关/隔离/DISABLE_DIRECT 对该链路不生效(与 traework/xhx 的 s.Up 已接管不一致)。构造点 internal/loomy/loomy.go:324(Start)与热改路径。
 - **方案**:与 L2 同沟——afree 注入 HTTP 客户端覆盖(门面导出 account 客户端的 HTTP 字段已公开,直接 `accClient.HTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindLoomy}}`,Timeout 30s 保留),Start 与 egressRebind 两处挂。

@@ -58,13 +58,15 @@ func loomyAdminHandler() http.HandlerFunc    { return loomy.Current().AdminHandl
 
 // misakanoAccountRow 账号列表行的统一形状（前端三张表共用渲染器）。
 type misakanoAccountRow struct {
-	ID       string `json:"id"`
-	Nickname string `json:"nickname,omitempty"`
-	Disabled bool   `json:"disabled"`
-	Cooling  bool   `json:"cooling"`
-	Routing  bool   `json:"routing"`
-	Credits  any    `json:"credits,omitempty"`
-	Detail   any    `json:"detail,omitempty"`
+	ID          string `json:"id"`
+	Nickname    string `json:"nickname,omitempty"`
+	Disabled    bool   `json:"disabled"`
+	Cooling     bool   `json:"cooling"`
+	Routing     bool   `json:"routing"`
+	ProxyMain   string `json:"proxy_main,omitempty"`   // per-账号绑定主出口(2026-12-02 L2;traework 先行)
+	ProxyBackup string `json:"proxy_backup,omitempty"` // per-账号绑定备出口
+	Credits     any    `json:"credits,omitempty"`
+	Detail      any    `json:"detail,omitempty"`
 }
 
 // ---- traework ----
@@ -75,16 +77,22 @@ func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
 		return
 	}
+	bindings := traework.TraeworkProxyBindingsSnapshot()
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, st := range s.Pool.List() {
-		rows = append(rows, misakanoAccountRow{
+		row := misakanoAccountRow{
 			ID:       st.UID,
 			Nickname: st.Nickname,
 			Disabled: st.Disabled,
 			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
 			Routing:  traework.RoutingEnabled(st.UID),
 			Detail:   st,
-		})
+		}
+		if b, bound := bindings[st.UID]; bound && (b.Main != "" || b.Backup != "") {
+			row.ProxyMain = b.Main
+			row.ProxyBackup = b.Backup
+		}
+		rows = append(rows, row)
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
 		"accounts": rows,
@@ -172,6 +180,34 @@ func handleTraeworkAccountNickname(w http.ResponseWriter, r *http.Request) {
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
 
+// handleTraeworkProxy 保存/清除单账号出口绑定(2026-12-02 L2,wb 同款):
+// main/backup 空串对 = 清除绑定;direct = 显式直连哨兵;其余 = 池内备注名。
+func handleTraeworkProxy(w http.ResponseWriter, r *http.Request) {
+	s := traework.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID    string `json:"uid"`
+		Main   string `json:"main"`
+		Backup string `json:"backup"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
+		return
+	}
+	if _, ok := s.Pool.Status(body.UID); !ok {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	if err := traework.SetTraeworkProxyBinding(body.UID, body.Main, body.Backup); err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
 func handleTraeworkRoutingAll(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
@@ -201,6 +237,7 @@ func handleTraeworkDelete(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 		return
 	}
+	_ = traework.SetTraeworkProxyBinding(body.UID, "", "") // 删除账号同步清出口绑定(2026-12-02 L2)
 	// 凭据文件落盘（auths/ 里删文件；引擎 Save 由 flusher 兜底，这里显式触发）。
 	_ = os.Remove(traework.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
@@ -257,16 +294,22 @@ func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
 		return
 	}
+	bindings := xhxwork.XhxworkProxyBindingsSnapshot()
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, st := range s.Pool.List() {
-		rows = append(rows, misakanoAccountRow{
+		row := misakanoAccountRow{
 			ID:       st.UID,
 			Nickname: st.Nickname,
 			Disabled: st.Disabled,
 			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
 			Routing:  xhxwork.RoutingEnabled(st.UID),
 			Detail:   st,
-		})
+		}
+		if b, bound := bindings[st.UID]; bound && (b.Main != "" || b.Backup != "") {
+			row.ProxyMain = b.Main
+			row.ProxyBackup = b.Backup
+		}
+		rows = append(rows, row)
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
 		"accounts": rows,
@@ -352,6 +395,33 @@ func handleXhxworkAccountNickname(w http.ResponseWriter, r *http.Request) {
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
 
+// handleXhxworkProxy 保存/清除单账号出口绑定(2026-12-02 L2b,traework 同构)。
+func handleXhxworkProxy(w http.ResponseWriter, r *http.Request) {
+	s := xhxwork.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
+		return
+	}
+	var body struct {
+		UID    string `json:"uid"`
+		Main   string `json:"main"`
+		Backup string `json:"backup"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
+		return
+	}
+	if _, ok := s.Pool.Status(body.UID); !ok {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	if err := xhxwork.SetXhxworkProxyBinding(body.UID, body.Main, body.Backup); err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
 func handleXhxworkRoutingAll(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
@@ -381,6 +451,7 @@ func handleXhxworkDelete(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 		return
 	}
+	_ = xhxwork.SetXhxworkProxyBinding(body.UID, "", "") // 删除账号同步清出口绑定(2026-12-02 L2b)
 	_ = os.Remove(xhxwork.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
 }
@@ -498,6 +569,33 @@ func handleLoomyAccountNickname(w http.ResponseWriter, r *http.Request) {
 	}
 	if !loomy.SetAccountRemark(body.Name, nick) {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+}
+
+// handleLoomyProxy 保存/清除单账号出口绑定(2026-12-02 L2c,name 键)。
+func handleLoomyProxy(w http.ResponseWriter, r *http.Request) {
+	s := loomy.Current()
+	if s == nil {
+		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
+		return
+	}
+	var body struct {
+		Name   string `json:"name"`
+		Main   string `json:"main"`
+		Backup string `json:"backup"`
+	}
+	if err := readJSONBody(r, &body); err != nil || body.Name == "" {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
+		return
+	}
+	if s.Pool.Get(body.Name) == nil {
+		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+		return
+	}
+	if err := loomy.SetLoomyProxyBinding(body.Name, body.Main, body.Backup); err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
