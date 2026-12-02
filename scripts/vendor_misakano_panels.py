@@ -263,6 +263,209 @@ def apply_loomy_rate_rewrites(pkg: Path) -> None:
         hnd.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+# ---- 统一请求日志观测钩子（2026-12-02）：选号后回调宿主，回填账号/出口两列 ----
+#
+# 三平台的 vendored server 选号发生在引擎内部，afree 网关拿不到账号身份；
+# 与 wb 的 upstream.ObserveAccount 同构：server 包暴露包级钩子，选号后以
+# 入站 r.Context() 回调（该 ctx 携带 afree reqlog 槽位）。hook 文件由本脚本
+# 生成，调用点按锚点注入，re-vendor 重建。
+
+OBSERVE_TRAE_FILE = "server/afree_observe.go"
+OBSERVE_TRAE_CONTENT = '''package server
+
+// afree_observe.go —— 宿主观测钩子(afree 注入,2026-12-02;由
+// scripts/vendor_misakano_panels.py 生成,re-vendor 重建)。
+// 每次选中账号、出站之前回调;宿主据此填统一请求日志的「账号/出口」两列。
+// nil = 上游原样行为。
+
+import (
+	"context"
+
+	"traework2api/internal/auth"
+)
+
+// AfreeAccountObserver 选号后回调(宿主实现,ctx 携带请求日志槽位)。
+var AfreeAccountObserver func(ctx context.Context, a *auth.Auth)
+
+// SetAfreeAccountObserver 宿主装配点注入。
+func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
+	AfreeAccountObserver = f
+}
+'''
+
+OBSERVE_LOOP_ANCHOR = (
+    "\t\ttried[acct.UID] = true\n"
+    "\t\tif tr := traceFrom(r); tr != nil && tr.Account == \"\" {\n"
+    "\t\t\ttr.Account = accountLabel(acct.UID, acct.Nickname)\n"
+    "\t\t}\n"
+)
+OBSERVE_LOOP_REWRITE = OBSERVE_LOOP_ANCHOR + (
+    "\t\tif AfreeAccountObserver != nil {\n"
+    "\t\t\tAfreeAccountObserver(r.Context(), acct)\n"
+    "\t\t}\n"
+)
+
+
+def apply_traework_observe(pkg: Path) -> None:
+    """traework 选号观测注入。幂等：活树已注入时 handler 已含 AfreeAccountObserver。"""
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "AfreeAccountObserver" in text:
+        return
+    (pkg / OBSERVE_TRAE_FILE).write_text(OBSERVE_TRAE_CONTENT, encoding="utf-8", newline=chr(10))
+    if text.count(OBSERVE_LOOP_ANCHOR) != 1:
+        raise RuntimeError("traework handler.go observe anchor not unique")
+    text = text.replace(OBSERVE_LOOP_ANCHOR, OBSERVE_LOOP_REWRITE, 1)
+    hnd.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+OBSERVE_XHX_FILE = "server/afree_observe.go"
+OBSERVE_XHX_CONTENT = '''package server
+
+// afree_observe.go —— 宿主观测钩子(afree 注入,2026-12-02;由
+// scripts/vendor_misakano_panels.py 生成,re-vendor 重建)。
+// 每次选中账号、出站之前回调;宿主据此填统一请求日志的「账号/出口」两列。
+// nil = 上游原样行为。
+
+import (
+	"context"
+
+	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/auth"
+)
+
+// AfreeAccountObserver 选号后回调(宿主实现,ctx 携带请求日志槽位)。
+var AfreeAccountObserver func(ctx context.Context, a *auth.Auth)
+
+// SetAfreeAccountObserver 宿主装配点注入。
+func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
+	AfreeAccountObserver = f
+}
+'''
+
+
+def apply_xhx_observe(pkg: Path) -> None:
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "AfreeAccountObserver" in text:
+        return
+    (pkg / OBSERVE_XHX_FILE).write_text(OBSERVE_XHX_CONTENT, encoding="utf-8", newline=chr(10))
+    if text.count(OBSERVE_LOOP_ANCHOR) != 1:
+        raise RuntimeError("xhx handler.go observe anchor not unique")
+    text = text.replace(OBSERVE_LOOP_ANCHOR, OBSERVE_LOOP_REWRITE, 1)
+    hnd.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+OBSERVE_LOOMY_FILE = "server/afree_observe.go"
+OBSERVE_LOOMY_CONTENT = '''package server
+
+// afree_observe.go —— 宿主观测钩子(afree 注入,2026-12-02;由
+// scripts/vendor_misakano_panels.py 生成,re-vendor 重建)。
+// 每次选中账号、出站之前回调;宿主据此填统一请求日志的「账号/出口」两列。
+// nil = 上游原样行为。
+
+import (
+	"context"
+
+	"github.com/misakano7545/loomy2api-panel/internal/pool"
+)
+
+// AfreeAccountObserver 选号后回调(宿主实现,ctx 携带请求日志槽位)。
+var AfreeAccountObserver func(ctx context.Context, name string)
+
+// SetAfreeAccountObserver 宿主装配点注入。
+func SetAfreeAccountObserver(f func(ctx context.Context, name string)) {
+	AfreeAccountObserver = f
+}
+
+// observeAccount 选号后回报宿主(统一请求日志的账号/出口列)。
+func observeAccount(ctx context.Context, a *pool.Account) {
+	if AfreeAccountObserver != nil && a != nil {
+		AfreeAccountObserver(ctx, a.Name)
+	}
+}
+'''
+
+LOOMY_OBSERVE_REPLACEMENTS = (
+    # 1) chatOnce（非流式 /v1/chat/completions）
+    ("\t\ttried = append(tried, acc.Name)\n"
+     "\t\tlastAcc = acc\n"
+     "\t\topts := h.Pool.Options()\n",
+     "\t\ttried = append(tried, acc.Name)\n"
+     "\t\tlastAcc = acc\n"
+     "\t\tobserveAccount(r.Context(), acc)\n"
+     "\t\topts := h.Pool.Options()\n"),
+    # 2) collectStream（responses/messages 非流式聚合）
+    ("\t\ttried = append(tried, acc.Name)\n"
+     "\t\tstarted := time.Now()\n"
+     "\n"
+     "\t\t// per-账号出口绑定(afree L2c):钩子按账号名解析 RT 并挂进 ctx;\n",
+     "\t\ttried = append(tried, acc.Name)\n"
+     "\t\tstarted := time.Now()\n"
+     "\t\tobserveAccount(ctx, acc)\n"
+     "\n"
+     "\t\t// per-账号出口绑定(afree L2c):钩子按账号名解析 RT 并挂进 ctx;\n"),
+    # 3) chatStream（流式 /v1/chat/completions）
+    ("\t\ttried = append(tried, acc.Name)\n"
+     "\t\tlastAcc = acc\n"
+     "\t\tresp, err := h.Upstream.Do(r.Context(), http.MethodPost, \"chat/completions\", acc.Session, req, extra)\n",
+     "\t\ttried = append(tried, acc.Name)\n"
+     "\t\tlastAcc = acc\n"
+     "\t\tobserveAccount(r.Context(), acc)\n"
+     "\t\tresp, err := h.Upstream.Do(r.Context(), http.MethodPost, \"chat/completions\", acc.Session, req, extra)\n"),
+    # 4) responsesStream（流式 /v1/responses）
+    ("\t\t\t\th.fail(w, r, \"responses\", model, nil, http.StatusServiceUnavailable, err.Error(), started)\n"
+     "\t\t\t\treturn\n"
+     "\t\t\t}\n"
+     "\t\t\tbreak\n"
+     "\t\t}\n"
+     "\t\ttried = append(tried, a.Name)\n",
+     "\t\t\t\th.fail(w, r, \"responses\", model, nil, http.StatusServiceUnavailable, err.Error(), started)\n"
+     "\t\t\t\treturn\n"
+     "\t\t\t}\n"
+     "\t\t\tbreak\n"
+     "\t\t}\n"
+     "\t\ttried = append(tried, a.Name)\n"
+     "\t\tobserveAccount(r.Context(), a)\n"),
+    # 5) messagesStream（流式 /v1/messages）
+    ("\t\t\t\th.noteFail(r, \"messages\", model, nil, http.StatusServiceUnavailable, err.Error(), started)\n"
+     "\t\t\t\twriteAnthropicErr(w, http.StatusServiceUnavailable, err.Error())\n"
+     "\t\t\t\treturn\n"
+     "\t\t\t}\n"
+     "\t\t\tbreak\n"
+     "\t\t}\n"
+     "\t\ttried = append(tried, a.Name)\n",
+     "\t\t\t\th.noteFail(r, \"messages\", model, nil, http.StatusServiceUnavailable, err.Error(), started)\n"
+     "\t\t\t\twriteAnthropicErr(w, http.StatusServiceUnavailable, err.Error())\n"
+     "\t\t\t\treturn\n"
+     "\t\t\t}\n"
+     "\t\t\tbreak\n"
+     "\t\t}\n"
+     "\t\ttried = append(tried, a.Name)\n"
+     "\t\tobserveAccount(r.Context(), a)\n"),
+    # 6) passthrough（图片/向量等固定端点）
+    ("\t\t\ttried = append(tried, acc.Name)\n"
+     "\t\t\tlastAcc = acc\n"
+     "\t\t\tresp, err := h.Upstream.Do(r.Context(), http.MethodPost, suffix, acc.Session, payload, nil)\n",
+     "\t\t\ttried = append(tried, acc.Name)\n"
+     "\t\t\tlastAcc = acc\n"
+     "\t\t\tobserveAccount(r.Context(), acc)\n"
+     "\t\t\tresp, err := h.Upstream.Do(r.Context(), http.MethodPost, suffix, acc.Session, payload, nil)\n"),
+)
+
+
+def apply_loomy_observe(pkg: Path) -> None:
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "AfreeAccountObserver" in text:
+        return
+    (pkg / OBSERVE_LOOMY_FILE).write_text(OBSERVE_LOOMY_CONTENT, encoding="utf-8", newline=chr(10))
+    for idx, (anchor, rewrite) in enumerate(LOOMY_OBSERVE_REPLACEMENTS, 1):
+        if text.count(anchor) != 1:
+            raise RuntimeError(f"loomy handler.go observe anchor #{idx} not unique")
+        text = text.replace(anchor, rewrite, 1)
+    hnd.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     pkg = target_root / "modules" / name / "internal"
     missing = [p for p in PACKAGES if not (source_root / "internal" / p).is_dir()]
@@ -320,6 +523,7 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     if name == "xhx2api":
         try:
             apply_xhx_pool_rewrites(pkg)
+            apply_xhx_observe(pkg)
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
@@ -329,6 +533,7 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         try:
             apply_loomy_pool_rewrites(pkg)
             apply_loomy_rate_rewrites(pkg)
+            apply_loomy_observe(pkg)
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
@@ -357,6 +562,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_traework_test_fixture(pkg)
         # per-账号出口绑定钩子(2026-12-02 L2)。
         apply_traework_proxyfor(pkg)
+        # 统一请求日志观测钩子（2026-12-02）。
+        apply_traework_observe(pkg)
     if name == "xhx2api":
         # cmd/server/config.go 同款拷贝（xhx 无独立测试文件）。
         cfg_dir = pkg / "config"

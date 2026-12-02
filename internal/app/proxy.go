@@ -32,6 +32,9 @@ func StartProxy(host string, port int) error {
 	if strings.TrimSpace(host) == "" {
 		host = "0.0.0.0"
 	}
+	// 实际监听端口注入 kit：xhxwork 面板拼浏览器 OAuth 环回回调基址要用
+	// （http://127.0.0.1:<port>/auth/callback，2026-12-02）。
+	kit.SetProxyPort(port)
 	ApplyEnvConfig()
 
 	// 公网暴露 fail-closed 检查：非回环监听必须有 API_KEY 与 ADMIN_PASSWORD

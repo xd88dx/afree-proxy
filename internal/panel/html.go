@@ -1832,6 +1832,7 @@ const I18N = {
   'daily_credits_refill_at': { en: 'Daily credits, refills at (UTC): ', zh: '每日额度，UTC 补充时刻：' },
   'daily_credits': { en: 'Daily credits', zh: '每日额度' },
   'no_models_refresh_to_sync': { en: 'No models yet — click "Refresh models" to sync from upstream', zh: '暂无模型 —— 点击"刷新模型"从上游同步' },
+  'mk_models_need_routing': { en: 'No models yet — turn on the gateway switch for at least one account, then click "Refresh models"', zh: '暂无模型 —— 请先打开至少一个账号的反代开关，再点击"刷新模型"' },
   // FreePI 产品名恒等词条（§8b 允许不译，但静态叶子审计要求命中词典）
   'FreePI': { en: 'FreePI', zh: 'FreePI' },
   'FreePI keys without proxy bindings follow this switch.': { en: 'FreePI keys without proxy bindings follow this switch.', zh: 'FreePI 未绑定出口的凭据遵循此开关。' },
@@ -2617,37 +2618,54 @@ async function saveWorkbuddyEdits() {
   else toast(T('saved_1') + changed + T('account_edits'), 'success');
   await loadWorkbuddyAccounts();
 }
-function stageAllWbPool(enabled) {
-  let staged = 0, same = 0, locked = 0, accOpened = 0;
-  document.querySelectorAll('#wbAccountsBody input[data-wb-pool]').forEach(cb => {
-    const row = cb.closest('tr');
-    const acc = row ? row.querySelector('input[data-wb-account]') : null;
-    let rowChanged = false;
-    if (enabled && cb.disabled && acc && !acc.checked) {
-      if (acc.disabled) { locked++; return; }
+// stageAllDualSwitches 双开关批量暂存（WorkBuddy 与三平台共用一套语义，
+// 2026-12-02 用户定，杜绝各页单独实现导致的行为漂移）：
+//   停用 = 只关反代开关；账号开关原样（原本关闭的行跳过，绝不反勾）。
+//   启用 = 账号开关全部打开；反代恢复各自保存值（原开启的保持开启）。
+// cfg = { rows(), account(row), gateway(row), idOf(row,acc,gw), snap(id), mark(row) }，
+// snap(id) 统一返回 { account, gateway }。
+function stageAllDualSwitches(cfg, enabled) {
+  let staged = 0, same = 0, locked = 0, opened = 0;
+  for (const row of cfg.rows()) {
+    const acc = cfg.account(row);
+    const gw = cfg.gateway(row);
+    if (!acc || !gw) continue;
+    const snap = cfg.snap(cfg.idOf(row, acc, gw)) || {};
+    if (!enabled) {
+      // 账号已关闭 = 行本来就是停用态：跳过，绝不改账号开关（修复「停用反而勾上」）
+      if (!acc.checked) { locked++; continue; }
+      if (!gw.checked) { same++; continue; }
+      gw.checked = false;
+      cfg.mark(row); staged++;
+      continue;
+    }
+    // 启用：账号开关先打开（解除互锁），反代恢复保存值；原本开启的直接开反代
+    let changed = false;
+    if (!acc.checked) {
       acc.checked = true;
-      cb.disabled = false;                       // 解除互锁，反代框恢复可勾
-      const accSnap = wbSnapshot[cb.dataset.wbPool];
-      cb.checked = accSnap ? accSnap.enabled !== false : true;
-      accOpened++;
-      rowChanged = true;
+      gw.disabled = false;
+      gw.checked = snap.gateway !== false;
+      opened++; changed = true;
+    } else if (!gw.checked) {
+      gw.checked = true; changed = true;
     }
-    if (cb.disabled || (acc && !acc.checked)) { locked++; return; }
-    const snap = wbSnapshot[cb.dataset.wbPool];
-    if (snap && snap.enabled === enabled) {
-      // 反代本来就是目标态：只有"顺带开了账号开关"的行才算改动
-      if (rowChanged) { markRowDirty(row, 'wb'); staged++; } else same++;
-      return;
-    }
-    cb.checked = enabled;
-    markRowDirty(row, 'wb');
-    staged++;
-  });
-  if (enabled && accOpened) {
+    if (changed) { cfg.mark(row); staged++; } else same++;
+  }
+  if (enabled && opened) {
     // 顺带开的账号开关也算暂存改动，提示里说明清楚，避免用户以为只动了反代
-    toast(T('account_switch_staged_on_for') + accOpened + T('row_s_so_the_gateway_switch_can_apply_click_save'), 'success');
+    toast(T('account_switch_staged_on_for') + opened + T('row_s_so_the_gateway_switch_can_apply_click_save'), 'success');
   }
   stageBatchResult(staged, same, locked);
+}
+function stageAllWbPool(enabled) {
+  stageAllDualSwitches({
+    rows: () => [...document.querySelectorAll('#wbAccountsBody tr')].filter(r => r.querySelector('input[data-wb-pool]')),
+    account: r => r.querySelector('input[data-wb-account]'),
+    gateway: r => r.querySelector('input[data-wb-pool]'),
+    idOf: (r, a, g) => g.dataset.wbPool,
+    snap: id => { const s = wbSnapshot[id] || {}; return { account: s.account, gateway: s.enabled }; },
+    mark: r => markRowDirty(r, 'wb'),
+  }, enabled);
 }
 function stageClearWorkbuddyProxyBindings() {
   if (!confirm(T('clear_proxy_bindings_on_all_accounts_and_disable'))) return;
@@ -8108,11 +8126,14 @@ document.addEventListener('click', function (e) {
 // 路由参数名 / 凭据展示字段），表格渲染/启停/绑定/保存逻辑一份实现。
 // 绑定与路由的暂存编辑（markRowDirty 黄底 + Save 提交）与 freepi 同一套体系。
 const MK_PLATFORMS = {
-  traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework' },
+  traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework', proxy: true },
   xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork', proxy: true },
   loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy', proxy: true },
 };
 const mkSnapshot = { traework: {}, xhxwork: {}, loomy: {} };
+// mkRoutable 最近一次账号列表返回的可路由数（模型空态文案据此区分"没有反代账号"
+// 与"目录为空"——2026-12-02）。
+const mkRoutable = { traework: 0, xhxwork: 0, loomy: 0 };
 
 function mkAccountsUrl(p) { return MK_PLATFORMS[p].api + '/accounts'; }
 
@@ -8123,11 +8144,12 @@ async function loadMisakanoAccounts(p) {
   try { d = await api('GET', mkAccountsUrl(p)); }
   catch (e) {
     const tb = _(cfg.tbody);
-    if (tb) tb.innerHTML = '<tr><td colspan="10" class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</td></tr>';
+    if (tb) tb.innerHTML = '<tr><td colspan="' + (cfg.proxy ? 10 : 9) + '" class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</td></tr>';
     return;
   }
   const accs = (d.data && d.data.accounts) || [];
   const routable = (d.data && d.data.routable) || 0;
+  mkRoutable[p] = routable;
   const sum = _(cfg.summary);
   if (sum) {
     const cooling = accs.filter(a => a.cooling).length;
@@ -8137,14 +8159,38 @@ async function loadMisakanoAccounts(p) {
   renderMisakanoModels(p);
 }
 
-// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/[绑定]/操作/网关开关/总闸）。
+// renderMisakanoHead 表头由渲染器按同一 cfg.proxy 标志生成：表头与单元格同源，
+// 三个平台 tab 不再各写一份 thead（2026-12-02 列错位事故的根因就是两处结构各改
+// 一半：traework 有绑定列表头但渲染器没开 proxy，xhxwork/loomy 相反）。
+function renderMisakanoHead(p) {
+  const cfg = MK_PLATFORMS[p];
+  const tb = _(cfg.tbody);
+  const head = tb && tb.closest('table')?.querySelector('thead');
+  if (!head) return;
+  const cols = [
+    '<th style="width:44px">#</th>',
+    '<th>' + T('Account') + '</th>',
+    '<th>' + T('Status') + '</th>',
+    '<th>' + T('Credits') + '</th>',
+    '<th title="' + esc(T('Counted locally by this proxy — not the official free quota')) + '">' + T('Today/Total tokens') + '</th>',
+    '<th>' + T('Last used') + '</th>',
+  ];
+  if (cfg.proxy) cols.push('<th title="' + esc(T('Main exit first, backup as fallback; both down = row skipped (isolation).')) + '">' + T('Proxy binding') + '</th>');
+  cols.push('<th style="text-align:center">' + T('Actions') + '</th>');
+  cols.push('<th style="text-align:center" title="' + esc(T('gateway_reverse_proxy_switch_unchecked_model_ses')) + '">' + T('gateway_switch') + '</th>');
+  cols.push('<th style="text-align:center" title="' + esc(T('account_switch_off_the_account_does_not_exist_c')) + '">' + T('account_switch') + '</th>');
+  head.innerHTML = '<tr>' + cols.join('') + '</tr>';
+}
+
+// renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/[绑定]/操作/
+// 网关开关/总闸；三平台均已支持 per-账号绑定，cfg.proxy 全为 true = 10 列）。
 // 出口语义两层（2026-12-02 L2）：平台级走池开关（代理池页 ppXxx）+ per-账号绑定
-// （cfg.proxy=true 的平台——traework 已接 vendor ProxyFor 钩子，主→备 fail-closed；
-// xhxwork/loomy 尚未实现，proxy=false 不渲染绑定列，避免撒谎控件）。
+// （三平台均已接 vendor 出站钩子，主→备 fail-closed）。
 function renderMisakanoKeys(p, accs) {
   const cfg = MK_PLATFORMS[p];
   const tb = _(cfg.tbody);
   if (!tb) return;
+  renderMisakanoHead(p);
   mkSnapshot[p] = {};
   const colspan = cfg.proxy ? 10 : 9;
   if (!accs.length) {
@@ -8233,55 +8279,93 @@ function renderMisakanoKeys(p, accs) {
   };
 }
 
-// renderMisakanoModels /v1/models 的平台段展示（从网关目录接口拿）。
+// renderMisakanoModels /v1/models 的平台段展示（从网关目录接口拿）。返回条目数，
+// 供刷新按钮提示用。空态区分两种原因：没有可路由账号（模型段被整段闸掉）与
+// 目录尚未同步（点刷新）。
 async function renderMisakanoModels(p) {
   const cfg = MK_PLATFORMS[p];
   const box = _(cfg.models);
-  if (!box) return;
+  if (!box) return 0;
   try {
-    const d = await api('GET', '/models');
-    const list = (d.data && d.data.models || []).filter(m => {
-      const id = m.id || '';
-      return p === 'traework' ? (id.startsWith('twcn:') || id.startsWith('twgb:'))
-        : p === 'xhxwork' ? id.startsWith('stxhx:')
-        : id.startsWith('loomy:');
-    });
-    if (!list.length) { box.innerHTML = '<div class="empty">' + T('no_models_refresh_to_sync') + '</div>'; return; }
+    // 平台段目录与 /v1/models 同源（后端 handleMisakanoModels 只返回该平台前缀，
+    // 已含可路由闸/黑名单）。/admin/api/models 是 Cline 专用目录，不能拿来渲染。
+    const d = await api('GET', cfg.api + '/models');
+    const list = (d.data && d.data.models) || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="empty">' + T(mkRoutable[p] === 0 ? 'mk_models_need_routing' : 'no_models_refresh_to_sync') + '</div>';
+      return 0;
+    }
     box.innerHTML = list.map(m => {
       const id = m.id || '';
-      const bare = id.replace(/^(twcn|twgb|stxhx|loomy):/, '');
+      // 倍率/上下文/思考档与 WorkBuddy 目录同口径：credit_rate（traework/xhx）
+      // 或 multiplier（loomy）；0 = 免费（项目既有语义），缺失不造假。
+      let rate = null;
+      if (m.credit_rate !== undefined && m.credit_rate !== null) rate = Number(m.credit_rate);
+      else if (m.multiplier !== undefined && m.multiplier !== null) rate = Number(m.multiplier);
+      else rate = wbNumber(m.credits);
+      let tags = '';
+      if (rate !== null && Number.isFinite(rate)) {
+        if (rate === 0) {
+          // 与 WorkBuddy 同口径：免费 + x0（原倍率划掉）+ 上游限免文案
+          const base = wbNumber(m.base_credits);
+          tags += '<span class="model-tag free">' + T('free') + '</span>';
+          tags += '<span class="model-tag">x0' + (base !== null && base > 0 ? ' <s style="color:var(--text3)">x' + base + '</s>' : '') + '</span>';
+          if (m.free_note) tags += '<span class="model-tag">' + esc(m.free_note) + '</span>';
+        } else {
+          tags += '<span class="model-tag">x' + rate + '</span>';
+        }
+      } else if (m.free === true) {
+        tags += '<span class="model-tag free">' + T('free') + '</span>';
+      }
+      if (m.context_length) tags += wbContextTagHTML(m.context_length, T('maximum_context_length'));
+      // 思考档：xhx 是 "low/medium/high"、loomy 是 "low"；traework 的
+      // reasoning_effort_config 是上游原始 JSON（如 {"support_thinking":false}），
+      // 不是档位列表，直接铺出来是垃圾——只在看起来像档位时展示。
+      const eff = m.reasoning_effort_config || m.default_effort || '';
+      if (eff && !/^[\[{]/.test(eff)) tags += '<span class="model-tag" title="' + T('default_tier') + '">' + esc(eff) + '</span>';
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;margin:5px 0;background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:10px">' +
-        '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1">' + esc(id) + '</span>' +
-        '<span class="model-tag free">' + T('no_charge') + '</span></div>';
+        '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(id) + '</span>' + tags + '</div>';
     }).join('');
+    return list.length;
   } catch (e) {
     box.innerHTML = '<div class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</div>';
+    return 0;
+  }
+}
+
+// refreshMisakanoModels 刷新模型（wb refreshWbModels 同语义）：先请求源面板
+// /panel/api/models 预热引擎目录（三个 vendor 面板都在该端点响应里触发上游
+// 拉取），再重拉 afree 聚合目录渲染。只读刷新，不改任何配置。
+async function refreshMisakanoModels(p, btn) {
+  const original = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('refresh_models'); }
+  try {
+    await mkPanelApi('GET', '/admin/' + p + '/api/models');
+    const n = await renderMisakanoModels(p);
+    toast(T('catalog_synced') + n + T('models'), 'success');
+  } catch (e) {
+    toast(T('refresh_failed') + e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = original; }
   }
 }
 
 // ---- 启停（暂存 + Save 提交）----
 
 // Enable all / Disable all：暂存账号总开关与反代开关，Save 时一并提交（WB 同语义）。
+// misakanoRoutingAll 三平台批量开关：与 WorkBuddy 共用 stageAllDualSwitches。
+// 停用只关反代开关（不改账号开关）；启用打开账号开关并恢复各自路由意愿。
 function misakanoRoutingAll(p, enabled) {
   const tb = document.getElementById(MK_PLATFORMS[p].tbody);
   if (!tb) return;
-  let staged = 0, same = 0;
-  tb.querySelectorAll('input[data-mka]').forEach(acc => {
-    const row = acc.closest('tr');
-    const snap = (mkSnapshot[p] || {})[acc.dataset.mkaid] || {};
-    const wasAcc = snap.account !== false;
-    const wasRouting = snap.routing !== false;
-    acc.checked = enabled;
-    const poolCb = row.querySelector('input[data-mk="' + acc.dataset.mka + '"]');
-    if (poolCb) {
-      poolCb.disabled = !enabled;
-      poolCb.checked = enabled ? wasRouting : false;
-    }
-    if (wasAcc === enabled && (!enabled || wasRouting)) { same++; return; }
-    markRowDirty(row, p);
-    staged++;
-  });
-  stageBatchResult(staged, same, 0);
+  stageAllDualSwitches({
+    rows: () => [...tb.querySelectorAll('tr')].filter(r => r.querySelector('input[data-mk="' + p + '"]')),
+    account: r => r.querySelector('input[data-mka="' + p + '"]'),
+    gateway: r => r.querySelector('input[data-mk="' + p + '"]'),
+    idOf: (r, a, g) => g.dataset.mkid,
+    snap: id => { const s = (mkSnapshot[p] || {})[id] || {}; return { account: s.account, gateway: s.routing }; },
+    mark: r => markRowDirty(r, p),
+  }, enabled);
 }
 
 async function saveMisakanoEdits(p) {
@@ -8330,11 +8414,14 @@ async function saveMisakanoEdits(p) {
 }
 
 // stageClearMisakanoBindings 清绑定（暂存语义，cfg.proxy 平台；2026-12-02 L2 恢复）。
+// 与 WorkBuddy 清空代理同语义：清绑定同时关反代开关，账号开关不动。
 function stageClearMisakanoBindings(p) {
   document.querySelectorAll('#' + MK_PLATFORMS[p].tbody + ' tr').forEach(row => {
     const main = row.querySelector('.eg-input[data-eg="' + p + '"][data-slot="main"]');
     if (!main) return;
     let dirty = stageRowBindingClear(row, p);
+    const gw = row.querySelector('input[data-mk="' + p + '"]');
+    if (gw && gw.checked && !gw.disabled) { gw.checked = false; dirty = true; }
     if (dirty) markRowDirty(row, p);
   });
 }

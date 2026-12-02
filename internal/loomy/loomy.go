@@ -550,13 +550,30 @@ func ModelEntries() []map[string]any {
 		if m.Multiplier > s.Cfg.ModelRateFilter+1e-9 {
 			continue
 		}
-		out = append(out, map[string]any{
-			"id":      PrefixedModel(m.ID),
-			"object":  "model",
-			"created": time.Now().UnixMilli(),
-			"status":  "active",
-			"cost":    "free",
-		})
+		// 面板模型区要展示倍率/上下文/思考档（与 WorkBuddy 目录同信息密度）。
+		// multiplier=0 是项目既有语义（上游未标注 → 免费）；/v1/models 仍由
+		// normalizeModelEntry 收口，不会把这些富字段暴露给对外目录。
+		e := map[string]any{
+			"id":         PrefixedModel(m.ID),
+			"object":     "model",
+			"created":    time.Now().UnixMilli(),
+			"status":     "active",
+			"cost":       "free",
+			"multiplier": m.Multiplier,
+		}
+		if m.ContextLength > 0 {
+			e["context_length"] = m.ContextLength
+		}
+		if m.DefaultReasoning != "" {
+			e["default_effort"] = m.DefaultReasoning
+		}
+		if len(m.ReasoningTiers) > 0 {
+			e["reasoning_efforts"] = m.ReasoningTiers
+		}
+		if m.IsFree {
+			e["free"] = true
+		}
+		out = append(out, e)
 	}
 	return out
 }

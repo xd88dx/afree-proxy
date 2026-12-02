@@ -343,17 +343,22 @@ func Start() (*Subsystem, error) {
 
 	logs := xhbridge.PanelNewRing(400)
 	pn := xhbridge.PanelNew(xhbridge.PanelConfig{
-		Pool:       p,
-		Upstream:   up,
-		Scheduler:  sch,
-		AuthDir:    authDir,
-		APIKey:     "",
-		BindAll:    false,
-		Version:    Version,
-		Logs:       logs,
-		Models:     srv.Models,
-		Usage:      usageRec,
-		ConfigPath: cfgPath,
+		Pool:      p,
+		Upstream:  up,
+		Scheduler: sch,
+		AuthDir:   authDir,
+		APIKey:    "",
+		BindAll:   false,
+		Version:   Version,
+		// 浏览器 OAuth 环回回调基址（2026-12-02）：afree 进程内托管面板，引擎
+		// 自身不监听（Listen=""），但官方授权页只认 http://127.0.0.1:<port>/
+		// auth/callback 这一精确形状。取 afree 实际监听端口，回调路由由
+		// MountMisakanoPanels 在根路径单独转发给本面板（见 ServeAuthCallback）。
+		CallbackBase: fmt.Sprintf("http://127.0.0.1:%d", kit.ProxyPort()),
+		Logs:         logs,
+		Models:       srv.Models,
+		Usage:        usageRec,
+		ConfigPath:   cfgPath,
 		LoadConfig: func() (any, error) {
 			subMu.Lock()
 			defer subMu.Unlock()
@@ -451,6 +456,23 @@ func (s *Subsystem) AdminHandler() http.HandlerFunc {
 		r2.RemoteAddr = "127.0.0.1:0"
 		h(rw, r2)
 	}
+}
+
+// ServeAuthCallback 把浏览器 OAuth 回调转给 vendor 面板的 GET /auth/callback
+// （2026-12-02）。官方授权页只认 http://127.0.0.1:<port>/auth/callback 这个
+// 精确根路径；AdminHandler 的重写只覆盖 /admin/xhxwork/* → /panel/*，够不到
+// vendor 的根路由，因此由 afree 根 mux 单独挂载并调用本方法。
+// 无鉴权是 vendor 的设计：state 是 32 字节随机数、15 分钟内一次性有效。
+func (s *Subsystem) ServeAuthCallback(rw http.ResponseWriter, r *http.Request) {
+	if s == nil || s.Pnl == nil {
+		http.NotFound(rw, r)
+		return
+	}
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/auth/callback"
+	r2.URL.RawPath = ""
+	r2.RemoteAddr = "127.0.0.1:0"
+	s.Pnl.ServeHTTP(rw, r2)
 }
 
 // ServeChat 进程内转发：body 已读，model 前缀翻译后进引擎 /v1/chat/completions。

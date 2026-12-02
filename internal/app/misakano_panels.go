@@ -48,6 +48,17 @@ func MountMisakanoPanels(mux *http.ServeMux) {
 	mux.Handle("/admin/traework/", panel.AdminAuthMiddleware(traeworkAdminHandler()))
 	mux.Handle("/admin/xhxwork/", panel.AdminAuthMiddleware(xhxworkAdminHandler()))
 	mux.Handle("/admin/loomy/", panel.AdminAuthMiddleware(loomyAdminHandler()))
+	// xhxwork 浏览器 OAuth 回调：官方授权页只认 127.0.0.1:<port>/auth/callback
+	// 这个精确根路径；/admin/xhxwork/ 的前缀重写够不到 vendor 的根路由，必须
+	// 单独暴露（2026-12-02）。state 随机一次性，vendor 设计为无会话鉴权。
+	mux.HandleFunc("/auth/callback", func(w http.ResponseWriter, r *http.Request) {
+		s := xhxwork.Current()
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.ServeAuthCallback(w, r)
+	})
 }
 
 func traeworkAdminHandler() http.HandlerFunc { return traework.Current().AdminHandler() }
@@ -506,15 +517,31 @@ func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
 		return
 	}
+	bindings := loomy.LoomyProxyBindingsSnapshot()
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, a := range s.Pool.All() {
-		rows = append(rows, misakanoAccountRow{
+		// 积分口径与 vendor 面板一致：available = 当前可用总额（缺失回落 balance）；
+		// realm 恒 cn（引擎只有国内站）。此前 loomy 行不带 detail/绑定，保存后
+		// 重拉账号表读回空值，界面表现为"改代理/昵称丢失"（2026-12-02）。
+		detail := map[string]any{"realm": "cn", "credit_unit": "points"}
+		if a.Available != nil {
+			detail["credits"] = *a.Available
+		} else if a.Balance != nil {
+			detail["credits"] = *a.Balance
+		}
+		row := misakanoAccountRow{
 			ID:       a.Name,
 			Nickname: a.Remark,
 			Disabled: !a.Enabled,
 			Cooling:  a.Paused,
 			Routing:  loomy.RoutingEnabled(a.Name),
-		})
+			Detail:   detail,
+		}
+		if b, bound := bindings[a.Name]; bound && (b.Main != "" || b.Backup != "") {
+			row.ProxyMain = b.Main
+			row.ProxyBackup = b.Backup
+		}
+		rows = append(rows, row)
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
 		"accounts": rows,
@@ -679,6 +706,20 @@ func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// traework/xhxwork 同构：透传 vendor RestartFields 语义的重启提示。
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
+}
+
+// handleMisakanoModels 平台段模型目录：与 /v1/models 同口径（平台段 + 封禁/
+// 黑名单过滤），但只计算该平台——面板一次请求不该聚合全部平台目录
+// （2026-12-02：此前误用 /admin/api/models 的 Cline 专用目录，三平台段恒空）。
+// 刷新按钮先预热 vendor 引擎缓存再调本端点。
+func handleMisakanoModels(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		models := platformModelEntries(kind)
+		if models == nil {
+			models = []map[string]any{}
+		}
+		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"models": models}})
+	}
 }
 
 // readJSONBody 限长 JSON 解码（1MB；管理 API 无更大合法体）。

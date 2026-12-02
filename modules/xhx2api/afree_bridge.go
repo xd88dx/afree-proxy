@@ -13,6 +13,7 @@
 package xhbridge
 
 import (
+	"context"
 	_ "embed"
 
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/auth"
@@ -82,3 +83,7 @@ func SetPoolRoutingAllowed(f func(uid string) bool) { pool.RoutingAllowed = f }
 // SetAccountAddedHook 注入新增身份钩子（pool.AccountAddedHook）：auth 文件
 // 入池成功后回调宿主——新增身份默认禁用的初始落点。
 func SetAccountAddedHook(f func(uid string)) { pool.AccountAddedHook = f }
+
+// SetAfreeAccountObserver 注入选号观测钩子（server.AfreeAccountObserver）：
+// 每次选中账号后回调宿主，填统一请求日志的账号/出口列。nil = 上游原样。
+func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) { server.AfreeAccountObserver = f }

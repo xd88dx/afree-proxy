@@ -388,6 +388,7 @@ func (h *Handler) chatOnce(w http.ResponseWriter, r *http.Request, req map[strin
 		}
 		tried = append(tried, acc.Name)
 		lastAcc = acc
+		observeAccount(r.Context(), acc)
 		opts := h.Pool.Options()
 		resp, err := h.Upstream.Do(r.Context(), http.MethodPost, "chat/completions", acc.Session, req, extra)
 		if err != nil {
@@ -529,6 +530,7 @@ func (h *Handler) collectStream(ctx context.Context, req map[string]any, model, 
 		}
 		tried = append(tried, acc.Name)
 		started := time.Now()
+		observeAccount(ctx, acc)
 
 		// per-账号出口绑定(afree L2c):钩子按账号名解析 RT 并挂进 ctx;
 		// fail-closed 时该账号本次请求失败,不回退其他出口/直连。
@@ -614,6 +616,7 @@ func (h *Handler) chatStream(w http.ResponseWriter, r *http.Request, req map[str
 		}
 		tried = append(tried, acc.Name)
 		lastAcc = acc
+		observeAccount(r.Context(), acc)
 		resp, err := h.Upstream.Do(r.Context(), http.MethodPost, "chat/completions", acc.Session, req, extra)
 		if err != nil {
 			h.Pool.Release(acc)
@@ -768,6 +771,7 @@ func (h *Handler) responsesStream(w http.ResponseWriter, r *http.Request, chatRe
 			break
 		}
 		tried = append(tried, a.Name)
+		observeAccount(r.Context(), a)
 		acc = a
 		rs, err := h.Upstream.Do(r.Context(), http.MethodPost, "chat/completions", a.Session, sreq, extra)
 		if err != nil {
@@ -917,6 +921,7 @@ func (h *Handler) anthropicStream(w http.ResponseWriter, r *http.Request, chatRe
 			break
 		}
 		tried = append(tried, a.Name)
+		observeAccount(r.Context(), a)
 		acc = a
 		rs, err := h.Upstream.Do(r.Context(), http.MethodPost, "chat/completions", a.Session, sreq, extra)
 		if err != nil {
@@ -1025,6 +1030,7 @@ func (h *Handler) passthrough(suffix, kind string) http.HandlerFunc {
 			}
 			tried = append(tried, acc.Name)
 			lastAcc = acc
+			observeAccount(r.Context(), acc)
 			resp, err := h.Upstream.Do(r.Context(), http.MethodPost, suffix, acc.Session, payload, nil)
 			if err != nil {
 				h.Pool.Release(acc)

@@ -116,7 +116,7 @@ func traeworkCaller(model string) (platformChatCall, bool) {
 		if eng, ok := traework.ToEngineModel(model); ok {
 			params["model"] = eng
 		}
-		return callInprocess(traeworkInprocessHTTP, traeworkInprocessBase, params)
+		return callInprocess(ctx, traeworkInprocessHTTP, traeworkInprocessBase, params)
 	}), true
 }
 
@@ -136,7 +136,7 @@ func xhxworkCaller(model string) (platformChatCall, bool) {
 		if eng, ok := xhxwork.ToEngineModel(model); ok {
 			params["model"] = eng
 		}
-		return callInprocess(xhxworkInprocessHTTP, xhxworkInprocessBase, params)
+		return callInprocess(ctx, xhxworkInprocessHTTP, xhxworkInprocessBase, params)
 	}), true
 }
 
@@ -157,7 +157,7 @@ func loomyCaller(model string) (platformChatCall, bool) {
 		if bare, ok := loomy.StripModel(model); ok {
 			params["model"] = bare
 		}
-		return callInprocess(loomyInprocessHTTP, loomyInprocessBase, params)
+		return callInprocess(ctx, loomyInprocessHTTP, loomyInprocessBase, params)
 	}), true
 }
 
@@ -172,12 +172,13 @@ func misakanoStreamCaller(model string, do func(ctx context.Context, params map[
 }
 
 // callInprocess 组请求 → 域包管道 client → 非 200 收敛为 upstreamHTTPError。
-func callInprocess(client *http.Client, base string, params map[string]any) (*http.Response, func(map[string]any), error) {
+// ctx 用入站请求 ctx（日志槽位/客户端取消随管道进引擎；此前 Background 两者皆失）。
+func callInprocess(ctx context.Context, client *http.Client, base string, params map[string]any) (*http.Response, func(map[string]any), error) {
 	body, err := json.Marshal(params)
 	if err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		base+"/v1/chat/completions", bytesReader(body))
 	if err != nil {
 		return nil, nil, err
@@ -217,13 +218,22 @@ func traeworkModelEntries() []map[string]any {
 		} else {
 			eng = traework.PrefixCN + ":" + id
 		}
-		out = append(out, map[string]any{
+		// 面板模型区要展示倍率/上下文/思考档（与 WorkBuddy 目录同信息密度）：
+		// /v1/models 仍由 normalizeModelEntry 收口成 7 字段，这里只是把 vendor
+		// 富字段继续带下去（平台段端点不过归一化，见 PlatformModelEntries）。
+		e := map[string]any{
 			"id":      eng,
 			"object":  "model",
 			"created": time.Now().UnixMilli(),
 			"status":  "active",
 			"cost":    "free",
-		})
+		}
+		for _, k := range []string{"credit_rate", "free", "context_length", "reasoning_effort_config"} {
+			if v, ok := m[k]; ok {
+				e[k] = v
+			}
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -240,13 +250,19 @@ func xhxworkModelEntries() []map[string]any {
 		if !ok {
 			continue
 		}
-		out = append(out, map[string]any{
+		e := map[string]any{
 			"id":      eng,
 			"object":  "model",
 			"created": time.Now().UnixMilli(),
 			"status":  "active",
 			"cost":    "free",
-		})
+		}
+		for _, k := range []string{"credits", "credit_rate", "base_credits", "billing_status", "context_length", "reasoning_effort_config"} {
+			if v, ok := m[k]; ok {
+				e[k] = v
+			}
+		}
+		out = append(out, e)
 	}
 	return out
 }

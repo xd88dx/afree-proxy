@@ -28,9 +28,9 @@ import (
 
 	"afree-proxy/internal/loomy"
 
-	lmbridge "github.com/misakano7545/loomy2api-panel"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/xhxwork"
+	lmbridge "github.com/misakano7545/loomy2api-panel"
 )
 
 // platformEgress 按平台解析出口 URL（空串 = 直连；ok=false = fail-closed）。
@@ -83,8 +83,19 @@ func (e egressRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	tr := cli.Transport
 	start := time.Now()
 	resp, err := tr.RoundTrip(req)
-	recordProxyOutcome(e.kind, url, err == nil, err, time.Since(start).Milliseconds())
-	return resp, err
+	if err != nil {
+		recordProxyOutcome(e.kind, url, false, err, time.Since(start).Milliseconds())
+		return nil, err
+	}
+	// vendor 显式发 Accept-Encoding（指纹），net/http 不会自动解压；原本由
+	// vendor wire.go 的 decodeBody 处理，afree 替换 HTTP 字段后必须在这里补上，
+	// 否则 Brotli 响应会以二进制进 JSON 解析（2026-12-02 traework 模型表实测）。
+	resp, derr := decodeEgressBody(resp)
+	recordProxyOutcome(e.kind, url, derr == nil, derr, time.Since(start).Milliseconds())
+	if derr != nil {
+		return nil, derr
+	}
+	return resp, nil
 }
 
 // errNoUsableEgress 出口全不可用（fail-closed 语义，不回退直连）。
@@ -106,6 +117,10 @@ func applyPlatformEgress() {
 	applyXhxworkEgress()
 	applyLoomyEgress()
 	initLoomyEgressRebind()
+	// 统一请求日志观测（2026-12-02）：vendored 选号后回调，回填账号/出口两列。
+	traework.EnableLogObserver()
+	xhxwork.EnableLogObserver()
+	loomy.EnableLogObserver()
 }
 
 func applyTraeworkEgress() {

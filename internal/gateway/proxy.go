@@ -3116,7 +3116,11 @@ func servedModelEntries() []map[string]any {
 	// 否则客户端（含 new-api 渠道映射）会反复选中它、每次都吃一轮无谓失败。
 	// 面板「收费模型」区仍可见，可测试/解禁。平台封禁同理（整平台摘除，
 	// combo 别名按声明平台判），面板各平台页的模型目录仍可见。
-	nowMs := time.Now().UnixMilli()
+	return filterServedEntries(data)
+}
+
+// visibleModelEntries 目录可见性过滤：平台封禁 + 模型黑名单。保留 vendor 富字段。
+func visibleModelEntries(data []map[string]any) []map[string]any {
 	kept := data[:0]
 	for _, m := range data {
 		if id, _ := m["id"].(string); id != "" {
@@ -3127,9 +3131,38 @@ func servedModelEntries() []map[string]any {
 				continue
 			}
 		}
-		kept = append(kept, normalizeModelEntry(m, nowMs))
+		kept = append(kept, m)
 	}
 	return kept
+}
+
+// filterServedEntries /v1/models 出口：可见性过滤 + 条目归一化（对外 7 字段契约）。
+func filterServedEntries(data []map[string]any) []map[string]any {
+	nowMs := time.Now().UnixMilli()
+	kept := visibleModelEntries(data)
+	for i := range kept {
+		kept[i] = normalizeModelEntry(kept[i], nowMs)
+	}
+	return kept
+}
+
+// PlatformModelEntries 单平台段目录（面板模型区端点用）：只计算该平台，避免为
+// 一次面板请求聚合全部平台（Cline 同步/各平台动态拉取）。可见性口径与
+// /v1/models 一致，但**不做 7 字段归一化**——面板要展示倍率/上下文/思考档，
+// 与 WorkBuddy 目录同信息密度（2026-12-02）。
+func PlatformModelEntries(kind string) []map[string]any {
+	var data []map[string]any
+	switch kind {
+	case "traework":
+		data = traeworkModelEntries()
+	case "xhxwork":
+		data = xhxworkModelEntries()
+	case "loomy":
+		data = loomyModelEntries()
+	default:
+		return nil
+	}
+	return visibleModelEntries(data)
 }
 
 // normalizeModelEntry /v1/models 条目归一化（2026-11-28 用户定）：全平台统一

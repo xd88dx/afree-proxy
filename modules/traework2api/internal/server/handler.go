@@ -905,6 +905,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if tr := traceFrom(r); tr != nil && tr.Account == "" {
 			tr.Account = accountLabel(acct.UID, acct.Nickname)
 		}
+		if AfreeAccountObserver != nil {
+			AfreeAccountObserver(r.Context(), acct)
+		}
 		// defer 而不是顺序调用：attempt 内任何 panic（上游客户端、续写器）都会跳过顺序
 		// 调用，把这一号的在途名额永久漏掉；闭包让每个号各 defer 一次。
 		var done bool

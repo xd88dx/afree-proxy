@@ -69,6 +69,9 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 
 func servedModelEntries() []map[string]any { return gateway.ServedModelEntries() }
 
+// platformModelEntries 单平台段目录（misakano 面板模型区端点用）。
+func platformModelEntries(kind string) []map[string]any { return gateway.PlatformModelEntries(kind) }
+
 func servedModelOf(resp map[string]any, requested string) string {
 	return gateway.ServedModelOf(resp, requested)
 }

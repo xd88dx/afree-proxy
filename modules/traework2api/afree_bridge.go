@@ -13,6 +13,7 @@
 package twbridge
 
 import (
+	"context"
 	"net/http"
 
 	"traework2api/internal/auth"
@@ -88,3 +89,7 @@ func SetAccountAddedHook(f func(uid string)) { pool.AccountAddedHook = f }
 // SetUpstreamDiscoveryHTTP 注入发现出站钩子（upstream.DiscoveryHTTPClient）：
 // host 发现请求经宿主解析的出口客户端发出。
 func SetUpstreamDiscoveryHTTP(f func() *http.Client) { upstream.DiscoveryHTTPClient = f }
+
+// SetAfreeAccountObserver 注入选号观测钩子（server.AfreeAccountObserver）：
+// 每次选中账号后回调宿主，填统一请求日志的账号/出口列。nil = 上游原样。
+func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) { server.AfreeAccountObserver = f }
