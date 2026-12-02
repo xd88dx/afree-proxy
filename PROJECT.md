@@ -383,3 +383,53 @@ grep -o 'placeholder="[^"]\+"' internal/panel/html.go | sed 's/^placeholder="//;
 ## 9. 面板凭据表格对齐约定（2026-10-29 用户定）
 
 6 个平台的账号/key 表（tbody id：`accountTableBody` / `traeAccountsBody` / `ocKeysBody` / `wbAccountsBody` / `otherKeysBody` / `freepiKeysBody`）：**所有列的表头与内容居中，唯独账号/Key 列（各表第 2 列）表头居中、内容左对齐**。实现集中在 `internal/panel/html.go` 的 CSS 追加段（`table:has(#xxxBody) th` + `#xxxBody td` + `td:nth-child(2)` 左对齐覆盖）；flex 容器（状态列的竖排栈、签到竖徽章）`text-align` 管不到，用 `justify-content:center` 单独处理。新增平台表格时把 tbody id 加进该规则，不要逐 td 写内联样式。
+
+## 10. 审计遗留台账(2026-12-02 用户定:先记录,处理方案见各条)
+
+来自 docs/AUDIT-2026-12-02-ccd974e-to-HEAD.md §5 与用户质询确认的遗留项。每项附已核实的代码事实与处理方案;**动手前按各项「判据」复核现场,不得凭本台账直接改**。
+
+### L1 misakano 三平台 afree 增量配置迁顶层(用户已定性:布局选错层)
+
+- **事实**:wb/旧 trae 的 afree 增量在顶层(`wkbd-config.json`/`trae-config.json`),manifest 顶层 glob(`*-config.json`)自动纳管;misakano 增量被 4eb0ae9 放进平台子目录(`traework/tw-config.json`/`xhxwork/xhx-config.json`/`loomy/loomy-config.json`,名字另起),glob 收不到→显式登记是唯一防线,漏登记即监测失明(2026-12-02 审计缺陷 D 的根因)。域包缓存路径:traework.go twConfigPath/xhxwork.go xhConfigPath/loomy.go lmConfigPath。
+- **方案**:三域包 `<x>ConfigPath()` 改顶层 `kit.ResolveDataPath("<platform>-config.json")`;Start 装载前加一次旧路径搬迁(子目录文件存在且顶层不存在→rename,保留旧文件兜底);`internal/app/misakano_backup.go` 的 XConfigPath 包装与 admin_data 清理段自然跟随;manifest 保留显式登记(防御性,删不删皆可——顶层 glob 会收);README/PROJECT 数据目录表同步。
+- **判据**:迁移后生产/测试 DATA_DIR 顶层出现三个新 config 文件、子目录旧文件不再被读写;manifest entries 含新路径;备份导出回放闭环。
+
+### L2 misakano per-账号代理绑定补实现(用户已定性:移植遗漏,非不可实现)
+
+- **事实**:wb 绑定能力来自 vendor 上游自带 `ProxyFor ProxyFunc` 钩子(modules/workbuddy2api/internal/upstream/client.go:964,per-request 按 *auth.Auth 解析);misakano 三树无此机制,但出站收敛点各仅 1-2 处(traework doJSON:312/doJSONBalance:1497、xhx httpClient:423/streamClient:686、loomy HTTP.Do:141),且出站方法均持 *auth.Auth(ChatStream/FetchModels/RefreshToken/Checkin*)。2026-12-02 审计按「禁止死配置」摘除了 UI(三 tab 绑定列+两按钮,report §C),注释误写「不可实现」已勘正。
+- **方案**:①vendor 三树注入 ProxyFunc 式钩子(var 钩子 + 收敛点判定,锚点登记进 scripts/vendor_misakano_panels.py,EXTRA_ROOT_PRESERVE 不覆盖);②afree 绑定存储(意志文件 bindings 段,键=uid/账号名);③恢复面板绑定列+saveMisakanoEdits 提交+accounts/proxy 端点;④failover_bindings.go 三平台适配器换真实现(Pairs/Rebind/RebindAll);⑤ruleKindsFor 已放行无需再动;⑥测试(解析/主备 fail-closed/与走池开关交互/禁用账号跳过)。
+- **判据**:面板选出口→保存→重载仍在;请求经绑定出口发出(recordProxyOutcome 可见);换订阅出口后绑定跟随 Reanchor。
+
+### L3 misakano 账号级真探活(Test 按钮)
+
+- **事实**:testMisakanoAccount(html.go)现只读本地快照报「可路由(仅本地状态,未发上游探测)」;vendor 真探活端点已确认存在:traework2api 与 xhx2api 面板均有 `POST /panel/api/accounts/{uid}/balance`(panel.go:100/109,单账号余额探测);loomy 是 account 服务客户端(accClient,余额/配额接口)。模型级真探测已由 MisakanoProbeModel 覆盖(黑名单 Test 面,2026-12-02 修)。
+- **方案**:afree 侧加 `POST /admin/api/<x>/accounts/test` 端点:traework/xhx 经 mkPanelApi 代理到 vendor 单账号 balance 端点(带 withAuth cookie,挂载层已补环回);loomy 经 accClient 余额接口(或引导源面板);前端 testMisakanoAccount 改调新端点,结果按 vendor 响应展示(真余额/真实错误)。批量 Test all 同理走 vendor `POST /panel/api/balance`。
+- **判据**:Test 按钮返回真实上游数据;死凭据报上游原话而非「可路由」。
+
+### L4 loomy accClient 出口盲区
+
+- **事实**:loomy 账号服务客户端(account.NewClient,account.go:85-94)自建 `&http.Client{Timeout:30s}` 走 `cfg.Proxy`(引擎配置的静态代理),不经 afree 动态出口——走池开关/隔离/DISABLE_DIRECT 对该链路不生效(与 traework/xhx 的 s.Up 已接管不一致)。构造点 internal/loomy/loomy.go:324(Start)与热改路径。
+- **方案**:与 L2 同沟——afree 注入 HTTP 客户端覆盖(门面导出 account 客户端的 HTTP 字段已公开,直接 `accClient.HTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindLoomy}}`,Timeout 30s 保留),Start 与 egressRebind 两处挂。
+- **判据**:loomy 账号服务请求在 recordProxyOutcome 的 loomy kind 下可见;DISABLE_DIRECT=true 时该链路 fail-closed。
+
+### L5 egress header_timeout 热改不生效
+
+- **事实**:vendor SetTimeouts→setHeaderTimeout(traework client.go:1855-1867)对 Transport 走 `SetResponseHeaderTimeout` 接口断言;afree 的 egressRoundTripper 内层是 ClientForProfile 的**全局共享缓存 Transport**(pool_client.go,按 proxyURL+profile 键全平台复用)——热改会跨平台竞态,故 2026-12-02 审计决定不做,注释固化(traework_egress.go applyPlatformEgress 头注释)。后果:upstream.header_timeout_seconds 改后需重启生效;SSE 流内空闲由引擎 idle 看门狗兜底,影响面=首字节等待上限。
+- **方案(候选,按需)**:A. 维持现状(重启生效,文档已写明)——零风险;B. egressRoundTripper 实现 SetResponseHeaderTimeout 接口,转发到「当前解析出的出口 client」——热改即时生效但仍落在共享 Transport(竞态未消,不推荐);C. 每平台克隆独立 Transport——内存与连接池开销换隔离,彻底解。
+- **判据(若做 B/C)**:改 header_timeout 保存后,在途新请求立即按新值执行。
+
+### L6 vendor NormalizeIPBlacklist CIDR 未 Unmap(厂商分歧)
+
+- **事实**:modules/workbuddy2api/internal/livecfg/livecfg.go NormalizeIPBlacklist 的 CIDR 分支 `p.Masked()` 未 `p.Unmap()`(裸 IP 分支有 Unmap);Blocks 对客户端地址已 Unmap。后果:写成 v4-mapped IPv6 CIDR(::ffff:1.2.3.0/120)永不命中;常规 v4 写法(1.2.3.0/24)不受影响。属 vendored 上游行为,afree 未改写。
+- **方案**:按「厂商分歧倾向只报告」维持不改;路径=向 workbuddy2api-panel 上游反馈,或合并线吸收上游修复后随线跟进。若生产实际用到 v4-mapped 写法(目前未观察到),再议本仓侧分歧补丁(须登记 vendor 分歧台账+vendor 脚本锚点)。
+- **判据**:上游修复后 `::ffff:1.2.3.0/120` 形态条目可命中 v4 客户端。
+
+### L7 存量 trae combo 别名清理
+
+- **事实**:platformHasRoutableCredential(platform_routability.go:14)对未注册平台返回 true→存量 combos.json 里的 `platform:"trae"` 别名仍进 /v1/models(经 resolveCombo→请求时 400,因为 tacn/tagb 已不在目录);combos.go 的 ImportCombosBackup 在**导入时**剔除旧 trae combo,但本机已落盘存量不经导入路径,无清理。用户数据,代码侧不强清(2026-12-02 报告 R5 口径)。
+- **方案**:运营手动清理——面板「自定义别名」页删除 platform=trae 的条目(判据:目标形如 tacn:/tagb: 前缀,2026-11-30 换线后必 400);或下次全量备份导入时被 ImportCombosBackup 自动剔除。不做代码强清。
+- **判据**:/v1/models 不再出现指向 tacn:/tagb: 的别名条目。
+
+### 优先级建议(2026-12-02)
+
+L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ L2(绑定补实现,最大)→ L5/L6/L7(维持/等上游/手动)。
