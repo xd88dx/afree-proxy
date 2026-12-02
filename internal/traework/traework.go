@@ -43,6 +43,7 @@ type Subsystem struct {
 	Up     *twbridge.UpClient
 	Srv    *twbridge.Handler
 	Pnl    *twbridge.Panel
+	Usage  *twbridge.UsageRec
 	Cancel context.CancelFunc
 }
 
@@ -119,6 +120,10 @@ func SetDiscoveryHTTP(f func() *http.Client) { discoveryResolver = f }
 type twConfigData struct {
 	UseProxies *bool           `json:"useProxies,omitempty"`
 	Routing    map[string]bool `json:"routing,omitempty"`
+	// MaxOnly 模型目录「筛选Max模型」开关（2026-12-03 用户定，对齐 Cline
+	// catalogFeedOnly）：开 = 对外目录只提供 id 以 max 结尾的模型（后缀匹配），
+	// /v1/models、面板目录与请求闸同源；关 = 全部模型。
+	MaxOnly bool `json:"maxOnly,omitempty"`
 	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
 	// 键 = uid;读写经 egress_binding.go 的绑定层(twProxyMu)。
 	Bindings map[string]TraeworkProxyBinding `json:"bindings,omitempty"`
@@ -250,6 +255,29 @@ func SetUseProxies(v *bool) {
 	loadTwConfigLocked()
 	twCfg.UseProxies = v
 	saveTwConfigLocked()
+}
+
+// MaxOnlyEnabled 报告「筛选Max模型」开关（缺省 false = 全量模型）。
+func MaxOnlyEnabled() bool {
+	twCfgMu.Lock()
+	defer twCfgMu.Unlock()
+	loadTwConfigLocked()
+	return twCfg.MaxOnly
+}
+
+// SetMaxOnly 改「筛选Max模型」开关并落盘。
+func SetMaxOnly(v bool) {
+	twCfgMu.Lock()
+	defer twCfgMu.Unlock()
+	loadTwConfigLocked()
+	twCfg.MaxOnly = v
+	saveTwConfigLocked()
+}
+
+// IsMaxModel 模型 id 是否以 max 结尾（「筛选Max模型」唯一口径：网关目录、
+// 面板目录与请求闸共用，避免三处各写一份后缀判断而漂移）。
+func IsMaxModel(id string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(id)), "max")
 }
 
 // accountAdded 新增身份钩子：显式落 false（新增身份默认禁用铁律）。
@@ -404,7 +432,7 @@ func Start() (*Subsystem, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go sch.Run(ctx)
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Cancel: cancel}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Cancel: cancel}
 	sub = s
 	return s, nil
 }
@@ -454,7 +482,10 @@ func saveConfig(raw []byte) ([]string, error) {
 	if sub == nil {
 		return nil, fmt.Errorf("traework: subsystem not started")
 	}
-	next, err := twbridge.ConfigParseBody(sub.Cfg, raw)
+	// 先克隆基线再落盘/热生效：若先 *sub.Cfg = *next 再比较，bound 与 next
+	// 指向同一份值，RestartFields 永远为空（2026-12-02 修复）。
+	bound := sub.Cfg.Clone()
+	next, err := twbridge.ConfigParseBody(bound, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +502,7 @@ func saveConfig(raw []byte) ([]string, error) {
 		PromptText:   next.PromptText,
 		MaxFunction:  next.Upstream.MaxFunction,
 	})
-	return twbridge.ConfigRestart(sub.Cfg, next), nil
+	return twbridge.ConfigRestart(bound, next), nil
 }
 
 // AdminHandler 把源面板挂到 /admin/traework/ 下（wb 同款路径重写）。

@@ -86,6 +86,10 @@ type Status struct {
 	CheckinCooling bool      `json:"checkin_cooling,omitempty"`
 	CheckinUntil   time.Time `json:"checkin_until,omitempty"`
 	CheckinReason  string    `json:"checkin_reason,omitempty"`
+	// CheckinDay/CheckinOK：最近一次签到结果（自然日 + 成功/失败），面板
+	// 「今日已签/未签」徽章用；调度器/手动签到都会写，重启后仍在。
+	CheckinDay string `json:"checkin_day,omitempty"`
+	CheckinOK  bool   `json:"checkin_ok,omitempty"`
 }
 
 type entry struct {
@@ -104,6 +108,9 @@ type entry struct {
 	// 签到域冷却，与网关冷却（until/reason）分开：前者只挡签到轮次。
 	coolUntil  time.Time
 	coolReason string
+	// 最近一次签到结果（自然日 + 成功/失败），Status 透出给面板徽章。
+	checkinDay string
+	checkinOK  bool
 	disabled   bool
 	reason     string
 	until      time.Time
@@ -198,6 +205,9 @@ type stateAccount struct {
 	Until         time.Time `json:"until,omitempty"`
 	CoolUntil     time.Time `json:"checkin_until,omitempty"`
 	CoolReason    string    `json:"checkin_reason,omitempty"`
+	// 最近一次签到结果（自然日 + 成功/失败），面板徽章用。
+	CheckinDay string `json:"checkin_day,omitempty"`
+	CheckinOK  bool   `json:"checkin_ok,omitempty"`
 	// 连败/退避档位要持久化：重启丢掉退避档位等于每次重启都给故障号一次免费重试。
 	Breaker  int `json:"breaker_streak,omitempty"`
 	Soft     int `json:"soft_streak,omitempty"`
@@ -861,6 +871,20 @@ func (p *Pool) ClearCheckinCooldown(uid string) {
 	p.saveLocked()
 }
 
+// NoteCheckin 记录最近一次签到结果（自然日 + 成功/失败），面板徽章用。
+// 调度器/手动签到都汇到 CheckinUID，由它调用；重启后从 state.json 恢复。
+func (p *Pool) NoteCheckin(uid string, ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok2 := p.byUID[uid]
+	if !ok2 {
+		return
+	}
+	e.checkinDay = time.Now().Format("2006-01-02")
+	e.checkinOK = ok
+	p.saveLocked()
+}
+
 // CheckinCooling 报告账号是否处于签到域冷却中（自动签到轮次据此跳过）。
 func (p *Pool) CheckinCooling(uid string) bool {
 	p.mu.RLock()
@@ -1039,6 +1063,8 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		CheckinCooling: !e.coolUntil.IsZero() && now.Before(e.coolUntil),
 		CheckinUntil:   e.coolUntil,
 		CheckinReason:  e.coolReason,
+		CheckinDay:     e.checkinDay,
+		CheckinOK:      e.checkinOK,
 	}
 }
 
@@ -1075,6 +1101,8 @@ func (p *Pool) load() {
 			until:            s.Until,
 			coolUntil:        s.CoolUntil,
 			coolReason:       s.CoolReason,
+			checkinDay:       s.CheckinDay,
+			checkinOK:        s.CheckinOK,
 			breakerStreak:    s.Breaker,
 			softStreak:       s.Soft,
 			degradeCount:     s.Degrade,
@@ -1102,6 +1130,8 @@ func (p *Pool) saveLocked() {
 			Until:         e.until,
 			CoolUntil:     e.coolUntil,
 			CoolReason:    e.coolReason,
+			CheckinDay:    e.checkinDay,
+			CheckinOK:     e.checkinOK,
 			Breaker:       e.breakerStreak,
 			Soft:          e.softStreak,
 			Degrade:       e.degradeCount,

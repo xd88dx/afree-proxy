@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/panel"
@@ -78,6 +79,14 @@ type misakanoAccountRow struct {
 	ProxyBackup string `json:"proxy_backup,omitempty"` // per-账号绑定备出口
 	Credits     any    `json:"credits,omitempty"`
 	Detail      any    `json:"detail,omitempty"`
+	// 账号行数据列（2026-12-02 与 WB 对齐）：今日/累计 token、最近成功时间、
+	// 冷却恢复时刻、今日签到结果。
+	TokensToday  int64  `json:"tokensToday,omitempty"`
+	TokensTotal  int64  `json:"tokensTotal,omitempty"`
+	LastUsed     string `json:"lastUsed,omitempty"`
+	CoolingUntil string `json:"cooling_until,omitempty"`
+	CheckinDay   string `json:"checkin_day,omitempty"`
+	CheckinOK    bool   `json:"checkin_ok,omitempty"`
 }
 
 // ---- traework ----
@@ -89,6 +98,7 @@ func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bindings := traework.TraeworkProxyBindingsSnapshot()
+	usages := traework.AccountUsage()
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, st := range s.Pool.List() {
 		row := misakanoAccountRow{
@@ -98,6 +108,17 @@ func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
 			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
 			Routing:  traework.RoutingEnabled(st.UID),
 			Detail:   st,
+			CheckinDay: st.CheckinDay,
+			CheckinOK:  st.CheckinOK,
+		}
+		if st.Cooling && !st.Until.IsZero() {
+			row.CoolingUntil = st.Until.Format(time.RFC3339)
+		}
+		if u, ok := usages[st.UID]; ok {
+			row.TokensToday, row.TokensTotal = u.Today, u.Total
+			if !u.LastUsed.IsZero() {
+				row.LastUsed = u.LastUsed.Format(time.RFC3339)
+			}
 		}
 		if b, bound := bindings[st.UID]; bound && (b.Main != "" || b.Backup != "") {
 			row.ProxyMain = b.Main
@@ -265,6 +286,7 @@ func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
 		"routable":   traework.RoutableCount(),
 		"accounts":   len(s.Pool.List()),
 		"useProxies": traework.UseProxies(),
+		"maxOnly":    traework.MaxOnlyEnabled(),
 	}})
 }
 
@@ -279,11 +301,20 @@ func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
 		return
 	}
-	// 两种形态：{"useProxies": bool}（走池开关快捷保存）或整份引擎 config 补丁。
+	// 两种形态：{"useProxies": bool} / {"maxOnly": bool}（平台开关快捷保存）
+	// 或整份引擎 config 补丁。
 	var probe struct {
 		UseProxies *bool `json:"useProxies"`
+		MaxOnly    *bool `json:"maxOnly"`
 	}
 	_ = json.Unmarshal(raw, &probe)
+	if probe.MaxOnly != nil {
+		// 模型目录「筛选Max模型」（2026-12-03）：落平台意志文件 trae-config.json，
+		// 目录与请求闸由 gateway 侧同源过滤，无需重启。
+		traework.SetMaxOnly(*probe.MaxOnly)
+		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		return
+	}
 	if probe.UseProxies != nil {
 		traework.SetUseProxies(probe.UseProxies)
 		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
@@ -306,6 +337,7 @@ func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bindings := xhxwork.XhxworkProxyBindingsSnapshot()
+	usages := xhxwork.AccountUsage()
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, st := range s.Pool.List() {
 		row := misakanoAccountRow{
@@ -315,6 +347,17 @@ func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
 			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
 			Routing:  xhxwork.RoutingEnabled(st.UID),
 			Detail:   st,
+			CheckinDay: st.CheckinDay,
+			CheckinOK:  st.CheckinOK,
+		}
+		if st.Cooling && !st.Until.IsZero() {
+			row.CoolingUntil = st.Until.Format(time.RFC3339)
+		}
+		if u, ok := usages[st.UID]; ok {
+			row.TokensToday, row.TokensTotal = u.Today, u.Total
+			if !u.LastUsed.IsZero() {
+				row.LastUsed = u.LastUsed.Format(time.RFC3339)
+			}
 		}
 		if b, bound := bindings[st.UID]; bound && (b.Main != "" || b.Backup != "") {
 			row.ProxyMain = b.Main
@@ -518,6 +561,7 @@ func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bindings := loomy.LoomyProxyBindingsSnapshot()
+	usages := loomy.AccountUsage()
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, a := range s.Pool.All() {
 		// 积分口径与 vendor 面板一致：available = 当前可用总额（缺失回落 balance）；
@@ -529,6 +573,8 @@ func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
 		} else if a.Balance != nil {
 			detail["credits"] = *a.Balance
 		}
+		checkinDone := a.CheckinDone()
+		detail["checkin_done"] = checkinDone
 		row := misakanoAccountRow{
 			ID:       a.Name,
 			Nickname: a.Remark,
@@ -536,6 +582,16 @@ func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
 			Cooling:  a.Paused,
 			Routing:  loomy.RoutingEnabled(a.Name),
 			Detail:   detail,
+		}
+		if checkinDone {
+			row.CheckinDay = time.Now().Format("2006-01-02")
+			row.CheckinOK = true
+		}
+		if u, ok := usages[a.Name]; ok {
+			row.TokensToday, row.TokensTotal = u.Today, u.Total
+			if !u.LastUsed.IsZero() {
+				row.LastUsed = u.LastUsed.Format(time.RFC3339)
+			}
 		}
 		if b, bound := bindings[a.Name]; bound && (b.Main != "" || b.Backup != "") {
 			row.ProxyMain = b.Main

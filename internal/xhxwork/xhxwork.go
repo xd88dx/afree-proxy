@@ -45,6 +45,7 @@ type Subsystem struct {
 	Up     *xhbridge.UpClient
 	Srv    *xhbridge.Handler
 	Pnl    *xhbridge.Panel
+	Usage  *xhbridge.UsageRec
 	Cancel context.CancelFunc
 }
 
@@ -373,7 +374,7 @@ func Start() (*Subsystem, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go sch.Run(ctx)
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Cancel: cancel}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Cancel: cancel}
 	sub = s
 	return s, nil
 }

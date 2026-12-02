@@ -618,6 +618,12 @@ func (s *Scheduler) CheckinUID(uid string) (CheckinResult, error) {
 	if checkinErr != nil {
 		res.Reason = checkinErr.Error()
 	}
+	// 记录「今日已签/签到失败」供面板徽章展示（自然日口径；skipped 不记）。
+	if res.Status == "ok" || res.Status == "already" {
+		s.cfg.Pool.NoteCheckin(uid, true)
+	} else if res.Status == "failed" {
+		s.cfg.Pool.NoteCheckin(uid, false)
+	}
 	u, err := s.entUsageOf(uid, a)
 	if err != nil {
 		log.Printf("ent-usage %s: %v", uid, err)

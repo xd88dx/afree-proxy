@@ -204,6 +204,7 @@ func traeworkModelEntries() []map[string]any {
 		return nil
 	}
 	var out []map[string]any
+	maxOnly := traework.MaxOnlyEnabled()
 	for _, m := range sub.Srv.Models() {
 		id, _ := m["id"].(string)
 		// vendored modelList 动态拉取失败时回落 staticModels（裸名）；引擎
@@ -217,6 +218,13 @@ func traeworkModelEntries() []map[string]any {
 			}
 		} else {
 			eng = traework.PrefixCN + ":" + id
+		}
+		// 「筛选Max模型」：开时只对外提供 id 以 max 结尾的模型（2026-12-03
+		// 用户定，对齐 Cline catalogFeedOnly）。目录与请求闸同源：
+		// servedModelEntries 消费本函数，非 max 模型不出现在 /v1/models，
+		// 直接请求也被 modelIsServed 挡回（黑名单表同源，与 Cline 一致）。
+		if maxOnly && !traework.IsMaxModel(eng) {
+			continue
 		}
 		// 面板模型区要展示倍率/上下文/思考档（与 WorkBuddy 目录同信息密度）：
 		// /v1/models 仍由 normalizeModelEntry 收口成 7 字段，这里只是把 vendor

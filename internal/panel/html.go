@@ -142,6 +142,15 @@ h2{font-size:21px;margin-bottom:18px;font-weight:700;letter-spacing:.01em}
 
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--border);font-size:13px;white-space:nowrap}
+/* 凭据表统一对齐（2026-12-02 用户定）：除账号列外，表头与数据全部居中。
+   账号列用 :has(#tbody) 提高优先级，压过上面按 tbody 的通用 th 居中规则。 */
+table.cred-grid th,table.cred-grid td{text-align:center}
+table.cred-grid th:nth-child(2),table.cred-grid td:nth-child(2),
+table:has(#accountTableBody) th:nth-child(2),
+table:has(#ocKeysBody) th:nth-child(2),
+table:has(#wbAccountsBody) th:nth-child(2),
+table:has(#otherKeysBody) th:nth-child(2),
+table:has(#freepiKeysBody) th:nth-child(2){text-align:left}
 th{color:var(--text3);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em}
 tbody tr{transition:.12s}
 tbody tr:hover{background:rgba(255,255,255,.035)}
@@ -1315,6 +1324,8 @@ const I18N = {
   'failed_to_run': { en: 'Failed to run: ', zh: '执行失败：' },
   'saving': { en: 'Saving...', zh: '保存中...' },
   'free': { en: 'free', zh: '免费' },
+  // 上游促销标签的英文原文（WB 国际域）按中文展示；未知标签原样透传。
+  'Free now': { en: 'Free now', zh: '限时免费' },
   'default_tier': { en: 'Default tier', zh: '默认档' },
   'No WorkBuddy models under the current filter': { en: 'No WorkBuddy models under the current filter', zh: '当前筛选下没有 WorkBuddy 模型' },
   'CN model rate filter': { en: 'CN model rate filter', zh: '国内模型倍率筛选' },
@@ -1373,7 +1384,6 @@ const I18N = {
   'level — tiers only, client off kept': { en: 'level — tiers only, client off kept', zh: 'level — 只改档位，保留客户端关闭思考' },
   'all — also override client off': { en: 'all — also override client off', zh: 'all — 连客户端关闭也改写为开启' },
   'Tier policy fills in a thinking tier when the client omits one; override scope only matters when client tiers do not win.': { en: 'Tier policy fills in a thinking tier when the client omits one; override scope only matters when client tiers do not win.', zh: '策略在客户端未传档位时补上思考档位；覆盖作用域仅在客户端档位不优先时才起作用。' },
-  'Upstash Redis mirror, auth dir, and state file are edited in the config file manually (restart items).': { en: 'Upstash Redis mirror, auth dir, and state file are edited in the config file manually (restart items).', zh: 'Upstash Redis 镜像、凭证目录与状态文件路径需手工编辑配置文件（判为重启项）。' },
   'Discard changes': { en: 'Discard changes', zh: '放弃修改' },
   'save_configuration': { en: 'Save configuration', zh: '保存配置' },
   'was': { en: ' (was: ', zh: '（原状态：' },
@@ -1619,6 +1629,8 @@ const I18N = {
   'catalog_metadata_source': { en: 'metadata joined from upstream catalog', zh: '元数据补自上游模型目录' },
   'cline_catalog_feed_only': { en: 'Plugin FREE only', zh: '筛选插件免费' },
   'cline_catalog_feed_only_title': { en: 'The FREE group in the plugin UI is the official recommendation slot (feed free group); when on, only those models are listed.', zh: '插件 UI 的 FREE 组是官方推荐位（feed free 组）；开启后目录仅显示该组模型' },
+  'filter_max_models': { en: 'Filter Max models', zh: '筛选Max模型' },
+  'filter_max_models_title': { en: 'Only show models whose id ends with max (suffix match; minimax-m3 is not matched).', zh: '仅显示 id 以 max 结尾的模型（后缀匹配；minimax-m3 这类包含 max 的不会命中）' },
   'today': { en: 'Today', zh: '今日' },
   'total_1_1': { en: 'total', zh: '累计' },
   'tokens_exact_when_upstream_returns_usage_otherwi': { en: 'tokens (exact when upstream returns usage, otherwise estimated)', zh: 'tokens（上游返回 usage 时精确，否则为估算）' },
@@ -1722,7 +1734,7 @@ const I18N = {
   'send_code': { en: 'Send code', zh: '发送验证码' },
   'phone_number': { en: 'Phone number', zh: '手机号' },
   'add_loomy_account': { en: 'Add Loomy account', zh: '添加 Loomy 账号' },
-  'claim_newbie_tasks': { en: 'Claim newbie tasks', zh: '领新手任务' },
+  'claim_newbie_tasks': { en: 'Newbie tasks', zh: '新手任务' },
   'traework_configuration': { en: 'TraeWork configuration', zh: 'TraeWork 配置' },
   'xhxwork_configuration': { en: 'XhxWork configuration', zh: 'XhxWork 配置' },
   'loomy_configuration': { en: 'Loomy configuration', zh: 'Loomy 配置' },
@@ -1735,7 +1747,6 @@ const I18N = {
   'Model rate filter': { en: 'Model rate filter', zh: '模型倍率筛选' },
   // ---- misakano 面板族配置区文案（2026-12-01 补齐：平台片段静态文本在
   // i18n_audit 盲区，须逐条人工核对）----
-  'Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.': { en: 'Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.', zh: '空闲超时守护长 SSE 流；上方出站身份改动保存后立即生效。' },
   'Picking and pool': { en: 'Picking and pool', zh: '选号与池' },
   'Pick strategy': { en: 'Pick strategy', zh: '选号策略' },
   'Weighted shortlist size': { en: 'Weighted shortlist size', zh: '加权候选短名单大小' },
@@ -1759,7 +1770,6 @@ const I18N = {
   'Send the code, type it in, then confirm.': { en: 'Send the code, type it in, then confirm.', zh: '先发验证码，填入后点确认。' },
   'loomy-version header': { en: 'loomy-version header', zh: 'loomy-version 头' },
   'Auto-fill imodel/ prefix': { en: 'Auto-fill imodel/ prefix', zh: '自动补全 imodel/ 前缀' },
-  'Account bases and signing keys are edited in the config file manually (restart items).': { en: 'Account bases and signing keys are edited in the config file manually (restart items).', zh: '账号服务地址与签名密钥在配置文件手工编辑（需重启项）。' },
   // ---- misakano 添加账号统一弹窗（2026-12-01：两 tab；微信扫码/密码登录按用户定不暴露）----
   'add_traework_account': { en: 'Add TraeWork account', zh: '添加 TraeWork 账号' },
   'add_xhxwork_account': { en: 'Add XhxWork account', zh: '添加 XhxWork 账号' },
@@ -2615,7 +2625,7 @@ async function saveWorkbuddyEdits() {
   clearDirtyMarks('wbAccountsBody', 'wbSaveBtn');
   if (failed) toast(T('failed_to_save') + failed + T('account_s'), 'error');
   else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_edits'), 'success');
+  else toast(T('saved'), 'success');
   await loadWorkbuddyAccounts();
 }
 // stageAllDualSwitches 双开关批量暂存（WorkBuddy 与三平台共用一套语义，
@@ -3282,7 +3292,7 @@ async function saveWorkbuddyConfig() {
     }
     const result = await wbCall('config', {}, collectWorkbuddyConfig());
     const restart = Array.isArray(result.restart_required) ? result.restart_required.length : 0;
-    toast(restart ? T('workbuddy_config_saved_1') + restart + T('restart_items') : T('workbuddy_config_saved'), 'success');
+    toast(restart ? T('saved') + ' (' + restart + T('restart_items') : T('saved'), 'success');
     await loadWorkbuddyConfig();
     // 倍率阈值等影响目录的配置随保存热刷新（目录区不再内嵌独立筛选下拉）
     loadModels();
@@ -3432,7 +3442,7 @@ function enableRowDragReorder(tbodyId, submit, reload) {
     const ids = [...tb.querySelectorAll('tr[data-drag-id]')].map(tr => tr.dataset.dragId);
     try {
       await submit(ids);
-      toast(T('order_saved'), 'success');
+      toast(T('saved'), 'success');
     } catch (err) {
       toast(T('reorder_failed') + err.message, 'error');
     }
@@ -3487,7 +3497,7 @@ function startNickEdit(pen, opts) {
     busy = true;
     try {
       await opts.save(id, v);
-      toast(T('nickname_saved'), 'success');
+      toast(T('saved'), 'success');
       cleanup();
       busy = false;
       opts.reload();
@@ -4096,7 +4106,7 @@ async function saveReorderKeepSec(v) {
   try {
     await api('POST', '/opencode/config/update', { reorderKeepSec: n });
     reorderKeepSecCfg = n;
-    toast(T('latency_keep_threshold_saved'), 'success');
+    toast(T('saved'), 'success');
   } catch (e) {
     toast(T('save_failed') + e.message, 'error');
     syncReorderKeepSecInput();
@@ -4320,8 +4330,19 @@ async function testAllCredentialPlatforms() {
   const banned = [];       // 网关设置里封禁的平台（不对外提供服务）
   const safe = p => Promise.resolve(p).catch(() => {});
   try {
+    // 全量测试依赖各平台列表渲染时写入的快照（accSnapshot/keySnapshot/
+    // wbSnapshot/mkSnapshot/otherKeySnapshot/freepiKeySnapshot）。停在代理池页
+    // 时这些列表可能从没渲染过，必须先拉齐——否则 batchTestX 看到空快照会
+    // 直接判「无可路由凭据」，整平台静默跳过（2026-12-02 修复）。
     await Promise.all([
-      safe(loadOtherConfig()), safe(loadWorkbuddyAccounts()),
+      safe(loadAccounts()),
+      safe(loadOcConfig()),
+      safe(loadWorkbuddyAccounts()),
+      safe(loadMisakanoAccounts('traework')),
+      safe(loadMisakanoAccounts('xhxwork')),
+      safe(loadMisakanoAccounts('loomy')),
+      safe(loadOtherConfig()),
+      safe(loadFreepiConfig()),
     ]);
     const steps = [
       ['Cline', batchTestAccounts],
@@ -4442,7 +4463,7 @@ async function reorderByLatency(kinds) {
     return;
   }
   if (!total) { toast(T('already_bound_in_this_order'), 'info'); return; }
-  toast(T('reordered') + total + T('proxy_binding_s_by_latency_and_saved'), 'success');
+  toast(T('saved'), 'success');
 }
 
 let accSnapshot = {};
@@ -4493,7 +4514,7 @@ async function saveAccountEdits() {
   clearDirtyMarks('accountTableBody', 'accSaveBtn');
   if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
   else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
+  else toast(T('saved'), 'success');
   loadAccounts(); loadStats();
 }
 
@@ -5165,7 +5186,7 @@ async function saveClineCatalogFeedOnly() {
   const cb = _('settingClineCatalogFeedOnly');
   try {
     await api('POST', '/config/update', { clineCatalogFeedOnly: cb.checked });
-    toast(T('cline_catalog_feed_only') + T('saved'), 'success');
+    toast(T('saved'), 'success');
     loadModels();
   } catch (e) {
     cb.checked = !cb.checked;  // 保存失败回滚勾选，避免界面与落盘状态不一致
@@ -5209,7 +5230,7 @@ async function saveHeaders() {
   if (hasEmpty) { toast('Rows with a value but no key were ignored', 'info'); }
   try {
     const d = await api('POST', '/config/update', { headers });
-    toast('Headers saved', 'success');
+    toast(T('saved'), 'success');
     loadConfig();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
@@ -5305,7 +5326,7 @@ function wbRateHTML(m) {
   const base = wbNumber(m.credits);
   const value = rate === null ? '—' : 'x' + rate;
   const old = base !== null && rate !== null && base !== rate ? ' <s style="color:var(--text3)">x' + esc(base) + '</s>' : '';
-  const promo = m.promo_label ? ' <span class="model-tag">' + esc(m.promo_label) + '</span>' : '';
+  const promo = m.promo_label ? ' <span class="model-tag">' + esc(T(m.promo_label)) + '</span>' : '';
   return '<span title="' + esc(m.promo_note || '') + '">' + value + old + promo + '</span>';
 }
 // setWorkbuddyRateFilter 已随目录区内嵌的倍率筛选下拉移除（2026-10-24 UI 统一）：
@@ -5415,12 +5436,12 @@ async function loadModels() {
       const wbBlock = wbModels.length
         ? wbModels.map(m => {
             const rate = wbRate(m);
-            const free = rate === 0 ? '<span class="model-tag free">' + T('free') + '</span>' : '';
+            // 无倍率（nil/0）一律视为免费，免费标签全平台保留（2026-12-02 用户定）。
+            const free = (rate === 0 || rate === null) ? '<span class="model-tag free">' + T('free') + '</span>' : '';
             return row(
               '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1" title="' + esc(m.description || '') + '">' + esc(m.id) + '</span>' +
               free +
               '<span class="model-tag">' + wbRateHTML(m) + '</span>' +
-              '<span class="model-tag" title="' + T('default_tier') + '">' + esc(m.default_effort || '—') + '</span>' +
               wbContextTagHTML(m.context_length, T('maximum_context_length')) +
               banBtn('workbuddy', m.id));
           }).join('')
@@ -5603,8 +5624,12 @@ async function banModel(btn) {
     toast(T('banned') + model, 'success');
     loadModelBlacklist();
     // 按 data-refresh 刷新按钮所在页的模型列表：zen 页刷 OpenCode 页，
-    // 其余（cline/other/动态 label）统一走 loadModels()。
-    if (btn.dataset.refresh === 'zen') loadOcConfig(); else loadModels();
+    // misakano 页刷对应平台目录，freepi 页刷 freepi 配置；其余统一 loadModels()。
+    const refresh = btn.dataset.refresh || '';
+    if (refresh === 'zen') loadOcConfig();
+    else if (refresh === 'freepi') loadFreepiConfig();
+    else if (refresh.indexOf('mk:') === 0) renderMisakanoModels(refresh.slice(3));
+    else loadModels();
   } catch (e) {
     toast(e.message, 'error'); btn.disabled = false;
   }
@@ -5910,7 +5935,7 @@ async function applyPlatformBans() {
   }
   platformBans = new Set(platformBansStaged);
   renderPlatformBan();
-  toast(T('platform_bans_saved') + ' (+' + add.length + ' / -' + del.length + ')', 'success');
+  toast(T('saved'), 'success');
 }
 
 // ========== Config load ==========
@@ -5938,6 +5963,9 @@ async function loadConfig() {
 // Last-seen zen config; the proxy pool fields live on the Proxy pool page now,
 // so saves must carry the cached values instead of removed form inputs.
 let ocCfgCache = {};
+// ocCfgLoaded 只在本页成功拉到配置后为 true：加载失败时缓存为空，保存不得
+// 把空缓存当真实值回传（否则会清空代理池/orgID，2026-12-03 审计修复）。
+let ocCfgLoaded = false;
 // zen key 昵称缓存（2026-11-19 账号列改造）：index→昵称（渲染）/key 明文→昵称
 // （编辑提交随 patch 全量回传）。
 let ocNickCache = {};
@@ -5949,6 +5977,7 @@ async function loadOcConfig() {
     const d = await api('GET', '/opencode/config');
     const c = d.data;
     ocCfgCache = c;
+    ocCfgLoaded = true;
     const ks = c.keyStates || [];
     // 昵称缓存随每轮加载重建（index 键渲染 / key 明文键提交）
     ocNickCache = {}; ocNickByKey = {};
@@ -5991,12 +6020,8 @@ async function saveOcConfig() {
   // 旧 textarea 快照覆盖面板当前的 key 池。
   const body = {
     baseURL: _('ocBaseURL').value.trim(),
-    proxies: ocCfgCache.proxies || [],
-    proxyStrategy: ocCfgCache.proxyStrategy || 'round_robin',
     maxConcurrency: parseInt(_('ocMaxConc').value) || 8,
     retries: parseInt(_('ocRetries').value) || 3,
-    orgID: _('ocOrgID') ? _('ocOrgID').value.trim() : '',
-    pinProxyPerKey: _('ocPinProxy') ? _('ocPinProxy').value === 'true' : true,
     compaction: {
       auto: _('ocCompactAuto').value === 'true',
       buffer: parseInt(_('ocCompactBuffer').value) || 80000,
@@ -6005,9 +6030,20 @@ async function saveOcConfig() {
       maxSummary: parseInt(_('ocMaxSummary').value) || 4096
     },
   };
+  // 代理池与 orgID 只回传“成功加载过”的基线：首次 GET 失败时缓存/表单是
+  // 空的，回传会把磁盘上的池和 orgID 清空（2026-12-03 审计修复）。
+  if (ocCfgLoaded) {
+    body.proxies = ocCfgCache.proxies || [];
+    body.proxyStrategy = ocCfgCache.proxyStrategy || 'round_robin';
+    if (_('ocOrgID')) body.orgID = _('ocOrgID').value.trim();
+  }
+  // pinProxyPerKey 当前没有面板控件：元素不存在时不得用硬编码 true 覆盖
+  // 手改配置（例如出口受限时手动关掉），只有控件存在时才提交。
+  const pinEl = _('ocPinProxy');
+  if (pinEl) body.pinProxyPerKey = pinEl.value === 'true';
   try {
     const d = await api('POST', '/opencode/config/update', body);
-    toast('OpenCode config saved', 'success');
+    toast(T('saved'), 'success');
     loadOcConfig();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
@@ -6146,7 +6182,7 @@ async function saveKeyEdits() {
   clearDirtyMarks('ocKeysBody', 'ocKeysSaveBtn');
   if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
   else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
+  else toast(T('saved'), 'success');
   loadOcConfig();
 }
 
@@ -6528,7 +6564,7 @@ async function saveProxyTestTarget(el) {
   try {
     const d = await api('POST', '/proxypool/test-target', { target: v });
     el.value = d.data.target;
-    toast(T('test_target_saved'), 'success');
+    toast(T('saved'), 'success');
   } catch (e) {
     toast(T('test_target_failed') + e.message, 'error');
     loadProxyPool();
@@ -6645,7 +6681,7 @@ async function saveProxyPool() {
     // 订阅有值时不下发 proxies（后端保留现池，池只由订阅覆盖）
     if (!subUrl) payload.proxies = proxies;
     await api('POST', '/opencode/config/update', payload);
-    toast('Proxy pool saved', 'success');
+    toast(T('saved'), 'success');
     loadProxyPool();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
@@ -6926,7 +6962,7 @@ async function saveProxyRules() {
     }
     await api('POST', '/opencode/config/update', { proxyExclusions: merged, proxyExclusionsAll: globals, proxyBindCaps: caps, zoneRealms: [...zoneRealmsStaged], proxyAutoFailover: af ? af.checked : undefined });
     zoneRealms = [...zoneRealmsStaged];
-    toast(T('saved_proxy_exclusion_rules'), 'success');
+    toast(T('saved'), 'success');
     loadProxyPool();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
@@ -7226,7 +7262,7 @@ async function saveGlobalPolicy() {
     await api('POST', '/loomy/config/update', { useProxies: _('ppLoomy').value === 'true' });
     await api('POST', '/other/config/update', { useProxies: _('ppOther').value === 'true' });
     await api('POST', '/freepi/config/update', { useProxies: _('ppFreepi').value === 'true' });
-    toast('Global policy saved', 'success');
+    toast(T('saved'), 'success');
     loadProxyPool();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
@@ -7355,7 +7391,7 @@ async function saveIsolationOptions() {
   try {
     await api('POST', '/opencode/config/update', { backupProxyEnabled: cb.checked });
     backupProxyOn = cb.checked;
-    toast('Proxy isolation settings saved', 'success');
+    toast(T('saved'), 'success');
     loadProxyPool();
     refreshBindingTables();
   } catch (e) {
@@ -7788,7 +7824,7 @@ async function saveOtherKeyEdits() {
   clearDirtyMarks('otherKeysBody', 'otherKeysSaveBtn');
   if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
   else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
+  else toast(T('saved'), 'success');
   loadOtherConfig(); loadStats();
 }
 
@@ -7994,7 +8030,7 @@ async function saveOtherPlatformOrder() {
   if (!slugs.length) { closeOtherManageDialog(); return; }
   try {
     await api('POST', '/other/platforms/reorder', { slugs: slugs });
-    toast(T('order_saved'), 'success');
+    toast(T('saved'), 'success');
     closeOtherManageDialog();
     await loadOtherConfig();
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
@@ -8126,9 +8162,9 @@ document.addEventListener('click', function (e) {
 // 路由参数名 / 凭据展示字段），表格渲染/启停/绑定/保存逻辑一份实现。
 // 绑定与路由的暂存编辑（markRowDirty 黄底 + Save 提交）与 freepi 同一套体系。
 const MK_PLATFORMS = {
-  traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework', proxy: true },
-  xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork', proxy: true },
-  loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy', proxy: true },
+  traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework', proxy: true, showRate: true },
+  xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork', proxy: true, showRate: true },
+  loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy', proxy: true, showRate: false },
 };
 const mkSnapshot = { traework: {}, xhxwork: {}, loomy: {} };
 // mkRoutable 最近一次账号列表返回的可路由数（模型空态文案据此区分"没有反代账号"
@@ -8200,14 +8236,29 @@ function renderMisakanoKeys(p, accs) {
   tb.innerHTML = accs.map((a, i) => {
     const id = a.id;
     const cool = a.cooling
-      ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>'
+      ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
+        (a.cooling_until ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(a.cooling_until)) + '">' + T('recovers') + esc(fmtShort(a.cooling_until)) + '</div>' : '')
       : (a.disabled
         ? '<span class="status expired"><span class="status-dot expired"></span>' + T('disabled_1_1') + '</span>'
         : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>');
+    // 今日签到徽章（WB 同款竖排样式）：只显示今天的结果，历史失败不常驻。
+    const todayStr = new Date().toLocaleDateString('sv');
+    let checkinV = '';
+    if (a.checkin_day === todayStr) {
+      const ok = a.checkin_ok === true;
+      checkinV = '<div class="' + (ok ? 'status active' : 'status cooldown') + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center">' + esc(ok ? T('checked_in') : T('check_in_failed')) + '</div>';
+    }
     const credits = a.detail && a.detail.credits != null
       ? '<td style="text-align:center;white-space:nowrap" title="' + esc(a.detail.credit_unit === 'usd' ? 'USD' : 'credits') + '"><span class="mono">' +
-        esc(a.detail.credit_unit === 'usd' ? ('$' + fmtNum(a.detail.used_usd) + '/' + fmtNum(a.detail.limit_usd)) : fmtNum(a.detail.credits)) + '</span></td>'
+        esc(a.detail.credit_unit === 'usd' ? ('$' + fmtNum(a.detail.used_usd) + '/' + fmtNum(a.detail.limit_usd)) : fmtNum(a.detail.credits)) +
+        (a.detail.credit_unit !== 'usd' && a.detail.credits_total ? '<span style="color:var(--text3)"> / ' + fmtNum(a.detail.credits_total) + '</span>' : '') +
+        '</span></td>'
       : '<td style="text-align:center">—</td>';
+    // 今日/累计 token 与最近使用（后端按 vendor usage 记账；无数据回落 —）。
+    const tokensCell = (a.tokensToday == null && a.tokensTotal == null)
+      ? '<td style="text-align:center">—</td>'
+      : '<td title="' + T('today') + ' ' + fmtNum(a.tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(a.tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(a.tokensToday) + ' / ' + fmtTokens(a.tokensTotal) + '</td>';
+    const lastUsedCell = '<td class="mono" style="font-size:11px">' + (a.lastUsed ? esc(fmtLastUsed(a.lastUsed)) : '—') + '</td>';
     const routing = a.routing !== false;
     const accEnabled = a.disabled !== true;
     const pMain = a.proxy_main || '';
@@ -8240,8 +8291,9 @@ function renderMisakanoKeys(p, accs) {
         '<span class="nick-name" style="max-width:190px" title="' + esc(nick) + '">' + esc(nick) + '</span>' +
         nickPen(id, nick, T('edit_nickname')) +
       '</div></div></td>' +
-      '<td style="text-align:center">' + cool + '</td>' + credits +
-      '<td style="text-align:center">—</td><td style="text-align:center">—</td>' +
+      '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
+        '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' + cool + '</div>' + checkinV + '</div></td>' + credits +
+      tokensCell + lastUsedCell +
       bind + actions + routingCell + accCell + '</tr>';
   }).join('');
   tb.onclick = e => {
@@ -8279,6 +8331,21 @@ function renderMisakanoKeys(p, accs) {
   };
 }
 
+// setTraeworkMaxOnly 勾选即落盘（对齐 Cline「筛选插件免费」）：开关存
+// trae-config.json 的 maxOnly（GET /traework/config 回填），服务端目录与
+// 请求闸同源过滤——关掉时 /v1/models 与面板目录立刻恢复全量。
+async function setTraeworkMaxOnly(on) {
+  try {
+    await api('POST', '/traework/config/update', { maxOnly: !!on });
+    toast(T('saved'), 'success');
+    renderMisakanoModels('traework');
+  } catch (e) {
+    const cb = _('twMaxOnly');
+    if (cb) cb.checked = !on;  // 保存失败回滚勾选，避免界面与落盘状态不一致
+    toast(T('save_failed') + e.message, 'error');
+  }
+}
+
 // renderMisakanoModels /v1/models 的平台段展示（从网关目录接口拿）。返回条目数，
 // 供刷新按钮提示用。空态区分两种原因：没有可路由账号（模型段被整段闸掉）与
 // 目录尚未同步（点刷新）。
@@ -8290,41 +8357,49 @@ async function renderMisakanoModels(p) {
     // 平台段目录与 /v1/models 同源（后端 handleMisakanoModels 只返回该平台前缀，
     // 已含可路由闸/黑名单）。/admin/api/models 是 Cline 专用目录，不能拿来渲染。
     const d = await api('GET', cfg.api + '/models');
-    const list = (d.data && d.data.models) || [];
+    let list = (d.data && d.data.models) || [];
+    // TraeWork 目录「筛选Max模型」（2026-12-03）：真源在服务端 maxOnly
+    // （目录/请求闸同源过滤）；这里的后缀判断只是兜底——勾选状态已更新而
+    // POST 尚未落盘时（或它先于 config 回填渲染），也不会混入非 max 模型
+    // （minimax-m3 这类包含 max 的不会被误选）。
+    if (p === 'traework') {
+      const cb = _('twMaxOnly');
+      if (cb && cb.checked) list = list.filter(m => String(m.id || '').toLowerCase().endsWith('max'));
+    }
     if (!list.length) {
       box.innerHTML = '<div class="empty">' + T(mkRoutable[p] === 0 ? 'mk_models_need_routing' : 'no_models_refresh_to_sync') + '</div>';
       return 0;
     }
     box.innerHTML = list.map(m => {
       const id = m.id || '';
-      // 倍率/上下文/思考档与 WorkBuddy 目录同口径：credit_rate（traework/xhx）
-      // 或 multiplier（loomy）；0 = 免费（项目既有语义），缺失不造假。
+      // 倍率/上下文与 WorkBuddy 目录同口径：credit_rate（traework/xhx）或
+      // multiplier（loomy）。showRate=false 的平台（loomy）只保留免费标签，
+      // 不显示 x0/xN；倍率数据链路仍在（将来 showRate=true 即恢复）。
       let rate = null;
       if (m.credit_rate !== undefined && m.credit_rate !== null) rate = Number(m.credit_rate);
       else if (m.multiplier !== undefined && m.multiplier !== null) rate = Number(m.multiplier);
       else rate = wbNumber(m.credits);
+      const showRate = cfg.showRate !== false;
       let tags = '';
-      if (rate !== null && Number.isFinite(rate)) {
+      if (showRate && rate !== null && Number.isFinite(rate)) {
         if (rate === 0) {
           // 与 WorkBuddy 同口径：免费 + x0（原倍率划掉）+ 上游限免文案
           const base = wbNumber(m.base_credits);
           tags += '<span class="model-tag free">' + T('free') + '</span>';
           tags += '<span class="model-tag">x0' + (base !== null && base > 0 ? ' <s style="color:var(--text3)">x' + base + '</s>' : '') + '</span>';
-          if (m.free_note) tags += '<span class="model-tag">' + esc(m.free_note) + '</span>';
+          if (m.free_note) tags += '<span class="model-tag">' + esc(T(m.free_note)) + '</span>';
         } else {
           tags += '<span class="model-tag">x' + rate + '</span>';
         }
-      } else if (m.free === true) {
+      } else if (m.free === true || rate === null || rate === 0) {
+        // 无倍率（nil/0）一律视为免费，与 WB 同语义；免费标签全平台保留。
         tags += '<span class="model-tag free">' + T('free') + '</span>';
       }
       if (m.context_length) tags += wbContextTagHTML(m.context_length, T('maximum_context_length'));
-      // 思考档：xhx 是 "low/medium/high"、loomy 是 "low"；traework 的
-      // reasoning_effort_config 是上游原始 JSON（如 {"support_thinking":false}），
-      // 不是档位列表，直接铺出来是垃圾——只在看起来像档位时展示。
-      const eff = m.reasoning_effort_config || m.default_effort || '';
-      if (eff && !/^[\[{]/.test(eff)) tags += '<span class="model-tag" title="' + T('default_tier') + '">' + esc(eff) + '</span>';
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;margin:5px 0;background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:10px">' +
-        '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(id) + '</span>' + tags + '</div>';
+        '<span style="font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(id) + '</span>' + tags +
+        '<button class="btn btn-sm btn-danger" data-bl-ban="1" data-platform="' + esc(p) + '" data-model="' + esc(id) + '" data-refresh="mk:' + esc(p) + '" style="white-space:nowrap">' + T('ban') + '</button>' +
+        '</div>';
     }).join('');
     return list.length;
   } catch (e) {
@@ -8409,7 +8484,7 @@ async function saveMisakanoEdits(p) {
   clearDirtyMarks(cfg.tbody, cfg.tbody.replace('Body', 'SaveBtn'));
   if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
   else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
+  else toast(T('saved'), 'success');
   loadMisakanoAccounts(p);
 }
 
@@ -8472,31 +8547,80 @@ async function testMisakanoAccount(p, id, btn) {
   }
 }
 
+// batchTestMisakanoAccounts 逐行真探活（与 WB Test all 同语义，2026-12-02）：
+// 跳过反代关闭行与网关封禁平台，串行调用单账号余额端点并显示 i/n 进度，
+// 结束汇总 ok/冷却/异常；完成后重载账号表。
 async function batchTestMisakanoAccounts(p) {
-  // 批量真探活（2026-12-02 L3）：走源面板全量余额刷新端点
-  // （traework/xhxwork: POST /panel/api/balance；loomy: POST /panel/api/balance_all），
-  // 与 wb 的 balance_all 同语义——完成后刷新账号表展示真实余额/错误。
   const btn = _(MK_PLATFORMS[p].tbody.replace('Body', 'TestAllBtn'));
-  if (btn) btn.disabled = true;
-  try {
-    await mkPanelApi('POST', '/admin/' + p + '/api/' + (p === 'loomy' ? 'balance_all' : 'balance'));
-    toast(T('balances_refreshed'), 'success');
-  } catch (e) { toast(T('refresh_failed') + e.message, 'error'); }
-  finally {
-    if (btn) btn.disabled = false;
-    loadMisakanoAccounts(p);
+  await fetchPlatformBans();
+  if (platformBans.has(p)) {
+    toast(T('platform_is_banned_in_gateway_settings_test_skip'), 'info');
+    return { tested: 0, skipped: 0, banned: true };
   }
+  const ids = Object.keys(mkSnapshot[p] || {}).filter(id => (mkSnapshot[p][id] || {}).routing !== false);
+  const skipped = Object.keys(mkSnapshot[p] || {}).length - ids.length;
+  if (!ids.length) { toast(T('no_routable_credentials'), 'info'); return { tested: 0, skipped }; }
+  const original = btn ? btn.innerHTML : '';
+  if (btn) btn.disabled = true;
+  let ok = 0, cool = 0, err = 0;
+  try {
+    for (let i = 0; i < ids.length; i++) {
+      if (btn) btn.innerHTML = '<span class="loading"></span>' + (i + 1) + '/' + ids.length;
+      try {
+        const d = await mkPanelApi('POST', '/admin/' + p + '/api/accounts/' + encodeURIComponent(ids[i]) + '/balance');
+        const a = (d && (d.account || d)) || {};
+        if (a.cooling || a.in_cooldown) cool++; else ok++;
+      } catch (e) { err++; }
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = original; }
+  }
+  toast(T('batch_test_done') + ids.length + T('tested') + ok + T('ok') +
+    (cool ? T(', ') + cool + T('cooling_1') : '') + (err ? T(', ') + err + T('error_1') : '') +
+    (skipped ? T(', ') + skipped + T('skipped_unroutable') : ''),
+    err ? 'warning' : 'success', 6000);
+  loadMisakanoAccounts(p);
+  return { tested: ids.length, skipped };
 }
 
-async function refreshMisakanoAccounts(p) { await loadMisakanoAccounts(p); loadStats(); }
+// refreshMisakanoAccounts「Refresh all」：与 WB refreshWorkbuddyAccounts 同义，
+// 先全量刷新余额再重载表（不再只重读本地列表）。
+async function refreshMisakanoAccounts(p, btn) {
+  await misakanoBatch(p, 'balance', btn);
+  loadStats();
+}
 
-// misakanoBatch 批量动作（checkin/balance/checkin_all/balance_all/onboarding_all）：
-// 打开源面板窗口，批量操作在源面板执行（afree 侧未桥接 vendor 批量 API——
-// 按钮行为与 title 描述一致，2026-12-02 审计 F5 诚实化；桥接为后续任务）。
-async function misakanoBatch(p, action) {
-  const src = { traework: '/admin/traework/', xhxwork: '/admin/xhxwork/', loomy: '/admin/loomy/' }[p];
-  toast(T('original_panel') + ': ' + action, 'info');
-  window.open(src, p + '-panel', 'width=1100,height=800');
+// misakanoBatch 原生批量动作（2026-12-02）：不再打开源面板弹窗。
+//   traework/xhxwork: checkin/balance/keepalive（vendor 批量端点）
+//   loomy: checkin_all/balance_all/onboarding_all
+async function misakanoBatch(p, action, btn) {
+  const eps = {
+    traework: { checkin: 'checkin', balance: 'balance', keepalive: 'keepalive' },
+    xhxwork: { checkin: 'checkin', balance: 'balance', keepalive: 'keepalive' },
+    loomy: { checkin: 'checkin_all', balance: 'balance_all', onboarding: 'onboarding_all' },
+  };
+  const ep = (eps[p] || {})[action];
+  if (!ep) return;
+  const label = { checkin: T('check_in_all'), balance: T('refresh_credits'), keepalive: T('refresh_login'), onboarding: T('claim_newbie_tasks') }[action] || action;
+  const original = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + label; }
+  try {
+    const d = await mkPanelApi('POST', '/admin/' + p + '/api/' + ep);
+    const rows = (d && (d.results || d.checkin)) || [];
+    let ok = 0, fail = 0;
+    rows.forEach(r => {
+      if (r.ok === true || r.status === 'ok' || r.status === 'already') ok++;
+      else if (r.ok === false || r.status === 'failed') fail++;
+    });
+    let msg = label + T('completed');
+    if (rows.length) msg += ' · ' + ok + T('ok') + (fail ? ' / ' + fail + T('error_1') : '');
+    toast(msg, fail ? 'warning' : 'success', 6000);
+    await loadMisakanoAccounts(p);
+  } catch (e) {
+    toast(label + T('failed_1') + e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = original; }
+  }
 }
 
 // ---- 配置表单（data-tw-path / data-xhx-path / data-lm-path 暂存绑定）----
@@ -8511,6 +8635,9 @@ async function loadMisakanoConfig(p) {
   try { d = await api('GET', MK_PLATFORMS[p].api + '/config'); }
   catch (e) { toast(T('workbuddy_config_load_failed') + e.message, 'error'); return; }
   const cfgData = (d.data || {}).config || {};
+  // TraeWork「筛选Max模型」是平台开关（trae-config.json，非引擎 config 字段），
+  // 随同一响应单独回填；目录是否已过滤由服务端 maxOnly 决定。
+  if (p === 'traework' && _('twMaxOnly')) _('twMaxOnly').checked = !!(d.data && d.data.maxOnly);
   document.querySelectorAll('[' + attr + ']').forEach(el => {
     const path = el.getAttribute(attr).split('.');
     let v = cfgData;
@@ -8523,6 +8650,9 @@ async function loadMisakanoConfig(p) {
 }
 
 async function saveMisakanoConfig(p) {
+  const btn = document.querySelector('button[onclick="saveMisakanoConfig(\'' + p + '\')"]');
+  const original = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('saving'); }
   const attr = mkConfigPaths(p);
   const patch = {};
   document.querySelectorAll('[' + attr + ']').forEach(el => {
@@ -8539,6 +8669,11 @@ async function saveMisakanoConfig(p) {
     } else if (el.dataset.mkType === 'number') {
       const n = parseFloat(el.value);
       if (!Number.isNaN(n)) node[key] = n;
+    } else if (el.dataset.mkType === 'duration') {
+      // 留空不提交：后端 time.ParseDuration("") 会 400 并阻断整次保存；
+      // 与数字字段同口径，留空 = 保持现值（2026-12-03 审计修复）。
+      const v = el.value.trim();
+      if (v) node[key] = v;
     } else {
       node[key] = el.value;
     }
@@ -8546,9 +8681,14 @@ async function saveMisakanoConfig(p) {
   try {
     const d = await api('POST', MK_PLATFORMS[p].api + '/config/update', patch);
     const rr = (d.data || {}).restartRequired || [];
-    toast(rr.length ? T('workbuddy_config_saved_1') + rr.join(', ') + ')' : T('workbuddy_config_saved'), 'success');
+    // 全局保存提示统一「已保存」；只报重启项数量，不把 vendor 原始字段名
+    // （如 listen）直接拼进 toast——字段名对用户无意义且容易误读（2026-12-02）。
+    toast(rr.length ? T('saved') + ' (' + rr.length + T('restart_items') : T('saved'), 'success');
+    // 保存后立即重渲染模型目录：倍率筛选/数据源改动不再等手动刷新。
     loadMisakanoConfig(p);
+    renderMisakanoModels(p);
   } catch (e) { toast(T('workbuddy_config_save_failed') + e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.innerHTML = original; } }
 }
 
 // ---- 添加账号（2026-12-01 统一两 tab 弹窗：traework 浏览器回跳/refreshToken、
@@ -8874,6 +9014,7 @@ async function loadFreepiConfig() {
     cv.value = freepiConfig.clientVersion || '';
     cv.placeholder = freepiConfig.clientVersionDefault || '';
   }
+  await syncModelBlacklist();
   renderFreepiModels(freepiKnownModels);
   renderFreepiKeys(ks);
 }
@@ -8881,6 +9022,8 @@ async function loadFreepiConfig() {
 function renderFreepiModels(list) {
   const box = _('freepiModelsBody');
   if (!box) return;
+  // 已封禁模型不进目录（黑名单存对外 ID：freepi:<id>；兼容旧裸名条目）。
+  list = list.filter(m => !modelBlacklistIds.has('freepi:' + m.id) && !modelBlacklistIds.has(m.id));
   if (!list.length) { box.innerHTML = '<div class="empty">' + T('no_models_refresh_to_sync') + '</div>'; return; }
   // 路由白名单（2026-11-24 用户定）：每行一个勾选框，即点即存；未勾选任何
   // 模型 = 目录全部对外路由（默认）。排序对齐 other 模型目录三组口径
@@ -8913,6 +9056,7 @@ function renderFreepiModels(list) {
         '<span style="' + idStyle + '" title="' + esc(isStale ? id + ' — ' + T('stale_model_hint') : (name || id)) + '">' + esc(id) + '</span>' +
         (m ? '<span class="model-tag free">' + T('no_charge') + '</span>' : '') +
         (m && m.context ? wbContextTagHTML(m.context, T('context')) : '') +
+        (m ? '<button class="btn btn-sm btn-danger" data-bl-ban="1" data-platform="freepi" data-model="' + esc('freepi:' + id) + '" data-refresh="freepi" style="white-space:nowrap">' + T('ban') + '</button>' : '') +
       '</div>';
     }).join('');
 }
@@ -9059,7 +9203,7 @@ async function saveFreepiKeyEdits() {
   clearDirtyMarks('freepiKeysBody', 'freepiKeysSaveBtn');
   if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
   else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved_1') + changed + T('account_change_s'), 'success');
+  else toast(T('saved'), 'success');
   loadFreepiConfig(); loadStats();
 }
 

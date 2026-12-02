@@ -249,7 +249,9 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request) {
 		}
 		// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义）：
 		// 倍率 > 阈值不播报；无标注 = 倍率 0 = 免费语义，恒放行。
-		if m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {
+		// 2026-12-02 用户定：Loomy 无倍率概念，总开关默认关；字段与逻辑保留，
+		// 上游将来提供倍率时置 model_rate_filter_enabled=true 即恢复。
+		if h.Cfg.ModelRateFilterEnabled && m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {
 			continue
 		}
 		item := map[string]any{

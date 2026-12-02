@@ -11,16 +11,16 @@
   <div class="section-body" style="padding:6px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 6px 10px">
       <span class="wb-toolbar">
-        <button class="btn btn-sm" onclick="refreshMisakanoAccounts('loomy')" title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
-        <button class="btn btn-sm" onclick="misakanoBatch('loomy','checkin_all')" data-i18n="check_in_all">Check in all</button>
-        <button class="btn btn-sm" onclick="misakanoBatch('loomy','balance_all')" data-i18n="refresh_credits">Refresh credits</button>
-        <button class="btn btn-sm" onclick="misakanoBatch('loomy','onboarding_all')" title="Opens the source panel, where the 8 newbie tasks (10000 points total) can be claimed on every enabled account" data-i18n="claim_newbie_tasks">Claim newbie tasks</button>
+        <button class="btn btn-sm" onclick="refreshMisakanoAccounts('loomy', this)" title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('loomy','checkin', this)" data-i18n="check_in_all">Check in all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('loomy','balance', this)" data-i18n="refresh_credits">Refresh credits</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('loomy','onboarding', this)" data-i18n="claim_newbie_tasks">Newbie tasks</button>
       </span>
     </div>
     <details class="cred-fold" id="credFoldLoomy" open>
       <summary><span data-i18n="credential_list">Credential list</span></summary>
     <div class="table-wrap">
-      <table>
+      <table class="cred-grid">
         <thead></thead>
         <tbody id="loomyAccountsBody">
           <tr><td colspan="10" class="empty">Loading...</td></tr>
@@ -70,16 +70,6 @@
       <div class="wb-config-group">
         <h3>Picking and pool</h3>
         <div class="wb-field"><label for="lmMaxInflight">Max in-flight / account</label><input id="lmMaxInflight" data-lm-path="max_inflight_per_account" data-mk-type="number" min="0" placeholder="0 = unlimited"></div>
-        <div class="wb-field"><label for="lmModelRateFilter">Model rate filter</label>
-          <select id="lmModelRateFilter" data-lm-path="model_rate_filter" data-mk-type="number">
-            <option value="0">0 — free only</option>
-            <option value="0.1">0.1</option>
-            <option value="0.2">0.2</option>
-            <option value="0.3">0.3</option>
-            <option value="0.5">0.5</option>
-            <option value="1">1</option>
-          </select>
-        </div>
         <div class="wb-field"><label for="lmStrategy">Pick strategy</label>
           <select id="lmStrategy" data-lm-path="strategy">
             <option value="weighted">weighted</option>
@@ -99,9 +89,8 @@
         <div class="wb-field"><label for="lmTimeout">Short RPC timeout (s)</label><input id="lmTimeout" data-lm-path="timeout_seconds" data-mk-type="number" min="1" placeholder="3600"></div>
         <div class="wb-field"><label for="lmKeepalive">Keepalive min tokens</label><input id="lmKeepalive" data-lm-path="keepalive_min_tokens" data-mk-type="number" min="0" placeholder="1500"></div>
         <div class="wb-field"><label for="lmMaxRetries">Account-rotate retries</label><input id="lmMaxRetries" data-lm-path="max_retries" data-mk-type="number" min="0" placeholder="2"></div>
-        <div class="wb-field"><label for="lmVersion">loomy-version header</label><input id="lmVersion" data-lm-path="loomy_version" placeholder="0.9.38"></div>
         <div class="wb-switch"><input type="checkbox" id="lmStripPrefix" data-lm-path="strip_model_prefix"><label for="lmStripPrefix">Auto-fill imodel/ prefix</label></div>
-        <div class="hint" style="margin-top:6px">Account bases and signing keys are edited in the config file manually (restart items).</div>
+        <div class="wb-field"><label for="lmVersion">loomy-version header</label><input id="lmVersion" data-lm-path="loomy_version" placeholder="0.9.38"></div>
       </div>
     </div>
     <div class="form-actions" style="justify-content:flex-end">
@@ -116,6 +105,7 @@
   <div class="section-body">
         <div class="flex" style="margin-bottom:10px;gap:10px">
       <button class="btn btn-sm btn-primary" onclick="refreshMisakanoModels('loomy', this)" data-i18n="refresh_models">Refresh models</button>
+      <span class="hint" style="margin:0" data-i18n="Automatically synced from the official model source upstream (every 5 minutes)">Automatically synced from the official model source upstream (every 5 minutes)</span>
     </div>
 <div id="loomyModelsBody">Loading...</div>
   </div>

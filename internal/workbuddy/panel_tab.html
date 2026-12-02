@@ -4,7 +4,7 @@
     <h2 style="margin-bottom:4px">WorkBuddy</h2>
     <div class="hint" id="wbSummary" style="margin:0">Loading...</div>
   </div>
-  <a class="btn btn-sm" href="/admin/workbuddy/" target="_blank" rel="noopener" style="align-self:flex-start">Original panel</a>
+  <a class="btn btn-sm" href="/admin/workbuddy/" target="_blank" rel="noopener" style="align-self:flex-start" data-i18n="Original panel">Original panel</a>
 </div>
 
 <div class="section">
@@ -25,7 +25,7 @@
     <details class="cred-fold" id="credFoldWb" open>
       <summary><span data-i18n="credential_list">Credential list</span></summary>
     <div class="table-wrap">
-      <table>
+      <table class="cred-grid">
         <thead>
           <tr>
             <th style="width:44px">#</th>
@@ -168,7 +168,6 @@
             </select>
           </div>
           <div class="hint" style="margin-top:6px">Tier policy fills in a thinking tier when the client omits one; override scope only matters when client tiers do not win.</div>
-          <div class="hint" style="margin-top:10px">Upstash Redis mirror, auth dir, and state file are edited in the config file manually (restart items).</div>
         </div>
       </div>
       <div class="form-actions" style="justify-content:flex-end">

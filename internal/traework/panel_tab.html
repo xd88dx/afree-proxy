@@ -11,15 +11,16 @@
   <div class="section-body" style="padding:6px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 6px 10px">
       <span class="wb-toolbar">
-        <button class="btn btn-sm" onclick="refreshMisakanoAccounts('traework')" title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
-        <button class="btn btn-sm" onclick="misakanoBatch('traework','checkin')" title="Opens the source panel, where batch check-in is run for every account whose account switch is on (the upstream scheduled job also applies)" data-i18n="check_in_all">Check in all</button>
-        <button class="btn btn-sm" onclick="misakanoBatch('traework','balance')" data-i18n="refresh_credits">Refresh credits</button>
+        <button class="btn btn-sm" onclick="refreshMisakanoAccounts('traework', this)" title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('traework','checkin', this)" data-i18n="check_in_all">Check in all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('traework','balance', this)" data-i18n="refresh_credits">Refresh credits</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('traework','keepalive', this)" data-i18n="refresh_login">Refresh login</button>
       </span>
     </div>
     <details class="cred-fold" id="credFoldTraework" open>
       <summary><span data-i18n="credential_list">Credential list</span></summary>
     <div class="table-wrap">
-      <table>
+      <table class="cred-grid">
         <thead></thead>
         <tbody id="traeworkAccountsBody">
           <tr><td colspan="10" class="empty">Loading...</td></tr>
@@ -94,8 +95,8 @@
         <div class="wb-field"><label for="twDegradeMax">Degrade cooldown max</label><input id="twDegradeMax" data-tw-path="pool.degrade_cooldown_max" data-mk-type="duration" placeholder="2h"></div>
         <div class="wb-field"><label for="twIdleWeight">Idle weight / hour</label><input id="twIdleWeight" data-tw-path="pool.idle_weight_per_hour" data-mk-type="number" step="0.1" placeholder="0.5"></div>
         <div class="wb-field"><label for="twIdleMax">Idle weight max</label><input id="twIdleMax" data-tw-path="pool.idle_weight_max" data-mk-type="number" step="0.1" placeholder="5"></div>
-        <div class="wb-field"><label for="twStickyTTL">Sticky TTL</label><input id="twStickyTTL" data-tw-path="session_sticky.ttl" data-mk-type="duration" placeholder="30m"></div>
         <div class="wb-switch"><input type="checkbox" id="twStickyEnabled" data-tw-path="session_sticky.enabled"><label for="twStickyEnabled">Sticky session routing</label></div>
+        <div class="wb-field"><label for="twStickyTTL">Sticky TTL</label><input id="twStickyTTL" data-tw-path="session_sticky.ttl" data-mk-type="duration" placeholder="30m"></div>
       </div>
       <div class="wb-config-group">
         <h3>Session and upstream</h3>
@@ -111,7 +112,6 @@
           </select>
         </div>
         <div class="wb-field"><label for="twPromptFile">Prompt file</label><input id="twPromptFile" data-tw-path="prompt.file" data-mk-send-empty="1" placeholder="Leave empty = built-in default prompt"></div>
-        <div class="hint" style="margin-top:6px">Idle timeout guards long SSE streams; upstream identity is edited above and applies immediately on save.</div>
       </div>
     </div>
     <div class="form-actions" style="justify-content:flex-end">
@@ -126,6 +126,11 @@
   <div class="section-body">
         <div class="flex" style="margin-bottom:10px;gap:10px">
       <button class="btn btn-sm btn-primary" onclick="refreshMisakanoModels('traework', this)" data-i18n="refresh_models">Refresh models</button>
+      <span class="hint" style="margin:0" data-i18n="Automatically synced from the official model source upstream (every 5 minutes)">Automatically synced from the official model source upstream (every 5 minutes)</span>
+      <label style="margin-left:auto;display:flex;gap:6px;align-items:center;white-space:nowrap" data-i18n-title="filter_max_models_title" title="Only show models whose id ends with max (suffix match; minimax-m3 is not matched).">
+        <input type="checkbox" id="twMaxOnly" onchange="setTraeworkMaxOnly(this.checked)" style="width:auto;padding:0;accent-color:var(--accent)">
+        <span data-i18n="filter_max_models" style="font-size:12px">Filter Max models</span>
+      </label>
     </div>
 <div id="traeworkModelsBody">Loading...</div>
   </div>

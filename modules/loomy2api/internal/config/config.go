@@ -122,6 +122,10 @@ type Config struct {
 	// 0 = 只列免费；倍率高于阈值的模型从 /v1/models 隐藏。上游无 "(xN)" 标注
 	// 的模型倍率为 0，与免费同语义（数据源无缺失态）。
 	ModelRateFilter float64 `json:"model_rate_filter"`
+	// ModelRateFilterEnabled 倍率筛选总开关（2026-12-02 用户定）：默认关闭——
+	// Loomy 面板不展示倍率，也不按倍率隐藏模型；字段/过滤链路全部保留，上游
+	// 将来提供真实倍率时置 true 即恢复，无需改代码。
+	ModelRateFilterEnabled bool `json:"model_rate_filter_enabled"`
 	// PreferDaily 选号优先花「今日赠送额度」（按自然日清零），再动永久积分。
 	// 上游不会因赠送额度耗尽报错（静默改扣永久积分、照常 200），只能靠排序实现。
 	PreferDaily bool `json:"prefer_daily_quota"`

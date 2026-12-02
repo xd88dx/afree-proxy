@@ -220,7 +220,11 @@ LOOMY_RATE_STRUCT_REWRITE = (
     '\t// ModelRateFilter 模型倍率筛选阈值（2026-12-01 afree 集成新增，wb 同语义）：\n'
     '\t// 0 = 只列免费；倍率高于阈值的模型从 /v1/models 隐藏。上游无 "(xN)" 标注\n'
     '\t// 的模型倍率为 0，与免费同语义（数据源无缺失态）。\n'
-    '\tModelRateFilter float64 `json:"model_rate_filter"`'
+    '\tModelRateFilter float64 `json:"model_rate_filter"`\n'
+    '\t// ModelRateFilterEnabled 倍率筛选总开关（2026-12-02 用户定）：默认关闭——\n'
+    '\t// Loomy 面板不展示倍率，也不按倍率隐藏模型；字段/过滤链路全部保留，上游\n'
+    '\t// 将来提供真实倍率时置 true 即恢复，无需改代码。\n'
+    '\tModelRateFilterEnabled bool `json:"model_rate_filter_enabled"`'
 )
 LOOMY_RATE_DEFAULT_ANCHOR = '\t\tBalanceFloor:        0,'
 LOOMY_RATE_DEFAULT_REWRITE = '\t\tBalanceFloor:        0,\n\t\tModelRateFilter:     0.2,'
@@ -236,7 +240,9 @@ LOOMY_RATE_HANDLER_REWRITE = (
     '\t\t}\n'
     '\t\t// 倍率筛选（2026-12-01 afree 集成，wb matchesModelRateFilter 同语义）：\n'
     '\t\t// 倍率 > 阈值不播报；无标注 = 倍率 0 = 免费语义，恒放行。\n'
-    '\t\tif m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {\n'
+    '\t\t// 2026-12-02 用户定：Loomy 无倍率概念，总开关默认关；字段与逻辑保留，\n'
+    '\t\t// 上游将来提供倍率时置 model_rate_filter_enabled=true 即恢复。\n'
+    '\t\tif h.Cfg.ModelRateFilterEnabled && m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {\n'
     '\t\t\tcontinue\n'
     '\t\t}\n'
     '\t\titem := map[string]any{'
@@ -247,19 +253,39 @@ def apply_loomy_rate_rewrites(pkg: Path) -> None:
     # 1) config/config.go（internal/config 直接拷贝）：扁平字段 + 默认值
     cfg = pkg / "config" / "config.go"
     text = cfg.read_text(encoding="utf-8")
-    if "ModelRateFilter" not in text:
-        if text.count(LOOMY_RATE_STRUCT_ANCHOR) != 1 or text.count(LOOMY_RATE_DEFAULT_ANCHOR) != 1:
-            raise RuntimeError("loomy config.go rate anchors not unique")
-        text = text.replace(LOOMY_RATE_STRUCT_ANCHOR, LOOMY_RATE_STRUCT_REWRITE, 1)
-        text = text.replace(LOOMY_RATE_DEFAULT_ANCHOR, LOOMY_RATE_DEFAULT_REWRITE, 1)
+    if "ModelRateFilterEnabled" not in text:
+        if "ModelRateFilter" not in text:
+            if text.count(LOOMY_RATE_STRUCT_ANCHOR) != 1 or text.count(LOOMY_RATE_DEFAULT_ANCHOR) != 1:
+                raise RuntimeError("loomy config.go rate anchors not unique")
+            text = text.replace(LOOMY_RATE_STRUCT_ANCHOR, LOOMY_RATE_STRUCT_REWRITE, 1)
+            text = text.replace(LOOMY_RATE_DEFAULT_ANCHOR, LOOMY_RATE_DEFAULT_REWRITE, 1)
+        else:
+            # 旧补丁（有 ModelRateFilter、无开关）升级：只追加开关字段。
+            old = '\tModelRateFilter float64 `json:"model_rate_filter"`'
+            if text.count(old) != 1:
+                raise RuntimeError("loomy config.go rate upgrade anchor not unique")
+            text = text.replace(old, (
+                old + '\n'
+                '\t// ModelRateFilterEnabled 倍率筛选总开关（2026-12-02 用户定）：默认关闭——\n'
+                '\t// Loomy 面板不展示倍率，也不按倍率隐藏模型；字段/过滤链路全部保留，上游\n'
+                '\t// 将来提供真实倍率时置 true 即恢复，无需改代码。\n'
+                '\tModelRateFilterEnabled bool `json:"model_rate_filter_enabled"`'
+            ), 1)
         cfg.write_text(text, encoding="utf-8", newline=chr(10))
     # 2) server/handler.go：listModels 单点过滤（/v1/models 与面板页共用）
     hnd = pkg / "server" / "handler.go"
     text = hnd.read_text(encoding="utf-8")
-    if "ModelRateFilter" not in text:
-        if text.count(LOOMY_RATE_HANDLER_ANCHOR) != 1:
-            raise RuntimeError("loomy handler.go rate anchor not unique")
-        text = text.replace(LOOMY_RATE_HANDLER_ANCHOR, LOOMY_RATE_HANDLER_REWRITE, 1)
+    if "ModelRateFilterEnabled" not in text:
+        if "ModelRateFilter" not in text:
+            if text.count(LOOMY_RATE_HANDLER_ANCHOR) != 1:
+                raise RuntimeError("loomy handler.go rate anchor not unique")
+            text = text.replace(LOOMY_RATE_HANDLER_ANCHOR, LOOMY_RATE_HANDLER_REWRITE, 1)
+        else:
+            # 旧补丁升级：给已有过滤条件加总开关。
+            old = '\t\tif m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {'
+            if text.count(old) != 1:
+                raise RuntimeError("loomy handler.go rate upgrade anchor not unique")
+            text = text.replace(old, '\t\tif h.Cfg.ModelRateFilterEnabled && m.Multiplier > h.Cfg.ModelRateFilter+1e-9 {', 1)
         hnd.write_text(text, encoding="utf-8", newline=chr(10))
 
 
@@ -466,6 +492,123 @@ def apply_loomy_observe(pkg: Path) -> None:
     hnd.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+# ---- 签到结果持久化（2026-12-02）：面板「今日已签/未签」徽章 ----
+# pool 状态新增 CheckinDay/CheckinOK（自然日+成功/失败），调度器每次签到后写，
+# Status 透出；traework/xhx 两树同构，仅 stateAccount 缩进不同。
+
+CHECKIN_STATUS_ANCHOR = (
+    "\tCheckinCooling bool      `json:\"checkin_cooling,omitempty\"`\n"
+    "\tCheckinUntil   time.Time `json:\"checkin_until,omitempty\"`\n"
+    "\tCheckinReason  string    `json:\"checkin_reason,omitempty\"`\n"
+)
+CHECKIN_STATUS_REWRITE = CHECKIN_STATUS_ANCHOR + (
+    "\t// CheckinDay/CheckinOK：最近一次签到结果（自然日 + 成功/失败），面板\n"
+    "\t// 「今日已签/未签」徽章用；调度器/手动签到都会写，重启后仍在。\n"
+    "\tCheckinDay string `json:\"checkin_day,omitempty\"`\n"
+    "\tCheckinOK  bool   `json:\"checkin_ok,omitempty\"`\n"
+)
+CHECKIN_ENTRY_ANCHOR = (
+    "\t// 签到域冷却，与网关冷却（until/reason）分开：前者只挡签到轮次。\n"
+    "\tcoolUntil  time.Time\n"
+    "\tcoolReason string\n"
+)
+CHECKIN_ENTRY_REWRITE = CHECKIN_ENTRY_ANCHOR + (
+    "\t// 最近一次签到结果（自然日 + 成功/失败），Status 透出给面板徽章。\n"
+    "\tcheckinDay string\n"
+    "\tcheckinOK  bool\n"
+)
+CHECKIN_STATUSOF_ANCHOR = (
+    "\t\tCheckinCooling: !e.coolUntil.IsZero() && now.Before(e.coolUntil),\n"
+    "\t\tCheckinUntil:   e.coolUntil,\n"
+    "\t\tCheckinReason:  e.coolReason,\n"
+)
+CHECKIN_STATUSOF_REWRITE = CHECKIN_STATUSOF_ANCHOR + (
+    "\t\tCheckinDay:     e.checkinDay,\n"
+    "\t\tCheckinOK:      e.checkinOK,\n"
+)
+CHECKIN_LOAD_ANCHOR = (
+    "\t\t\tcoolUntil:        s.CoolUntil,\n"
+    "\t\t\tcoolReason:       s.CoolReason,\n"
+)
+CHECKIN_LOAD_REWRITE = CHECKIN_LOAD_ANCHOR + (
+    "\t\t\tcheckinDay:       s.CheckinDay,\n"
+    "\t\t\tcheckinOK:        s.CheckinOK,\n"
+)
+CHECKIN_SAVE_ANCHOR = (
+    "\t\t\tCoolUntil:     e.coolUntil,\n"
+    "\t\t\tCoolReason:    e.coolReason,\n"
+)
+CHECKIN_SAVE_REWRITE = CHECKIN_SAVE_ANCHOR + (
+    "\t\t\tCheckinDay:    e.checkinDay,\n"
+    "\t\t\tCheckinOK:     e.checkinOK,\n"
+)
+CHECKIN_NOTE_FUNC = '''
+
+// NoteCheckin 记录最近一次签到结果（自然日 + 成功/失败），面板徽章用。
+// 调度器/手动签到都汇到 CheckinUID，由它调用；重启后从 state.json 恢复。
+func (p *Pool) NoteCheckin(uid string, ok bool) {
+\tp.mu.Lock()
+\tdefer p.mu.Unlock()
+\te, ok2 := p.byUID[uid]
+\tif !ok2 {
+\t\treturn
+\t}
+\te.checkinDay = time.Now().Format("2006-01-02")
+\te.checkinOK = ok
+\tp.saveLocked()
+}
+'''
+CHECKIN_SCHED_ANCHOR = (
+    "\tif checkinErr != nil {\n"
+    "\t\tres.Reason = checkinErr.Error()\n"
+    "\t}\n"
+)
+CHECKIN_SCHED_REWRITE = CHECKIN_SCHED_ANCHOR + (
+    "\t// 记录「今日已签/签到失败」供面板徽章展示（自然日口径；skipped 不记）。\n"
+    "\tif res.Status == \"ok\" || res.Status == \"already\" {\n"
+    "\t\ts.cfg.Pool.NoteCheckin(uid, true)\n"
+    "\t} else if res.Status == \"failed\" {\n"
+    "\t\ts.cfg.Pool.NoteCheckin(uid, false)\n"
+    "\t}\n"
+)
+
+
+def apply_checkin_state(pkg: Path, state_anchor: str, state_rewrite: str) -> None:
+    """签到结果持久化注入（2026-12-02）。幂等：活树已含 NoteCheckin 时跳过。"""
+    pool = pkg / "pool" / "pool.go"
+    text = pool.read_text(encoding="utf-8")
+    if "NoteCheckin" in text:
+        return
+    for anchor, rewrite, label in (
+        (CHECKIN_STATUS_ANCHOR, CHECKIN_STATUS_REWRITE, "status"),
+        (state_anchor, state_rewrite, "state"),
+        (CHECKIN_ENTRY_ANCHOR, CHECKIN_ENTRY_REWRITE, "entry"),
+        (CHECKIN_STATUSOF_ANCHOR, CHECKIN_STATUSOF_REWRITE, "statusof"),
+        (CHECKIN_LOAD_ANCHOR, CHECKIN_LOAD_REWRITE, "load"),
+        (CHECKIN_SAVE_ANCHOR, CHECKIN_SAVE_REWRITE, "save"),
+    ):
+        if text.count(anchor) != 1:
+            raise RuntimeError(f"{pkg.name} pool.go checkin anchor {label} not unique")
+        text = text.replace(anchor, rewrite, 1)
+    # NoteCheckin 追加在 ClearCheckinCooldown 函数之后。
+    close = "\t}\n\tp.saveLocked()\n}\n"
+    idx = text.find("func (p *Pool) ClearCheckinCooldown")
+    if idx < 0:
+        raise RuntimeError(f"{pkg.name} pool.go ClearCheckinCooldown not found")
+    end = text.find(close, idx)
+    if end < 0:
+        raise RuntimeError(f"{pkg.name} pool.go ClearCheckinCooldown body not found")
+    end += len(close)
+    text = text[:end] + CHECKIN_NOTE_FUNC + text[end:]
+    pool.write_text(text, encoding="utf-8", newline=chr(10))
+    sch = pkg / "scheduler" / "scheduler.go"
+    stext = sch.read_text(encoding="utf-8")
+    if stext.count(CHECKIN_SCHED_ANCHOR) != 1:
+        raise RuntimeError(f"{pkg.name} scheduler.go checkin anchor not unique")
+    stext = stext.replace(CHECKIN_SCHED_ANCHOR, CHECKIN_SCHED_REWRITE, 1)
+    sch.write_text(stext, encoding="utf-8", newline=chr(10))
+
+
 def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     pkg = target_root / "modules" / name / "internal"
     missing = [p for p in PACKAGES if not (source_root / "internal" / p).is_dir()]
@@ -524,6 +667,16 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         try:
             apply_xhx_pool_rewrites(pkg)
             apply_xhx_observe(pkg)
+            apply_checkin_state(
+                pkg,
+                '\tCoolUntil     time.Time `json:"checkin_until,omitempty"`\n'
+                '\tCoolReason    string    `json:"checkin_reason,omitempty"`\n',
+                '\tCoolUntil     time.Time `json:"checkin_until,omitempty"`\n'
+                '\tCoolReason    string    `json:"checkin_reason,omitempty"`\n'
+                '\t// 最近一次签到结果（自然日 + 成功/失败），面板徽章用。\n'
+                '\tCheckinDay string `json:"checkin_day,omitempty"`\n'
+                '\tCheckinOK  bool   `json:"checkin_ok,omitempty"`\n',
+            )
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
@@ -564,6 +717,17 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_traework_proxyfor(pkg)
         # 统一请求日志观测钩子（2026-12-02）。
         apply_traework_observe(pkg)
+        # 签到结果持久化（2026-12-02）。
+        apply_checkin_state(
+            pkg,
+            '\tCoolUntil  time.Time `json:"checkin_until,omitempty"`\n'
+            '\tCoolReason string    `json:"checkin_reason,omitempty"`\n',
+            '\tCoolUntil  time.Time `json:"checkin_until,omitempty"`\n'
+            '\tCoolReason string    `json:"checkin_reason,omitempty"`\n'
+            '\t// 最近一次签到结果（自然日 + 成功/失败），面板徽章用。\n'
+            '\tCheckinDay string `json:"checkin_day,omitempty"`\n'
+            '\tCheckinOK  bool   `json:"checkin_ok,omitempty"`\n',
+        )
     if name == "xhx2api":
         # cmd/server/config.go 同款拷贝（xhx 无独立测试文件）。
         cfg_dir = pkg / "config"

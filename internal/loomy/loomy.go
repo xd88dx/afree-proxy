@@ -80,13 +80,14 @@ type UpClient = lmbridge.UpClient
 
 // Subsystem 进程内子系统（装配根唯一实例）。
 type Subsystem struct {
-	Mu   sync.Mutex
-	Cfg  *lmbridge.LMConfig
-	Pool *lmbridge.Pool
-	Up   *lmbridge.UpClient
-	Acc  *lmbridge.AccClient // 账号服务客户端(余额/配额维护流量);afree 侧挂动态出口(2026-12-02 L4)
-	Srv  *lmbridge.Handler
-	Pnl  *lmbridge.Panel
+	Mu     sync.Mutex
+	Cfg    *lmbridge.LMConfig
+	Pool   *lmbridge.Pool
+	Up     *lmbridge.UpClient
+	Acc    *lmbridge.AccClient // 账号服务客户端(余额/配额维护流量);afree 侧挂动态出口(2026-12-02 L4)
+	Srv    *lmbridge.Handler
+	Pnl    *lmbridge.Panel
+	Ledger *lmbridge.UsageLedger
 }
 
 var (
@@ -338,7 +339,7 @@ func Start() (*Subsystem, error) {
 
 	pn := lmbridge.PanelNew(cfg, p, accClient, up, ledger, h.Models, Version)
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Acc: accClient, Srv: h, Pnl: pn}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Acc: accClient, Srv: h, Pnl: pn, Ledger: ledger}
 	sub = s
 	return s, nil
 }
@@ -547,7 +548,9 @@ func ModelEntries() []map[string]any {
 		// 倍率筛选（2026-12-01 afree 集成，与 vendored listModels 同判定）：
 		// 高于阈值的模型同样不出 afree /v1/models 目录；无 "(xN)" 标注 =
 		// 倍率 0 = 免费语义，恒放行。Cfg 与引擎共享指针，面板热改即时生效。
-		if m.Multiplier > s.Cfg.ModelRateFilter+1e-9 {
+		// 2026-12-02 用户定：Loomy 无倍率概念，总开关默认关；字段与过滤链路
+		// 保留，上游将来提供真实倍率时置 model_rate_filter_enabled=true 即恢复。
+		if s.Cfg.ModelRateFilterEnabled && m.Multiplier > s.Cfg.ModelRateFilter+1e-9 {
 			continue
 		}
 		// 面板模型区要展示倍率/上下文/思考档（与 WorkBuddy 目录同信息密度）。

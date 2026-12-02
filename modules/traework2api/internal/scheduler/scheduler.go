@@ -570,6 +570,12 @@ func (s *Scheduler) CheckinUID(uid string) (CheckinResult, error) {
 	if checkinErr != nil {
 		res.Reason = checkinErr.Error()
 	}
+	// 记录「今日已签/签到失败」供面板徽章展示（自然日口径；skipped 不记）。
+	if res.Status == "ok" || res.Status == "already" {
+		s.cfg.Pool.NoteCheckin(uid, true)
+	} else if res.Status == "failed" {
+		s.cfg.Pool.NoteCheckin(uid, false)
+	}
 	// 活动/权益领取：签到判定之后顺手做（每天一次）。只在签上了/今天已签时做——
 	// 签到失败说明上游这会儿不好用（多半是 9074 拥塞），再打三条领取接口只会更堵。
 	if checkinErr == nil && (res.Status == "ok" || res.Status == "already") {
