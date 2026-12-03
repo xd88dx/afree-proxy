@@ -23,7 +23,8 @@ func TestConfigImportPlatformKbdSegments(t *testing.T) {
 	zen.MutateZenConfigFile(func(z *zen.ZenConfigFileData) { z.ZenUseProxies = kbdBoolPtr(true) })
 
 	t.Run("旧备份无新段：现值不动", func(t *testing.T) {
-		body := `{"version":3,"accounts":[]}`
+		// v4 下平台数据只从 platforms 段读；没有该段 = 不动现值。
+		body := `{"version":4,"platforms":{}}`
 		req := httptest.NewRequest("POST", "/admin/api/config/import", strings.NewReader(body))
 		rr := httptest.NewRecorder()
 		handleAdminConfigImport(rr, req)
@@ -43,13 +44,17 @@ func TestConfigImportPlatformKbdSegments(t *testing.T) {
 
 	t.Run("带新段备份：各域落盘生效", func(t *testing.T) {
 		body := `{
-			"version": 3,
-			"workbuddyUseProxies": true,
-			"workbuddyShareOptimize": {"enabled": false, "cron": "30 4 * * *"},
-			"workbuddyAccountPrefs": {
-				"uid-one": {"poolEnabled": true, "accountEnabled": false, "nicknameLocked": true}
-			},
-			"zenUseProxies": false
+			"version": 4,
+			"platforms": {
+				"workbuddy": {
+					"useProxies": true,
+					"shareOptimize": {"enabled": false, "cron": "30 4 * * *"},
+					"accountPrefs": {
+						"uid-one": {"poolEnabled": true, "accountEnabled": false, "nicknameLocked": true}
+					}
+				},
+				"zen": {"useProxies": false}
+			}
 		}`
 		req := httptest.NewRequest("POST", "/admin/api/config/import", strings.NewReader(body))
 		rr := httptest.NewRecorder()

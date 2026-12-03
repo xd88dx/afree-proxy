@@ -96,18 +96,19 @@ func runBackupRoundTrip(t *testing.T, keepEnabled, importStats bool) {
 	}
 	exported := expRR.Body.Bytes()
 
-	// 已播种平台的段必须真实出现在导出里（缺段 = 静默丢数据）。
+	// 已播种平台必须出现在 platforms 段里（缺段 = 静默丢数据）。
 	// 未播种的平台（wb/misakano）段为空属正常，由各自专门测试覆盖。
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(exported, &top); err != nil {
 		t.Fatalf("parse export: %v", err)
 	}
-	for _, seg := range []string{"accounts", "other", "freepi", "zen", "state.other", "state.freepi"} {
-		if strings.HasPrefix(seg, "state.") {
-			continue
-		}
-		if len(top[seg]) == 0 {
-			t.Errorf("export missing seeded segment %q", seg)
+	var segs map[string]json.RawMessage
+	if err := json.Unmarshal(top["platforms"], &segs); err != nil {
+		t.Fatalf("parse platforms: %v", err)
+	}
+	for _, kind := range []string{"cline", "other", "freepi", "zen"} {
+		if len(segs[kind]) == 0 {
+			t.Errorf("export missing seeded platform %q", kind)
 		}
 	}
 

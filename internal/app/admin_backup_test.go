@@ -25,6 +25,7 @@ import (
 	"afree-proxy/internal/cline"
 
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/platform"
 )
 
 // 备份导入的隔离护栏：导入把一切上游身份置为禁用——Cline 账号 poolEnabled
@@ -59,15 +60,23 @@ func TestConfigImportDisablesAllIdentities(t *testing.T) {
 
 	body := `{
 
-	  "version": 3,
+	  "version": 4,
 
-	  "accounts": [
+	  "platforms": {
 
-	    {"accountID": "acc_t1", "refreshToken": "r", "apiToken": "sk_t", "status": "active", "poolEnabled": true}
+	    "cline": {
 
-	  ],
+	      "accounts": [
 
-	  "zen": {"keys": ["zk1", "zk2"], "keyRoutingEnabled": {"zk1": true}},
+	        {"accountID": "acc_t1", "refreshToken": "r", "apiToken": "sk_t", "status": "active", "poolEnabled": true}
+
+	      ]
+
+	    },
+
+	    "zen": {"config": {"keys": ["zk1", "zk2"], "keyRoutingEnabled": {"zk1": true}}}
+
+	  },
 
 	  "combos": [
 
@@ -77,7 +86,7 @@ func TestConfigImportDisablesAllIdentities(t *testing.T) {
 
 	  ]
 
-}`
+	}`
 
 	req := httptest.NewRequest("POST", "/admin/api/config/import", strings.NewReader(body))
 
@@ -161,29 +170,37 @@ func TestConfigImportKeepEnabled(t *testing.T) {
 
 	body := `{
 
-	  "version": 3,
+	  "version": 4,
 
 	  "keepEnabled": {"cline": true, "other:alpha": true},
 
-	  "accounts": [
+	  "platforms": {
 
-	    {"accountID": "acc_on", "refreshToken": "r1", "status": "active", "poolEnabled": true},
+	    "cline": {
 
-	    {"accountID": "acc_off", "refreshToken": "r2", "status": "active", "poolEnabled": false}
+	      "accounts": [
 
-	  ],
+	        {"accountID": "acc_on", "refreshToken": "r1", "status": "active", "poolEnabled": true},
 
-	  "zen": {"keys": ["zk1"], "keyRoutingEnabled": {"zk1": true}},
+	        {"accountID": "acc_off", "refreshToken": "r2", "status": "active", "poolEnabled": false}
 
-	  "other": {"platforms": [
+	      ]
 
-	    {"slug": "alpha", "name": "A", "prefix": "alpha", "baseURL": "http://a/v1", "keys": ["oak"], "keyRoutingEnabled": {"oak": true}},
+	    },
 
-	    {"slug": "beta", "name": "B", "prefix": "beta", "baseURL": "http://b/v1", "keys": ["obk"], "keyRoutingEnabled": {"obk": true}}
+	    "zen": {"config": {"keys": ["zk1"], "keyRoutingEnabled": {"zk1": true}}},
 
-	  ]}
+	    "other": {"config": {"platforms": [
 
-}`
+	      {"slug": "alpha", "name": "A", "prefix": "alpha", "baseURL": "http://a/v1", "keys": ["oak"], "keyRoutingEnabled": {"oak": true}},
+
+	      {"slug": "beta", "name": "B", "prefix": "beta", "baseURL": "http://b/v1", "keys": ["obk"], "keyRoutingEnabled": {"obk": true}}
+
+	    ]}}
+
+	  }
+
+	}`
 
 	req := httptest.NewRequest("POST", "/admin/api/config/import", strings.NewReader(body))
 
@@ -269,17 +286,17 @@ func TestConfigImportKeepEnabled(t *testing.T) {
 
 func TestConfigBackupVersionOK(t *testing.T) {
 
-	// 仅接受当前版本 v3：旧 v1/v2 备份不再兼容（2026-11-05 清理），
+	// 仅接受当前版本 v4：旧版本文件没有 platforms 段，放行会解析成空备份
 
-	// 更新版本必须显式拒绝（未知段静默丢弃比报错危险）。
+	// 并静默什么都不导入，因此必须显式拒绝。
 
-	if !backup.ConfigBackupVersionOK(3) {
+	if !backup.ConfigBackupVersionOK(4) {
 
-		t.Error("version 3 must be accepted")
+		t.Error("version 4 must be accepted")
 
 	}
 
-	for _, v := range []int{0, 1, 2, 4, -1} {
+	for _, v := range []int{0, 1, 2, 3, 5, -1} {
 
 		if backup.ConfigBackupVersionOK(v) {
 
@@ -333,7 +350,7 @@ func TestConfigBackupOtherSection(t *testing.T) {
 			}}},
 		}
 
-		raw, err := json.Marshal(b)
+		segs, err := backup.EncodePlatforms(&b)
 
 		if err != nil {
 
@@ -341,17 +358,9 @@ func TestConfigBackupOtherSection(t *testing.T) {
 
 		}
 
-		var m map[string]json.RawMessage
+		if len(segs[platform.KindOther]) == 0 {
 
-		if err := json.Unmarshal(raw, &m); err != nil {
-
-			t.Fatal(err)
-
-		}
-
-		if _, ok := m["other"]; !ok {
-
-			t.Error(`export must contain the "other" section`)
+			t.Errorf("export must contain the %q platform segment", platform.KindOther)
 
 		}
 
@@ -379,11 +388,11 @@ func TestConfigBackupOtherSection(t *testing.T) {
 
 		other.Load(filepath.Join(tmp, "other.json"))
 
-		body := `{"version":3,"other":{"platforms":[{"slug":"acme","name":"Acme","prefix":"acme",` +
+		body := `{"version":4,"platforms":{"other":{"config":{"platforms":[{"slug":"acme","name":"Acme","prefix":"acme",` +
 
 			`"baseURL":"http://x/v1","keys":["sk-1","sk-2"],` +
 
-			`"keyRoutingEnabled":{"sk-1":true,"sk-2":true}}]}}`
+			`"keyRoutingEnabled":{"sk-1":true,"sk-2":true}}]}}}}`
 
 		req := httptest.NewRequest("POST", "/admin/api/config/import", strings.NewReader(body))
 
@@ -445,7 +454,7 @@ func TestConfigBackupWorkBuddyProxies(t *testing.T) {
 			},
 		}
 
-		raw, err := json.Marshal(b)
+		segs, err := backup.EncodePlatforms(&b)
 
 		if err != nil {
 
@@ -453,17 +462,9 @@ func TestConfigBackupWorkBuddyProxies(t *testing.T) {
 
 		}
 
-		var m map[string]json.RawMessage
+		if len(segs[platform.KindWorkBuddy]) == 0 {
 
-		if err := json.Unmarshal(raw, &m); err != nil {
-
-			t.Fatal(err)
-
-		}
-
-		if _, ok := m["workBuddyProxies"]; !ok {
-
-			t.Error(`export must contain the "workBuddyProxies" section`)
+			t.Errorf("export must contain the %q platform segment", platform.KindWorkBuddy)
 
 		}
 
@@ -618,9 +619,9 @@ func TestConfigBackupWorkbuddyOrder(t *testing.T) {
 
 	}
 
-	// 线上键名必须是 workbuddy.state 内的 order
+	// 线上键名必须是 platforms.workbuddy.backup.state 内的 order
 
-	raw, err := json.Marshal(exp)
+	segs, err := backup.EncodePlatforms(&backup.ConfigBackup{WorkBuddy: exp})
 
 	if err != nil {
 
@@ -628,9 +629,13 @@ func TestConfigBackupWorkbuddyOrder(t *testing.T) {
 
 	}
 
-	var wbm map[string]json.RawMessage
+	var wbSeg struct {
+		Backup struct {
+			State json.RawMessage `json:"state"`
+		} `json:"backup"`
+	}
 
-	if err := json.Unmarshal(raw, &wbm); err != nil {
+	if err := json.Unmarshal(segs[platform.KindWorkBuddy], &wbSeg); err != nil {
 
 		t.Fatal(err)
 
@@ -638,15 +643,14 @@ func TestConfigBackupWorkbuddyOrder(t *testing.T) {
 
 	var st map[string]json.RawMessage
 
-	if err := json.Unmarshal(wbm["state"], &st); err != nil {
+	if err := json.Unmarshal(wbSeg.Backup.State, &st); err != nil {
 
 		t.Fatal(err)
-
 	}
 
 	if _, ok := st["order"]; !ok {
 
-		t.Error(`export must contain the "order" key inside workbuddy.state`)
+		t.Error(`export must contain the "order" key inside the workbuddy state snapshot`)
 
 	}
 
@@ -972,8 +976,8 @@ func TestConfigBackupStateRoundTrip(t *testing.T) {
 	}
 
 	var backup struct {
-		State struct {
-			Cline struct {
+		Platforms map[string]struct {
+			State struct {
 				Accounts map[string]struct {
 					Status string `json:"status"`
 
@@ -985,8 +989,8 @@ func TestConfigBackupStateRoundTrip(t *testing.T) {
 
 					TokensTotal int64 `json:"tokensTotal"`
 				} `json:"accounts"`
-			} `json:"cline"`
-		} `json:"state"`
+			} `json:"state"`
+		} `json:"platforms"`
 	}
 
 	if err := json.Unmarshal(expRR.Body.Bytes(), &backup); err != nil {
@@ -995,7 +999,7 @@ func TestConfigBackupStateRoundTrip(t *testing.T) {
 
 	}
 
-	cl := backup.State.Cline.Accounts["acc_s1"]
+	cl := backup.Platforms["cline"].State.Accounts["acc_s1"]
 
 	if cl.Status != "cooldown" || cl.LastReason != "429" || cl.UsageCount != 3 || cl.TokensTotal != 300 || cl.CooldownUntil.IsZero() {
 

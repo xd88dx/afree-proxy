@@ -338,7 +338,7 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 |---|---|---|
 | P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
 | P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
-| P4-1 备份段泛化 | 已完成可验证部分（接线守卫 + 往返等价）；v4 `platforms` map 推迟，见文末 | 见文末 |
+| P4-1 备份段泛化 | 已完成（v4：平台数据只走 `platforms` 段，具名字段 json:"-"） | 见文末 |
 | P4-2 Clearer | 已完成可验证部分（覆盖守卫）；未改表驱动，见 §5.7 | 见文末 |
 | P4-3 分发链 | 未开始（前置等价测试待做；见 §7.5） | — |
 
@@ -384,23 +384,29 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 
 ### 5.6 实施记录（2026-12-03）
 
-**范围收缩（有证据的取舍）**：v4 `platforms: map[string]RawMessage` 双写/双读
-未实施。理由是规划书 §5.2 的双写策略会让导出文件同时携带两套同义段，
-旧版程序读到 `version:4` 直接拒绝（`ConfigBackupVersionOK` 只接受精确相等），
-"可降级"这个收益并不存在；而真正的风险（G3：新增平台漏接线）不需要改线格式
-就能消除。改为先落地两道可执行防线：
+**落地形态（2026-12-03 用户定：不做旧版本兼容）**：按 v4 实施，但不做
+§5.2 的双写/双读。版本升到 4 且只接受 4，平台数据在备份文件里**只**出现在
+`platforms.<kind>` 段；`ConfigBackup` 上的具名字段全部改标 `json:"-"`，
+只作内存表示（导入时由 `DecodePlatforms` 从段写回，后续导入逻辑一行未改）。
+旧文件没有 `platforms` 段，若放行会被解析成空备份并静默什么都不导入，因此
+版本闸必须拒绝而不是"尽力兼容"。
+
+实现：`internal/backup/platforms.go` 一张 codec 表（kind → 段结构 +
+Encode/Decode），`EncodePlatforms`/`DecodePlatforms` 按表遍历。新增平台 =
+加一条 codec，导出/导入分发都不需要改。
+
+配套两道防线：
 
 1. `TestBackupWiringCoversRegisteredPlatforms`（`internal/app/backup_wiring_test.go`）
-   —— 登记表 + 双向校验：注册表里每个平台必须声明它的 JSON 段，声明的段名
-   必须真实存在于 `ConfigBackup`/`StateBackup`，反向禁止残留已注销平台条目。
-   新增平台时 CI 直接红灯，而不是等用户跨机迁移后发现数据没了。
-   该测试在编写时立即抓出一处真实偏差：WB 四个段名大小写写错
-   （`workBuddyAccountPrefs` → 实际 `workbuddyAccountPrefs`）。
+   —— 注册表 ↔ codec 双向校验：每个注册平台必须有 codec、codec 不指向未注册
+   平台、段结构非空、带数据时确实写出键。新增平台漏 codec 即 CI 红灯。
 2. `TestBackupRoundTripAllPlatforms`（`internal/app/backup_roundtrip_test.go`）
    —— 导出 → 清空 → 导入 → 逐平台逐字段比对，覆盖
    4 个 key 池平台 × KeepEnabled{开,关} × ImportState{开,关}。
-   断言三件事：已播种平台的段真实出现在导出里；账号/凭据/子平台原样回来；
-   启用状态严格按 KeepEnabled 语义（关 = 逐 key 显式 false，开 = 保留原值）。
+3. `TestPlatformsRoundTrip` / `TestBackupJSONOnlyPlatforms` /
+   `TestPlatformsDecodeIsSoleSource`（`internal/app/backup_platforms_test.go`）
+   —— 编码解码无损往返；导出文件里禁止出现任何旧顶层键与 `state.<平台>`；
+   解码只认 `platforms`，文件里残留的具名字段一律不读。
 
 **未覆盖**：wb 与 misakano 三平台的往返仍靠各自专门测试
 （`TestConfigBackupWorkbuddyProxies` / `TestMisakanoStateSnapshot`）与导出段

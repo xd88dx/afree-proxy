@@ -4952,12 +4952,12 @@ function onImportFileChange(event) {
   reader.onload = () => {
     try {
       const parsed = JSON.parse(reader.result);
-      if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) throw new Error(T('unsupported_backup_version'));
+      if (parsed.version !== 4) throw new Error(T('unsupported_backup_version'));
       const rows = impKeepRowsFor(parsed);
-      // 统计层勾选框：备份携带 state 段（v2+/v3 导出）才显示，默认勾选；
-      // 勾选 = 本机统计随备份还原，取消勾选 = 保留本机统计现值（2026-11-03
-      // 三层口径）。配置态与账号事实不受此开关影响。
-      const hasState = !!parsed.state;
+      // 统计层勾选框：备份里任一平台段带 state（账号事实/统计快照）才显示，
+      // 默认勾选；勾选 = 本机统计随备份还原，取消勾选 = 保留本机统计现值。
+      const segs = parsed.platforms || {};
+      const hasState = Object.keys(segs).some(k => segs[k] && segs[k].state);
       _('impStateRow').style.display = hasState ? 'inline-flex' : 'none';
       if (hasState) _('impStateToggle').checked = true;
       if (rows.length === 0) {
@@ -4995,20 +4995,23 @@ function onImportFileChange(event) {
 function impKeepRowsFor(parsed) {
   const rows = [];
   const has = a => Array.isArray(a) && a.length > 0;
-  // 派生自主表：keep 键 → 该平台在备份里的段存在性判据。
-  // Other 子平台逐行（key 用 "other:<slug>"，与后端 KeepEnabled 对齐）。
+  const segs = parsed.platforms || {};
+  const seg = k => segs[k] || {};
+  const objHas = o => !!o && Object.keys(o).length > 0;
+  // v4：平台数据全在 platforms.<kind> 段内，形状见 internal/backup/platforms.go。
   const present = {
-    cline: has(parsed.accounts),
-    zen: has(parsed.zen && parsed.zen.keys),
-    wb: !!(parsed.workbuddy && parsed.workbuddy.authFiles && Object.keys(parsed.workbuddy.authFiles).length > 0),
-    freepi: has(parsed.freepi && parsed.freepi.keys),
-    traework: !!(parsed.traeworkAccounts && Object.keys(parsed.traeworkAccounts).length > 0),
-    xhxwork: !!(parsed.xhxworkAccounts && Object.keys(parsed.xhxworkAccounts).length > 0),
-    loomy: !!(parsed.loomyAccounts && Object.keys(parsed.loomyAccounts).length > 0)
+    cline: has(seg('cline').accounts),
+    zen: has(seg('zen').config && seg('zen').config.keys),
+    wb: objHas(seg('workbuddy').backup && seg('workbuddy').backup.authFiles),
+    freepi: has(seg('freepi').config && seg('freepi').config.keys),
+    traework: objHas(seg('traework').accounts),
+    xhxwork: objHas(seg('xhxwork').accounts),
+    loomy: objHas(seg('loomy').accounts)
   };
   PLATFORM_SPECS.forEach(s => {
     if (s.key === 'other') {
-      (parsed.other && Array.isArray(parsed.other.platforms) ? parsed.other.platforms : []).forEach(p => {
+      const op = seg('other').config;
+      (op && Array.isArray(op.platforms) ? op.platforms : []).forEach(p => {
         if (p && p.slug && has(p.keys)) rows.push({ key: 'other:' + p.slug, label: p.name || p.slug });
       });
       return;
@@ -5042,9 +5045,11 @@ function confirmImpKeep() {
 
 async function doImportConfig(parsed, keep, importState) {
   const payload = Object.assign({}, parsed, { keepEnabled: keep });
-  // 统计还原开关：仅当备份携带 state 段时随请求下发（后端默认按勾选处理）；
-  // 旧版备份 / 取消勾选时不带该键，各平台统计保留导入时刻现值。
-  if (importState !== undefined && parsed.state) payload.importState = importState;
+  // 统计还原开关：仅当备份里有平台段带 state 时随请求下发（后端默认按勾选
+  // 处理）；取消勾选 = false 显式下发，各平台统计保留导入时刻现值。
+  const segs = parsed.platforms || {};
+  const hasState = Object.keys(segs).some(k => segs[k] && segs[k].state);
+  if (importState !== undefined && hasState) payload.importState = importState;
   try {
     const d = await api('POST', '/config/import', payload);
     const imp = (d.data && d.data.imported) || {};

@@ -107,6 +107,15 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 	cb.TraeworkUseProxies = gateway.PlatformUseProxies("traework")
 	cb.XhxworkUseProxies = gateway.PlatformUseProxies("xhxwork")
 	cb.LoomyUseProxies = gateway.PlatformUseProxies("loomy")
+	// platforms 段（P4-1 v4）：平台数据的唯一序列化出口。从上面填好的
+	// 具名字段派生；具名字段本身已 json:"-"，不会重复写入文件。
+	// 派生失败按导出失败处理——宁可报错，也不静默少写一份。
+	var encErr error
+	cb.Platforms, encErr = backup.EncodePlatforms(&cb)
+	if encErr != nil {
+		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "encode platforms: " + encErr.Error()})
+		return
+	}
 	data, err := json.MarshalIndent(cb, "", "  ")
 	if err != nil {
 		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "marshal: " + err.Error()})
@@ -134,8 +143,17 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !backup.ConfigBackupVersionOK(cb.Version) {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: fmt.Sprintf("unsupported cb version %d (want 1 or %d)", cb.Version, backup.ConfigBackupVersion)})
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: fmt.Sprintf("unsupported backup version %d (want %d)", cb.Version, backup.ConfigBackupVersion)})
 		return
+	}
+	// platforms 段（v4）：每个平台的数据只存在于 platforms.<kind> 段里，
+	// 这里先摊回具名字段，后续导入逻辑与平台化之前完全同一条路径。
+	// 没有 platforms 的旧文件已被版本闸拒绝，不会走到这里。
+	if len(cb.Platforms) > 0 {
+		if err := backup.DecodePlatforms(&cb); err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "decode platforms: " + err.Error()})
+			return
+		}
 	}
 
 	imported := map[string]int{}

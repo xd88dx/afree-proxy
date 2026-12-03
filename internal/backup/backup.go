@@ -51,11 +51,11 @@ import (
 // （本地访问凭据）与代理池不在此列。全量克隆场景：逐平台勾选沿用即可得到
 // 一模一样的启用状态。
 
-const ConfigBackupVersion = 3
+const ConfigBackupVersion = 4
 
-// ConfigBackupVersionOK 导入仅接受 v3（三层口径全量）。旧 v1/v2 备份不再兼容
-// （2026-11-05 清理：两代备份形态早已作废，全量重导一次即可升级）；更新的版本
-// 直接拒绝——按段替换语义下，未知段被静默丢弃比报错危险。
+// ConfigBackupVersionOK 导入仅接受当前版本。v4 起平台数据只走 platforms 段
+// （见 platforms.go），具名字段不再序列化——旧版本文件里没有 platforms，
+// 若放行会被解析成"空备份"并静默什么都不导入，因此必须拒绝而不是兼容。
 func ConfigBackupVersionOK(v int) bool { return v == ConfigBackupVersion }
 
 type WorkbuddyBackup struct {
@@ -106,67 +106,70 @@ type MisakanoStateBackup struct {
 }
 
 type StateBackup struct {
-	Cline       *cline.PoolUsageData `json:"cline,omitempty"`
-	Zen         *zen.ZenUsageFile    `json:"zen,omitempty"`
-	Other       json.RawMessage      `json:"other,omitempty"`
-	Freepi      json.RawMessage      `json:"freepi,omitempty"`
+	// 平台 state 段（v4 起不再直接序列化：由 platforms 段的 state 键承载，
+	// 见 platforms.go）。保留为内部表示，导入分发按段读取。
+	Cline    *cline.PoolUsageData `json:"-"`
+	Zen      *zen.ZenUsageFile    `json:"-"`
+	Other    json.RawMessage      `json:"-"`
+	Freepi   json.RawMessage      `json:"-"`
+	Traework *MisakanoStateBackup `json:"-"`
+	Xhxwork  *MisakanoStateBackup `json:"-"`
+	Loomy    *MisakanoStateBackup `json:"-"`
+	// ProxyHealth 出口池健康统计。属代理域而非平台凭据，仍留在 state 段。
 	ProxyHealth *exitpool.HealthFile `json:"proxyHealth,omitempty"`
-	Traework    *MisakanoStateBackup `json:"traework,omitempty"`
-	Xhxwork     *MisakanoStateBackup `json:"xhxwork,omitempty"`
-	Loomy       *MisakanoStateBackup `json:"loomy,omitempty"`
 }
 
 type ConfigBackup struct {
 	Version         int              `json:"version"`
 	ExportedAt      time.Time        `json:"exportedAt"`
-	Accounts        []*cline.Account `json:"accounts,omitempty"`
+	Accounts        []*cline.Account `json:"-"`
 	ClientKeys      []string         `json:"clientKeys,omitempty"`
-	ClineUseProxies *bool            `json:"clineUseProxies,omitempty"`
+	ClineUseProxies *bool            `json:"-"`
 	AdminLogEnabled *bool            `json:"adminLogEnabled,omitempty"`
 	// ClineCatalogFeedOnly cline 目录「仅展示插件免费」开关（cline-config.json，
 	// 2026-11-17 配置重组起）。
-	ClineCatalogFeedOnly *bool              `json:"clineCatalogFeedOnly,omitempty"`
+	ClineCatalogFeedOnly *bool              `json:"-"`
 	Strategy             string             `json:"strategy,omitempty"`
 	Headers              map[string]string  `json:"headers,omitempty"`
-	Zen                  *zen.ZenConfigData `json:"zen,omitempty"`
+	Zen                  *zen.ZenConfigData `json:"-"`
 	// ProxyPool 全局出口代理池(proxy-config.json 的出口池段)。2026-10-26 从
 	// zen 段拆出：代理池是全局能力，历史上寄居在 zen 配置里只是命名包袱。
 	ProxyPool *exitpool.PoolConfig `json:"proxyPool,omitempty"`
 	// Proxy 代理隔离/绑定段(proxy-config.json 的隔离与绑定部分)。与 ProxyPool
 	// 分开：一个管出口池本身，一个管凭据怎么绑到出口上。
 	Proxy     *exitpool.BindingConfig         `json:"proxy,omitempty"`
-	Sessions  map[string]*zen.ZenSessionEntry `json:"sessions,omitempty"`
-	Endpoints map[string]string               `json:"endpoints,omitempty"`
+	Sessions  map[string]*zen.ZenSessionEntry `json:"-"`
+	Endpoints map[string]string               `json:"-"`
 	Combos    []*gwconfig.Combo               `json:"combos,omitempty"`
 	// v2 补全的 WorkBuddy（v1 备份无这些段，导入时保持不动）。
-	WorkBuddy *WorkbuddyBackup `json:"workbuddy,omitempty"`
+	WorkBuddy *WorkbuddyBackup `json:"-"`
 	// Other 子平台聚合配置（other-config.json）。2026-10-14 补：Other 页
 	// 上线时只做了网关/面板，未接备份，导致子平台与 key 池无法随配置迁移。
-	Other *other.Config `json:"other,omitempty"`
+	Other *other.Config `json:"-"`
 	// Freepi 平台配置（freepi-config.json，2026-11-20 接入）。
-	Freepi *freepi.Config `json:"freepi,omitempty"`
+	Freepi *freepi.Config `json:"-"`
 	// WorkBuddyProxies WorkBuddy 账号代理绑定（wkbd-config.json 的 bindings 段，
 	// 2026-11-17 配置重组前住 proxy-config.json 的 WorkBuddy 段）。
 	// 2026-10-14 补：WorkbuddyBackup 原只覆盖 vendor config.json 与 auths
 	// 凭据，漏了出口绑定，导入后该文件仍留旧值（而非本机值），跨机迁移出错。
-	WorkBuddyProxies map[string]workbuddy.WorkbuddyProxyBinding `json:"workBuddyProxies,omitempty"`
+	WorkBuddyProxies map[string]workbuddy.WorkbuddyProxyBinding `json:"-"`
 	// TraeworkAccounts / XhxworkAccounts / LoomyAccounts misakano 三平台
 	// 备份段（2026-11-30 平台基线变更）：config = 引擎 config.json 原文，
 	// xconfig = 平台意志文件（tw-config/xhx-config/loomy-config.json 原文），
 	// accounts = auths/ 凭据文件名 → 原文。
-	TraeworkConfig   json.RawMessage            `json:"traeworkConfig,omitempty"`
-	TraeworkXConfig  json.RawMessage            `json:"traeworkXConfig,omitempty"`
-	TraeworkAccounts map[string]json.RawMessage `json:"traeworkAccounts,omitempty"`
-	XhxworkConfig    json.RawMessage            `json:"xhxworkConfig,omitempty"`
-	XhxworkXConfig   json.RawMessage            `json:"xhxworkXConfig,omitempty"`
-	XhxworkAccounts  map[string]json.RawMessage `json:"xhxworkAccounts,omitempty"`
-	LoomyConfig      json.RawMessage            `json:"loomyConfig,omitempty"`
-	LoomyXConfig     json.RawMessage            `json:"loomyXConfig,omitempty"`
-	LoomyAccounts    map[string]json.RawMessage `json:"loomyAccounts,omitempty"`
+	TraeworkConfig   json.RawMessage            `json:"-"`
+	TraeworkXConfig  json.RawMessage            `json:"-"`
+	TraeworkAccounts map[string]json.RawMessage `json:"-"`
+	XhxworkConfig    json.RawMessage            `json:"-"`
+	XhxworkXConfig   json.RawMessage            `json:"-"`
+	XhxworkAccounts  map[string]json.RawMessage `json:"-"`
+	LoomyConfig      json.RawMessage            `json:"-"`
+	LoomyXConfig     json.RawMessage            `json:"-"`
+	LoomyAccounts    map[string]json.RawMessage `json:"-"`
 	// TraeworkUseProxies / XhxworkUseProxies / LoomyUseProxies 走池开关。
-	TraeworkUseProxies *bool `json:"traeworkUseProxies,omitempty"`
-	XhxworkUseProxies  *bool `json:"xhxworkUseProxies,omitempty"`
-	LoomyUseProxies    *bool `json:"loomyUseProxies,omitempty"`
+	TraeworkUseProxies *bool `json:"-"`
+	XhxworkUseProxies  *bool `json:"-"`
+	LoomyUseProxies    *bool `json:"-"`
 	// ModelBlacklist 模型封禁表（afree-config.json 的 modelBlacklist 段）。2026-10-19 补：
 	// 导出导入一直漏了封禁数据，跨机迁移后 /v1/models 把已确认不可调用的
 	// 模型重新暴露给客户端，每次选中都吃一轮无谓失败。
@@ -185,20 +188,20 @@ type ConfigBackup struct {
 	ToolRename *gwconfig.ToolRenameConfig `json:"toolRename,omitempty"`
 	// ZenUseProxies zen 走池开关（zen-config.json 独立段）。2026-11-19 补：
 	// 走池开关只有 cline 进备份，其余四平台跨机迁移后回落默认值。
-	ZenUseProxies *bool `json:"zenUseProxies,omitempty"`
+	ZenUseProxies *bool `json:"-"`
 	// WorkBuddyUseProxies / WorkBuddyAccountPrefs / WorkBuddyShareOptimize
 	// wkbd-config.json 的走池开关、账号意志与权重优化定时任务。2026-11-19 补：
 	// 账号意志（反代/总开关/昵称锁）唯一持久层在此，漏备份即跨机迁移后意志
 	// 全丢；shareOptimize 同理（cron 优化配置归零）。
-	WorkBuddyUseProxies    *bool                                `json:"workbuddyUseProxies,omitempty"`
-	WorkBuddyAccountPrefs  map[string]workbuddy.WkbdAccountPref `json:"workbuddyAccountPrefs,omitempty"`
-	WorkBuddyShareOptimize *workbuddy.WkbdShareOptimize         `json:"workbuddyShareOptimize,omitempty"`
+	WorkBuddyUseProxies    *bool                                `json:"-"`
+	WorkBuddyAccountPrefs  map[string]workbuddy.WkbdAccountPref `json:"-"`
+	WorkBuddyShareOptimize *workbuddy.WkbdShareOptimize         `json:"-"`
 	// WorkBuddyDisplayOrder wb 账号显示顺序（wkbd-config.json displayOrder
 	// 段，2026-11-21 补）。顺序意志唯一持久层在此，漏备份即跨机迁移后拖拽
 	// 顺序退回 UID 序。
-	WorkBuddyDisplayOrder []string `json:"workbuddyDisplayOrder,omitempty"`
+	WorkBuddyDisplayOrder []string `json:"-"`
 	// FreepiUseProxies freepi 走池开关（freepi-config.json 独立段）。2026-11-20 补。
-	FreepiUseProxies *bool `json:"freepiUseProxies,omitempty"`
+	FreepiUseProxies *bool `json:"-"`
 	// State 各平台 state 快照（2026-11-01）：与 *-state.json 落盘同形态的
 	// **全量**快照（账号事实 + 本机统计，三层口径「导出 = 容器全部数据」）。
 	// 导出始终携带；导入分层——账号事实无论勾选与否都应用，本机统计仅勾选
@@ -215,6 +218,12 @@ type ConfigBackup struct {
 	// true = 保留备份内该平台的启用状态。key：cline / zen /
 	// wb 与 "other:<slug>"（Other 子平台逐个）。
 	KeepEnabled map[string]bool `json:"keepEnabled,omitempty"`
+	// Platforms 平台数据的唯一序列化形态（P4-1 格式泛化，2026-12-03）：
+	// platform kind → 该平台的全部备份段（形状见 platforms.go 的 *Segment）。
+	// 导出时由 EncodePlatforms 从具名字段派生；导入时由 DecodePlatforms
+	// 写回具名字段。上方具名字段已标 json:"-"，只作内存表示，不再出现在
+	// 备份文件里——新增平台只需在 platforms.go 登记一条 codec。
+	Platforms map[string]json.RawMessage `json:"platforms,omitempty"`
 }
 
 // ExportWorkbuddyProxyBindings 快照 WorkBuddy 账号代理绑定，供导入还原。
