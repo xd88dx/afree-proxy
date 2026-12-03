@@ -3543,38 +3543,15 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// FreePI 路由：freepi:<model-id>（freepi.ai 免费日额度 key 池，2026-11-20）
-	if strings.HasPrefix(model, freepi.ModelPrefix+":") {
-		w = toolRenameApplyChat(toolrename.KindFreepi, params, w)
-		handleFreepiChat(w, r, params)
-		return
-	}
-
-	// TraeWork 路由：twcn:/twgb: 前缀（misakano traework2api 引擎，2026-11-30）
-	if traework.IsPlatformModel(model) {
-		w = toolRenameApplyChat(toolrename.KindTraework, params, w)
-		handleTraeworkChat(w, r, params)
-		return
-	}
-
-	// xhxwork 路由：stxhx: 前缀（misakano xiaohuanxiong2api 引擎，2026-11-30）
-	if xhxwork.IsPlatformModel(model) {
-		w = toolRenameApplyChat(toolrename.KindXhxwork, params, w)
-		handleXhxworkChat(w, r, params)
-		return
-	}
-
-	// loomy 路由：loomy: 前缀（misakano loomy2api 引擎，2026-11-30）
-	if loomy.IsPlatformModel(model) {
-		w = toolRenameApplyChat(toolrename.KindLoomy, params, w)
-		handleLoomyChat(w, r, params)
-		return
-	}
-
-	// Other 路由：<prefix>:<model-id>（动态子平台 key 池，小企业上游）
-	if p, _, ok := other.ResolvePrefix(model); ok && p != nil {
-		w = toolRenameApplyChat(toolrename.KindOther, params, w)
-		handleOtherChat(w, r, params)
+	// 前缀平台（freepi/traework/xhxwork/loomy/other）：分发按登记表遍历
+	// （R1，见 dispatch_table.go）。新增平台加一行即可，漏加由
+	// TestDispatchTableCoversRegisteredPlatforms 红灯。
+	for _, ph := range prefixedChatHandlers {
+		if !ph.match(model) {
+			continue
+		}
+		w = toolRenameApplyChat(ph.kind, params, w)
+		ph.handle(w, r, params)
 		return
 	}
 

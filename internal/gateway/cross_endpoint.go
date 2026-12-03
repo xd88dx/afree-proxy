@@ -52,47 +52,54 @@ func resolvePlatformChatCaller(model string) (platformChatCall, bool) {
 // resolvePlatformChatCallerRaw 未包缓冲的平台调用器（trae 聚合产物可能缺
 // [DONE]，由外层 bufferedStreamCaller 统一判完成并重试）。
 func resolvePlatformChatCallerRaw(model string) (platformChatCall, bool) {
-	// misakano 面板族三平台路由（2026-11-30）：twcn:/twgb:/stxhx:/loomy: 前缀
-	// 进各自引擎（与 wb 同构的进程内管道 + 缓冲语义）。
-	if caller, ok := traeworkCaller(model); ok {
-		return caller, true
-	}
-	if caller, ok := xhxworkCaller(model); ok {
-		return caller, true
-	}
-	if caller, ok := loomyCaller(model); ok {
-		return caller, true
-	}
-	// FreePI 路由（freepi: 前缀，单平台 key 池）：目录成员判定 + 有凭据闸。
-	if bare, ok := freepi.StripPrefix(model); ok {
-		if _, known := freepi.ResolveModel(bare); !known {
-			return rejectCaller(fmt.Sprintf("model %q is not in the FreePI catalog — refresh the catalog on the FreePI page", bare), false), true
+	// 前缀平台调用器按登记表遍历（R1）：新增平台在 dispatch_table.go 加一行，
+	// 漏加会被 TestDispatchTableCoversRegisteredPlatforms 抓住。
+	for _, pc := range prefixedChatCallers {
+		if caller, ok := pc.make(model); ok {
+			return caller, true
 		}
-		if len(freepi.Get().Keys) == 0 {
-			return rejectCaller("No keys configured for FreePI. Add keys on the FreePI page.", true), true
-		}
-		return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
-			return freepiChatCall(ctx, params, bare, stream)
-		}, true
-	}
-	if p, bare, ok := other.ResolvePrefix(model); ok && p != nil {
-		m, resolved := other.ResolveSelected(p, bare)
-		if !resolved {
-			return rejectCaller(fmt.Sprintf("model %q is not enabled on platform %q — tick it in the model selector on the Other page", bare, p.Name), false), true
-		}
-		if len(p.Keys) == 0 {
-			return rejectCaller(fmt.Sprintf("No keys configured for platform %q. Add keys on the Other page.", p.Name), true), true
-		}
-		return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
-			resp, _, err := other.Chat(ctx, p, params, m.ID, stream, globalStrategy(), otherBoundRoutable(p), otherExitFn(p))
-			if err != nil {
-				return nil, nil, err
-			}
-			usedKey := takeUsedKey(resp)
-			return resp, func(u map[string]any) { other.RecordKeyTokens(p, usedKey, usageTokens(u, params)) }, nil
-		}, true
 	}
 	return nil, false
+}
+
+// freepiCaller FreePI 跨端点调用器：目录成员判定 + 有凭据闸。
+func freepiCaller(model string) (platformChatCall, bool) {
+	bare, ok := freepi.StripPrefix(model)
+	if !ok {
+		return nil, false
+	}
+	if _, known := freepi.ResolveModel(bare); !known {
+		return rejectCaller(fmt.Sprintf("model %q is not in the FreePI catalog — refresh the catalog on the FreePI page", bare), false), true
+	}
+	if len(freepi.Get().Keys) == 0 {
+		return rejectCaller("No keys configured for FreePI. Add keys on the FreePI page.", true), true
+	}
+	return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		return freepiChatCall(ctx, params, bare, stream)
+	}, true
+}
+
+// otherCaller Other 子平台跨端点调用器：模型勾选 + 有凭据闸。
+func otherCaller(model string) (platformChatCall, bool) {
+	p, bare, ok := other.ResolvePrefix(model)
+	if !ok || p == nil {
+		return nil, false
+	}
+	m, resolved := other.ResolveSelected(p, bare)
+	if !resolved {
+		return rejectCaller(fmt.Sprintf("model %q is not enabled on platform %q — tick it in the model selector on the Other page", bare, p.Name), false), true
+	}
+	if len(p.Keys) == 0 {
+		return rejectCaller(fmt.Sprintf("No keys configured for platform %q. Add keys on the Other page.", p.Name), true), true
+	}
+	return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		resp, _, err := other.Chat(ctx, p, params, m.ID, stream, globalStrategy(), otherBoundRoutable(p), otherExitFn(p))
+		if err != nil {
+			return nil, nil, err
+		}
+		usedKey := takeUsedKey(resp)
+		return resp, func(u map[string]any) { other.RecordKeyTokens(p, usedKey, usageTokens(u, params)) }, nil
+	}, true
 }
 
 // rejectCaller 固定失败的调用器（模型未命中/凭据未配置）。
