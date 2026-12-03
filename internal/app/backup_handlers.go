@@ -519,14 +519,15 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// ---- misakano 三平台（2026-12-02 审计补接线）：config/auths/意志文件落盘
-	// 恢复，引擎重启后自重建（内存池不自动吸收新凭据，wb 同语义）；意志文件
-	// 仅在 KeepEnabled 勾选时回放（不勾 = 恢复后 routing 交由 accountAdded
-	// 钩子在池重建时按「无记录即禁用」铁律兜底）。
+	// ---- misakano 三平台（2026-12-02 审计补接线）：config/auths/意志文件/state
+	// 落盘恢复；凭据落盘后立即重扫活池（无需重启），state/usage 重启后生效。
+	// 意志文件仅在 KeepEnabled 勾选时回放（不勾 = routing 交由 accountAdded
+	// 钩子按「无记录即禁用」铁律兜底）；usage 属本机统计，仅“导入统计”勾选时回放。
 	if cb.TraeworkConfig != nil || cb.XhxworkConfig != nil || cb.LoomyConfig != nil ||
 		len(cb.TraeworkAccounts) > 0 || len(cb.XhxworkAccounts) > 0 || len(cb.LoomyAccounts) > 0 ||
-		cb.TraeworkXConfig != nil || cb.XhxworkXConfig != nil || cb.LoomyXConfig != nil {
-		importMisakanoAccounts(&cb, imported)
+		cb.TraeworkXConfig != nil || cb.XhxworkXConfig != nil || cb.LoomyXConfig != nil ||
+		(cb.State != nil && (cb.State.Traework != nil || cb.State.Xhxwork != nil || cb.State.Loomy != nil)) {
+		importMisakanoAccounts(&cb, imported, includeStats)
 	}
 
 	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"imported": imported}})

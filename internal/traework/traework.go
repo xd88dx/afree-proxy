@@ -315,6 +315,33 @@ func RoutableCount() int {
 	return n
 }
 
+// Stop 停掉调度与 usage 落盘（配置导入需要先停旧池再写盘，避免旧池把
+// 导入的 state/usage 覆盖回去）。进程内无监听端口，无需摘除路由。
+func Stop() {
+	subMu.Lock()
+	old := sub
+	sub = nil
+	subMu.Unlock()
+	if old == nil {
+		return
+	}
+	if old.Cancel != nil {
+		old.Cancel()
+	}
+	if old.Usage != nil {
+		old.Usage.Stop()
+	}
+}
+
+// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
+func RefreshModels() int {
+	s := Current()
+	if s == nil || s.Srv == nil {
+		return 0
+	}
+	return len(s.Srv.RefreshModels())
+}
+
 // ============ 装配 ============
 
 // Start 装配子系统：config 装载/缺省生成 → 池 → 引擎 server → 调度器 → 面板。

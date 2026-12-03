@@ -131,6 +131,15 @@ func (h *Handler) MountPanel(p http.Handler) {
 // Models 复用 /v1/models 的动态缓存与静态回退。
 func (h *Handler) Models() []map[string]any { return h.modelList() }
 
+// RefreshModels 强制目录缓存过期并立即重拉（afree 后台刷新用）。
+func (h *Handler) RefreshModels() []map[string]any {
+	dynamicModelsCache.Lock()
+	dynamicModelsCache.fetched = time.Time{}
+	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.Unlock()
+	return h.modelList()
+}
+
 // Runtime handler 侧可热改的设置（池参数在 pool 里，见 Config 注释）。
 type Runtime struct {
 	DefaultModel string
@@ -315,7 +324,8 @@ var staticModels = []map[string]any{
 	{"id": "qwen-3.7-plus", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
 }
 
-// dynamicModelsCache 动态模型缓存（成功 1h / 失败负缓存 5min）。
+// dynamicModelsCache 动态模型缓存（成功 10min / 失败负缓存 5min）。
+// 10min 与 WorkBuddy 同口径：此前 1h 让面板与 /v1/models 最多滞后一小时。
 var dynamicModelsCache struct {
 	sync.RWMutex
 	ids []upstream.ModelInfo
@@ -339,7 +349,7 @@ var dynamicModelsCache struct {
 }
 
 const (
-	dynamicModelsTTL        = time.Hour
+	dynamicModelsTTL        = 10 * time.Minute
 	modelsFetchFailCooldown = 5 * time.Minute
 )
 

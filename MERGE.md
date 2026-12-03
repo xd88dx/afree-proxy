@@ -43,6 +43,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-03 — 本地补丁：模型目录自动刷新（TTL 1h→10min + 强制刷新入口）
+
+- 现象：面板/网关模型目录最长滞后 1 小时，与 WorkBuddy 的 10min TTL 不一致。
+- 改动（vendor，`scripts/vendor_misakano_panels.py` 的 `apply_traework_models_refresh`
+  幂等注入）：`server/handler.go` 的 `dynamicModelsTTL` 1h→10min；新增
+  `(*Handler).RefreshModels()`（清空 fetched/lastFail 后立即重拉）。
+- afree 侧：`internal/traework.RefreshModels()` 包装；`internal/app/misakano_models.go`
+  启动即刷 + 每 5 分钟刷三平台（other/freepi 同款节奏）。
+- 验证：traework 全模块测试通过；re-vendor 锚点登记。
+
 ### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
 
 - 上游 `misakano7545/traework2api-panel` 无此特性，属 afree 本地补丁，全部经
@@ -197,6 +207,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - Trae2api-cn：HEAD 仍 `f6eeeba`，helper 比对基线沿用 2026-11-27（上游未动 web_login.py，无需重跑）。
 
 ## xhxwork
+
+### 2026-12-03 — 模型目录自动刷新 + 备份运行态（afree 侧）
+
+- 目录：`internal/xhxwork.RefreshModels()`（Peek 账号 + `Upstream.RefreshModels(force)`
+  + 返回 Catalog 条数），由 `internal/app/misakano_models.go` 启动即刷、每 5 分钟刷。
+- 备份：`internal/app/misakano_backup.go` 导出/导入新增引擎 `state.json`
+  （额度/冷却/签到等账号事实）与 `usage.jsonl`（token/最近使用，仅“导入统计”勾选时
+  回放）；导入先停三平台旧池、写盘后重启并重挂出口，避免旧池 flusher 覆盖导入值。
+- 验证：xhxwork 域包与 xhx2api 全模块测试通过。
+
 
 ### 2026-12-02 — 本地补丁：扫码登录二维码相对路径（afree 挂载 404）
 
@@ -626,6 +646,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 基线 seal `0bd4cff8`（上游 main）。源树 main ff 至 misakano/main。
 
 ## loomy
+
+### 2026-12-03 — 模型目录自动刷新 + 默认在途上限 3 + 备份运行态
+
+- 目录：`internal/loomy` 的 `ModelEntries` 之前用空 session 调 `Models.Get`，冷缓存
+  回落 7 条无免费标签的兜底表；改为 Peek 首个可用账号建 session，并在启动/每 5 分钟
+  预热。新增 `loomy.RefreshModels()` → `Upstream.RefreshModels(force)`，由
+  `internal/app/misakano_models.go` 调度。
+- 在途：vendor `internal/config/config.go` 默认 `MaxInFlight` 3（0 仍表示不限，存量
+  配置为 0 时不强行改写）；`scripts/vendor_misakano_panels.py` 登记锚点。
+- 备份：与 traework/xhxwork 同批导出/导入 `state.json` + `usage.jsonl`（迁移容器后
+  额度/签到/冷却与 token/最近使用不再清零）；导入时先停旧池再落盘重启。
+- 验证：loomy 全模块测试通过；备份导入导出的单测见 `internal/app/misakano_backup_test.go`。
 
 ### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
 

@@ -7,7 +7,9 @@ package app
 //   - config：引擎 config.json 原文（平台自身运行配置）；
 //   - xconfig：平台意志文件（tw-config/xhx-config/loomy-config.json，
 //     useProxies/routing 段）；
-//   - accounts：auths/ 凭据文件名 → 原文。
+//   - accounts：auths/ 凭据文件名 → 原文；
+//   - state：引擎 state.json（额度/冷却/签到等账号事实）与 usage.jsonl
+//     （token 记账/最近使用；本机统计，仅在“导入统计”勾选时回放）。
 //
 // 导入护栏 KeepEnabled["traework"/"xhxwork"/"loomy"]：不勾选 = 凭据恢复后
 // routing 全部显式落 false（新增身份默认禁用铁律的备份侧对偶——与 trae/wb
@@ -64,6 +66,29 @@ func traeworkXConfigPath() string { return traework.XConfigPath() }
 func xhxworkXConfigPath() string  { return xhxwork.XConfigPath() }
 func loomyXConfigPath() string    { return loomy.XConfigPath() }
 
+func traeworkStatePath() string { return filepath.Join(traework.DataDir(), "data", "state.json") }
+func xhxworkStatePath() string  { return filepath.Join(xhxwork.DataDir(), "data", "state.json") }
+func loomyStatePath() string    { return filepath.Join(loomy.DataDir(), "state.json") }
+
+func traeworkUsagePath() string { return filepath.Join(traework.DataDir(), "usage.jsonl") }
+func xhxworkUsagePath() string  { return filepath.Join(xhxwork.DataDir(), "usage.jsonl") }
+func loomyUsagePath() string    { return filepath.Join(loomy.DataDir(), "usage.jsonl") }
+
+// misakanoStateSnapshot 引擎运行态：state.json（账号事实）+ usage.jsonl（统计）。
+func misakanoStateSnapshot(statePath, usagePath string) *backup.MisakanoStateBackup {
+	out := &backup.MisakanoStateBackup{}
+	if raw, err := os.ReadFile(statePath); err == nil && len(raw) > 0 {
+		out.State = json.RawMessage(raw)
+	}
+	if raw, err := os.ReadFile(usagePath); err == nil && len(raw) > 0 {
+		out.Usage = string(raw)
+	}
+	if out.State == nil && out.Usage == "" {
+		return nil
+	}
+	return out
+}
+
 // exportMisakano 三平台配置态快照填进 ConfigBackup（导出段调用）：引擎
 // config.json 原文、auths/ 凭据、意志文件（KeepEnabled 不影响导出，导入侧
 // 才按勾选决定回放）。
@@ -77,24 +102,59 @@ func exportMisakano(cb *backup.ConfigBackup) {
 	cb.LoomyConfig = misakanoConfigSnapshot(filepath.Join(loomy.DataDir(), "config.json"))
 	cb.LoomyXConfig = misakanoConfigSnapshot(loomyXConfigPath())
 	cb.LoomyAccounts = misakanoAuthsSnapshot(loomy.DataDir(), "loomy")
+	tw := misakanoStateSnapshot(traeworkStatePath(), traeworkUsagePath())
+	xh := misakanoStateSnapshot(xhxworkStatePath(), xhxworkUsagePath())
+	lm := misakanoStateSnapshot(loomyStatePath(), loomyUsagePath())
+	if tw != nil || xh != nil || lm != nil {
+		if cb.State == nil {
+			cb.State = &backup.StateBackup{}
+		}
+		cb.State.Traework, cb.State.Xhxwork, cb.State.Loomy = tw, xh, lm
+	}
 }
 
 // importMisakanoAccounts 三平台账号/配置恢复。返回触达的平台数。
-func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int) int {
+func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, includeStats bool) int {
 	touched := 0
 	type plat struct {
-		cfg      json.RawMessage
-		xcfg     json.RawMessage
-		accounts map[string]json.RawMessage
-		dataDir  string
-		xPath    string
-		key      string
+		cfg       json.RawMessage
+		xcfg      json.RawMessage
+		accounts  map[string]json.RawMessage
+		state     *backup.MisakanoStateBackup
+		dataDir   string
+		xPath     string
+		statePath string
+		usagePath string
+		key       string
 	}
 	plats := []plat{
-		{cb.TraeworkConfig, cb.TraeworkXConfig, cb.TraeworkAccounts, traework.DataDir(), traeworkXConfigPath(), "traework"},
-		{cb.XhxworkConfig, cb.XhxworkXConfig, cb.XhxworkAccounts, xhxwork.DataDir(), xhxworkXConfigPath(), "xhxwork"},
-		{cb.LoomyConfig, cb.LoomyXConfig, cb.LoomyAccounts, loomy.DataDir(), loomyXConfigPath(), "loomy"},
+		{cb.TraeworkConfig, cb.TraeworkXConfig, cb.TraeworkAccounts, nil, traework.DataDir(), traeworkXConfigPath(), traeworkStatePath(), traeworkUsagePath(), "traework"},
+		{cb.XhxworkConfig, cb.XhxworkXConfig, cb.XhxworkAccounts, nil, xhxwork.DataDir(), xhxworkXConfigPath(), xhxworkStatePath(), xhxworkUsagePath(), "xhxwork"},
+		{cb.LoomyConfig, cb.LoomyXConfig, cb.LoomyAccounts, nil, loomy.DataDir(), loomyXConfigPath(), loomyStatePath(), loomyUsagePath(), "loomy"},
 	}
+	if cb.State != nil {
+		plats[0].state = cb.State.Traework
+		plats[1].state = cb.State.Xhxwork
+		plats[2].state = cb.State.Loomy
+	}
+	// 先停旧引擎再写盘：旧池的 flusher/usage 落盘会把导入的 state/usage
+	// 覆盖回去。写完统一重启，新池按导入文件重建（含额度/冷却/用量）。
+	traework.Stop()
+	xhxwork.Stop()
+	loomy.Stop()
+	defer func() {
+		if _, err := traework.Start(); err != nil {
+			log.Printf("  config import: traework restart failed: %v", err)
+		}
+		if _, err := xhxwork.Start(); err != nil {
+			log.Printf("  config import: xhxwork restart failed: %v", err)
+		}
+		if _, err := loomy.Start(); err != nil {
+			log.Printf("  config import: loomy restart failed: %v", err)
+		}
+		// 新子系统的出站客户端是裸 client，必须重挂动态出口与观测钩子。
+		applyPlatformEgress()
+	}()
 	for _, p := range plats {
 		n := 0
 		if len(p.cfg) > 0 {
@@ -116,15 +176,26 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int) in
 				n++
 			}
 		}
+		if p.state != nil {
+			if len(p.state.State) > 0 {
+				_ = os.MkdirAll(filepath.Dir(p.statePath), 0o700)
+				if err := os.WriteFile(p.statePath, p.state.State, 0o600); err == nil {
+					n++
+				}
+			}
+			if includeStats && p.state.Usage != "" {
+				if err := os.WriteFile(p.usagePath, []byte(p.state.Usage), 0o600); err == nil {
+					n++
+				}
+			}
+		}
 		if n > 0 {
 			touched++
 			imported[p.key+"Accounts"] = n
 		}
 	}
-	// 三平台引擎按文件状态自重建（装配惰性），这里只需提示：存量子系统的
-	// 内存池不自动吸收新凭据——首次部署导入场景进程重启后生效（wb 同语义）。
 	if touched > 0 {
-		log.Printf("  config import: misakano accounts restored on-disk (engines pick up on restart)")
+		log.Printf("  config import: misakano engines restarted on imported config/auths/state/usage")
 	}
 	return touched
 }

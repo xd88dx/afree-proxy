@@ -340,6 +340,13 @@ func Start() (*Subsystem, error) {
 	pn := lmbridge.PanelNew(cfg, p, accClient, up, ledger, h.Models, Version)
 
 	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Acc: accClient, Srv: h, Pnl: pn, Ledger: ledger}
+	// 启动预热目录：冷缓存下严格模型校验会拿 7 条兜底表判“模型不存在”，
+	// 真实模型被 404。拿到 session 就同步拉一次（失败仍回退兜底表）。
+	if session := anySession(s); session != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = h.Models.Get(ctx, session)
+		cancel()
+	}
 	sub = s
 	return s, nil
 }
@@ -526,6 +533,54 @@ func writeErr(rw http.ResponseWriter, code int, msg string) {
 
 // ============ 模型目录（afree /v1/models loomy 段）============
 
+// anySession 取任一可用登录态（只读目录查询用；空串 = 无可用账号）。
+func anySession(s *Subsystem) string {
+	if s == nil || s.Pool == nil {
+		return ""
+	}
+	for _, a := range s.Pool.All() {
+		if a.Enabled && a.SessionValid() {
+			return a.Session
+		}
+	}
+	return ""
+}
+
+// ReloadAccounts 重新扫描 auths 并对齐活池（配置导入后立即生效，无需重启）。
+// Stop 停掉池落盘与 usage 台账（配置导入需要先停旧池再写盘，避免旧池把
+// 导入的 state/usage 覆盖回去）。
+func Stop() {
+	subMu.Lock()
+	old := sub
+	sub = nil
+	subMu.Unlock()
+	if old == nil {
+		return
+	}
+	if old.Pool != nil {
+		old.Pool.Close()
+	}
+	if old.Ledger != nil {
+		old.Ledger.Close()
+	}
+}
+
+// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
+func RefreshModels() int {
+	s := Current()
+	if s == nil || s.Srv == nil {
+		return 0
+	}
+	session := anySession(s)
+	if session == "" {
+		return 0
+	}
+	s.Srv.Models.Invalidate()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return len(s.Srv.Models.Get(ctx, session))
+}
+
 // ModelEntries 引擎模型缓存 → afree 目录条目（loomy: 前缀化）。
 // 无可用账号凭据时返回 nil（"列出来的必须调得通"）。
 func ModelEntries() []map[string]any {
@@ -537,8 +592,10 @@ func ModelEntries() []map[string]any {
 	defer cancel()
 	models := s.Srv.Models.Cached()
 	if len(models) == 0 {
-		// 缓存冷：同步拉一次（拿任意可用账号的 session；失败给回退目录）。
-		models = s.Srv.Models.Get(ctx, "")
+		// 缓存冷：同步拉一次。必须带有效 session——空 session 会被上游拒绝，
+		// 引擎随即回退到 7 条无免费标签的 FallbackModels，面板/网关目录
+		// 就会长期缺免费标签，直到人工点“刷新模型”。
+		models = s.Srv.Models.Get(ctx, anySession(s))
 	}
 	out := make([]map[string]any, 0, len(models))
 	for _, m := range models {

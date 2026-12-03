@@ -178,6 +178,38 @@ def apply_loomy_egress(pkg: Path) -> None:
 
 
 
+# ---- traework2api 目录自动刷新（2026-12-03）----
+# 成功 TTL 1h→10min（对齐 WorkBuddy），并暴露强制刷新方法供 afree 5 分钟协程调用。
+TRAE_MODELS_TTL_ANCHOR = "dynamicModelsTTL        = time.Hour"
+TRAE_MODELS_TTL_REWRITE = "dynamicModelsTTL        = 10 * time.Minute"
+TRAE_MODELS_METHOD_ANCHOR = (
+    "// Models 复用 /v1/models 的动态缓存与静态回退。\n"
+    "func (h *Handler) Models() []map[string]any { return h.modelList() }\n"
+)
+TRAE_MODELS_METHOD_REWRITE = TRAE_MODELS_METHOD_ANCHOR + (
+    "\n// RefreshModels 强制目录缓存过期并立即重拉（afree 后台刷新用）。\n"
+    "func (h *Handler) RefreshModels() []map[string]any {\n"
+    "\tdynamicModelsCache.Lock()\n"
+    "\tdynamicModelsCache.fetched = time.Time{}\n"
+    "\tdynamicModelsCache.lastFail = time.Time{}\n"
+    "\tdynamicModelsCache.Unlock()\n"
+    "\treturn h.modelList()\n"
+    "}\n"
+)
+
+
+def apply_traework_models_refresh(pkg: Path) -> None:
+    hnd = pkg / "server" / "handler.go"
+    text = hnd.read_text(encoding="utf-8")
+    if "func (h *Handler) RefreshModels()" in text:
+        return
+    if text.count(TRAE_MODELS_TTL_ANCHOR) != 1 or text.count(TRAE_MODELS_METHOD_ANCHOR) != 1:
+        raise RuntimeError("traework handler.go model refresh anchors not unique")
+    text = text.replace(TRAE_MODELS_TTL_ANCHOR, TRAE_MODELS_TTL_REWRITE, 1)
+    text = text.replace(TRAE_MODELS_METHOD_ANCHOR, TRAE_MODELS_METHOD_REWRITE, 1)
+    hnd.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 def apply_traework_rate_rewrites(pkg: Path) -> None:
     # 1) config.go（cmd/server/config.go 拷贝件，拷贝动作在调用点之后完成）
     cfg = pkg / "config" / "config.go"
@@ -247,6 +279,23 @@ LOOMY_RATE_HANDLER_REWRITE = (
     '\t\t}\n'
     '\t\titem := map[string]any{'
 )
+
+
+# ---- loomy 单账号在途上限默认值（2026-12-03）：上游零值 0 = 不限并发，
+# 与 traework/xhx 的 3 不一致；新装默认 3（存量显式 0 仍是不限）。
+LOOMY_MAXINFLIGHT_ANCHOR = "\t\tPickTopN:            5,"
+LOOMY_MAXINFLIGHT_REWRITE = LOOMY_MAXINFLIGHT_ANCHOR + "\n\t\tMaxInFlight:         3,"
+
+
+def apply_loomy_maxinflight_default(pkg: Path) -> None:
+    cfg = pkg / "config" / "config.go"
+    text = cfg.read_text(encoding="utf-8")
+    if "MaxInFlight:" in text:
+        return
+    if text.count(LOOMY_MAXINFLIGHT_ANCHOR) != 1:
+        raise RuntimeError("loomy config.go max_in_flight anchor not unique")
+    text = text.replace(LOOMY_MAXINFLIGHT_ANCHOR, LOOMY_MAXINFLIGHT_REWRITE, 1)
+    cfg.write_text(text, encoding="utf-8", newline=chr(10))
 
 
 def apply_loomy_rate_rewrites(pkg: Path) -> None:
@@ -686,6 +735,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         try:
             apply_loomy_pool_rewrites(pkg)
             apply_loomy_rate_rewrites(pkg)
+            # 单账号在途默认 3（2026-12-03，与 traework/xhx 对齐）。
+            apply_loomy_maxinflight_default(pkg)
             apply_loomy_observe(pkg)
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
@@ -711,6 +762,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
             copied += 1
         # 倍率筛选注入须在 config.go 拷贝完成后执行（锚点在拷贝件上）。
         apply_traework_rate_rewrites(pkg)
+        # 目录自动刷新（2026-12-03）：TTL 对齐 WB + 强制刷新方法。
+        apply_traework_models_refresh(pkg)
         # 测试夹具补丁（倍率筛选的测试面配套，见 TRAE_TEST_FIXTURE_ANCHOR 注释）。
         apply_traework_test_fixture(pkg)
         # per-账号出口绑定钩子(2026-12-02 L2)。

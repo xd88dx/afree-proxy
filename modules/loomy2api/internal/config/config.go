@@ -179,6 +179,7 @@ func Defaults() *Config {
 
 		Strategy:            "weighted",
 		PickTopN:            5,
+		MaxInFlight:         3,
 		StickyTTLSeconds:    1800,
 		StickyMaxEntries:    2000,
 		SessionRenewDays:    3,

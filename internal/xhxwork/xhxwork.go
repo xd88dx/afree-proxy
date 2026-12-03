@@ -250,6 +250,43 @@ func RoutableCount() int {
 	return n
 }
 
+// ReloadAccounts 重新扫描 auths 并对齐活池（配置导入后立即生效，无需重启）。
+// Stop 停掉调度与 usage 落盘（配置导入需要先停旧池再写盘，避免旧池把
+// 导入的 state/usage 覆盖回去）。
+func Stop() {
+	subMu.Lock()
+	old := sub
+	sub = nil
+	subMu.Unlock()
+	if old == nil {
+		return
+	}
+	if old.Cancel != nil {
+		old.Cancel()
+	}
+	if old.Usage != nil {
+		old.Usage.Stop()
+	}
+}
+
+// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
+// 面板查询只读 Catalog()，catalog 冷时回落静态兜底表——必须显式 RefreshModels。
+func RefreshModels() int {
+	s := Current()
+	if s == nil || s.Pool == nil || s.Up == nil {
+		return 0
+	}
+	a := s.Pool.PeekExcluding(nil)
+	if a == nil {
+		return 0
+	}
+	if _, err := s.Up.RefreshModels(a, true); err != nil {
+		log.Printf("[xhxwork] model catalog refresh failed: %v", err)
+		return 0
+	}
+	return len(s.Up.Catalog())
+}
+
 // ============ 出口接管 ============
 
 // ============ 装配 ============

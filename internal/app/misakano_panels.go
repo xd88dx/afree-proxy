@@ -42,6 +42,7 @@ func initMisakanoPanels() {
 		log.Printf("loomy start: %v", err)
 	}
 	applyPlatformEgress()
+	go startMisakanoModelsRefresher()
 }
 
 // MountMisakanoPanels 把三块源面板挂到指定 mux（proxy.go 装配点调用）。
@@ -62,9 +63,40 @@ func MountMisakanoPanels(mux *http.ServeMux) {
 	})
 }
 
-func traeworkAdminHandler() http.HandlerFunc { return traework.Current().AdminHandler() }
-func xhxworkAdminHandler() http.HandlerFunc  { return xhxwork.Current().AdminHandler() }
-func loomyAdminHandler() http.HandlerFunc    { return loomy.Current().AdminHandler() }
+// 面板 handler 按请求取 Current()：配置导入会停/起子系统，挂载时捕获旧
+// Panel 会让导入后仍指向已停的池（2026-12-03）。
+func traeworkAdminHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := traework.Current()
+		if s == nil {
+			http.Error(w, "TraeWork subsystem unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.AdminHandler().ServeHTTP(w, r)
+	}
+}
+
+func xhxworkAdminHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := xhxwork.Current()
+		if s == nil {
+			http.Error(w, "xhxwork subsystem unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.AdminHandler().ServeHTTP(w, r)
+	}
+}
+
+func loomyAdminHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := loomy.Current()
+		if s == nil {
+			http.Error(w, "loomy subsystem unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.AdminHandler().ServeHTTP(w, r)
+	}
+}
 
 // ============ 管理 API handlers ============
 

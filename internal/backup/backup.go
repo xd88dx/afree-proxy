@@ -96,12 +96,24 @@ func ZenBackupSnapshot() *zen.ZenConfigData {
 // 勾选「Import statistics」时应用（不勾选 = 保留本机现值，2026-11-03 起
 // 取消勾选不再清零）。WorkBuddy 的对应快照在 workbuddy.state / workbuddy.Usage
 // 段（vendor 池由 5s flusher 托管，须写进池内存再落盘，不走本段）。
+// MisakanoStateBackup misakano 三平台引擎运行态（2026-12-03）：
+// State = 池 state.json 原文（额度/冷却/签到等账号事实）；Usage = usage.jsonl
+// 原文（token 记账/最近使用，本机统计）。此前只备份 config/auths/意志文件，
+// 重建容器或跨机迁移后账号额度与用量历史全丢。
+type MisakanoStateBackup struct {
+	State json.RawMessage `json:"state,omitempty"`
+	Usage string          `json:"usage,omitempty"`
+}
+
 type StateBackup struct {
 	Cline       *cline.PoolUsageData `json:"cline,omitempty"`
 	Zen         *zen.ZenUsageFile    `json:"zen,omitempty"`
 	Other       json.RawMessage      `json:"other,omitempty"`
 	Freepi      json.RawMessage      `json:"freepi,omitempty"`
 	ProxyHealth *exitpool.HealthFile `json:"proxyHealth,omitempty"`
+	Traework    *MisakanoStateBackup `json:"traework,omitempty"`
+	Xhxwork     *MisakanoStateBackup `json:"xhxwork,omitempty"`
+	Loomy       *MisakanoStateBackup `json:"loomy,omitempty"`
 }
 
 type ConfigBackup struct {
