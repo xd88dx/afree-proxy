@@ -469,7 +469,7 @@ L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ 
 | 备份运行态 | 已做 | misakano 三平台补 `state.json` + `usage.jsonl`；other state 事实合并改嵌套感知 |
 | 账号/凭据管理（后端） | 已做 | `internal/keypool` 统一 routing/routing-all/proxy/proxy-clear/delete 五端点；update/reorder/get/test 保留平台差异 |
 | 账号/凭据表（前端） | 已做 | `renderAccountTable` 统一行装配：六张表只声明列数组，空表 colspan 由列数派生（修掉 WB 11 列表写 colspan=10 的错位） |
-| 备份接线 | 已做（v4） | 平台数据在备份文件里只出现在 `platforms.<kind>` 段（`internal/backup/platforms.go` codec 表），`ConfigBackup` 具名字段已 `json:"-"`；版本只接受 4。新增平台 = 加一条 codec。`backup_wiring_test.go` / `backup_platforms_test.go` / `backup_roundtrip_test.go` 守卫 |
+| 备份接线 | 已做（v4） | 线格式：`platforms.<kind>` 段（`internal/backup/platforms.go` codec 表），具名字段 `json:"-"`，版本只接受 4。导入落盘：`internal/app/import_steps.go` 有序步骤表（顺序有语义，黄金顺序测试锁定）。新增平台 = 一条 codec + 一条导入步骤，两处都有覆盖测试 |
 | 分发链 | 部分完成 | 前缀归属收口到 `platform.PrefixTable`（`gateway.RoutePlatformKeyOf` 查表、描述符前缀同源、前缀互斥有测试）；三处 handler 分发仍按平台选执行器（wb/zen 原生方言、traework 缓冲重试等能力差异，非顺序问题），见 PLATFORM-NORMALIZATION.md §7.5 |
 | 数据清空 | 已做（注册表驱动） | 各平台描述符挂 `ClearFn` + `ClearDataKey`，`handleAdminDeleteAllData` 遍历 registry；`TestDeleteAllDataDrivesNewPlatform` 用假平台证明不改 handler 也能被清理。顺序（停池→删盘→重启）留在各 `clear*` 内 |
 
