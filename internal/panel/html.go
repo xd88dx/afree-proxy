@@ -1091,6 +1091,43 @@ const keyTokensCell = k => {
   return '<td title="' + T('today') + ' ' + fmtNum(k.tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(k.tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(k.tokensToday) + ' / ' + fmtTokens(k.tokensTotal) + '</td>';
 };
 const keyLastUsedCell = k => '<td class="mono" style="font-size:11px">' + (k.lastUsed ? esc(fmtLastUsed(k.lastUsed)) : '-') + '</td>';
+
+// ===== 账号/凭据表共享单元格（2026-12-03 前端表格归一化）=====
+// 六张平台表（cline/zen/other/freepi/wb/misakano）的绑定列、路由开关、冷却
+// 徽章结构此前各写一遍，改一处（例如备用代理锁定规则）要同步六处。这里只
+// 保留“单元格长相”，各平台自己的快照副作用/复选框属性仍由调用方处理。
+//
+// credBindCell 返回 { html, main, backup }：backup 是锁定后的生效值，调用方
+// 直接写进自己的 snapshot（与保存 diff 同口径）。
+function credBindCell(plat, id, main, backup, mainTitle, backupTitle) {
+  const backupLocked = !backupProxyOn || main === '' || main === EGRESS_DIRECT;
+  const backupVal = backupLocked ? main : backup;
+  const staleMark = (proxyStale(main) || proxyStale(backup))
+    ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>'
+    : '';
+  const html = '<td style="white-space:nowrap">' +
+    egComboHTML(plat, id, 'main', main, mainTitle || T('main_exit_used_whenever_available')) + ' ' +
+    (backupProxyOn ? egComboHTML(plat, id, 'backup', backupVal, backupTitle || T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
+    staleMark + '</td>';
+  return { html: html, main: main, backup: backupVal };
+}
+
+// credRoutingCell 路由开关格；attr 是各平台沿用的事件委托属性（data-zr 等）。
+function credRoutingCell(attr, value, checked, disabled) {
+  return '<td style="text-align:center">' +
+    '<input type="checkbox" ' + attr + '="' + esc(value) + '"' + (checked ? ' checked' : '') +
+    (disabled ? ' disabled' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>';
+}
+
+// credCooldownCell 冷却/活跃两态徽章（含恢复时间小字）。停放/禁用等平台
+// 特有状态仍由各平台先判，再回落到本函数。
+function credCooldownCell(cooling, until, activeTitle) {
+  if (cooling) {
+    return '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
+      (until ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(until)) + '">' + T('recovers') + esc(fmtShort(until)) + '</div>' : '');
+  }
+  return '<span class="status active"' + (activeTitle ? ' title="' + esc(activeTitle) + '"' : '') + '><span class="status-dot active"></span>' + T('active_1') + '</span>';
+}
 // ========== i18n（English / 简体中文） ==========
 // 机制：I18N 按 key→{en,zh} 对照（将来加德语只需在 LANGS 追加 'de' 并在
 // 各词条加 de 列，lookup 逻辑不动）。静态文案用 data-i18n="key" 标记；
@@ -2405,22 +2442,14 @@ function wbBindingCell(account) {
   const binding = (wbProxyCache.bindings || {})[id] || {};
   const main = String(binding.main ?? binding.main_proxy_id ?? '');
   const backup = String(binding.backup ?? binding.backup_proxy_id ?? '');
-  // 备用代理开关关闭 → 备用槽只读跟随主槽（同主=全局/直连 时的联动）
-  const backupLocked = !backupProxyOn || main === '' || main === EGRESS_DIRECT;
-  const backupVal = backupLocked ? main : backup;
+  const b = credBindCell('wb', id, main, backup,
+    T('main_egress_requests_go_through_this_egress_when'),
+    T('backup_egress_fallback_while_the_main_egress_is_'));
   // 快照记渲染后的生效值（备用槽锁定时 = 主槽），保存 diff 与之同口径。
   // 若拿原始绑定值对比，锁定显示本身就会被误判成用户修改——备用代理开关
   // 关闭时每行都中（保存提示 N 个账号全改过，实际只改了一项）。
-  if (wbSnapshot[id]) { wbSnapshot[id].main = main; wbSnapshot[id].backup = backupVal; }
-  const stale = proxyStale;
-  const staleMark = (stale(main) || stale(backup))
-    ? ' <span title="' + T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp') + '" style="color:var(--danger)">⚠</span>'
-    : '';
-  return '<td style="white-space:nowrap">' +
-    egComboHTML('wb', id, 'main', main, T('main_egress_requests_go_through_this_egress_when')) + ' ' +
-    (backupProxyOn ? egComboHTML('wb', id, 'backup', backupVal, T('backup_egress_fallback_while_the_main_egress_is_'), backupLocked) : '') +
-    staleMark +
-    '</td>';
+  if (wbSnapshot[id]) { wbSnapshot[id].main = b.main; wbSnapshot[id].backup = b.backup; }
+  return b.html;
 }
 function wbActionButton(action, id, label, extra) {
   return '<button type="button" class="btn btn-sm ' + (extra || '') + '" data-wb-action="' + esc(action) + '" data-wb-id="' + esc(id) + '" onclick="workbuddyActionFrom(this)">' + esc(label) + '</button>';
@@ -3611,20 +3640,12 @@ async function loadAccounts() {
       // omitempty 序列化下未绑定账号没有 proxyMain/proxyBackup 键，归一化为 ''。
       const pMain = a.proxyMain || '';
       const pBackup = a.proxyBackup || '';
-      const isStale = proxyStale;
-      const stale = isStale(pMain) || isStale(pBackup);
-      // 主 = 全局/直连 时备跟随锁定（渲染期同样生效）；备用代理开关关闭时同理。
-      const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-      const backupVal = backupLocked ? pMain : pBackup;
-      const bindCell = '<td style="white-space:nowrap">' +
-        egComboHTML('acc', a.accountId, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-        (backupProxyOn ? egComboHTML('acc', a.accountId, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-        (stale ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-        '</td>';
+      const bindObj = credBindCell('acc', a.accountId, pMain, pBackup);
+      const bindCell = bindObj.html;
       // PoolEnabled 与账号状态是两个维度：未设置时按启用渲染，显式 false
       // 才退出主选号；勾选改动先暂存，由"保存"按钮统一提交。
       const poolEnabled = a.poolEnabled !== false;
-      accSnapshot[a.accountId] = { main: pMain, backup: backupVal, enabled: poolEnabled };
+      accSnapshot[a.accountId] = { main: pMain, backup: bindObj.backup, enabled: poolEnabled };
       const poolCell = '<td style="text-align:center">' +
         '<input type="checkbox" data-pool-enabled="' + esc(a.accountId) + '"' +
         (poolEnabled ? ' checked' : '') +
@@ -6098,21 +6119,13 @@ function renderOcKeyStates(ks) {
         // omitempty 下未绑定 key 没有这两个键，归一化为 ''
         const pMain = k.proxyMain || '';
         const pBackup = k.proxyBackup || '';
-        // 备用代理开关关闭 → 备用槽只读跟随主槽（key 表与账号表同规则）
-        const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-        const backupVal = backupLocked ? pMain : pBackup;
-        const isStale = proxyStale;
-        const bind = '<td style="white-space:nowrap">' +
-          egComboHTML('key', k.index, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-          (backupProxyOn ? egComboHTML('key', k.index, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-          (isStale(pMain) || isStale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-          '</td>';
+        const bindObj = credBindCell('key', k.index, pMain, pBackup);
+        const bind = bindObj.html;
         // Pool（路由启用）列：勾选后该 key 才参与请求轮转；铸造跟随路由，
         // 路由关闭的 key 也不再被自动铸造。
         const routed = k.routingEnabled !== false;
-        keySnapshot[k.index] = { main: pMain, backup: backupVal, routing: routed };
-        const routing = '<td style="text-align:center">' +
-          '<input type="checkbox" data-zr="' + k.index + '"' + (routed ? ' checked' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>';
+        keySnapshot[k.index] = { main: pMain, backup: bindObj.backup, routing: routed };
+        const routing = credRoutingCell('data-zr', k.index, routed);
         // 操作列：测试（真实探测）+ 删除（红色，从 key 池移除该 key）
         const actions = '<td style="white-space:nowrap;text-align:center">' +
           '<button class="btn btn-sm" data-zk="' + k.index + '">' + T('test') + '</button> ' +
@@ -7745,18 +7758,11 @@ function renderOtherKeys(ks) {
       : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>';
     const pMain = k.proxyMain || '';
     const pBackup = k.proxyBackup || '';
-    const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-    const backupVal = backupLocked ? pMain : pBackup;
-    const stale = proxyStale;
-    const bind = '<td style="white-space:nowrap">' +
-      egComboHTML('other', k.index, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-      (backupProxyOn ? egComboHTML('other', k.index, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-      (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-      '</td>';
+    const bindObj = credBindCell('other', k.index, pMain, pBackup);
+    const bind = bindObj.html;
     const routed = k.routingEnabled !== false;
-    otherKeySnapshot[k.index] = { main: pMain, backup: backupVal, routing: routed };
-    const routing = '<td style="text-align:center">' +
-      '<input type="checkbox" data-otr="' + k.index + '"' + (routed ? ' checked' : '') + ' title="' + esc(T('participates_in_request_routing')) + '">' + '</td>';
+    otherKeySnapshot[k.index] = { main: pMain, backup: bindObj.backup, routing: routed };
+    const routing = credRoutingCell('data-otr', k.index, routed);
     const actions = '<td style="white-space:nowrap;text-align:center">' +
       '<button class="btn btn-sm" data-ott="' + k.index + '">' + T('test') + '</button> ' +
       '<button class="btn btn-sm btn-danger" data-otdel="' + k.index + '" title="' + esc(T('delete_this_key')) + '">' + T('delete') + '</button>' + '</td>';
@@ -8274,18 +8280,9 @@ function renderMisakanoKeys(p, accs) {
     const accEnabled = a.disabled !== true;
     const pMain = a.proxy_main || '';
     const pBackup = a.proxy_backup || '';
-    const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-    const backupVal = backupLocked ? pMain : pBackup;
-    const stale = proxyStale;
-    mkSnapshot[p][id] = { main: pMain, backup: backupVal, routing: routing, account: accEnabled };
-    let bind = '';
-    if (cfg.proxy) {
-      bind = '<td style="white-space:nowrap">' +
-        egComboHTML(p, id, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-        (backupProxyOn ? egComboHTML(p, id, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-        (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-        '</td>';
-    }
+    const bindObj = credBindCell(p, id, pMain, pBackup);
+    mkSnapshot[p][id] = { main: pMain, backup: bindObj.backup, routing: routing, account: accEnabled };
+    const bind = cfg.proxy ? bindObj.html : '';
     // 账号总开关（与反代开关互锁）：关 = 账号不存在（签到/保活/选号全停）；
     // 反代开关只有总开关开启时可勾（后端同样按账号状态判定）。
     const accCell = '<td style="text-align:center">' +
@@ -9102,10 +9099,7 @@ function renderFreepiKeys(ks) {
   ks.forEach(k => { if (k.nickname) frNickByIndex[k.index] = k.nickname; });
   if (!ks.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' + T('no_keys_configured') + '</td></tr>'; return; }
   tb.innerHTML = ks.map((k, i) => {
-    const cool = k.cooling
-      ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
-        (k.cooldownUntil ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(k.cooldownUntil)) + '">' + T('recovers') + esc(fmtShort(k.cooldownUntil)) + '</div>' : '')
-      : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>';
+    const cool = credCooldownCell(k.cooling, k.cooldownUntil);
     // JWT 过期时间：徽章下一行小字（绿色正常 / 红色已过期）
     const jwtState = k.jwtExpiresAt
       ? '<div style="font-size:11px;margin-top:2px;color:' + (k.jwtExpired ? 'var(--danger)' : 'var(--accent2)') + '">' +
@@ -9127,18 +9121,11 @@ function renderFreepiKeys(ks) {
       esc(T('active_sessions_hint')) + '"><span class="mono">' + Number(k.activeBindings || 0) + '</span></td>';
     const pMain = k.proxyMain || '';
     const pBackup = k.proxyBackup || '';
-    const backupLocked = !backupProxyOn || pMain === '' || pMain === EGRESS_DIRECT;
-    const backupVal = backupLocked ? pMain : pBackup;
-    const stale = proxyStale;
-    const bind = '<td style="white-space:nowrap">' +
-      egComboHTML('freepi', k.index, 'main', pMain, T('main_exit_used_whenever_available')) + ' ' +
-      (backupProxyOn ? egComboHTML('freepi', k.index, 'backup', backupVal, T('backup_exit_used_when_main_is_cooling_removed'), backupLocked) : '') +
-      (stale(pMain) || stale(pBackup) ? ' <span title="' + esc(T('bound_proxy_is_no_longer_in_the_proxy_pool_skipp')) + '" style="color:var(--danger)">⚠</span>' : '') +
-      '</td>';
+    const bindObj = credBindCell('freepi', k.index, pMain, pBackup);
+    const bind = bindObj.html;
     const routed = k.routingEnabled !== false;
-    freepiKeySnapshot[k.index] = { main: pMain, backup: backupVal, routing: routed };
-    const routing = '<td style="text-align:center">' +
-      '<input type="checkbox" data-fr="' + k.index + '"' + (routed ? ' checked' : '') + ' title="' + esc(T('participates_in_request_routing')) + '">' + '</td>';
+    freepiKeySnapshot[k.index] = { main: pMain, backup: bindObj.backup, routing: routed };
+    const routing = credRoutingCell('data-fr', k.index, routed);
     const actions = '<td style="white-space:nowrap;text-align:center">' +
       '<button class="btn btn-sm" data-frt="' + k.index + '">' + T('test') + '</button> ' +
       '<button class="btn btn-sm btn-danger" data-frdel="' + k.index + '" title="' + esc(T('delete_this_key')) + '">' + T('delete') + '</button>' + '</td>';
