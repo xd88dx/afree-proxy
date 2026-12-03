@@ -495,14 +495,14 @@ P3-1/P3-2/P4-1/P4-2 已落地，P4-3 只完成"前缀归属"。按最终目标
 
 | # | 缺口 | 现状证据 | 新增平台要改几处 | 建议 |
 |---|---|---|---|---|
-| R1 | 分发执行器 | `gateway/proxy.go` 13 个平台分支点、`gateway/cross_endpoint.go` 的 `resolvePlatformChatCallerRaw`、`gateway/responses.go` 经它转发 | 2~3 处 | 给描述符加 `ChatHandler` 能力位后按 registry 遍历；需先为每个平台写 handler 适配层，属高风险改动 |
+| R1 | 分发执行器 | 已完成（`gateway/dispatch_table.go` 两张登记表 + 覆盖测试；wb/zen/cline 显式 special-cased） | 1 处（表里加一行） | — |
 | R2 | 备份导入落盘 | 已完成（`import_steps.go` 有序步骤表 + `TestImportStepsOrder`/`CoverRegisteredPlatforms`） | 1 处（表里加一条步骤） | — |
 | R3 | 前端表头 | 已完成（`renderAccountTable` 的 `opts.heads`；5 个 panel_tab.html 的静态 thead 已清空） | 1 处（列数组旁一并声明表头） | — |
 
 **已达成"只改一处"的面**：平台元数据（描述符）、目录能力、前缀归属、
 删全部数据清理、备份线格式（codec 表）。
 
-**剩余**：仅 R1（高风险，主路径 + 引擎生命周期，建议单独一轮并配合容器冒烟）。
+**剩余**：无。R1/R2/R3 均已落地并有覆盖测试；P3/P4 阶段全部完成。
 
 R2 落地时附带修掉一个既有缺陷：三个 misakano 引擎的意志缓存是一次性
 latch，导入写盘后未重置，导致导入后内存 routing 仍是旧值、平台目录整体

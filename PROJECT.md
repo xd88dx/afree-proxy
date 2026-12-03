@@ -470,7 +470,7 @@ L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ 
 | 账号/凭据管理（后端） | 已做 | `internal/keypool` 统一 routing/routing-all/proxy/proxy-clear/delete 五端点；update/reorder/get/test 保留平台差异 |
 | 账号/凭据表（前端） | 已做 | `renderAccountTable` 统一行装配 + `opts.heads` 表头同源派生：表只声明列数组（含表头），空表 colspan 由列数派生。5 个 panel_tab.html 的静态 thead 已清空，增删列只改一处 |
 | 备份接线 | 已做（v4） | 线格式：`platforms.<kind>` 段（`internal/backup/platforms.go` codec 表），具名字段 `json:"-"`，版本只接受 4。导入落盘：`internal/app/import_steps.go` 有序步骤表（顺序有语义，黄金顺序测试锁定）。新增平台 = 一条 codec + 一条导入步骤，两处都有覆盖测试 |
-| 分发链 | 部分完成 | 前缀归属收口到 `platform.PrefixTable`（`gateway.RoutePlatformKeyOf` 查表、描述符前缀同源、前缀互斥有测试）；三处 handler 分发仍按平台选执行器（wb/zen 原生方言、traework 缓冲重试等能力差异，非顺序问题），见 PLATFORM-NORMALIZATION.md §7.5 |
+| 分发链 | 已做 | 前缀归属：`platform.PrefixTable` 单一来源（`RoutePlatformKeyOf` 查表、前缀互斥有测试）。执行器分发：`gateway/dispatch_table.go` 两张登记表（chat 处理器 / responses-messages 调用器）+ 覆盖测试；wb/zen/cline 因方言与判定结构不同显式登记为 special-cased。新增前缀平台 = 表里加一行 |
 | 数据清空 | 已做（注册表驱动） | 各平台描述符挂 `ClearFn` + `ClearDataKey`，`handleAdminDeleteAllData` 遍历 registry；`TestDeleteAllDataDrivesNewPlatform` 用假平台证明不改 handler 也能被清理。顺序（停池→删盘→重启）留在各 `clear*` 内 |
 
 归一化原则：只统一“问法”和共享编排，各平台“答法”（凭据启用语义、模型命名空间、
