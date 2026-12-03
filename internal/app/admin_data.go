@@ -226,20 +226,35 @@ func clearRequestLogsForDataDelete() {
 // 删 auths/ 凭据文件 + 清路由表 + 池清空（traework/xhxwork 池有 Remove；
 // 统一从平台配置文件删除 routing 段）。返回删除的凭据文件数。
 func clearMisakanoAccountsForDataDelete(platform string) int {
-	var dir string
-	var xcfgPath string
+	var dir, xcfgPath, statePath, usagePath string
 	switch platform {
 	case "traework":
 		dir = traework.DataDir()
-		xcfgPath = traework.XConfigPath() // tw-config.json（此前误拼 traework-config.json，清理静默无效——2026-12-02 审计修复）
+		xcfgPath = traework.XConfigPath()
+		statePath, usagePath = traeworkStatePath(), traeworkUsagePath()
 	case "xhxwork":
 		dir = xhxwork.DataDir()
 		xcfgPath = xhxwork.XConfigPath()
+		statePath, usagePath = xhxworkStatePath(), xhxworkUsagePath()
 	case "loomy":
 		dir = loomy.DataDir()
 		xcfgPath = loomy.XConfigPath()
+		statePath, usagePath = loomyStatePath(), loomyUsagePath()
 	default:
 		return 0
+	}
+	// 先停引擎再删盘：池 flusher / usage 落盘会把刚删的 state/usage 写回来。
+	// 删完重启，新池按空 auths 重建。
+	switch platform {
+	case "traework":
+		traework.Stop()
+		defer func() { _, _ = traework.Start(); applyPlatformEgress() }()
+	case "xhxwork":
+		xhxwork.Stop()
+		defer func() { _, _ = xhxwork.Start(); applyPlatformEgress() }()
+	case "loomy":
+		loomy.Stop()
+		defer func() { _, _ = loomy.Start(); applyPlatformEgress() }()
 	}
 	authsDir := filepath.Join(dir, "auths")
 	entries, _ := os.ReadDir(authsDir)
@@ -260,9 +275,17 @@ func clearMisakanoAccountsForDataDelete(platform string) int {
 		var m map[string]any
 		if json.Unmarshal(raw, &m) == nil {
 			delete(m, "routing")
+			delete(m, "bindings")
 			if out, err := json.MarshalIndent(m, "", "  "); err == nil {
 				_ = os.WriteFile(xcfgPath, out, 0o600)
 			}
+		}
+	}
+	// 运行态也属“全部数据”：state.json（额度/冷却/签到/usedUSD）与
+	// usage.jsonl（token 台账）此前漏删，清空后重启又会把旧额度带回来。
+	for _, p := range []string{statePath, usagePath} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			log.Printf("%s data delete: remove %s failed: %v", platform, p, err)
 		}
 	}
 	// 活池同步清空（wb SyncToDir(nil) 同款）：删盘不动池 = 清理后选号照常，

@@ -12,6 +12,7 @@ import (
 
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/platform"
 )
 
 // ============================================================================
@@ -51,17 +52,21 @@ const (
 )
 
 // 平台标识（与对外模型前缀对应）。
+//
+// 2026-12-03 归一化：这些字符串与 platform.KindXxx 是同一套平台键（封禁表/
+// 备份段/面板键都存它们），改为直接引用 platform 包常量，避免两处各写一份
+// 字面量、新增平台漏改一处就静默分裂。
 const (
-	PlatWorkBuddy = "workbuddy"
-	PlatZen       = "zen"
-	PlatCline     = "cline"
-	PlatOther     = "other"
-	PlatFreepi    = "freepi"
+	PlatWorkBuddy = platform.KindWorkBuddy
+	PlatZen       = platform.KindZen
+	PlatCline     = platform.KindCline
+	PlatOther     = platform.KindOther
+	PlatFreepi    = platform.KindFreepi
 	// PlatTraework / PlatXhxwork / PlatLoomy misakano 面板族三平台
 	// （2026-11-30 平台基线变更）。
-	PlatTraework = "traework"
-	PlatXhxwork  = "xhxwork"
-	PlatLoomy    = "loomy"
+	PlatTraework = platform.KindTraework
+	PlatXhxwork  = platform.KindXhxwork
+	PlatLoomy    = platform.KindLoomy
 )
 
 var (

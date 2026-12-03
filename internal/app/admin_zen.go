@@ -803,6 +803,9 @@ func handleZenKeyDelete(w http.ResponseWriter, r *http.Request) {
 	next.KeyRoutingEnabled = withoutKey(cfg.KeyRoutingEnabled, key)
 	// 该 key 的代理绑定一并删除（绑定按 key 明文存，key 不在了绑定就是垃圾）。
 	next.KeyBindings = withoutKey(cfg.KeyBindings, key)
+	// 昵称表同 key 明文键，删除 key 时必须一起清（否则长跑配置单调增长；
+	// freepi 删除已有此清理，zen/other 2026-12-03 补齐）。
+	next.KeyNicknames = withoutKey(cfg.KeyNicknames, key)
 	setZenConfig(&next)
 	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d deleted", req.Index+1)})
 }

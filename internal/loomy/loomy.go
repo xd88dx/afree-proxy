@@ -136,13 +136,16 @@ func lmConfigPath() string { return kit.ResolveDataPath("loomy-config.json") }
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
 func XConfigPath() string { return lmConfigPath() }
 
-// ResetRoutingForDataDelete 清空内存 routing 表（清空数据端点专用）：盘上
-// routing 段被删除后内存表同步清零，防后续 SetRouting* 把缓存旧表整体回写。
+// ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
+// useProxies 等平台行为设置，并同步落盘（避免下一次 SetRouting* 把内存零值
+// 写成 useProxies=nil）。
 func ResetRoutingForDataDelete() {
 	lmCfgMu.Lock()
 	defer lmCfgMu.Unlock()
-	lmCfg = lmConfigData{}
-	lmCfgLoaded = true
+	loadLmConfigLocked()
+	lmCfg.Routing = map[string]bool{}
+	lmCfg.Bindings = nil
+	saveLmConfigLocked()
 }
 
 func loadLmConfigLocked() {
@@ -618,11 +621,17 @@ func ModelEntries() []map[string]any {
 			"object":     "model",
 			"created":    time.Now().UnixMilli(),
 			"status":     "active",
-			"cost":       "free",
 			"multiplier": m.Multiplier,
+		}
+		// 倍率 > 0 的模型不能对外标 free（与面板渲染判定一致）。
+		if m.IsFree || m.Multiplier <= 0 {
+			e["cost"] = "free"
 		}
 		if m.ContextLength > 0 {
 			e["context_length"] = m.ContextLength
+		}
+		if m.MaxOutput > 0 {
+			e["max_output_tokens"] = m.MaxOutput
 		}
 		if m.DefaultReasoning != "" {
 			e["default_effort"] = m.DefaultReasoning

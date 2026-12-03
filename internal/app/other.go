@@ -762,6 +762,9 @@ func handleOtherKeyDelete(w http.ResponseWriter, r *http.Request) {
 	next.Keys = append(next.Keys[:req.Index], next.Keys[req.Index+1:]...)
 	delete(next.KeyBindings, key)
 	delete(next.KeyRoutingEnabled, key)
+	// 昵称表同 key 明文键，删除 key 时必须一起清（2026-12-03 补齐，
+	// 与 freepi 删除保持一致）。
+	delete(next.KeyNicknames, key)
 	otherReplacePlatform(next)
 	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d deleted", req.Index+1)})
 }

@@ -25,7 +25,7 @@ import (
 // platformRegistry 全局注册表（装配根唯一实例）。
 var platformRegistry = platform.NewRegistry()
 
-// ---- 静态四平台适配器（other 走动态注册）----
+// ---- 静态平台适配器（other 走动态注册）----
 
 type clinePlatform struct{}
 
@@ -76,7 +76,7 @@ func (p otherPlatform) Routable() bool {
 // platOtherPrefix other 子平台复合键前缀（registry 键与封禁/路由判定同口径）。
 const platOtherPrefix = "other:"
 
-// registerStaticPlatforms 静态四平台注册（进程一次）。
+// registerStaticPlatforms 静态平台注册（进程一次）。
 func registerStaticPlatforms() {
 	registerStaticPlatformsInto(platformRegistry)
 }
@@ -114,11 +114,16 @@ func (freepiPlatform) Routable() bool {
 }
 
 // registerStaticPlatformsInto 把静态平台注册进指定表（重建路径复用）。
+// 漏注册的平台在 platformHasRoutableCredential 里会按"未注册 = 可路由"
+// 放行，可路由性闸就形同虚设，新增平台务必在此登记。
 func registerStaticPlatformsInto(r *platform.Registry) {
 	r.Register(clinePlatform{})
 	r.Register(workbuddyPlatform{})
 	r.Register(zenPlatform{})
 	r.Register(freepiPlatform{})
+	r.Register(traeworkPlatform{})
+	r.Register(xhxworkPlatform{})
+	r.Register(loomyPlatform{})
 }
 
 // ReconcileOtherPlatforms 按当前 other 配置重建子平台注册：整表重建（静态
@@ -133,7 +138,7 @@ func ReconcileOtherPlatforms() {
 	platformRegistry.ResetFrom(fresh)
 }
 
-// init 装配：静态四平台注册。other 子平台动态：首次 Load 后由
+// init 装配：静态平台注册。other 子平台动态：首次 Load 后由
 // ReconcileOtherPlatforms 补齐（other.Load 的调用方负责触发）。
 func init() {
 	registerStaticPlatforms()

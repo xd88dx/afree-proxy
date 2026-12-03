@@ -134,12 +134,12 @@ func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, st := range s.Pool.List() {
 		row := misakanoAccountRow{
-			ID:       st.UID,
-			Nickname: st.Nickname,
-			Disabled: st.Disabled,
-			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
-			Routing:  traework.RoutingEnabled(st.UID),
-			Detail:   st,
+			ID:         st.UID,
+			Nickname:   st.Nickname,
+			Disabled:   st.Disabled,
+			Cooling:    st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
+			Routing:    traework.RoutingEnabled(st.UID),
+			Detail:     st,
 			CheckinDay: st.CheckinDay,
 			CheckinOK:  st.CheckinOK,
 		}
@@ -373,12 +373,12 @@ func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
 	rows := make([]misakanoAccountRow, 0, 16)
 	for _, st := range s.Pool.List() {
 		row := misakanoAccountRow{
-			ID:       st.UID,
-			Nickname: st.Nickname,
-			Disabled: st.Disabled,
-			Cooling:  st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
-			Routing:  xhxwork.RoutingEnabled(st.UID),
-			Detail:   st,
+			ID:         st.UID,
+			Nickname:   st.Nickname,
+			Disabled:   st.Disabled,
+			Cooling:    st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
+			Routing:    xhxwork.RoutingEnabled(st.UID),
+			Detail:     st,
 			CheckinDay: st.CheckinDay,
 			CheckinOK:  st.CheckinOK,
 		}
@@ -748,6 +748,11 @@ func handleLoomyDelete(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 		return
 	}
+	// 删除账号同步清出口绑定（traework/xhxwork 已有；loomy 此前漏了，
+	// 绑定表按账号名残留）。必须在 Pool.Remove 之前清——清空绑定要过
+	// ValidateBinding 与 SaveLmProxyBindingsLocked，与池成员无关但语义上
+	// 先清更安全。
+	_ = loomy.SetLoomyProxyBinding(body.Name, "", "")
 	s.Pool.Remove(body.Name)
 	_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", body.Name+".json"))
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
@@ -807,6 +812,31 @@ func handleMisakanoModels(kind string) http.HandlerFunc {
 			models = []map[string]any{}
 		}
 		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"models": models}})
+	}
+}
+
+// handleMisakanoModelsRefresh 强制刷新平台模型目录（POST）。此前前端“刷新模型”
+// 实际发 GET 源面板 /panel/api/models，只读缓存（traework 10min / loomy 1h），
+// 并不强制拉上游；统一走各域包 RefreshModels。
+func handleMisakanoModelsRefresh(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
+		var n int
+		switch kind {
+		case "traework":
+			n = traework.RefreshModels()
+		case "xhxwork":
+			n = xhxwork.RefreshModels()
+		case "loomy":
+			n = loomy.RefreshModels()
+		default:
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "unknown platform: " + kind})
+			return
+		}
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"refreshed": n}})
 	}
 }
 

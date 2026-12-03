@@ -198,6 +198,32 @@ func callInprocess(ctx context.Context, client *http.Client, base string, params
 
 // ============ 模型目录条目（/v1/models 各平台段）============
 
+// misakanoEntryCost 按实际倍率标 cost：倍率 > 0 的模型不能对外宣称 free
+// （normalizeModelEntry 会原样透传 cost，客户端会据此误判免费）。倍率缺失
+// 按历史语义视为免费；显式 free=true 优先。
+func misakanoEntryCost(m map[string]any) any {
+	if v, ok := m["free"].(bool); ok && v {
+		return "free"
+	}
+	for _, k := range []string{"credit_rate", "multiplier", "credits"} {
+		switch x := m[k].(type) {
+		case int:
+			if x > 0 {
+				return nil
+			}
+		case int64:
+			if x > 0 {
+				return nil
+			}
+		case float64:
+			if x > 0 {
+				return nil
+			}
+		}
+	}
+	return "free"
+}
+
 func traeworkModelEntries() []map[string]any {
 	sub := traework.Current()
 	if sub == nil || traework.RoutableCount() == 0 {
@@ -234,12 +260,14 @@ func traeworkModelEntries() []map[string]any {
 			"object":  "model",
 			"created": time.Now().UnixMilli(),
 			"status":  "active",
-			"cost":    "free",
 		}
-		for _, k := range []string{"credit_rate", "free", "context_length", "reasoning_effort_config"} {
+		for _, k := range []string{"credit_rate", "free", "context_length", "max_output_tokens", "reasoning_effort_config"} {
 			if v, ok := m[k]; ok {
 				e[k] = v
 			}
+		}
+		if c := misakanoEntryCost(m); c != nil {
+			e["cost"] = c
 		}
 		out = append(out, e)
 	}
@@ -263,12 +291,14 @@ func xhxworkModelEntries() []map[string]any {
 			"object":  "model",
 			"created": time.Now().UnixMilli(),
 			"status":  "active",
-			"cost":    "free",
 		}
-		for _, k := range []string{"credits", "credit_rate", "base_credits", "billing_status", "context_length", "reasoning_effort_config"} {
+		for _, k := range []string{"credits", "credit_rate", "base_credits", "billing_status", "context_length", "max_output_tokens", "reasoning_effort_config"} {
 			if v, ok := m[k]; ok {
 				e[k] = v
 			}
+		}
+		if c := misakanoEntryCost(m); c != nil {
+			e["cost"] = c
 		}
 		out = append(out, e)
 	}

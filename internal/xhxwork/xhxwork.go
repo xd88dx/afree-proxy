@@ -114,13 +114,16 @@ func xhConfigPath() string { return kit.ResolveDataPath("xhx-config.json") }
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
 func XConfigPath() string { return xhConfigPath() }
 
-// ResetRoutingForDataDelete 清空内存 routing 表（清空数据端点专用）：盘上
-// routing 段被删除后内存表同步清零，防后续 SetRouting* 把缓存旧表整体回写。
+// ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
+// useProxies 等平台行为设置，并同步落盘（避免下一次 SetRouting* 把内存零值
+// 写成 useProxies=nil）。
 func ResetRoutingForDataDelete() {
 	xhCfgMu.Lock()
 	defer xhCfgMu.Unlock()
-	xhCfg = xhxConfigData{}
-	xhCfgLoaded = true
+	loadXhConfigLocked()
+	xhCfg.Routing = map[string]bool{}
+	xhCfg.Bindings = nil
+	saveXhConfigLocked()
 }
 
 func loadXhConfigLocked() {

@@ -347,6 +347,9 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 			nKeys += len(p.Keys)
 		}
 		other.Set(ocfg)
+		// 子平台集合可能变化：重建 registry，否则新增 "other:<slug>" 未注册
+		// 会按 fail-open 放行可路由性闸（2026-12-03 审计修复）。
+		ReconcileOtherPlatforms()
 		imported["otherKeys"] = nKeys
 	}
 	if cb.Freepi != nil {
@@ -459,7 +462,20 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = importFn(merged)
 		}
-		mergeOrReplace(other.StateSnapshotJSON(), st.Other, other.ImportStateJSON)
+		if len(st.Other) > 0 {
+			if includeStats {
+				_ = other.ImportStateJSON(st.Other)
+			} else {
+				// other 快照是嵌套形态 {"platforms":{slug:{cool,keyTokens}}}，
+				// 必须按 slug 合并 cool；旧的顶层 cool 合并恒为空操作。
+				merged, err := backup.MergeStateFactsNestedJSON(other.StateSnapshotJSON(), st.Other, "platforms", "cool")
+				if err != nil {
+					log.Printf("  config import: other state facts merge failed — keeping local values: %v", err)
+				} else {
+					_ = other.ImportStateJSON(merged)
+				}
+			}
+		}
 		// freepi 的 credits 余额快照属账号事实（key 级），不勾选统计也随备份
 		// 迁移（2026-11-27 审计 S15 归层）。
 		mergeOrReplace(freepi.StateSnapshotJSON(), st.Freepi, freepi.ImportStateJSON, "credits")

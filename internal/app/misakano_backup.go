@@ -20,12 +20,27 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"afree-proxy/internal/backup"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/xhxwork"
 )
+
+// resetMisakanoRoutingForImport 清空指定平台的 routing/bindings（保留
+// useProxies/maxOnly）：KeepEnabled=false 时的“默认禁用”护栏。引擎在导入
+// 前已 Stop，此处只落盘意志文件，随后统一 Start。
+func resetMisakanoRoutingForImport(kind string) {
+	switch kind {
+	case "traework":
+		traework.ResetRoutingForDataDelete()
+	case "xhxwork":
+		xhxwork.ResetRoutingForDataDelete()
+	case "loomy":
+		loomy.ResetRoutingForDataDelete()
+	}
+}
 
 // misakanoConfigSnapshot 读文件原文（缺失返回 nil，JSON omit）。
 func misakanoConfigSnapshot(path string) json.RawMessage {
@@ -165,16 +180,32 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 		if len(p.accounts) > 0 {
 			auths := filepath.Join(p.dataDir, "auths")
 			_ = os.MkdirAll(auths, 0o700)
+			// 按段替换语义（与 wb 一致）：先清旧凭据文件再写备份内的，避免
+			// 本机多出的账号在恢复后残留。
+			if entries, err := os.ReadDir(auths); err == nil {
+				for _, e := range entries {
+					if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+						continue
+					}
+					_ = os.Remove(filepath.Join(auths, e.Name()))
+				}
+			}
 			for name, raw := range p.accounts {
 				if err := os.WriteFile(filepath.Join(auths, name), raw, 0o600); err == nil {
 					n++
 				}
 			}
 		}
-		if len(p.xcfg) > 0 && cb.KeepEnabled[p.key] {
-			if err := os.WriteFile(p.xPath, p.xcfg, 0o600); err == nil {
-				n++
+		if cb.KeepEnabled[p.key] {
+			if len(p.xcfg) > 0 {
+				if err := os.WriteFile(p.xPath, p.xcfg, 0o600); err == nil {
+					n++
+				}
 			}
+		} else if len(p.accounts) > 0 || len(p.xcfg) > 0 {
+			// 不沿用启用状态：清空 routing/bindings（本机原有的 true 记录不能
+			// 留用），但保留 useProxies/maxOnly 等平台行为设置。
+			resetMisakanoRoutingForImport(p.key)
 		}
 		if p.state != nil {
 			if len(p.state.State) > 0 {

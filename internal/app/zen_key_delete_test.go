@@ -28,6 +28,7 @@ func TestZenKeyDeleteRemovesKeyAndItsState(t *testing.T) {
 	setZenConfig(&cfg)
 	zenCfg := *getZenConfig()
 	zenCfg.KeyBindings = map[string]proxyBinding{"sk-bbb222": {Main: "http://p1:1"}}
+	zenCfg.KeyNicknames = map[string]string{"sk-bbb222": "运维号", "sk-aaa111": "主力"}
 	setZenConfig(&zenCfg)
 
 	if rec := deleteZenKeyAt(t, 1); rec.Code != http.StatusOK {
@@ -42,6 +43,12 @@ func TestZenKeyDeleteRemovesKeyAndItsState(t *testing.T) {
 	}
 	if _, ok := got.KeyRoutingEnabled["sk-bbb222"]; ok {
 		t.Fatal("deleted key left a routing entry behind")
+	}
+	if _, ok := got.KeyNicknames["sk-bbb222"]; ok {
+		t.Fatal("deleted key left a nickname behind")
+	}
+	if got.KeyNicknames["sk-aaa111"] != "主力" {
+		t.Fatalf("surviving nickname = %q, want 主力", got.KeyNicknames["sk-aaa111"])
 	}
 }
 

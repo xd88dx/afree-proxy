@@ -24,6 +24,78 @@ import (
 // StateFactsTopKeys other 形态的账号事实键（其余键一律保留本机）。
 const StateFactsTopKeys = "cool"
 
+// MergeStateFactsNestedJSON 嵌套形态的账号事实合并（other 的
+// {"platforms":{slug:{cool,keyTokens}}}）。此前 other 走 MergeStateFactsJSON
+// 只认顶层 "cool"，而它的快照顶层只有 "platforms"——合并恒为空操作，备份里
+// 的冷却事实永远导不进来（2026-12-03 审计确认）。
+//   - 逐 slug：备份里存在的 slug 才动；该 slug 的事实键备份携带即整体替换，
+//     本机统计键保留。
+//   - 备份新增的 slug 整段采用（其统计键随首次导入落地，符合"新平台无本机值"）。
+func MergeStateFactsNestedJSON(local, backup json.RawMessage, container string, factKeys ...string) (json.RawMessage, error) {
+	var lm, bm map[string]json.RawMessage
+	if err := json.Unmarshal(local, &lm); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(backup, &bm); err != nil {
+		return nil, err
+	}
+	if lm == nil {
+		lm = map[string]json.RawMessage{}
+	}
+	backupInner, err := decodeNested(bm[container])
+	if err != nil {
+		return nil, err
+	}
+	localInner, err := decodeNested(lm[container])
+	if err != nil {
+		return nil, err
+	}
+	for slug, rawBackup := range backupInner {
+		rawLocal, exists := localInner[slug]
+		if !exists {
+			localInner[slug] = rawBackup
+			continue
+		}
+		var entryBackup, entryLocal map[string]json.RawMessage
+		if json.Unmarshal(rawBackup, &entryBackup) != nil {
+			continue
+		}
+		if json.Unmarshal(rawLocal, &entryLocal) != nil || entryLocal == nil {
+			entryLocal = map[string]json.RawMessage{}
+		}
+		for _, k := range factKeys {
+			if v, ok := entryBackup[k]; ok {
+				entryLocal[k] = v
+			}
+		}
+		merged, err := json.Marshal(entryLocal)
+		if err != nil {
+			return nil, err
+		}
+		localInner[slug] = merged
+	}
+	out, err := json.Marshal(localInner)
+	if err != nil {
+		return nil, err
+	}
+	lm[container] = out
+	return json.Marshal(lm)
+}
+
+func decodeNested(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	if len(raw) == 0 {
+		return map[string]json.RawMessage{}, nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = map[string]json.RawMessage{}
+	}
+	return m, nil
+}
+
 // MergeStateFactsJSON 把备份 state 快照里的账号事实合并进本机快照，返回合并
 // 结果（可直接交给对应平台的 ImportStateJSON 整体落盘）。
 //   - local / backup 均为平台 StateSnapshotJSON 的同形态 JSON。

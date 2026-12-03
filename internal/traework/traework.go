@@ -145,13 +145,16 @@ func twConfigPath() string { return kit.ResolveDataPath("trae-config.json") }
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
 func XConfigPath() string { return twConfigPath() }
 
-// ResetRoutingForDataDelete 清空内存 routing 表（清空数据端点专用）：盘上
-// routing 段被删除后内存表同步清零，防后续 SetRouting* 把缓存旧表整体回写。
+// ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
+// useProxies/maxOnly 等平台行为设置，并同步落盘——此前把整份内存结构清零
+// 但不写盘，下一次 SetRouting* 可能把 useProxies 写成 nil（行为设置被误复位）。
 func ResetRoutingForDataDelete() {
 	twCfgMu.Lock()
 	defer twCfgMu.Unlock()
-	twCfg = twConfigData{}
-	twCfgLoaded = true
+	loadTwConfigLocked()
+	twCfg.Routing = map[string]bool{}
+	twCfg.Bindings = nil
+	saveTwConfigLocked()
 }
 
 func loadTwConfigLocked() {

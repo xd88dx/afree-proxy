@@ -8408,14 +8408,15 @@ async function renderMisakanoModels(p) {
   }
 }
 
-// refreshMisakanoModels 刷新模型（wb refreshWbModels 同语义）：先请求源面板
-// /panel/api/models 预热引擎目录（三个 vendor 面板都在该端点响应里触发上游
-// 拉取），再重拉 afree 聚合目录渲染。只读刷新，不改任何配置。
+// refreshMisakanoModels 强制刷新模型：调 afree 统一刷新端点（POST
+// /admin/api/<p>/models/refresh → 各域包 RefreshModels），再重拉 afree 聚合
+// 目录渲染。旧实现发 GET 源面板 /panel/api/models，只读 vendor 缓存
+// （traework 10min / loomy 1h），按钮并不真正拉上游。只读刷新，不改配置。
 async function refreshMisakanoModels(p, btn) {
   const original = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('refresh_models'); }
   try {
-    await mkPanelApi('GET', '/admin/' + p + '/api/models');
+    await api('POST', MK_PLATFORMS[p].api + '/models/refresh');
     const n = await renderMisakanoModels(p);
     toast(T('catalog_synced') + n + T('models'), 'success');
   } catch (e) {
