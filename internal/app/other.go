@@ -4,8 +4,8 @@ import (
 	"afree-proxy/internal/panel"
 	"afree-proxy/internal/reqlog"
 
-	"afree-proxy/internal/kit"
 	"afree-proxy/internal/keypool"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
 	"context"
 	"encoding/json"
@@ -619,61 +619,9 @@ func handleOtherKeySetRoutingAll(w http.ResponseWriter, r *http.Request) {
 
 // POST /admin/api/other/keys/reorder  body: { slug, order: [oldIndex,...] }
 func handleOtherKeysReorder(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	defer r.Body.Close()
-	var req struct {
-		Slug  string `json:"slug"`
-		Order []int  `json:"order"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON: " + err.Error()})
-		return
-	}
-	cur := other.PlatformBySlug(req.Slug)
-	if cur == nil {
-		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
-		return
-	}
-	n := len(cur.Keys)
-	if len(req.Order) == 0 {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "order is required"})
-		return
-	}
-	nextKeys := make([]string, 0, n)
-	seen := make(map[int]bool, n)
-	for _, idx := range req.Order {
-		if idx < 0 || idx >= n {
-			WriteAPI(w, http.StatusBadRequest, apiResponse{Error: fmt.Sprintf("key index out of range: %d", idx)})
-			return
-		}
-		if seen[idx] {
-			continue
-		}
-		seen[idx] = true
-		nextKeys = append(nextKeys, cur.Keys[idx])
-	}
-	if len(nextKeys) != n {
-		for i, k := range cur.Keys {
-			if !seen[i] {
-				nextKeys = append(nextKeys, k)
-			}
-		}
-	}
-	next := other.ClonePlatform(cur)
-	next.Keys = nextKeys
-	otherReplacePlatform(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Order saved", Data: map[string]any{"updated": len(req.Order)}})
+	keypool.HandleReorder(w, r, otherKeyPoolImpl)
 }
 
-// POST /admin/api/other/keys/delete  body: { slug, index }
 func handleOtherKeyDelete(w http.ResponseWriter, r *http.Request) {
 	keypool.HandleDelete(w, r, otherKeyPoolImpl)
 }

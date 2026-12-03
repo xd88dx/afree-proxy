@@ -114,6 +114,14 @@ func (m *zenKeyMutator) RemoveKey(index int) error {
 	return nil
 }
 
+func (m *zenKeyMutator) Keys() []string {
+	return append([]string(nil), m.cfg.Keys...)
+}
+
+func (m *zenKeyMutator) SetKeyOrder(keys []string) {
+	m.cfg.Keys = append([]string(nil), keys...)
+}
+
 // ---------- Other 子平台 ----------
 
 type otherKeyPool struct{}
@@ -200,6 +208,14 @@ func (m *otherKeyMutator) RemoveKey(index int) error {
 	return nil
 }
 
+func (m *otherKeyMutator) Keys() []string {
+	return append([]string(nil), m.p.Keys...)
+}
+
+func (m *otherKeyMutator) SetKeyOrder(keys []string) {
+	m.p.Keys = append([]string(nil), keys...)
+}
+
 // ---------- FreePI ----------
 
 type freepiKeyPool struct{}
@@ -281,6 +297,14 @@ func (m *freepiKeyMutator) RemoveKey(index int) error {
 	delete(m.c.KeyBindings, key)
 	delete(m.c.KeyNicknames, key)
 	return nil
+}
+
+func (m *freepiKeyMutator) Keys() []string {
+	return append([]string(nil), m.c.Keys...)
+}
+
+func (m *freepiKeyMutator) SetKeyOrder(keys []string) {
+	m.c.Keys = append([]string(nil), keys...)
 }
 
 // cloneMap 泛型浅拷贝（nil 保持 nil，避免把 nil 写成空表）。

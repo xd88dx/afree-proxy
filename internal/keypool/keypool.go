@@ -35,6 +35,10 @@ type Mutator interface {
 	// RemoveKey 删除 key，并同步清理 routing/binding/nickname（本包纪律：
 	// 删除实现必须一次清干净，调用方不再补刀）。
 	RemoveKey(index int) error
+	// Keys 当前 key 顺序（reorder 的输入；实现方返回副本，勿暴露内部切片）。
+	Keys() []string
+	// SetKeyOrder 用新的 key 顺序整体替换（长度必须与 Keys() 一致）。
+	SetKeyOrder(keys []string)
 }
 
 // Pool 一个平台的 key 池读写面。slug 仅 Other 子平台使用，其余平台忽略。
@@ -227,4 +231,63 @@ func HandleDelete(w http.ResponseWriter, r *http.Request, pool Pool) {
 	}
 	writeAPI(w, http.StatusOK, apiResponse{Success: true,
 		Message: fmt.Sprintf("key #%d deleted", q.Index+1)})
+}
+
+// HandleReorder POST keys/reorder {order:[oldIndex,...]}
+//
+// 三平台的排列逻辑逐字相同（越界报 key index out of range: N、重复索引跳过、
+// 未列出的按原序补尾），此前各写一份。落盘差异由适配器的 SetKeyOrder 承担。
+func HandleReorder(w http.ResponseWriter, r *http.Request, pool Pool) {
+	if r.Method != http.MethodPost {
+		writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+		return
+	}
+	var q struct {
+		Slug  string `json:"slug"`
+		Order []int  `json:"order"`
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	defer r.Body.Close()
+	if err := json.Unmarshal(body, &q); err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON: " + err.Error()})
+		return
+	}
+	if len(q.Order) == 0 {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "order is required"})
+		return
+	}
+	if err := pool.Mutate(q.Slug, func(m Mutator) error {
+		cur := m.Keys()
+		n := len(cur)
+		next := make([]string, 0, n)
+		seen := make(map[int]bool, n)
+		for _, idx := range q.Order {
+			if idx < 0 || idx >= n {
+				return &Error{Status: http.StatusBadRequest, Msg: fmt.Sprintf("key index out of range: %d", idx)}
+			}
+			if seen[idx] {
+				continue
+			}
+			seen[idx] = true
+			next = append(next, cur[idx])
+		}
+		if len(next) != n {
+			for i, k := range cur {
+				if !seen[i] {
+					next = append(next, k)
+				}
+			}
+		}
+		m.SetKeyOrder(next)
+		return nil
+	}); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Order saved",
+		Data: map[string]any{"updated": len(q.Order)}})
 }

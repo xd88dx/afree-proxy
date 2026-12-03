@@ -35,14 +35,21 @@ func bytesReader(b []byte) io.Reader { return io.NopCloser(strings.NewReader(str
 
 // ============ chat 分发（proxy.go 主路径）============
 
-func handleTraeworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
-	sub := traework.Current()
+// inprocessChatter 进程内引擎的 chat 服务面（traework/xhxwork/loomy 同构）。
+// 三平台 handler 此前是 17 行 × 3 的复制粘贴，归一后差异只剩平台名与提示语。
+type inprocessChatter interface {
+	ServeChat(rw http.ResponseWriter, r *http.Request, body []byte)
+}
+
+// serveInprocessChat 进程内引擎 chat 的统一出口：子系统未装配 / 无可路由
+// 账号 / 参数序列化失败三态收敛，其余交给引擎 ServeChat。
+func serveInprocessChat(w http.ResponseWriter, r *http.Request, params map[string]any, sub inprocessChatter, routable int, unavailableMsg, noRoutableMsg string) {
 	if sub == nil {
-		rejectPlatformChat(w, "TraeWork subsystem unavailable")
+		rejectPlatformChat(w, unavailableMsg)
 		return
 	}
-	if traework.RoutableCount() == 0 {
-		rejectPlatformChat(w, "No routable TraeWork accounts. Enable one on the TraeWork page.")
+	if routable == 0 {
+		rejectPlatformChat(w, noRoutableMsg)
 		return
 	}
 	body, err := json.Marshal(params)
@@ -51,42 +58,36 @@ func handleTraeworkChat(w http.ResponseWriter, r *http.Request, params map[strin
 		return
 	}
 	sub.ServeChat(w, r, body)
+}
+
+func handleTraeworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
+	sub := traework.Current()
+	var sc inprocessChatter
+	if sub != nil {
+		sc = sub
+	}
+	serveInprocessChat(w, r, params, sc, traework.RoutableCount(),
+		"TraeWork subsystem unavailable", "No routable TraeWork accounts. Enable one on the TraeWork page.")
 }
 
 func handleXhxworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
 	sub := xhxwork.Current()
-	if sub == nil {
-		rejectPlatformChat(w, "xhxwork subsystem unavailable")
-		return
+	var sc inprocessChatter
+	if sub != nil {
+		sc = sub
 	}
-	if xhxwork.RoutableCount() == 0 {
-		rejectPlatformChat(w, "No routable xhxwork accounts. Enable one on the xhxwork page.")
-		return
-	}
-	body, err := json.Marshal(params)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
-		return
-	}
-	sub.ServeChat(w, r, body)
+	serveInprocessChat(w, r, params, sc, xhxwork.RoutableCount(),
+		"xhxwork subsystem unavailable", "No routable xhxwork accounts. Enable one on the xhxwork page.")
 }
 
 func handleLoomyChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
 	sub := loomy.Current()
-	if sub == nil {
-		rejectPlatformChat(w, "loomy subsystem unavailable")
-		return
+	var sc inprocessChatter
+	if sub != nil {
+		sc = sub
 	}
-	if loomy.RoutableCount() == 0 {
-		rejectPlatformChat(w, "No routable loomy accounts. Enable one on the loomy page.")
-		return
-	}
-	body, err := json.Marshal(params)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
-		return
-	}
-	sub.ServeChat(w, r, body)
+	serveInprocessChat(w, r, params, sc, loomy.RoutableCount(),
+		"loomy subsystem unavailable", "No routable loomy accounts. Enable one on the loomy page.")
 }
 
 func rejectPlatformChat(w http.ResponseWriter, msg string) {

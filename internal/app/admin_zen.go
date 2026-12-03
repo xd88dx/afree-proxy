@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"afree-proxy/internal/exitpool"
-	"afree-proxy/internal/kit"
 	"afree-proxy/internal/keypool"
+	"afree-proxy/internal/kit"
 )
 
 // ============ Zen 免费模型管理 API ============
@@ -704,34 +704,9 @@ func handleZenKeySetRoutingAll(w http.ResponseWriter, r *http.Request) {
 // 协议用 index 置换）。持久化、Key=Keys[0] 兼容同步、轮转游标归零由
 // setZenConfig 统一处理；冷却/token/粘性按 key 明文存储，与顺序无关。
 func handleZenKeysReorder(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	defer r.Body.Close()
-	var req struct {
-		Order []int `json:"order"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	if err := reorderZenKeys(req.Order); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Order saved", Data: map[string]any{"updated": len(req.Order)}})
+	keypool.HandleReorder(w, r, zenKeyPoolImpl)
 }
 
-// POST /admin/api/opencode/keys/delete  body: { index }
-// 从 key 池删除单个 key（按索引定位）：随行清掉代理绑定与路由参与记录；
-// 会话/收割状态由 setZenConfig 的 normalize 按存活 key 列表裁剪。删空后
-// key 池为空，平台转为不可路由（不再回退匿名 key）。
 func handleZenKeyDelete(w http.ResponseWriter, r *http.Request) {
 	keypool.HandleDelete(w, r, zenKeyPoolImpl)
 }
