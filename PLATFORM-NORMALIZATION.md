@@ -1,0 +1,345 @@
+# 平台归一化规划书（2026-12-03）
+
+> 目标：新增一个平台、或修改所有平台共有的行为时，只改**一处**且不会漏；每阶段可独立验证、可回滚、第三方可复跑。
+> 纪律：**准确性 > 迎合 / 证据 > 猜测 / 验证 > 假设 / 根因 > 表象**。任何"看起来应该没问题"的结论都必须落到可执行的验证上。
+
+---
+
+## 0. 验收总则（适用于每一阶段）
+
+每个阶段完成必须同时满足：
+
+| 编号 | 判据 | 命令 |
+|---|---|---|
+| V1 | 编译 | `go build ./...` |
+| V2 | 静态检查 | `go vet ./...` |
+| V3 | 主仓测试 | `go test ./... -count=1` |
+| V4 | vendor 四 module 测试 | `GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...'; go test $GOALL -count=1` |
+| V5 | 端点闭合 | `python scripts/endpoint_audit.py` 退出码 0 |
+| V6 | i18n 双向 | `python scripts/i18n_audit.py` 与 `python scripts/i18n_reverse_audit.py` 退出码 0 |
+| V7 | 面板 JS 语法 | `go test ./internal/panel -run TestPanelJSSyntax`（node 缺失时 skip 需在报告中注明） |
+| V8 | 本阶段新增的结构不变量测试 | 见各阶段「验证」节 |
+| V9 | 行为等价证据 | 见各阶段「等价性证明」节，禁止"重构不改行为"的口头断言 |
+
+**禁止事项**：
+- 不允许用"测试通过"代替"行为等价"证明；重构必须给出前后对照（同一输入 → 同一输出）。
+- 不允许在一次提交里同时改结构和行为；结构重构阶段行为必须逐字节等价，行为修复单独提交。
+- 不允许保留"暂时没接线的抽象"（死配置/死代码判据，PROJECT.md §7）。
+
+---
+
+## 1. 现状盘点（2026-12-03 审计结论，带证据）
+
+### 1.1 已完成（前序提交）
+
+| 提交 | 内容 |
+|---|---|
+| `fccc76c` | 三平台目录自动刷新、备份运行态、loomy 冷缓存 session |
+| `eb9c96b` | 平台注册补齐、平台键单一来源、删除/清空一致性、other 嵌套 state 合并 |
+| `1cc4e69` | `internal/catalog.Refresher` 统一刷新调度、`platform.Catalog`、WB 默认禁用补两条路径 |
+| `56be8f1` | `platform.Descriptor` + `PLATFORM_SPECS` 单一来源、可路由性 fail-closed |
+| `3bc513e` | cline 面板目录 snake_case、WB 刷新失效 `/v1/models` 缓存 |
+| `0cb49fd` | 前端共享单元格 `credBindCell/credRoutingCell/credCooldownCell` |
+
+### 1.2 剩余缺口（本规划要解决）
+
+| 编号 | 缺口 | 证据（file:line，HEAD=0cb49fd） | 风险 |
+|---|---|---|---|
+| G1 | 账号/凭据 CRUD 三套近似实现 | `internal/app/admin_zen.go`、`internal/app/other.go`、`internal/app/freepi.go` 各有一组 list/routing/routing-all/update/delete/proxy 端点，请求体与语义高度同构 | 新增平台漏端点；删除清理不一致（已修一轮仍靠人眼） |
+| G2 | 六张凭据表仍是 6 个渲染函数 | `renderWorkbuddyAccounts`(2428) / `loadAccounts`(3579) / `renderOcKeyStates`(6069) / `renderOtherKeys`(7730) / `renderMisakanoKeys`(8236) / `renderFreepiKeys`(9097) | 列增删要改 6 处；表头/单元格易错位（已有先例） |
+| G3 | 备份段形态每平台具名 | `internal/backup/backup.go` ConfigBackup 逐平台字段；`backup_handlers.go` 逐段 if | 新增平台漏导出/漏导入即静默丢数据 |
+| G4 | 删全部数据逐平台显式调用 | `internal/app/admin_data.go:36-56` | 新增平台漏清理即"删了没删干净" |
+| G5 | 分发链硬编码顺序 | `gateway/proxy.go` chat 链、`cross_endpoint.go` caller 链、`responses.go` | 顺序语义分散；新增平台要逐处决定插入点 |
+| G6 | 前端平台页签/弹窗仍按平台写 | 各平台 `panel_tab.html` + 弹窗 JS | 平台专属，允许保留；但共享部分（列表/绑定/路由列）应复用 |
+
+---
+
+## 2. 阶段划分与顺序
+
+原则：**先低风险、可机器验证的结构收口；后涉及持久化格式与主路径的改造。**
+每阶段一个提交，独立可回滚。
+
+| 阶段 | 内容 | 风险 | 依赖 |
+|---|---|---|---|
+| P3-1 | `internal/keypool` 共享包：key 池平台的账号行结构 + 五个端点 + 删除清理 | 低（纯重构，行为等价） | 无 |
+| P3-2 | 前端 `renderAccountTable(spec)`：六张表统一渲染器 | 中（UI 行为等价需逐列核对） | 无 |
+| P4-1 | `ConfigBackup` 平台段泛化（`platforms: map[string]RawMessage`）+ 适配器解释 | 中高（持久化格式） | P3-1 |
+| P4-2 | 删全部数据 `Clearer` 驱动（保留顺序约束） | 中 | P4-1 |
+| P4-3 | 分发链顺序表化（`platform.Default.Slice()` 的显式 Priority） | 高（主路径） | P3-1 |
+
+---
+
+## 3. P3-1：`internal/keypool` 共享包
+
+### 3.1 目标
+
+把 zen / other / freepi 三个 key 池平台的「账号行 + 五组管理端点 + 删除清理」收敛成一份实现；三平台各自只保留**业务差异**（配置来源、凭据校验、目录获取）。
+
+### 3.2 范围（精确到函数）
+
+新增 `internal/keypool`：
+
+```go
+// KeyRow 面板账号行的统一形状（三平台共用）
+type KeyRow struct {
+    Index    int
+    KeyMask  string
+    Nickname string
+    Routing  bool
+    Cooling  bool
+    CooldownUntil time.Time
+    TokensToday, TokensTotal int64
+    LastUsed time.Time
+    ProxyMain, ProxyBackup string
+    // 平台扩展位（不参与通用渲染）
+    Extra map[string]any
+}
+
+// Store key 池的读写接口（各平台适配器实现）
+type Store interface {
+    Keys() []string
+    RoutingEnabled(key string) bool
+    SetRouting(key string, on bool)
+    SetRoutingAll(on bool) int
+    Bindings() map[string]Binding
+    SetBinding(key string, main, backup string) error
+    Nicknames() map[string]string
+    SetNickname(key, nick string)
+    RemoveKey(index int) error   // 必须一并清 routing/binding/nickname
+    Reload()                     // 落盘
+}
+```
+
+### 3.3 实施步骤
+
+1. 新建包与接口（无调用方，编译通过即可）。
+2. 为 zen 实现 `Store`；在 `internal/app/admin_zen.go` 把五个 handler 改成薄壳调用 `keypool` 的通用实现；**行为必须逐字节等价**。
+3. 同样迁移 other（注意 `slug` 维度：`Store` 需要按 slug 定位，用 `keypool.Scoped` 包装）。
+4. 同样迁移 freepi。
+5. 删除三处重复代码；确认无死代码。
+
+### 3.4 等价性证明（V9）
+
+对每个平台，用**同一份假数据**分别跑「旧 handler」与「新 handler」，比对：
+
+- HTTP 状态码
+- 响应 JSON（键序无关，值逐字段）
+- 落盘后的配置文件内容（去掉时间戳字段）
+
+实现方式：表驱动测试 `internal/app/keypool_equivalence_test.go`，每个端点一条用例，覆盖成功/参数缺失/索引越界/未知 key 四类输入。
+
+**第三方复跑命令**：
+```bash
+go test ./internal/app -run TestKeypoolEquivalence -count=1 -v
+```
+
+### 3.5 验收
+
+V1–V9 全绿，且：
+- `grep -c "func handleZenKey\|func handleOtherKey\|func handleFreepiKey" internal/app` 的重复端点实现数下降 ≥ 50%（记录前后数字）；
+- 三平台的删除清理字段集合一致（测试断言 routing/binding/nickname 三项都被清）。
+
+### 3.6 回滚
+
+单提交 `git revert` 即恢复，无持久化格式变化。
+
+---
+
+## 4. P3-2：前端 `renderAccountTable(spec)`
+
+### 4.1 目标
+
+六张账号表（cline/zen/wb/traework/xhxwork/loomy/freepi/other）共用一套「列定义 + 渲染器」；平台差异用 spec 声明，不再复制粘贴行模板。
+
+### 4.2 设计
+
+```js
+// 列定义（按需启用）
+const COLUMN = {
+  index:      { head: () => '#',                     cell: (r) => ... },
+  account:    { head: () => T('Account'),            cell: (r) => ... },
+  status:     { head: () => T('Status'),             cell: (r) => ... },
+  credits:    { head: () => T('Credits'),            cell: (r) => ... },
+  tokens:     { head: () => T('Today/Total tokens'), cell: (r) => keyTokensCell(r) },
+  lastUsed:   { head: () => T('Last used'),          cell: (r) => keyLastUsedCell(r) },
+  binding:    { head: () => T('Proxy binding'),      cell: (r) => credBindCell(...).html },
+  actions:    { head: () => T('Actions'),            cell: (r) => ... },
+  routing:    { head: () => T('gateway_switch'),     cell: (r) => credRoutingCell(...) },
+  master:     { head: () => T('account_switch'),     cell: (r) => ... },
+};
+
+// 每个平台一张表：列顺序 + 行数据适配 + 事件绑定
+const ACCOUNT_TABLE_SPECS = {
+  cline:     { tbody: '#accountTableBody', columns: ['index','account','status','tokens','lastUsed','binding','actions','routing'], ... },
+  zen:       { tbody: '#ocKeysBody',       columns: [...], ... },
+  wb:        { tbody: '#wbAccountsBody',   columns: [...], ... },
+  traework:  { tbody: '#traeworkAccountsBody', columns: [...], ... },
+  xhxwork:   { ... },
+  loomy:     { ... },
+  freepi:    { tbody: '#freepiKeysBody',   columns: [...], ... },
+  other:     { tbody: '#otherKeysBody',    columns: [...], ... },
+};
+```
+
+### 4.3 实施步骤（逐平台，避免一次大爆）
+
+1. 建立 `COLUMN` + `renderAccountTable`，先只用于 **other**（列最少，8 列）。
+2. 用浏览器/静态断言核对 other 表格 DOM 与改造前一致（列数、列序、类名、data-* 属性）。
+3. 迁移 freepi（11 列，含额度/权重/活跃会话三个专属列 → 用 `extraColumns` 声明）。
+4. 迁移 zen、cline、wb、misakano 三平台。
+5. 表头由 `columns` 派生（消除 `renderMisakanoHead` 这类手工表头与单元格不同源的问题）。
+
+### 4.4 等价性证明（V9）
+
+对每个平台，保存改造前后的**渲染产物 HTML 快照**（用固定假数据 + 固定 i18n 语言），逐字节比对（允许属性顺序无关的归一化）。
+
+实现方式：
+- 新增 `internal/panel/testdata/table_<platform>_before.html` / `_after.html`（由一次性脚本生成，入库作为回归基线）。
+- 测试 `internal/panel/panel_table_test.go` 调用渲染函数比对。
+
+**第三方复跑**：`go test ./internal/panel -run TestAccountTableSnapshots -count=1`
+
+### 4.5 验收
+
+- V1–V9 全绿；
+- 六张表的行模板重复代码消失（用 `grep -c "nick-cell"` 等特征串记录前后次数，下降 ≥ 70%）；
+- 列数/列序与现有面板一致（人工在浏览器核对一次，记录截图或 DOM dump）。
+
+### 4.6 风险与缓解
+
+- 风险：事件委托属性（`data-zr`/`data-otr`/`data-fr`/`data-mk`）各自不同 → spec 里显式声明 `routingAttr`、`deleteAttr`，并在快照测试中断言。
+- 风险：`markRowDirty` 的 key 依赖 tbody → spec 里声明 `dirtyKey`。
+
+---
+
+## 5. P4-1：`ConfigBackup` 平台段泛化
+
+### 5.1 目标
+
+备份结构从「每平台一组具名字段」改为「平台键 → 原始段 + 适配器解释」，新增平台只实现适配器，不再改 `ConfigBackup` 结构体与导入分发。
+
+### 5.2 兼容策略（关键）
+
+**必须向后兼容旧备份文件**（用户手里有历史导出）。方案：
+
+- v4 结构新增 `platforms: map[string]json.RawMessage`；
+- 导入时：若 `version <= 3`，走现有具名字段路径（保留旧代码一个版本周期）；若 `version == 4`，走适配器路径；
+- 导出默认 v4，并同时写旧具名字段（双写）以便降级。
+
+### 5.3 实施步骤
+
+1. 定义 `backup.PlatformSegment` 与 `platform.BackupAdapter` 接口。
+2. 为 8 个平台各实现 `Export()/Import(seg, opts)`，**内部直接调用现有函数**（不改语义）。
+3. 导出双写；导入双读（按 version 分支）。
+4. 新增往返测试：导出 → 清空 → 导入 → 逐字段比对。
+
+### 5.4 等价性证明（V9）
+
+- 用当前生产的真实备份文件（脱敏）做导入，比对内存态与文件态（`data/` 下各 json）；
+- 往返测试覆盖 8 平台 × {KeepEnabled 开, 关} × {导入统计 开, 关}。
+
+**第三方复跑**：`go test ./internal/app -run TestBackupRoundTripAllPlatforms -count=1`
+
+### 5.5 验收
+
+- 旧版备份（v3）导入结果与新代码导入结果一致（同一份文件两次导入，内存态哈希相同）；
+- 新增平台时 `backup_handlers.go` 无需修改（用第 9 个假平台适配器验证：注册后自动出现在导出/导入）。
+
+---
+
+## 6. P4-2：删全部数据 `Clearer` 驱动
+
+### 6.1 目标
+
+`handleAdminDeleteAllData` 从「逐平台硬编码调用」改为「遍历注册表调用 `ClearData()`」，同时**保留顺序约束**（先停池再删盘再重启）。
+
+### 6.2 顺序约束（必须保留，不得简化）
+
+| 顺序 | 原因 |
+|---|---|
+| 1. 停引擎（Stop） | 池 flusher / usage 会把刚删的文件写回 |
+| 2. 删盘（auths/state/usage/xconfig bindings） | — |
+| 3. 重启引擎（Start）+ 重挂出口 | 新池按空状态重建 |
+| 4. 清内存路由缓存 | 防后续 SetRouting* 回写旧表 |
+
+### 6.3 实施步骤
+
+1. `platform.Descriptor` 增加 `ClearData() int`（已有接口位）。
+2. 各平台把现有 `clear*ForDataDelete` 函数挂到描述符。
+3. `admin_data.go` 改为遍历 `platformRegistry.Slice()`，但**分两趟**：先全部 Stop，再全部删盘，再全部 Start（保持现有语义）。
+4. 保留特殊平台（zen sessions/endpoints、combos、toolRename、请求日志）的显式调用，它们不是"平台凭据"。
+
+### 6.4 等价性证明（V9）
+
+在临时 DATA_DIR 里构造 8 平台数据 → 调用删除 → 断言：
+- 所有 `auths/*.json` 为空
+- 所有 `state.json`/`usage.jsonl` 被删
+- 所有 `*-config.json` 的 routing/bindings 段为空，但 useProxies/maxOnly 保留
+- 引擎重启后 `RoutableCount()==0`
+
+**第三方复跑**：`go test ./internal/app -run TestDeleteAllDataCoversEveryPlatform -count=1`
+
+### 6.5 验收
+
+新增一个假平台（仅测试用，注册后 `ClearData` 计数）验证：不改 `admin_data.go` 也能被清理。
+
+---
+
+## 7. P4-3：分发链顺序表化
+
+### 7.1 目标
+
+`/v1/chat/completions`、`/v1/messages`、`/v1/responses` 的平台匹配顺序由注册表声明的 `Priority` 决定，而不是三处 if 链。
+
+### 7.2 前置条件（不满足则不做）
+
+- 必须先证明三处链的**现有顺序**在功能上等价（前缀互斥，顺序不影响结果）——用测试证明，而不是假设。
+- 若存在顺序敏感场景（例如裸名同时匹配 Cline 与 zen），必须在描述符里显式声明优先级并加注释。
+
+### 7.3 实施步骤
+
+1. 写测试枚举所有平台前缀，断言「按当前链顺序匹配」与「按 Priority 匹配」结果一致。
+2. 不一致项逐个分析，写入描述符 Priority。
+3. 改分发为 `for _, p := range registry.Slice()`。
+4. 保留方言能力差异（wb 有原生 anthropic/responses；zen 有原生 responses）——这些是能力位，不是顺序问题。
+
+### 7.4 验收
+
+V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟（各平台 1 条）。
+
+---
+
+## 8. 每阶段交付物清单
+
+每个阶段提交必须包含：
+
+1. 代码改动（结构 + 必要测试）
+2. `PROJECT.md` §11 状态表更新（已做/待做）
+3. 若涉及 vendor 树：`MERGE.md` 追加记录 + vendor 脚本锚点
+4. 提交信息里写明：**改了什么 / 为什么 / 怎么验证 / 行为是否等价**
+
+---
+
+## 9. 第三方可测试性要求
+
+| 要求 | 落地 |
+|---|---|
+| 不依赖外网 | 所有新增测试用假上游 / `httptest`；真实请求冒烟单独标注为"需容器" |
+| 不依赖 node | `TestPanelJSSyntax` 在 node 缺失时 `t.Skip` 并打印原因 |
+| 不依赖私有数据 | 测试数据全部在 `t.TempDir()` 内构造 |
+| 可单点复跑 | 每个不变量一个具名测试函数，`-run` 可精确执行 |
+| 失败信息可定位 | 断言消息包含"期望/实际/字段名"，不用裸 `t.Fatal` |
+
+---
+
+## 10. 进度跟踪
+
+| 阶段 | 状态 | 提交 |
+|---|---|---|
+| P3-1 keypool | 未开始 | — |
+| P3-2 renderAccountTable | 未开始 | — |
+| P4-1 备份段泛化 | 未开始 | — |
+| P4-2 Clearer | 未开始 | — |
+| P4-3 分发链 | 未开始 | — |
+
+> 本文档只追加不删改；每阶段完成后在该表填提交哈希，并在对应章节补「实际遇到的问题与偏差」。
