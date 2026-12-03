@@ -508,3 +508,21 @@ R2 落地时附带修掉一个既有缺陷：三个 misakano 引擎的意志缓�
 latch，导入写盘后未重置，导致导入后内存 routing 仍是旧值、平台目录整体
 消失（提交 96fb840，容器实测复现并验证）。
 
+---
+
+## 8. 复核后的剩余重复清理（2026-12-04）
+
+R1–R3 落地后按"新增平台只改一处"再扫一遍，又收敛了三处（均有测试/实测）：
+
+| 项 | 原状 | 收敛后 | 提交 |
+|---|---|---|---|
+| key reorder | zen/other/freepi 三份排列逻辑逐字相同 | `keypool.HandleReorder` + Mutator `Keys/SetKeyOrder`；三个 handler 各 3 行 | `0e12c53` |
+| misakano chat | 三个 handler 各 17 行，归一后仅平台名不同 | `serveInprocessChat` + `inprocessChatter`；各 9 行只传差异 | `0e12c53` |
+| 前端 key 表暂存/保存 | 三份相似度 0.87~0.94 | `KEY_TABLE` + `stageAllKeyRouting`/`stageClearKeyTableProxies`/`saveKeyTableEdits`；9 个入口薄壳 | `b01b969` |
+| 前端 key 删除 | other/freepi 0.88 相似 | `deleteKeyPoolItem`；各 1 行 | `65877dd` |
+
+**明确不统一**（结构本就不同，强行表化只会增加间接层）：
+
+- `handleZenConfigUpdate`（394 行）：zen 的配置面含模型目录、会话、出口端点，与其他平台无同构关系。
+- `batchTest*` / `test*Key`（38~47 行）：结果摘要分别渲染 credits / latency / status，成功文案不同；共用需要 4~5 个回调，可读性反而下降。
+- workbuddy 的原生方言路径与 zen 的 free/paid 判定：已在 `dispatchSpecialCased` 登记原因。
