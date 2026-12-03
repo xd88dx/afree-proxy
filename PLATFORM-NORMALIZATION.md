@@ -340,7 +340,7 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 | P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
 | P4-1 备份段泛化 | 已完成可验证部分（接线守卫 + 往返等价）；v4 `platforms` map 推迟，见文末 | 见文末 |
 | P4-2 Clearer | 已完成可验证部分（覆盖守卫）；未改表驱动，见 §5.7 | 见文末 |
-| P4-3 分发链 | 未开始 | — |
+| P4-3 分发链 | 未开始（前置等价测试待做；见 §7.5） | — |
 
 > 本文档只追加不删改；每阶段完成后在该表填提交哈希，并在对应章节补「实际遇到的问题与偏差」。
 
@@ -438,3 +438,27 @@ go test ./internal/app -run 'TestBackupWiringCoversRegisteredPlatforms|TestBacku
 4. 内存路由缓存同步清零（否则后续 SetRouting* 回写旧表）。
 
 **第三方复跑**：`go test ./internal/app -run TestDeleteAllDataCoversEveryPlatform -count=1 -v`
+
+### 7.5 入口勘查（2026-12-03，未实施）
+
+三处前缀链的实际位置（只读勘查，未改动）：
+
+- `internal/gateway/proxy.go:2038`（chat 入口）、`:3507`、`:3531`（combo/转发）、
+  `:3575`（other.ResolvePrefix）
+- `internal/gateway/responses.go:701`、`:717`（responses 入口）
+- `internal/gateway/combos.go:123`（combo 目标校验）
+- 另有 `proxy.go:3325 classifyReqRoute` 只做日志归类，不是分发，不要混改。
+
+前缀集合（2026-11-28 硬切后）：`opcd:` / `wbcn:` / `wbgb:` / `twcn:` / `twgb:` /
+`stxhx:` / `loomy:` / `freepi:` / zen 的 `ZenModelPrefix` 与 `opencode/`、`zen/`
+（后两者只用于拒稿归类）；cline 为裸名兜底；Other 子平台前缀由运营配置，
+`other.ResolvePrefix` 运行时查表。
+
+**下一步（必须先做）**：写 `TestDispatchPrefixEquivalence`——枚举
+`registry.Slice()` 各平台已知前缀 + other 配置前缀，构造 `<prefix>probe` 模型，
+断言「按三处现有 if 链求值」与「按单一 kind 匹配」命中同一平台。若出现
+多于一个命中（前缀重叠，例如运营把 Other 前缀配成 `opcd:`），则必须让
+Other 前缀注册拒绝保留字，而不是在分发里加优先级兜底。
+
+未做原因：等价性未证明前不动物理链路（规划书 §7.2 前置条件）。真实请求
+冒烟需要可用凭据与容器，当前会话不具备。
