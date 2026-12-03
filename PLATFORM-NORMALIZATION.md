@@ -338,7 +338,7 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 |---|---|---|
 | P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
 | P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
-| P4-1 备份段泛化 | 未开始 | — |
+| P4-1 备份段泛化 | 已完成可验证部分（接线守卫 + 往返等价）；v4 `platforms` map 推迟，见文末 | 见文末 |
 | P4-2 Clearer | 未开始 | — |
 | P4-3 分发链 | 未开始 | — |
 
@@ -381,3 +381,34 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 - 等价性验收：同一份数据副本分别启动改造前/后二进制（3461/3460），
   逐表比对 `tbody.innerHTML`（仅归一化上游实时百分比与分钟级时间戳），
   八张表全部一致；`thead` 与首行列数逐一相等。
+
+### 5.6 实施记录（2026-12-03）
+
+**范围收缩（有证据的取舍）**：v4 `platforms: map[string]RawMessage` 双写/双读
+未实施。理由是规划书 §5.2 的双写策略会让导出文件同时携带两套同义段，
+旧版程序读到 `version:4` 直接拒绝（`ConfigBackupVersionOK` 只接受精确相等），
+"可降级"这个收益并不存在；而真正的风险（G3：新增平台漏接线）不需要改线格式
+就能消除。改为先落地两道可执行防线：
+
+1. `TestBackupWiringCoversRegisteredPlatforms`（`internal/app/backup_wiring_test.go`）
+   —— 登记表 + 双向校验：注册表里每个平台必须声明它的 JSON 段，声明的段名
+   必须真实存在于 `ConfigBackup`/`StateBackup`，反向禁止残留已注销平台条目。
+   新增平台时 CI 直接红灯，而不是等用户跨机迁移后发现数据没了。
+   该测试在编写时立即抓出一处真实偏差：WB 四个段名大小写写错
+   （`workBuddyAccountPrefs` → 实际 `workbuddyAccountPrefs`）。
+2. `TestBackupRoundTripAllPlatforms`（`internal/app/backup_roundtrip_test.go`）
+   —— 导出 → 清空 → 导入 → 逐平台逐字段比对，覆盖
+   4 个 key 池平台 × KeepEnabled{开,关} × ImportState{开,关}。
+   断言三件事：已播种平台的段真实出现在导出里；账号/凭据/子平台原样回来；
+   启用状态严格按 KeepEnabled 语义（关 = 逐 key 显式 false，开 = 保留原值）。
+
+**未覆盖**：wb 与 misakano 三平台的往返仍靠各自专门测试
+（`TestConfigBackupWorkbuddyProxies` / `TestMisakanoStateSnapshot`）与导出段
+存在性校验，未纳入同一张表——它们的落盘路径要经过 vendor 引擎 Stop/Start，
+放进同一用例会把"备份逻辑"与"引擎生命周期"耦合，失败时难以定位。若后续要
+统一，应先把引擎 Stop/Start 抽成测试替身，而不是在备份测试里做真启停。
+
+**第三方复跑**：
+```bash
+go test ./internal/app -run 'TestBackupWiringCoversRegisteredPlatforms|TestBackupRoundTripAllPlatforms' -count=1 -v
+```
