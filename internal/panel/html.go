@@ -7882,23 +7882,33 @@ function resetOtherKeyEdits() {
   loadOtherConfig();
 }
 
-async function deleteOtherKey(id, btn) {
+// deleteKeyPoolItem 三平台 key 删除的统一实现（差异只有接口前缀与 slug）。
+async function deleteKeyPoolItem(plat, id, btn) {
+  const spec = KEY_TABLE[plat];
+  // other 的删除必须带 slug：未选中子平台时不发请求（否则后端 404，
+  // 提示语会误导成"删除失败"而不是"先选子平台"）。
+  if (plat === 'other' && !spec.slug()) { toast(T('select_a_sub_platform_to_view_details'), 'error'); return; }
   if (!confirm(T('delete_this_key_1'))) return;
   const original = btn ? btn.innerHTML : '';
   if (btn) btn.disabled = true;
   try {
-    const p = currentOtherPlatform();
-    await api('POST', '/other/keys/delete', { slug: p.slug, index: Number(id) });
+    const slug = spec.slug();
+    await api('POST', spec.api + '/delete', Object.assign({ index: Number(id) }, slug ? { slug: slug } : {}));
     toast(T('deleted_1'), 'success');
   } catch (e) {
     toast(T('delete_failed') + e.message, 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = original; }
-    loadOtherConfig(); loadStats();
+    if (plat === 'key') loadOcConfig();
+    else if (plat === 'other') { loadOtherConfig(); loadStats(); }
+    else { loadFreepiConfig(); loadStats(); }
   }
 }
 
-/* ---- 测试（与 Other 页同构：按钮内 spinner + 结果 toast） ---- */
+async function deleteOtherKey(id, btn) {
+  return deleteKeyPoolItem('other', id, btn);
+}
+
 async function testOtherKey(id, btn) {
   const original = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('testing'); }
@@ -9259,21 +9269,9 @@ async function clearFreepiStickySessions() {
 }
 
 async function deleteFreepiKey(id, btn) {
-  if (!confirm(T('delete_this_key_1'))) return;
-  const original = btn ? btn.innerHTML : '';
-  if (btn) btn.disabled = true;
-  try {
-    await api('POST', '/freepi/keys/delete', { index: Number(id) });
-    toast(T('deleted_1'), 'success');
-  } catch (e) {
-    toast(T('delete_failed') + e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = original; }
-    loadFreepiConfig(); loadStats();
-  }
+  return deleteKeyPoolItem('freepi', id, btn);
 }
 
-/* ---- 测试（/me 免费，不打对话额度） ---- */
 async function testFreepiKey(id, btn) {
   const original = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + T('testing'); }
