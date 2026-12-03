@@ -1128,6 +1128,26 @@ function credCooldownCell(cooling, until, activeTitle) {
   }
   return '<span class="status active"' + (activeTitle ? ' title="' + esc(activeTitle) + '"' : '') + '><span class="status-dot active"></span>' + T('active_1') + '</span>';
 }
+
+// renderAccountTable 六张账号/凭据表的统一行装配（2026-12-03 P3-2）。
+// 平台只声明列数组与行属性；空表 colspan 由列数派生——此前每张表把
+// colspan 硬编码（8/9/10/11），增删列时必须同步改三处（表头、单元格、
+// colspan），漏改即错位。列定义：{ cell: (row, i, ctx) => '<td>…</td>' }。
+// opts.ctx(row,i) 在渲染该行前求值一次（快照写入、绑定单元格等），供
+// 后续列读取，避免同一行重复计算。
+function renderAccountTable(tb, columns, rows, opts) {
+  opts = opts || {};
+  if (!tb) return;
+  if (!rows || !rows.length) {
+    tb.innerHTML = '<tr><td colspan="' + columns.length + '" class="empty">' + (opts.empty || T('no_keys_configured')) + '</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map((r, i) => {
+    const ctx = opts.ctx ? opts.ctx(r, i) : null;
+    return '<tr' + (opts.rowAttrs ? ' ' + opts.rowAttrs(r, i) : '') + '>' +
+      columns.map(c => c.cell(r, i, ctx)).join('') + '</tr>';
+  }).join('');
+}
 // ========== i18n（English / 简体中文） ==========
 // 机制：I18N 按 key→{en,zh} 对照（将来加德语只需在 LANGS 追加 'de' 并在
 // 各词条加 de 列，lookup 逻辑不动）。静态文案用 data-i18n="key" 标记；
@@ -2457,90 +2477,92 @@ function wbActionButton(action, id, label, extra) {
 function renderWorkbuddyAccounts() {
   const tbody = _('wbAccountsBody');
   if (!tbody) return;
-  if (!wbAccounts.length) {
-    tbody.innerHTML = '<tr><td colspan="10" class="empty">No accounts yet</td></tr>';
-    return;
-  }
   wbSnapshot = {};
-  tbody.innerHTML = wbAccounts.map((account, i) => {
-    const id = wbRowId(account);
-    const status = wbStatusInfo(account);
-    const realm = String(account.realm || 'cn');
-    const usage = account.token_usage || {};
-    const tokensToday = usage.today_tokens ?? 0;
-    const tokensTotal = usage.total_tokens ?? 0;
-    const lastUsed = usage.last_used_at || account.last_success;
-    const credits = account.credits ?? account.remaining_credits ?? '—';
-    const creditsTotal = account.credits_total ?? account.total_credits;
-    const reason = account.disabled_reason || account.reason || '';
-    // 状态单元格结构与 cline 页完全一致：chip + （冷却中的）恢复时刻小字，
-    // 不再常驻渲染 reason 第三行；原因收进 chip 的 title 悬浮（诊断信息不丢）。
-    const statusHtml = '<span class="status ' + status.cls + '"' + (reason ? ' title="' + esc(status.label + ' · ' + reason) + '"' : '') + '><span class="status-dot ' + status.cls + '"></span>' + esc(status.label) + '</span>' +
-      // 冷却中补恢复时刻（与 cline 页同款小字；完整读数走 title）
-      (status.cls === 'cooldown' && account.until && !String(account.until).startsWith('0001-')
-        ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(account.until)) + '">' + T('recovers') + esc(fmtShort(account.until)) + '</div>'
-        : '');
-    // 竖排签到徽章（2026-10-27）：尝试日=今天且未成功 →
-    // 签到失败（title=原因）；今天已签 → 签到成功。global 域无签到体系不显示。
-    const wbToday = new Date().toLocaleDateString('sv');
-    const wbAttemptDay = account.last_checkin_attempt_day || '';
-    const wbCheckinOk = account.checkin_done === true;
-    let checkinV = '';
-    if (realm !== 'global' && (wbCheckinOk || wbAttemptDay === wbToday)) {
-      const ok = wbCheckinOk;
-      const txt = ok ? T('checked_in') : T('check_in_failed');
-      const cls = ok ? 'status active' : 'status cooldown';
-      checkinV = '<div class="' + cls + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center" title="' + esc(account.last_checkin_error || txt) + '">' + esc(txt) + '</div>';
-    }
-    // 账号/反代双开关列（afree）：账号开关=总开关（关 = 账号不存在——签到/任务/
-    // 余额刷新全停，且不再路由）；反代开关=只管会话路由（关 = 只是不接会话，
-    // 签到/保活等任务照常）。互锁：反代开关只有账号开关开启时可勾（后端 API
-    // 同样校验）。勾选改动先暂存，由"保存"按钮统一提交。
-    const accEnabled = account.account_enabled !== false;
-    const poolOn = account.pool_enabled !== false;
-    wbSnapshot[id] = { account: accEnabled, enabled: poolOn };
-    const accCell = '<td style="text-align:center"><input type="checkbox" data-wb-account="' + esc(id) + '"' +
-      (accEnabled ? ' checked' : '') + ' title="' + esc(T('account_master_switch_wb')) + '" aria-label="' + esc(T('account_switch')) + '"></td>';
-    const poolCell = '<td style="text-align:center"><input type="checkbox" data-wb-pool="' + esc(id) + '"' +
-      (accEnabled && poolOn ? ' checked' : '') + (!accEnabled ? ' disabled' : '') +
-      ' title="' + esc(T('gateway_switch_line')) + '" aria-label="' + esc(T('gateway_switch')) + '"></td>';
-    // uid 过长会把 Account 列撑宽，昵称下方只留前 10 个字符，完整值走 title 悬浮。
-    const shortId = id.length > 10 ? id.slice(0, 10) + '…' : id;
-    // 账号列：昵称旁铅笔行内改名。手改后加本地锁（上游昵称同步跳过，不被
-    // 手动全量刷新覆盖）；清空 = 解锁并从上游拉当前昵称恢复。铅笔回显当前
-    // **显示值**；可编辑值提交后由后端落 nickname 字段。
-    const wbNick = account.nickname || '';
-    const wbDisplayName = account.name || account.email || wbNick || ('Account ' + id);
-    // data-realm 供一键代理/延迟重排识别 CN 域行（2026-11-26 起为声明推导的
-    // 有效域：declaredRowRealm('wb', 账号 realm)）。
-    return '<tr draggable="true" data-wb-id="' + esc(id) + '" data-drag-id="' + esc(id) + '" data-realm="' + esc(declaredRowRealm('wb', realm)) + '">' +
-      '<td class="mono" style="font-size:11px;color:var(--text3)">#' + (i + 1) + '</td>' +
-      '<td><div class="wb-account"><div class="wb-account-main">' +
-        '<div class="nick-wrap">' +
-          '<span class="wb-account-name nick-name" title="' + esc(wbDisplayName) + '">' + esc(wbDisplayName) + '</span>' +
-          nickPen(id, wbDisplayName, T('edit_nickname')) +
-        '</div>' +
-        '<div class="wb-account-id" title="' + esc(realm + ' · ' + id) + '">' + esc(realm) + ' · ' + esc(shortId) + '</div>' +
-      '</div></div></td>' +
-      '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
-        '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' + statusHtml + '</div>' + checkinV +
-      '</div></td>' +
-      '<td>' + esc(credits) + (creditsTotal ? '<span style="color:var(--text3)"> / ' + esc(creditsTotal) + '</span>' : '') + '</td>' +
-      // 权重列（2026-11-15）：account_share 表内归一化百分比；未配置显示 -。
-      // account.share 是选号真值（Status.Share 透出，issue #62 配置自证）。
-      '<td style="text-align:center">' + wbShareCell(wbSharePct(account)) + '</td>' +
-      '<td title="' + T('today') + ' ' + fmtNum(tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(tokensToday) + ' / ' + fmtTokens(tokensTotal) + '</td>' +
-      '<td class="mono" style="font-size:11px">' + (lastUsed ? esc(fmtLastUsed(lastUsed)) : '-') + '</td>' +
-      wbBindingCell(account) +
-      '<td style="white-space:nowrap;text-align:center"><div class="wb-action-group">' +
-        wbActionButton('test', id, T('test')) +
-        wbActionButton('details', id, T('points')) +
-        wbActionButton('delete', id, T('delete'), 'btn-danger') +
-      '</div></td>' +
-      poolCell +
-      accCell +
-      '</tr>';
-  }).join('');
+  const columns = [
+    { cell: (account, i) => '<td class="mono" style="font-size:11px;color:var(--text3)">#' + (i + 1) + '</td>' },
+    { cell: account => {
+        const id = wbRowId(account);
+        const realm = String(account.realm || 'cn');
+        const shortId = id.length > 10 ? id.slice(0, 10) + '…' : id;
+        const wbNick = account.nickname || '';
+        const wbDisplayName = account.name || account.email || wbNick || ('Account ' + id);
+        return '<td><div class="wb-account"><div class="wb-account-main">' +
+          '<div class="nick-wrap">' +
+            '<span class="wb-account-name nick-name" title="' + esc(wbDisplayName) + '">' + esc(wbDisplayName) + '</span>' +
+            nickPen(id, wbDisplayName, T('edit_nickname')) +
+          '</div>' +
+          '<div class="wb-account-id" title="' + esc(realm + ' · ' + id) + '">' + esc(realm) + ' · ' + esc(shortId) + '</div>' +
+        '</div></div></td>';
+      } },
+    { cell: account => {
+        const status = wbStatusInfo(account);
+        const realm = String(account.realm || 'cn');
+        const reason = account.disabled_reason || account.reason || '';
+        const statusHtml = '<span class="status ' + status.cls + '"' + (reason ? ' title="' + esc(status.label + ' · ' + reason) + '"' : '') + '><span class="status-dot ' + status.cls + '"></span>' + esc(status.label) + '</span>' +
+          (status.cls === 'cooldown' && account.until && !String(account.until).startsWith('0001-')
+            ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(account.until)) + '">' + T('recovers') + esc(fmtShort(account.until)) + '</div>'
+            : '');
+        const wbToday = new Date().toLocaleDateString('sv');
+        const wbAttemptDay = account.last_checkin_attempt_day || '';
+        const wbCheckinOk = account.checkin_done === true;
+        let checkinV = '';
+        if (realm !== 'global' && (wbCheckinOk || wbAttemptDay === wbToday)) {
+          const ok = wbCheckinOk;
+          const txt = ok ? T('checked_in') : T('check_in_failed');
+          const cls = ok ? 'status active' : 'status cooldown';
+          checkinV = '<div class="' + cls + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center" title="' + esc(account.last_checkin_error || txt) + '">' + esc(txt) + '</div>';
+        }
+        return '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
+          '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' + statusHtml + '</div>' + checkinV +
+        '</div></td>';
+      } },
+    { cell: account => {
+        const credits = account.credits ?? account.remaining_credits ?? '—';
+        const creditsTotal = account.credits_total ?? account.total_credits;
+        return '<td>' + esc(credits) + (creditsTotal ? '<span style="color:var(--text3)"> / ' + esc(creditsTotal) + '</span>' : '') + '</td>';
+      } },
+    { cell: account => '<td style="text-align:center">' + wbShareCell(wbSharePct(account)) + '</td>' },
+    { cell: account => {
+        const usage = account.token_usage || {};
+        const tokensToday = usage.today_tokens ?? 0;
+        const tokensTotal = usage.total_tokens ?? 0;
+        return '<td title="' + T('today') + ' ' + fmtNum(tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(tokensToday) + ' / ' + fmtTokens(tokensTotal) + '</td>';
+      } },
+    { cell: account => {
+        const usage = account.token_usage || {};
+        const lastUsed = usage.last_used_at || account.last_success;
+        return '<td class="mono" style="font-size:11px">' + (lastUsed ? esc(fmtLastUsed(lastUsed)) : '-') + '</td>';
+      } },
+    { cell: (account, i, c) => c.bind },
+    { cell: account => {
+        const id = wbRowId(account);
+        return '<td style="white-space:nowrap;text-align:center"><div class="wb-action-group">' +
+          wbActionButton('test', id, T('test')) +
+          wbActionButton('details', id, T('points')) +
+          wbActionButton('delete', id, T('delete'), 'btn-danger') +
+        '</div></td>';
+      } },
+    { cell: (account, i, c) => '<td style="text-align:center"><input type="checkbox" data-wb-pool="' + esc(c.id) + '"' +
+        (c.accEnabled && c.poolOn ? ' checked' : '') + (!c.accEnabled ? ' disabled' : '') +
+        ' title="' + esc(T('gateway_switch_line')) + '" aria-label="' + esc(T('gateway_switch')) + '"></td>' },
+    { cell: (account, i, c) => '<td style="text-align:center"><input type="checkbox" data-wb-account="' + esc(c.id) + '"' +
+        (c.accEnabled ? ' checked' : '') + ' title="' + esc(T('account_master_switch_wb')) + '" aria-label="' + esc(T('account_switch')) + '"></td>' },
+  ];
+  renderAccountTable(tbody, columns, wbAccounts, {
+    empty: 'No accounts yet',
+    rowAttrs: account => {
+      const id = wbRowId(account);
+      const realm = String(account.realm || 'cn');
+      return 'draggable="true" data-wb-id="' + esc(id) + '" data-drag-id="' + esc(id) + '" data-realm="' + esc(declaredRowRealm('wb', realm)) + '"';
+    },
+    ctx: account => {
+      const id = wbRowId(account);
+      const accEnabled = account.account_enabled !== false;
+      const poolOn = account.pool_enabled !== false;
+      wbSnapshot[id] = { account: accEnabled, enabled: poolOn };
+      return { id: id, accEnabled: accEnabled, poolOn: poolOn, bind: wbBindingCell(account) };
+    },
+  });
   tbody.onchange = e => {
     // 账号开关切换：联动反代开关的可用态——关闭账号时反代勾选框禁用并显示
     // 未勾选；重新开启时恢复其持久化值（存储未动，重开即恢复路由意愿）。
@@ -3618,71 +3640,57 @@ async function loadAccounts() {
       const cooling = (list || []).filter(a => a.status === 'cooldown').length;
       summary.textContent = (list || []).length + ' ' + T('accounts') + ' · ' + active + ' ' + T('active_1_1') + ' · ' + cooling + ' ' + T('cooling_2');
     }
-    if (!list || list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" class="empty">No accounts yet</td></tr>';
-      return;
-    }
     const sn = { active: T('active_1'), cooldown: T('cooldown_1'), expired: T('expired_1') };
     accSnapshot = {};
     accRowsCache = list || [];
-    tbody.innerHTML = list.map((a, i) => {
-      const lu = a.lastUsed ? esc(fmtLastUsed(a.lastUsed)) : '-';
-      // Cooldown label: show estimated recovery time
-      let statusExtra = '';
-      if (a.status === 'cooldown') {
-        const until = a.cooldownUntil ? fmtShort(a.cooldownUntil) : '';
-        statusExtra = until ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(a.cooldownUntil)) + '">' + T('recovers') + esc(until) + '</div>' : '';
-      }
-      // Proxy binding cells: main/backup comboboxes (Global / Direct / proxies
-      // with type-ahead) saved on change. A binding that no longer exists in
-      // the pool gets a stale marker — isolation keeps skipping the account
-      // until it is fixed. The direct sentinel is never stale.
-      // omitempty 序列化下未绑定账号没有 proxyMain/proxyBackup 键，归一化为 ''。
-      const pMain = a.proxyMain || '';
-      const pBackup = a.proxyBackup || '';
-      const bindObj = credBindCell('acc', a.accountId, pMain, pBackup);
-      const bindCell = bindObj.html;
-      // PoolEnabled 与账号状态是两个维度：未设置时按启用渲染，显式 false
-      // 才退出主选号；勾选改动先暂存，由"保存"按钮统一提交。
-      const poolEnabled = a.poolEnabled !== false;
-      accSnapshot[a.accountId] = { main: pMain, backup: bindObj.backup, enabled: poolEnabled };
-      const poolCell = '<td style="text-align:center">' +
-        '<input type="checkbox" data-pool-enabled="' + esc(a.accountId) + '"' +
-        (poolEnabled ? ' checked' : '') +
-        ' title="' + esc(T('participates_in_request_routing')) + '" aria-label="' + esc(T('participates_in_request_routing')) + '">' +
-        '</td>';
-      const st = esc(a.status);
-      // 账号列：昵称优先（设了昵称时主行显示昵称、小字保留邮箱），铅笔行内改名。
-      // 空昵称 = 清除（恢复显示邮箱），所以 allowEmpty。铅笔回显当前**显示值**
-      // （昵称或邮箱），在原值基础上改而不是从空白开始。
-      const nick = a.nickname || '';
-      const displayName = nick || a.credMask || '(credential)';
-      // 账号列改造（2026-11-19）：副行 = 凭据掩码（api 型=sk_ 掩码、oauth 型=
-      // refreshToken 掩码；缺退回邮箱），点击单元格打开编辑弹窗。
-      const credSub = a.credMask || '';
-      return '<tr draggable="true" data-drag-id="' + esc(a.accountId) + '" data-realm="' + declaredRowRealm('acc') + '">' +
-        '<td class="mono" style="font-size:11px;color:var(--text3)">#' + (i + 1) + '</td>' +
-        '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-acc-edit="' + esc(a.accountId) + '"><div class="nick-cell"><div class="nick-wrap">' +
-          '<span class="nick-name" title="' + esc(displayName) + '">' + esc(displayName) + '</span>' +
-          nickPen(a.accountId, displayName, T('edit_nickname')) +
-        '</div>' +
-        (credSub ? '<div class="nick-sub mono" title="' + esc(credSub) + '">' + esc(credSub) + '</div>' : '') +
-        '</div></td>' +
-        '<td style="text-align:center"><span class="status ' + st + '"><span class="status-dot ' + st + '"></span>' + (sn[a.status] || st) + '</span>' + statusExtra + '</td>' +
-          '<td title="' + T('today') + ' ' + fmtNum(a.tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(a.tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(a.tokensToday) + ' / ' + fmtTokens(a.tokensTotal) + '</td>' +
-        '<td class="mono" style="font-size:11px">' + lu + '</td>' +
-        bindCell +
-        '<td style="white-space:nowrap;text-align:center">' +
-          // Action buttons dispatch via data-* attributes + delegated listeners:
-          // inline onclick string concatenation gets HTML-decoded before JS parsing,
-          // so even escaped quotes could be bypassed
+    const columns = [
+      { cell: (a, i) => '<td class="mono" style="font-size:11px;color:var(--text3)">#' + (i + 1) + '</td>' },
+      { cell: a => {
+          const nick = a.nickname || '';
+          const displayName = nick || a.credMask || '(credential)';
+          const credSub = a.credMask || '';
+          return '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-acc-edit="' + esc(a.accountId) + '"><div class="nick-cell"><div class="nick-wrap">' +
+            '<span class="nick-name" title="' + esc(displayName) + '">' + esc(displayName) + '</span>' +
+            nickPen(a.accountId, displayName, T('edit_nickname')) +
+            '</div>' +
+            (credSub ? '<div class="nick-sub mono" title="' + esc(credSub) + '">' + esc(credSub) + '</div>' : '') +
+            '</div></td>';
+        } },
+      { cell: a => {
+          let statusExtra = '';
+          if (a.status === 'cooldown') {
+            const until = a.cooldownUntil ? fmtShort(a.cooldownUntil) : '';
+            statusExtra = until ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(a.cooldownUntil)) + '">' + T('recovers') + esc(until) + '</div>' : '';
+          }
+          const st = esc(a.status);
+          return '<td style="text-align:center"><span class="status ' + st + '"><span class="status-dot ' + st + '"></span>' + (sn[a.status] || st) + '</span>' + statusExtra + '</td>';
+        } },
+      { cell: a => '<td title="' + T('today') + ' ' + fmtNum(a.tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(a.tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(a.tokensToday) + ' / ' + fmtTokens(a.tokensTotal) + '</td>' },
+      { cell: a => '<td class="mono" style="font-size:11px">' + (a.lastUsed ? esc(fmtLastUsed(a.lastUsed)) : '-') + '</td>' },
+      { cell: (a, i, c) => c.bind },
+      { cell: a => '<td style="white-space:nowrap;text-align:center">' +
           '<button class="btn btn-sm" data-act="test" data-acc="' + esc(a.accountId) + '" title="Test whether the account works (success clears cooldown/expired state)">' + T('test') + '</button> ' +
           '<button class="btn btn-sm" data-act="reset" data-acc="' + esc(a.accountId) + '" title="Probe the rate limit; if still limited, stays cooling with a recovery time">' + T('reset') + '</button> ' +
           '<button class="btn btn-sm btn-danger" data-act="delete" data-acc="' + esc(a.accountId) + '" title="Delete">' + T('delete') + '</button>' +
-        '</td>' +
-        poolCell +
-        '</tr>';
-    }).join('');
+          '</td>' },
+      { cell: (a, i, c) => '<td style="text-align:center">' +
+          '<input type="checkbox" data-pool-enabled="' + esc(a.accountId) + '"' +
+          (c.poolEnabled ? ' checked' : '') +
+          ' title="' + esc(T('participates_in_request_routing')) + '" aria-label="' + esc(T('participates_in_request_routing')) + '">' +
+          '</td>' },
+    ];
+    renderAccountTable(tbody, columns, list, {
+      empty: 'No accounts yet',
+      rowAttrs: a => 'draggable="true" data-drag-id="' + esc(a.accountId) + '" data-realm="' + declaredRowRealm('acc') + '"',
+      ctx: a => {
+        const pMain = a.proxyMain || '';
+        const pBackup = a.proxyBackup || '';
+        const b = credBindCell('acc', a.accountId, pMain, pBackup);
+        const poolEnabled = a.poolEnabled !== false;
+        accSnapshot[a.accountId] = { main: pMain, backup: b.backup, enabled: poolEnabled };
+        return { bind: b.html, poolEnabled: poolEnabled };
+      },
+    });
     tbody.onchange = e => {
       const input = e.target.closest('input[data-pool-enabled]');
       if (!input) return;
@@ -6091,72 +6099,53 @@ function renderOcKeyStates(ks) {
   const tb = _('ocKeysBody');
   if (!tb) return;
   keySnapshot = {};
-  tb.innerHTML = ks.length
-    ? ks.map(k => {
-        // 状态列（合并原 会话+冷却 两列，chip 样式与 cline 状态列一致）：
-        // 停放 > 冷却 > 活跃（有真实流量，或有粘性会话快照）> 快照失效（罕见）
-        // > 未使用（从无流量）。
-        let stCell;
-        // 2026-10-27 起上游请求每次调用现铸会话、不落粘性表（zen_session.go），
-        // 无粘性快照不代表未使用——活跃判定跟随 token 记账。
-        const hasTraffic = (k.tokensTotal || 0) > 0 || !!k.lastUsed;
-        if (k.parked) {
-          // 日额度耗尽停放（上游 a41f1756）：区别于冷却——当天不会再好，
-          // 停放期内零上游请求，到期只放一个探针（probes 次数进小字）。
-          stCell = '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('quota_parked') + '</span>' +
-            '<div style="font-size:10px;color:var(--danger);margin-top:2px;white-space:nowrap" title="' + esc(k.parkReason || '') + '">' + esc(fmtShort(k.parkedUntil)) + (k.parkProbes ? ' · ' + k.parkProbes + ' probe(s)' : '') + '</div>';
-        } else if (k.cooling) {
-          stCell = '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
-            (k.cooldownUntil ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(k.cooldownUntil)) + '">' + T('recovers') + esc(fmtShort(k.cooldownUntil)) + '</div>' : '');
-        } else if (hasTraffic) {
-          // 现铸模式（2026-10-27 起）无粘性会话可看：活跃 = 有真实流量
-          //（token 记账），title 说明语义（2026-11-05 会话快照区块拆除后
-          // 状态列同步去化石判定）。
-          stCell = '<span class="status active" title="' + esc(T('sessions_are_minted_per_call_no_sticky_snapshot')) + '"><span class="status-dot active"></span>' + T('active_1') + '</span>';
-        } else {
-          stCell = '<span class="status pending"><span class="status-dot pending"></span>' + T('pending_activation') + '</span>';
-        }
-        // omitempty 下未绑定 key 没有这两个键，归一化为 ''
-        const pMain = k.proxyMain || '';
-        const pBackup = k.proxyBackup || '';
-        const bindObj = credBindCell('key', k.index, pMain, pBackup);
-        const bind = bindObj.html;
-        // Pool（路由启用）列：勾选后该 key 才参与请求轮转；铸造跟随路由，
-        // 路由关闭的 key 也不再被自动铸造。
-        const routed = k.routingEnabled !== false;
-        keySnapshot[k.index] = { main: pMain, backup: bindObj.backup, routing: routed };
-        const routing = credRoutingCell('data-zr', k.index, routed);
-        // 操作列：测试（真实探测）+ 删除（红色，从 key 池移除该 key）
-        const actions = '<td style="white-space:nowrap;text-align:center">' +
-          '<button class="btn btn-sm" data-zk="' + k.index + '">' + T('test') + '</button> ' +
-          '<button class="btn btn-sm btn-danger" data-zdel="' + k.index + '" title="' + esc(T('remove_this_key_from_the_pool')) + '">' + T('delete') + '</button></td>';
-        // Org（per-key org id）列（上游 85a17bf/a10986c）：x-opencode-org-id
-        // 按 key 从 console/api/orgs 解析。未解析时该头省略；面板要能区分
-        // "没解析出来"（'-'，首次请求时解析）与"解析到了别的值"，以及
-        // 解析失败回落到手工配置值（config-fallback，黄色警示）。
-        let orgCell = '<span style="color:var(--text2)" title="' + esc(T('org_not_resolved')) + '">-</span>';
-        if (k.orgID) {
-          const fb = k.orgSource === 'config-fallback';
-          orgCell = '<span class="mono" style="font-size:11px' + (fb ? ';color:var(--warning,#c60)' : '') + '" title="' +
-            esc(fb ? T('org_fallback_title') : T('org_discovered_title')) + '">' +
-            esc(k.orgID) + (fb ? T('org_fallback_suffix') : '') + '</span>';
-        }
-        return '<tr draggable="true" data-drag-id="' + k.index + '" data-realm="' + declaredRowRealm('key') + '"><td>#' + (k.index + 1) + (k.current ? ' <span style="color:var(--accent)" title="' + esc(T('next_in_rotation')) + '">●</span>' : '') + '</td>' +
-          // 账号列（2026-11-19）：昵称主行 + 掩码 key 副行，点击打开编辑弹窗
-          '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-zen-edit="' + k.index + '">' +
-            '<div class="nick-cell"><div class="nick-wrap">' +
-              '<span class="nick-name" style="max-width:118px" title="' + esc(k.nickname || k.keyMask) + '">' + esc(k.nickname || k.keyMask) + '</span>' +
-            '</div>' +
-            '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' +
-          '<td style="font-family:monospace;font-size:11px">' + orgCell + '</td>' +
-          '<td style="text-align:center">' + stCell + '</td>' +
-          keyTokensCell(k) +
-          keyLastUsedCell(k) +
-          bind +
-          actions +
-          routing + '</tr>';
-      }).join('')
-    : '<tr><td colspan="9" class="empty">No opencode keys configured</td></tr>';
+  // 状态列（停放 > 冷却 > 活跃 > 未使用）。停放是日额度耗尽，区别于冷却。
+  const zenStatusCell = k => {
+    const hasTraffic = (k.tokensTotal || 0) > 0 || !!k.lastUsed;
+    if (k.parked) {
+      return '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('quota_parked') + '</span>' +
+        '<div style="font-size:10px;color:var(--danger);margin-top:2px;white-space:nowrap" title="' + esc(k.parkReason || '') + '">' + esc(fmtShort(k.parkedUntil)) + (k.parkProbes ? ' · ' + k.parkProbes + ' probe(s)' : '') + '</div>';
+    }
+    if (k.cooling) return credCooldownCell(true, k.cooldownUntil);
+    if (hasTraffic) return '<span class="status active" title="' + esc(T('sessions_are_minted_per_call_no_sticky_snapshot')) + '"><span class="status-dot active"></span>' + T('active_1') + '</span>';
+    return '<span class="status pending"><span class="status-dot pending"></span>' + T('pending_activation') + '</span>';
+  };
+  // Org 列（per-key org id）：'-' = 未解析；config-fallback = 回落到手工配置（黄色）。
+  const orgCellOf = k => {
+    if (!k.orgID) return '<span style="color:var(--text2)" title="' + esc(T('org_not_resolved')) + '">-</span>';
+    const fb = k.orgSource === 'config-fallback';
+    return '<span class="mono" style="font-size:11px' + (fb ? ';color:var(--warning,#c60)' : '') + '" title="' +
+      esc(fb ? T('org_fallback_title') : T('org_discovered_title')) + '">' +
+      esc(k.orgID) + (fb ? T('org_fallback_suffix') : '') + '</span>';
+  };
+  const columns = [
+    { cell: k => '<td>#' + (k.index + 1) + (k.current ? ' <span style="color:var(--accent)" title="' + esc(T('next_in_rotation')) + '">●</span>' : '') + '</td>' },
+    { cell: k => '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-zen-edit="' + k.index + '">' +
+        '<div class="nick-cell"><div class="nick-wrap">' +
+          '<span class="nick-name" style="max-width:118px" title="' + esc(k.nickname || k.keyMask) + '">' + esc(k.nickname || k.keyMask) + '</span>' +
+        '</div>' +
+        '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' },
+    { cell: k => '<td style="font-family:monospace;font-size:11px">' + orgCellOf(k) + '</td>' },
+    { cell: k => '<td style="text-align:center">' + zenStatusCell(k) + '</td>' },
+    { cell: k => keyTokensCell(k) },
+    { cell: k => keyLastUsedCell(k) },
+    { cell: (k, i, c) => c.bind },
+    { cell: k => '<td style="white-space:nowrap;text-align:center">' +
+        '<button class="btn btn-sm" data-zk="' + k.index + '">' + T('test') + '</button> ' +
+        '<button class="btn btn-sm btn-danger" data-zdel="' + k.index + '" title="' + esc(T('remove_this_key_from_the_pool')) + '">' + T('delete') + '</button></td>' },
+    { cell: k => credRoutingCell('data-zr', k.index, k.routingEnabled !== false) },
+  ];
+  renderAccountTable(tb, columns, ks, {
+    empty: 'No opencode keys configured',
+    rowAttrs: k => 'draggable="true" data-drag-id="' + k.index + '" data-realm="' + declaredRowRealm('key') + '"',
+    ctx: k => {
+      const pMain = k.proxyMain || '';
+      const pBackup = k.proxyBackup || '';
+      const b = credBindCell('key', k.index, pMain, pBackup);
+      keySnapshot[k.index] = { main: pMain, backup: b.backup, routing: k.routingEnabled !== false };
+      return { bind: b.html };
+    },
+  });
   tb.onclick = e => {
     const b = e.target.closest('button[data-zk]');
     if (b) { testZenKey(parseInt(b.dataset.zk, 10), b); return; }
@@ -7750,34 +7739,32 @@ function renderOtherKeys(ks) {
   // 昵称缓存随每轮渲染重建（index 键，编辑弹窗回显用）
   otNickByIndex = {};
   ks.forEach(k => { if (k.nickname) otNickByIndex[k.index] = k.nickname; });
-  if (!ks.length) { tb.innerHTML = '<tr><td colspan="8" class="empty">' + T('no_keys_configured') + '</td></tr>'; return; }
-  tb.innerHTML = ks.map((k, i) => {
-    const cool = k.cooling
-      ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
-        (k.cooldownUntil ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(k.cooldownUntil)) + '">' + T('recovers') + esc(fmtShort(k.cooldownUntil)) + '</div>' : '')
-      : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>';
-    const pMain = k.proxyMain || '';
-    const pBackup = k.proxyBackup || '';
-    const bindObj = credBindCell('other', k.index, pMain, pBackup);
-    const bind = bindObj.html;
-    const routed = k.routingEnabled !== false;
-    otherKeySnapshot[k.index] = { main: pMain, backup: bindObj.backup, routing: routed };
-    const routing = credRoutingCell('data-otr', k.index, routed);
-    const actions = '<td style="white-space:nowrap;text-align:center">' +
-      '<button class="btn btn-sm" data-ott="' + k.index + '">' + T('test') + '</button> ' +
-      '<button class="btn btn-sm btn-danger" data-otdel="' + k.index + '" title="' + esc(T('delete_this_key')) + '">' + T('delete') + '</button>' + '</td>';
-    return '<tr draggable="true" data-drag-id="' + k.index + '" data-realm="' + esc(realm) + '"><td>' + (i + 1) + '</td>' +
-      // 账号列（2026-11-19）：昵称主行 + 掩码 key 副行，点击打开编辑弹窗
-      '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-otr-edit="' + k.index + '">' +
+  const columns = [
+    { cell: (k, i) => '<td>' + (i + 1) + '</td>' },
+    { cell: k => '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-otr-edit="' + k.index + '">' +
         '<div class="nick-cell"><div class="nick-wrap">' +
           '<span class="nick-name" style="max-width:150px" title="' + esc(k.nickname || k.keyMask) + '">' + esc(k.nickname || k.keyMask) + '</span>' +
         '</div>' +
-        '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' +
-      '<td style="text-align:center">' + cool + '</td>' +
-      keyTokensCell(k) +
-      keyLastUsedCell(k) +
-      bind + actions + routing + '</tr>';
-  }).join('');
+        '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' },
+    { cell: k => '<td style="text-align:center">' + credCooldownCell(k.cooling, k.cooldownUntil) + '</td>' },
+    { cell: k => keyTokensCell(k) },
+    { cell: k => keyLastUsedCell(k) },
+    { cell: (k, i, c) => c.bind },
+    { cell: k => '<td style="white-space:nowrap;text-align:center">' +
+        '<button class="btn btn-sm" data-ott="' + k.index + '">' + T('test') + '</button> ' +
+        '<button class="btn btn-sm btn-danger" data-otdel="' + k.index + '" title="' + esc(T('delete_this_key')) + '">' + T('delete') + '</button></td>' },
+    { cell: k => credRoutingCell('data-otr', k.index, k.routingEnabled !== false) },
+  ];
+  renderAccountTable(tb, columns, ks, {
+    rowAttrs: k => 'draggable="true" data-drag-id="' + k.index + '" data-realm="' + esc(realm) + '"',
+    ctx: k => {
+      const pMain = k.proxyMain || '';
+      const pBackup = k.proxyBackup || '';
+      const b = credBindCell('other', k.index, pMain, pBackup);
+      otherKeySnapshot[k.index] = { main: pMain, backup: b.backup, routing: k.routingEnabled !== false };
+      return { bind: b.html };
+    },
+  });
   tb.onclick = e => {
     const t = e.target.closest('button[data-ott]');
     if (t) { testOtherKey(t.dataset.ott, t); return; }
@@ -8245,65 +8232,71 @@ function renderMisakanoKeys(p, accs) {
   if (!tb) return;
   renderMisakanoHead(p);
   mkSnapshot[p] = {};
-  const colspan = cfg.proxy ? 10 : 9;
-  if (!accs.length) {
-    tb.innerHTML = '<tr><td colspan="' + colspan + '" class="empty">' + T('no_keys_configured') + '</td></tr>';
-    return;
-  }
-  tb.innerHTML = accs.map((a, i) => {
-    const id = a.id;
-    const cool = a.cooling
-      ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
-        (a.cooling_until ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap" title="' + esc(fmtWhen(a.cooling_until)) + '">' + T('recovers') + esc(fmtShort(a.cooling_until)) + '</div>' : '')
-      : (a.disabled
-        ? '<span class="status expired"><span class="status-dot expired"></span>' + T('disabled_1_1') + '</span>'
-        : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>');
-    // 今日签到徽章（WB 同款竖排样式）：只显示今天的结果，历史失败不常驻。
-    const todayStr = new Date().toLocaleDateString('sv');
-    let checkinV = '';
-    if (a.checkin_day === todayStr) {
-      const ok = a.checkin_ok === true;
-      checkinV = '<div class="' + (ok ? 'status active' : 'status cooldown') + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center">' + esc(ok ? T('checked_in') : T('check_in_failed')) + '</div>';
-    }
-    const credits = a.detail && a.detail.credits != null
+  const columns = [
+    { cell: (a, i) => '<td>' + (i + 1) + '</td>' },
+    { cell: a => {
+        const id = a.id;
+        const nick = a.nickname || id;
+        return '<td style="cursor:pointer" title="' + esc(T('edit_nickname')) + '"><div class="nick-cell"><div class="nick-wrap">' +
+          '<span class="nick-name" style="max-width:190px" title="' + esc(nick) + '">' + esc(nick) + '</span>' +
+          nickPen(id, nick, T('edit_nickname')) +
+        '</div></div></td>';
+      } },
+    { cell: a => {
+        const cool = a.cooling
+          ? '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('cooldown_1') + '</span>' +
+            (a.cooling_until ? '<div style="font-size:10px;color:var(--text3);margin-top:2px;white-space:nowrap">' + T('recovers') + esc(fmtShort(a.cooling_until)) + '</div>' : '')
+          : (a.disabled
+            ? '<span class="status expired"><span class="status-dot expired"></span>' + T('disabled_1_1') + '</span>'
+            : '<span class="status active"><span class="status-dot active"></span>' + T('active_1') + '</span>');
+        // 今日签到徽章（WB 同款竖排样式）：只显示今天的结果，历史失败不常驻。
+        const todayStr = new Date().toLocaleDateString('sv');
+        let checkinV = '';
+        if (a.checkin_day === todayStr) {
+          const ok = a.checkin_ok === true;
+          checkinV = '<div class="' + (ok ? 'status active' : 'status cooldown') + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center">' + esc(ok ? T('checked_in') : T('check_in_failed')) + '</div>';
+        }
+        return '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
+          '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' + cool + '</div>' + checkinV + '</div></td>';
+      } },
+    { cell: a => (a.detail && a.detail.credits != null)
       ? '<td style="text-align:center;white-space:nowrap" title="' + esc(a.detail.credit_unit === 'usd' ? 'USD' : 'credits') + '"><span class="mono">' +
         esc(a.detail.credit_unit === 'usd' ? ('$' + fmtNum(a.detail.used_usd) + '/' + fmtNum(a.detail.limit_usd)) : fmtNum(a.detail.credits)) +
         (a.detail.credit_unit !== 'usd' && a.detail.credits_total ? '<span style="color:var(--text3)"> / ' + fmtNum(a.detail.credits_total) + '</span>' : '') +
         '</span></td>'
-      : '<td style="text-align:center">—</td>';
-    // 今日/累计 token 与最近使用（后端按 vendor usage 记账；无数据回落 —）。
-    const tokensCell = (a.tokensToday == null && a.tokensTotal == null)
+      : '<td style="text-align:center">—</td>' },
+    { cell: a => (a.tokensToday == null && a.tokensTotal == null)
       ? '<td style="text-align:center">—</td>'
-      : '<td title="' + T('today') + ' ' + fmtNum(a.tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(a.tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(a.tokensToday) + ' / ' + fmtTokens(a.tokensTotal) + '</td>';
-    const lastUsedCell = '<td class="mono" style="font-size:11px">' + (a.lastUsed ? esc(fmtLastUsed(a.lastUsed)) : '—') + '</td>';
-    const routing = a.routing !== false;
-    const accEnabled = a.disabled !== true;
-    const pMain = a.proxy_main || '';
-    const pBackup = a.proxy_backup || '';
-    const bindObj = credBindCell(p, id, pMain, pBackup);
-    mkSnapshot[p][id] = { main: pMain, backup: bindObj.backup, routing: routing, account: accEnabled };
-    const bind = cfg.proxy ? bindObj.html : '';
-    // 账号总开关（与反代开关互锁）：关 = 账号不存在（签到/保活/选号全停）；
-    // 反代开关只有总开关开启时可勾（后端同样按账号状态判定）。
-    const accCell = '<td style="text-align:center">' +
-      '<input type="checkbox" data-mka="' + p + '" data-mkaid="' + esc(id) + '"' + (accEnabled ? ' checked' : '') + ' title="' + esc(T('account_master_switch_wb')) + '"></td>';
-    const routingCell = '<td style="text-align:center">' +
-      '<input type="checkbox" data-mk="' + p + '" data-mkid="' + esc(id) + '"' + (accEnabled && routing ? ' checked' : '') + (!accEnabled ? ' disabled' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>';
-    const actions = '<td style="white-space:nowrap;text-align:center">' +
-      '<button class="btn btn-sm" data-mkt="' + p + '" data-mktid="' + esc(id) + '">' + T('test') + '</button> ' +
-      '<button class="btn btn-sm btn-danger" data-mkdel="' + p + '" data-mkdelid="' + esc(id) + '" title="' + esc(T('delete_this_workbuddy_account_and_its_credential')) + '">' + T('delete') + '</button></td>';
-    const realm = (a.detail && a.detail.realm) || '';
-    const nick = a.nickname || id;
-    return '<tr draggable="true" data-drag-id="' + esc(id) + '" data-realm="' + esc(declaredRowRealm(p, realm)) + '"><td>' + (i + 1) + '</td>' +
-      '<td style="cursor:pointer" title="' + esc(T('edit_nickname')) + '"><div class="nick-cell"><div class="nick-wrap">' +
-        '<span class="nick-name" style="max-width:190px" title="' + esc(nick) + '">' + esc(nick) + '</span>' +
-        nickPen(id, nick, T('edit_nickname')) +
-      '</div></div></td>' +
-      '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
-        '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' + cool + '</div>' + checkinV + '</div></td>' + credits +
-      tokensCell + lastUsedCell +
-      bind + actions + routingCell + accCell + '</tr>';
-  }).join('');
+      : '<td title="' + T('today') + ' ' + fmtNum(a.tokensToday) + ' / ' + T('total_1_1') + ' ' + fmtNum(a.tokensTotal) + ' ' + T('tokens_exact_when_upstream_returns_usage_otherwi') + '">' + fmtTokens(a.tokensToday) + ' / ' + fmtTokens(a.tokensTotal) + '</td>' },
+    { cell: a => '<td class="mono" style="font-size:11px">' + (a.lastUsed ? esc(fmtLastUsed(a.lastUsed)) : '—') + '</td>' },
+  ];
+  if (cfg.proxy) columns.push({ cell: (a, i, c) => c.bind });
+  columns.push(
+    { cell: (a, i, c) => '<td style="white-space:nowrap;text-align:center">' +
+        '<button class="btn btn-sm" data-mkt="' + p + '" data-mktid="' + esc(c.id) + '">' + T('test') + '</button> ' +
+        '<button class="btn btn-sm btn-danger" data-mkdel="' + p + '" data-mkdelid="' + esc(c.id) + '" title="' + esc(T('delete_this_workbuddy_account_and_its_credential')) + '">' + T('delete') + '</button></td>' },
+    { cell: (a, i, c) => '<td style="text-align:center">' +
+        '<input type="checkbox" data-mk="' + p + '" data-mkid="' + esc(c.id) + '"' + (c.accEnabled && c.routing ? ' checked' : '') + (!c.accEnabled ? ' disabled' : '') + ' title="' + esc(T('participates_in_request_routing')) + '"></td>' },
+    { cell: (a, i, c) => '<td style="text-align:center">' +
+        '<input type="checkbox" data-mka="' + p + '" data-mkaid="' + esc(c.id) + '"' + (c.accEnabled ? ' checked' : '') + ' title="' + esc(T('account_master_switch_wb')) + '"></td>' }
+  );
+  renderAccountTable(tb, columns, accs, {
+    empty: T('no_keys_configured'),
+    rowAttrs: a => {
+      const realm = (a.detail && a.detail.realm) || '';
+      return 'draggable="true" data-drag-id="' + esc(a.id) + '" data-realm="' + esc(declaredRowRealm(p, realm)) + '"';
+    },
+    ctx: a => {
+      const id = a.id;
+      const routing = a.routing !== false;
+      const accEnabled = a.disabled !== true;
+      const pMain = a.proxy_main || '';
+      const pBackup = a.proxy_backup || '';
+      const b = credBindCell(p, id, pMain, pBackup);
+      mkSnapshot[p][id] = { main: pMain, backup: b.backup, routing: routing, account: accEnabled };
+      return { id: id, routing: routing, accEnabled: accEnabled, bind: b.html };
+    },
+  });
   tb.onclick = e => {
     const t = e.target.closest('button[data-mkt]');
     if (t) { testMisakanoAccount(t.dataset.mkt, t.dataset.mktid, t); return; }
@@ -9097,49 +9090,50 @@ function renderFreepiKeys(ks) {
   freepiKeySnapshot = {};
   frNickByIndex = {};
   ks.forEach(k => { if (k.nickname) frNickByIndex[k.index] = k.nickname; });
-  if (!ks.length) { tb.innerHTML = '<tr><td colspan="11" class="empty">' + T('no_keys_configured') + '</td></tr>'; return; }
-  tb.innerHTML = ks.map((k, i) => {
-    const cool = credCooldownCell(k.cooling, k.cooldownUntil);
-    // JWT 过期时间：徽章下一行小字（绿色正常 / 红色已过期）
-    const jwtState = k.jwtExpiresAt
-      ? '<div style="font-size:11px;margin-top:2px;color:' + (k.jwtExpired ? 'var(--danger)' : 'var(--accent2)') + '">' +
-        (k.jwtExpired ? T('token_expired') + ' ' : '') + esc(fmtShort(k.jwtExpiresAt)) + '</div>'
-      : '';
-    // 额度列（/me 快照，独立列不再与 Status 堆叠）：剩余/总额；refill 与 handle 进悬浮
-    const creditsCell = (k.creditsLeft != null)
+  const columns = [
+    { cell: (k, i) => '<td>' + (i + 1) + '</td>' },
+    { cell: k => '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-fredit="' + k.index + '">' +
+        '<div class="nick-cell"><div class="nick-wrap">' +
+          '<span class="nick-name" style="max-width:150px" title="' + esc(k.nickname || k.keyMask) + '">' + esc(k.nickname || k.keyMask) + '</span>' +
+        '</div>' +
+        '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' },
+    { cell: k => {
+        // JWT 过期时间：徽章下一行小字（绿色正常 / 红色已过期）
+        const jwtState = k.jwtExpiresAt
+          ? '<div style="font-size:11px;margin-top:2px;color:' + (k.jwtExpired ? 'var(--danger)' : 'var(--accent2)') + '">' +
+            (k.jwtExpired ? T('token_expired') + ' ' : '') + esc(fmtShort(k.jwtExpiresAt)) + '</div>'
+          : '';
+        return '<td style="text-align:center">' + credCooldownCell(k.cooling, k.cooldownUntil) + jwtState + '</td>';
+      } },
+    { cell: k => (k.creditsLeft != null)
       ? '<td style="text-align:center;white-space:nowrap" title="' +
         esc((k.creditsRefillAt ? T('daily_credits_refill_at') + ' ' + k.creditsRefillAt : T('daily_credits')) +
             (k.handle ? ' · ' + k.handle : '')) + '">' +
         '<span class="mono">' + esc(fmtNum(k.creditsLeft)) + '/' + esc(fmtNum(k.creditsAllowance)) + '</span></td>'
-      : '<td style="text-align:center">—</td>';
-    // 权重列：只展示 traffic 占比（权重本体=剩余额度，数值已在额度列，不重复展示）
-    const weightCell = (k.weightShare)
+      : '<td style="text-align:center">—</td>' },
+    { cell: k => (k.weightShare)
       ? '<td style="text-align:center;white-space:nowrap" title="' + esc(T('freepi_weight_hint')) + '">' + esc(k.weightShare) + '%</td>'
-      : '<td style="text-align:center">—</td>';
-    // 活跃会话列：10min 窗口内指向该 key 的线程绑定数（v2 选号避让的依据）
-    const activeCell = '<td style="text-align:center;white-space:nowrap" title="' +
-      esc(T('active_sessions_hint')) + '"><span class="mono">' + Number(k.activeBindings || 0) + '</span></td>';
-    const pMain = k.proxyMain || '';
-    const pBackup = k.proxyBackup || '';
-    const bindObj = credBindCell('freepi', k.index, pMain, pBackup);
-    const bind = bindObj.html;
-    const routed = k.routingEnabled !== false;
-    freepiKeySnapshot[k.index] = { main: pMain, backup: bindObj.backup, routing: routed };
-    const routing = credRoutingCell('data-fr', k.index, routed);
-    const actions = '<td style="white-space:nowrap;text-align:center">' +
-      '<button class="btn btn-sm" data-frt="' + k.index + '">' + T('test') + '</button> ' +
-      '<button class="btn btn-sm btn-danger" data-frdel="' + k.index + '" title="' + esc(T('delete_this_key')) + '">' + T('delete') + '</button>' + '</td>';
-    return '<tr draggable="true" data-drag-id="' + k.index + '" data-realm="' + declaredRowRealm('freepi') + '"><td>' + (i + 1) + '</td>' +
-      '<td style="cursor:pointer" title="' + esc(T('edit_account')) + '" data-fredit="' + k.index + '">' +
-        '<div class="nick-cell"><div class="nick-wrap">' +
-          '<span class="nick-name" style="max-width:150px" title="' + esc(k.nickname || k.keyMask) + '">' + esc(k.nickname || k.keyMask) + '</span>' +
-        '</div>' +
-        '<div class="nick-sub mono" title="' + esc(k.keyMask) + '">' + esc(k.keyMask) + '</div></div></td>' +
-      '<td style="text-align:center">' + cool + jwtState + '</td>' + creditsCell + weightCell + activeCell +
-      keyTokensCell(k) +
-      keyLastUsedCell(k) +
-      bind + actions + routing + '</tr>';
-  }).join('');
+      : '<td style="text-align:center">—</td>' },
+    { cell: k => '<td style="text-align:center;white-space:nowrap" title="' +
+        esc(T('active_sessions_hint')) + '"><span class="mono">' + Number(k.activeBindings || 0) + '</span></td>' },
+    { cell: k => keyTokensCell(k) },
+    { cell: k => keyLastUsedCell(k) },
+    { cell: (k, i, c) => c.bind },
+    { cell: k => '<td style="white-space:nowrap;text-align:center">' +
+        '<button class="btn btn-sm" data-frt="' + k.index + '">' + T('test') + '</button> ' +
+        '<button class="btn btn-sm btn-danger" data-frdel="' + k.index + '" title="' + esc(T('delete_this_key')) + '">' + T('delete') + '</button></td>' },
+    { cell: k => credRoutingCell('data-fr', k.index, k.routingEnabled !== false) },
+  ];
+  renderAccountTable(tb, columns, ks, {
+    rowAttrs: k => 'draggable="true" data-drag-id="' + k.index + '" data-realm="' + declaredRowRealm('freepi') + '"',
+    ctx: k => {
+      const pMain = k.proxyMain || '';
+      const pBackup = k.proxyBackup || '';
+      const b = credBindCell('freepi', k.index, pMain, pBackup);
+      freepiKeySnapshot[k.index] = { main: pMain, backup: b.backup, routing: k.routingEnabled !== false };
+      return { bind: b.html };
+    },
+  });
   tb.onclick = e => {
     const t = e.target.closest('button[data-frt]');
     if (t) { testFreepiKey(t.dataset.frt, t); return; }

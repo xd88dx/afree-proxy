@@ -71,3 +71,18 @@ func TestSharedCredentialCellsUsed(t *testing.T) {
 		t.Errorf("credBindCell call sites = %d, want >= 7 (helper def + six renderers)", n)
 	}
 }
+
+// 六张账号/凭据表必须经由 renderAccountTable 装配；空表 colspan 由列数派生，
+// 不再逐表硬编码（此前 WB 表 11 列却写 colspan=10，空态行错位）。
+func TestAccountTableRendererUnified(t *testing.T) {
+	js := strings.Join(panelScriptBlocks(t), "\n")
+	if !strings.Contains(js, "function renderAccountTable(") {
+		t.Fatal("renderAccountTable helper missing")
+	}
+	if !strings.Contains(js, `colspan="' + columns.length + '"`) {
+		t.Error("renderAccountTable must derive empty-row colspan from columns.length")
+	}
+	if n := strings.Count(js, "renderAccountTable("); n != 7 {
+		t.Errorf("renderAccountTable call sites = %d, want 7 (definition + six renderers)", n)
+	}
+}

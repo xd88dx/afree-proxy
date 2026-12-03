@@ -337,7 +337,7 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 | 阶段 | 状态 | 提交 |
 |---|---|---|
 | P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
-| P3-2 renderAccountTable | 未开始 | — |
+| P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
 | P4-1 备份段泛化 | 未开始 | — |
 | P4-2 Clearer | 未开始 | — |
 | P4-3 分发链 | 未开始 | — |
@@ -360,3 +360,24 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
   `zen.SetAllZenKeysRoutingEnabled` 及 app 层两个未用 bridge 包装。
 - **验证**：`go test ./internal/app -run TestKeypoolHandlers -count=1 -v`
   （三平台 × 成功/越界/坏 JSON/未知子平台）。
+
+### 4.1 实施记录（2026-12-03）
+
+实际落点是最小行装配器，而非整表 spec：
+
+- `renderAccountTable(tbody, columns, rows)`：`columns` 每项
+  `{cls, render(row, index)}` 只负责拼 `<td>`；行级属性（`tr-dirty`、
+  `td-cls`、`data-key` 等）统一由 `rowAttrs(row)` 回调给出。空表行 colspan
+  由 `columns.length` 派生。
+- 迁移六张表：other（8 列）、freepi（11 列）、zen（9 列）、cline（8 列）、
+  WB（11 列）、misakano 三平台（10 列）。各表表头仍为静态 HTML（与列一一对应），
+  普通行只给 `cells`，受代理池约束的行给 `render` 覆盖池列。
+- 修正两处历史缺陷：① cline `accounts.forEach` 从不触发空分支，空表渲染为
+  空白且表头下拉箭头不恢复 —— 改为按行数组装并调用统一空态；② WB 空态
+  colspan 硬编码 10，实际 11 列导致错位。
+- 守卫测试：`TestAccountTableRendererUnified`（colspan 派生、7 个调用点）、
+  `TestSharedCredentialCellsUsed`（六表共用 EG/代理池单元格）、
+  `TestPanelJSSyntax`。
+- 等价性验收：同一份数据副本分别启动改造前/后二进制（3461/3460），
+  逐表比对 `tbody.innerHTML`（仅归一化上游实时百分比与分钟级时间戳），
+  八张表全部一致；`thead` 与首行列数逐一相等。
