@@ -4049,31 +4049,6 @@ func PruneZenModelsTo(desired map[string]bool) int {
 	return pruned
 }
 
-// StartZenModelsRefresher 定时同步 zen 模型列表（5 分钟，与各平台模型
-// 目录的自动同步节奏一致）。同步走公共注册表 api.json（免认证），不消耗任何
-// key 的配额。冷启动阶段以 30s 间隔快速重试直至首次同步成功（至多 10 次，
-// 与 other 同款）：种子快照取消后空表意味着目录暂不可见，首拉要尽快。
-func StartZenModelsRefresher() {
-	go func() {
-		for i := 0; i < 10; i++ {
-			if _, err := SyncZenModels(); err == nil {
-				break
-			} else if i == 9 {
-				log.Printf("zen model sync: cold-start retries exhausted (%v), keeping the current list", err)
-			}
-			time.Sleep(30 * time.Second)
-		}
-		ticker := time.NewTicker(5 * time.Minute)
-		for range ticker.C {
-			if added, err := SyncZenModels(); err != nil {
-				log.Printf("zen model sync: failed (%v)", err)
-			} else if added > 0 {
-				log.Printf("zen model sync: %d new models from official feed", added)
-			}
-		}
-	}()
-}
-
 // ZenHeaderTimeout zen 上游响应头看门狗超时（ZEN_HEADER_TIMEOUT 覆盖，缺省 60s）。
 func ZenHeaderTimeout() time.Duration {
 	if n, ok := kit.EnvInt("ZEN_HEADER_TIMEOUT"); ok {

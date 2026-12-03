@@ -254,6 +254,20 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## WorkBuddy
 
+### 2026-12-03 — 本地补丁：新增身份默认禁用补齐两条路径
+
+- 四平台共同不变量“新增身份默认不参与路由”，WB 原有 `panel/login.go`、
+  `panel/import.go` 两处显式 `SetPoolEnabled(false)`；审计发现 `panel/apikey.go`
+  （静态 API Key 添加）与热重载新号（`pool.Reconcile` → `upsertLocked`）漏了，
+  新号以 `pool_enabled=nil`（读语义=启用）直接进入选号。
+- 修复：`auth.PoolEnabledExplicit()` 区分“文件缺项/显式 true”；`pool.Reconcile`
+  新号分支缺项落 false（暂存复活沿用原意志）；`apikey.go` 在 `Pool.Add` 后补
+  `SetPoolEnabled(false)`（先入池，宿主观察者才能回读到该号并持久化禁用意志）。
+- `scripts/vendor_workbuddy.py` 将 `panel/apikey.go` 登记进 `PRESERVE_RELATIVE`，
+  re-vendor 不冲掉。
+- 回归：`panel/add_default_test.go` 新增 `TestAddAPIKeyDefaultsPoolDisabled`、
+  `TestReloadNewAccountDefaultsPoolDisabled`；WB 全模块 `go test` 26 包通过。
+
 ### 2026-11-23 — 5b40d46 → d221c721（6 提交，0 冲突 + PRESERVE 交集 2 文件处置 + 上游 dev→main 分支迁移）
 
 - 上游 `misakano7545/workbuddy2api-panel`：同域同名优惠模型补标签（disambiguatePromoNames，issue #286）、generate_video 三个 reference_* 参数（mcp）、提交阶段 4xx 不罚号不换号（videos）、参考素材对象数组形状修复、auth 过期夹具相对时钟化、README。6 提交 7 文件 +187/-12。

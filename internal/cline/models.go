@@ -1209,13 +1209,3 @@ func EnsureModelsFresh() {
 		go SyncModelsOnce()
 	}
 }
-
-func StartModelsRefresher() {
-	go func() {
-		SyncModelsOnce()
-		ticker := time.NewTicker(modelsRefreshInterval)
-		for range ticker.C {
-			SyncModelsOnce()
-		}
-	}()
-}

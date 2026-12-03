@@ -79,3 +79,63 @@ func TestImportCockpitDefaultsPoolDisabled(t *testing.T) {
 		t.Fatal("AccountPrefObserver was not notified on import (host would never persist the disabled pref)")
 	}
 }
+
+// API Key 添加路径（add_apikey）也必须默认禁用：此前只有 login/import 调
+// SetPoolEnabled(false)，静态 Key 号会被直接投入选号（2026-12-03 审计补口）。
+func TestAddAPIKeyDefaultsPoolDisabled(t *testing.T) {
+	pn, p, _ := apiKeyPanel(t, enterpriseUsageOK)
+	rec := postAPIKey(t, pn, `{"access_token":"ck_abc123.secretpart"}`)
+	if rec.Code != 200 {
+		t.Fatalf("add apikey: %d %s", rec.Code, rec.Body.String())
+	}
+	st, ok := p.Status("apikey-abc123")
+	if !ok {
+		t.Fatal("added account not in pool")
+	}
+	if st.PoolEnabled {
+		t.Fatalf("add_apikey must default pool_enabled=false, got %+v", st)
+	}
+}
+
+// 热重载发现的新号（外部脚本/桌面端写入 auth 文件）同样默认不参与路由：
+// 与 login/import/apikey 四条新增路径口径一致。暂存复活的号沿用原意志。
+func TestReloadNewAccountDefaultsPoolDisabled(t *testing.T) {
+	dir := t.TempDir()
+	p := New(Config{Version: "test", AuthDir: dir, Pool: pool.New("")})
+
+	// 显式启用意志由宿主持久层（AccountPrefProvider）表达；auth 文件只存凭据。
+	prevProvider := auth.AccountPrefProvider
+	auth.AccountPrefProvider = func(uid string) (poolEnabled, accountEnabled *bool, nicknameLocked bool) {
+		if uid == "keep" {
+			on := true
+			return &on, nil, false
+		}
+		return nil, nil, false
+	}
+	t.Cleanup(func() { auth.AccountPrefProvider = prevProvider })
+
+	if err := os.WriteFile(filepath.Join(dir, "workbuddy-new.json"),
+		[]byte(`{"accessToken":"at","refreshToken":"rt","uid":"new","domain":"www.workbuddy.cn"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ReloadAccounts(); err != nil {
+		t.Fatal(err)
+	}
+	st, ok := p.cfg.Pool.Status("new")
+	if !ok || st.PoolEnabled {
+		t.Fatalf("reload-added account must default to pool_enabled=false, got %+v ok=%v", st, ok)
+	}
+
+	// 显式 true（导入沿用启用状态）不被热重载覆盖。
+	if err := os.WriteFile(filepath.Join(dir, "workbuddy-keep.json"),
+		[]byte(`{"accessToken":"at","refreshToken":"rt","uid":"keep","domain":"www.workbuddy.cn"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ReloadAccounts(); err != nil {
+		t.Fatal(err)
+	}
+	st, ok = p.cfg.Pool.Status("keep")
+	if !ok || !st.PoolEnabled {
+		t.Fatalf("explicit pool_enabled=true must survive reload, got %+v ok=%v", st, ok)
+	}
+}

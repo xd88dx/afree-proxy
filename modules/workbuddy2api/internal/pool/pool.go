@@ -661,8 +661,15 @@ func (p *Pool) Reconcile(a *auth.Auth) ReconcileResult {
 	p.mu.Lock()
 	e, ok := p.byUID[a.UID]
 	if !ok {
+		wasParked := p.parked[a.UID] != nil
 		p.upsertLocked(a)
 		p.mu.Unlock()
+		// 热重载发现的新号与新增身份同口径：默认不参与路由（缺项才落 false；
+		// 导入沿用的显式 true 保留）。暂存复活的号沿用原意志，不在此重设。
+		// upsert 已入池，观察者回读时能拿到该号，禁用意志可正常落宿主持久层。
+		if !wasParked && !a.PoolEnabledExplicit() {
+			a.SetPoolEnabled(false)
+		}
 		return ReconcileAdded
 	}
 	cur := e.a

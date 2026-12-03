@@ -45,7 +45,7 @@ Cursor / ZCode / Cline / Claude Code ──►  afree-proxy  ──►  Cline �
 
 **上游 429 原样透传**（2026-11-09 全平台收口）：上游限流时网关回 `429`（不再包装成 502），客户端可据此按 `Retry-After` 退避重试——包装成 502 会让 IDE 判定网关故障并标记该渠道不可用。上下文溢出仍统一改写为 `400 context_length_exceeded`，其余上游错误保持 502。
 
-**批量测试只测网关对外提供的服务**（2026-11-02）：各平台页「批量测试」与代理池页「全量测试」逐凭据判可路由性——反代（路由）开关关闭的凭据请求到不了，跳过不测（WorkBuddy 与 misakano 三平台这类双开关平台只看反代开关，账号总闸不参与判定）；网关设置里封禁的平台整平台跳过。平台内一个可路由凭据都不剩时该平台自然跳过，完成提示列出跳过项。
+**批量测试只测网关对外提供的服务**（2026-11-02）：各平台页「批量测试」与代理池页「全量测试」逐凭据判可路由性——反代（路由）开关关闭的凭据请求到不了，跳过不测（WorkBuddy 与 traework/xhxwork/loomy 这类双开关平台只看反代开关，账号总闸不参与判定）；网关设置里封禁的平台整平台跳过。平台内一个可路由凭据都不剩时该平台自然跳过，完成提示列出跳过项。
 
 ### FreePI 会话粘性 v2（2026-12-02）
 
@@ -150,7 +150,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 **Claude Code / Cline** — Anthropic 方言 `POST /v1/messages`，同 Base URL 同 key。
 **OpenAI Responses 方言** — `POST /v1/responses`（工具调用、流式事件、usage 全翻译）。
 
-`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen 全部 5min，misakano 三平台由各自 vendored 引擎目录实时承载（traework 动态拉取失败回落静态表、loomy 冷缓存回落兜底表），wb 实时探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
+`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen/freepi/other/traework/xhxwork/loomy 统一由 `internal/catalog` 调度：启动即刷 + 每 5min 一轮，冷启动/失败重试按平台声明；traework 动态拉取失败回落静态表、loomy 冷缓存回落兜底表；wb 按需 10min TTL 探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
 
 ### Combos（别名模型）
 

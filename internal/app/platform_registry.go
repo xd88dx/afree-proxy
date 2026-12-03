@@ -2,6 +2,7 @@ package app
 
 import (
 	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/platform"
@@ -142,4 +143,43 @@ func ReconcileOtherPlatforms() {
 // ReconcileOtherPlatforms 补齐（other.Load 的调用方负责触发）。
 func init() {
 	registerStaticPlatforms()
+}
+
+// ============ 目录能力点（platform.Catalog，2026-12-03 Phase 2）============
+//
+// 只给「目录条目」这一件事收口：黑名单批量封禁、面板单平台目录、/v1/models
+// 聚合都改查 registry，新增平台实现一次即可接入，不必再逐处 switch。
+// 各平台仍各自决定「有没有可路由凭据 / 返回哪些条目」——那是业务差异。
+
+func (clinePlatform) ModelEntries() []map[string]any { return apiModelList() }
+func (workbuddyPlatform) ModelEntries() []map[string]any {
+	return gateway.WorkbuddyModelEntries()
+}
+func (zenPlatform) ModelEntries() []map[string]any { return zenModelList() }
+func (freepiPlatform) ModelEntries() []map[string]any {
+	return gateway.FreepiModelList()
+}
+func (traeworkPlatform) ModelEntries() []map[string]any {
+	return gateway.TraeworkModelEntries()
+}
+func (xhxworkPlatform) ModelEntries() []map[string]any {
+	return gateway.XhxworkModelEntries()
+}
+func (loomyPlatform) ModelEntries() []map[string]any {
+	return gateway.LoomyModelEntries()
+}
+func (p otherPlatform) ModelEntries() []map[string]any {
+	return gateway.OtherModelEntriesFor(p.slug)
+}
+
+// platformCatalogEntries 按平台键取目录条目（未注册或未实现 Catalog 返回 nil）。
+// "other" 父键聚合全部子平台（批量封禁按父平台操作的历史口径）。
+func platformCatalogEntries(kind string) []map[string]any {
+	if kind == platOther {
+		return otherModelList()
+	}
+	if c, ok := platformRegistry.Lookup(kind).(platform.Catalog); ok {
+		return c.ModelEntries()
+	}
+	return nil
 }

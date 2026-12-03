@@ -47,7 +47,8 @@ func initFreepi() {
 		recordProxyOutcome(pkFreepi, u, ok, e, ms)
 	})
 	freepi.SetAttemptObserver(freepiAttemptObserver)
-	go startFreepiModelsRefresher()
+	// 目录同步已并入 startPlatformCatalogRefreshers（catalog_refreshers.go）；
+	// 这里只保留 credits 快照刷新（间隔面板可配，与目录节奏不同）。
 	go startFreepiCreditsRefresher()
 }
 
@@ -67,17 +68,6 @@ func freepiAttemptObserver(ctx context.Context, key, proxyURL string) {
 		func(k string) int { return freepi.KeyIndex(k) },
 		func(k string) (string, string, bool) { return freepi.BindingOf(k) },
 	)(ctx, key, proxyURL)
-}
-
-// startFreepiModelsRefresher 周期目录同步（5 分钟，other 同款节奏；无启用
-// key 时 TrySync 内部静默跳过）。
-func startFreepiModelsRefresher() {
-	ticker := time.NewTicker(5 * time.Minute)
-	for range ticker.C {
-		if len(freepi.Get().Keys) > 0 {
-			_, _ = freepi.TrySync()
-		}
-	}
 }
 
 // startFreepiCreditsRefresher 周期刷新 credits 快照（间隔面板可配，默认 30

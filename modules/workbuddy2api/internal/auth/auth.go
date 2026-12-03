@@ -274,6 +274,15 @@ func (a *Auth) PoolEnabled() bool {
 	return a.poolEnabled == nil || *a.poolEnabled
 }
 
+// PoolEnabledExplicit 报告 pool_enabled 是否被显式设置过（nil = 旧文件缺项，
+// 读语义按启用兼容）。新增身份的“默认禁用”判定需要区分「缺项」与「显式 true」：
+// 缺项的新文件（热重载/API Key 添加）应落 false，显式 true（导入沿用）要保留。
+func (a *Auth) PoolEnabledExplicit() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.poolEnabled != nil
+}
+
 // SetPoolEnabled 写入参与路由开关，返回是否发生变更（调用方据此决定是否
 // SaveAtomic 落盘）。
 func (a *Auth) SetPoolEnabled(enabled bool) bool {

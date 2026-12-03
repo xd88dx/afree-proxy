@@ -19,8 +19,15 @@ func TestStaticPlatformRegistryComplete(t *testing.T) {
 		platform.KindLoomy,
 	}
 	for _, k := range want {
-		if platformRegistry.Lookup(k) == nil {
+		p := platformRegistry.Lookup(k)
+		if p == nil {
 			t.Errorf("platform %q not registered", k)
+			continue
+		}
+		// 目录能力点同样必须实现：platformModelIDs/批量封禁走 Catalog，
+		// 漏实现会让该平台在批量封禁里静默变成"零模型"。
+		if _, ok := p.(platform.Catalog); !ok {
+			t.Errorf("platform %q does not implement platform.Catalog", k)
 		}
 	}
 }

@@ -234,8 +234,6 @@ func getFreeModels() []*ModelInfo { return cline.GetFreeModels() }
 
 func firstActiveModel() string { return cline.FirstActiveModel() }
 
-func startModelsRefresher() { cline.StartModelsRefresher() }
-
 func modelsSyncSnapshot() (time.Time, bool) { return cline.ModelsSyncSnapshot() }
 
 func usageTokens(u map[string]any, params map[string]any) int64 { return kit.UsageTokens(u, params) }

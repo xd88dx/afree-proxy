@@ -93,6 +93,11 @@ func (p *Panel) addAPIKey(w http.ResponseWriter, r *http.Request) {
 	p.reloadMu.Lock()
 	p.cfg.Pool.Add(a) // upsert：已存在则覆盖凭证、保留原池状态
 	p.reloadMu.Unlock()
+	// afree 本地语义：新增身份默认不参与路由（与 login/import 同口径）。
+	// 放在 Add 之后：AccountPrefObserver 异步回读池内账号，先置 false 再入池
+	// 会让宿主找不到该号而丢失禁用意志。显式覆盖旧设置是刻意的——新加的
+	// API Key 与 OAuth 新号一样，等管理员在面板勾选后才进入选号。
+	a.SetPoolEnabled(false)
 	p.cfg.Pool.SetCreditsDetailed(uid, remain, total, expiring, earliestAt, earliestRemaining)
 	log.Printf("panel: 添加 API Key 账号 uid=%s nickname=%q credits=%d/%d", uid, a.Nickname, remain, total)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "nickname": a.Nickname, "api_key": true})

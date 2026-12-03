@@ -197,7 +197,6 @@ func setZenKeyBindings(m map[string]exitpool.Binding) { zen.SetZenKeyBindings(m)
 func setZenKeyRoutingEnabled(index int, enabled bool) error {
 	return zen.SetZenKeyRoutingEnabled(index, enabled)
 }
-func startZenModelsRefresher()                           { zen.StartZenModelsRefresher() }
 func syncZenModels() (int, error)                        { return zen.SyncZenModels() }
 func uncoolZenKey(key string)                            { zen.UncoolZenKey(key) }
 func unparkZenKey(key string)                            { zen.UnparkZenKey(key) }

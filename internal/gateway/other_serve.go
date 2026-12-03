@@ -24,20 +24,37 @@ import (
 func otherModelList() []map[string]any {
 	out := make([]map[string]any, 0)
 	for _, p := range other.Get().Platforms {
-		// 展示门控：没有参与路由的启用 key 的子平台不出目录（与请求入口
-		// 的可路由性闸同判定），否则客户端选中后必然 401/403。
-		if !otherPlatformHasRoutableKey(&p) {
-			continue
-		}
-		for _, m := range other.SelectedModels(&p) {
-			out = append(out, map[string]any{
-				"id":      p.Prefix + ":" + m.ID,
-				"object":  "model",
-				"created": time.Now().UnixMilli(),
-				"status":  "active",
-				"cost":    "free",
-			})
-		}
+		out = append(out, otherModelEntriesFor(&p)...)
+	}
+	return out
+}
+
+// OtherModelEntriesFor 单个子平台的目录条目（注册表排查阅；与 /v1/models
+// 同口径）。未知 slug / 无可路由 key 返回 nil。
+func OtherModelEntriesFor(slug string) []map[string]any {
+	p := other.PlatformBySlug(slug)
+	if p == nil {
+		return nil
+	}
+	return otherModelEntriesFor(p)
+}
+
+// otherModelEntriesFor 单子平台条目：展示门控与请求入口的可路由性闸同判定，
+// 否则客户端选中后必然 401/403。
+func otherModelEntriesFor(p *other.Platform) []map[string]any {
+	if !otherPlatformHasRoutableKey(p) {
+		return nil
+	}
+	models := other.SelectedModels(p)
+	out := make([]map[string]any, 0, len(models))
+	for _, m := range models {
+		out = append(out, map[string]any{
+			"id":      p.Prefix + ":" + m.ID,
+			"object":  "model",
+			"created": time.Now().UnixMilli(),
+			"status":  "active",
+			"cost":    "free",
+		})
 	}
 	return out
 }

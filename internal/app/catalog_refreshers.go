@@ -1,0 +1,133 @@
+package app
+
+// catalog_refreshers.go —— 各平台模型目录后台刷新统一装配（2026-12-03 Phase 2）。
+//
+// 此前 cline / zen / freepi / other / traework+xhxwork+loomy 各自实现一份
+// 「ticker + 启动首刷 + 失败重试 + 防重入」，参数只差 interval / 首刷行为 /
+// 重试次数，导致启动语义不齐（freepi/other 首轮在 +5min，其余启动即刷）。
+// 现在统一走 internal/catalog.Refresher，差异只体现在 Options 里。
+//
+// WorkBuddy 不在本表：它的目录由 vendor 自身 10min TTL 承担，且面板每次查询
+// 都会实时探测（见 modules/workbuddy2api/internal/server/handler.go）。
+
+import (
+	"log"
+	"time"
+
+	"afree-proxy/internal/catalog"
+	"afree-proxy/internal/cline"
+	"afree-proxy/internal/freepi"
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/other"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/xhxwork"
+	"afree-proxy/internal/zen"
+)
+
+const catalogRefreshInterval = 5 * time.Minute
+
+// platformCatalogRefreshers 全部目录刷新器（装配点一次构造、各自 Start）。
+func platformCatalogRefreshers() []*catalog.Refresher {
+	return []*catalog.Refresher{
+		// cline：同步动作自身防重入（modelsSyncing），失败在内部记日志。
+		catalog.New(catalog.Options{
+			Name:     "cline",
+			Interval: catalogRefreshInterval,
+			Initial:  1,
+			Refresh: func() error {
+				cline.SyncModelsOnce()
+				return nil
+			},
+		}),
+		// zen：冷启动重试 10 次 × 30s（上游注册表偶发不可达），之后 5 分钟一轮。
+		catalog.New(catalog.Options{
+			Name:       "zen",
+			Interval:   catalogRefreshInterval,
+			Initial:    10,
+			RetryDelay: 30 * time.Second,
+			Refresh: func() error {
+				added, err := zen.SyncZenModels()
+				if err != nil {
+					return err
+				}
+				if added > 0 {
+					log.Printf("[catalog] zen: %d new models from official feed", added)
+				}
+				return nil
+			},
+		}),
+		// freepi：无启用 key 时 TrySync 内部跳过；启动即刷（此前首轮在 +5min）。
+		catalog.New(catalog.Options{
+			Name:     "freepi",
+			Interval: catalogRefreshInterval,
+			Initial:  1,
+			Refresh: func() error {
+				if len(freepi.Get().Keys) == 0 {
+					return nil
+				}
+				_, err := freepi.TrySync()
+				return err
+			},
+		}),
+		// other：逐子平台同步，失败重试（上游偶发 TLS EOF）；启动即刷。
+		catalog.New(catalog.Options{
+			Name:       "other",
+			Interval:   catalogRefreshInterval,
+			Initial:    1,
+			Attempts:   3,
+			RetryDelay: 2 * time.Second,
+			Refresh: func() error {
+				var firstErr error
+				for _, p := range other.Get().Platforms {
+					if len(p.Keys) == 0 {
+						continue
+					}
+					plat := other.PlatformBySlug(p.Slug)
+					if plat == nil {
+						continue
+					}
+					if _, err := other.TrySync(plat); err != nil && firstErr == nil {
+						firstErr = err
+					}
+				}
+				return firstErr
+			},
+		}),
+		// vendor 面板族后加三平台：启动即刷，强制拉上游（RefreshModels 内部
+		// 忽略 TTL）。三者各自独立，失败互不影响。
+		catalog.New(catalog.Options{
+			Name:     "traework",
+			Interval: catalogRefreshInterval,
+			Initial:  1,
+			Refresh: func() error {
+				traework.RefreshModels()
+				return nil
+			},
+		}),
+		catalog.New(catalog.Options{
+			Name:     "xhxwork",
+			Interval: catalogRefreshInterval,
+			Initial:  1,
+			Refresh: func() error {
+				xhxwork.RefreshModels()
+				return nil
+			},
+		}),
+		catalog.New(catalog.Options{
+			Name:     "loomy",
+			Interval: catalogRefreshInterval,
+			Initial:  1,
+			Refresh: func() error {
+				loomy.RefreshModels()
+				return nil
+			},
+		}),
+	}
+}
+
+// startPlatformCatalogRefreshers 启动全部目录刷新器（幂等：由 StartProxy 调一次）。
+func startPlatformCatalogRefreshers() {
+	for _, r := range platformCatalogRefreshers() {
+		r.Start()
+	}
+}

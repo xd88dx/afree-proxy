@@ -42,7 +42,7 @@ func initMisakanoPanels() {
 		log.Printf("loomy start: %v", err)
 	}
 	applyPlatformEgress()
-	go startMisakanoModelsRefresher()
+	// 目录同步已并入 startPlatformCatalogRefreshers（catalog_refreshers.go）。
 }
 
 // MountMisakanoPanels 把三块源面板挂到指定 mux（proxy.go 装配点调用）。

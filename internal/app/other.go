@@ -47,7 +47,7 @@ func initOther() {
 		recordProxyOutcome(pkOther, u, ok, e, ms)
 	})
 	other.SetAttemptObserver(otherAttemptObserver)
-	go startOtherModelsRefresher()
+	// 目录同步已并入 startPlatformCatalogRefreshers（catalog_refreshers.go）。
 }
 
 // otherAttemptObserver 是 other 的 SetAttemptObserver 实现。多子平台共用一
@@ -66,19 +66,6 @@ func otherAttemptObserver(ctx context.Context, scope, key, proxyURL string) {
 		func(k string) int { return other.KeyIndex(p, k) },
 		func(k string) (string, string, bool) { return other.BindingOf(p, k) },
 	)(ctx, key, proxyURL)
-}
-
-// startOtherModelsRefresher 每 5 分钟同步一次全部有 key 的子平台目录。上游偶发
-// TLS EOF（与 zen 注册表同现象），失败重试两次再放弃本轮。
-func startOtherModelsRefresher() {
-	ticker := time.NewTicker(5 * time.Minute)
-	for range ticker.C {
-		for _, p := range other.Get().Platforms {
-			if len(p.Keys) > 0 {
-				syncOtherPlatform(p.Slug, 2)
-			}
-		}
-	}
 }
 
 // syncOtherPlatform 同步单个子平台目录；attempts 为额外重试次数（不含首次）。

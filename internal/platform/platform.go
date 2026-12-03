@@ -45,6 +45,21 @@ type Platform interface {
 	Routable() bool
 }
 
+// Catalog 目录能力点（2026-12-03 Phase 2 归一化）。
+//
+// 目的：把「这个平台对外有哪些模型」的答案收口到一处。此前黑名单批量封禁
+// （platformModelIDs）、/v1/models 聚合、面板单平台目录各自 switch 平台符号，
+// 新增平台要逐处补分支，漏一处就静默缺段。实现方只做映射（返回本平台自己的
+// 目录条目），可见性/封禁过滤仍由网关统一做。
+//
+// 返回 nil 表示该平台当前无可服务模型（未装配/无凭据），调用方按空处理。
+type Catalog interface {
+	Platform
+	// ModelEntries 本平台的模型条目（未归一化的富字段，含 id 与各平台自有
+	// 展示字段）。调用方自行提取 id 或做统一归一化。
+	ModelEntries() []map[string]any
+}
+
 // Registry 平台注册表。并发安全；Slice 返回注册顺序（分发链语义由注册
 // 顺序承载）。
 type Registry struct {

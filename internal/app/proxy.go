@@ -72,8 +72,6 @@ func StartProxy(host string, port int) error {
 
 	freePort(port)
 
-	startModelsRefresher()
-	startZenModelsRefresher()
 	startPoolFlusher()
 	// 配置指纹清单：外部监测只盯 config-manifest.json 一个文件（glob 收集
 	// 全部 *-config.json + wb 配置/凭据，新平台自动纳入）。
@@ -99,6 +97,10 @@ func StartProxy(host string, port int) error {
 	initOther()
 	initFreepi()
 	initMisakanoPanels()
+	// 全平台模型目录刷新统一调度（2026-12-03 Phase 2）：必须放在三平台子系统
+	// 启动之后——RefreshModels 依赖 Current() 取活子系统，早于 Start 会空转。
+	// 启动即刷 + 5 分钟一轮，各平台的重试/退避在 catalog_refreshers.go 声明。
+	startPlatformCatalogRefreshers()
 	reqlog.LoadRequestLogsFromFile()
 	go cleanupCompactStates()
 	StartProxySubscriptionWorker() // 代理订阅自动更新（cron 驱动，配置热生效）

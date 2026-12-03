@@ -453,30 +453,10 @@ func BatchBanPlatformModels(platform, keyword string) (matched int, banned []str
 	return matched, banned
 }
 
+// platformModelIDs 平台目录里的模型 ID 列表（批量封禁用）。走 registry 的
+// Catalog 能力点：新增平台实现一次 ModelEntries 即接入，不再逐处 switch。
 func platformModelIDs(platform string) []string {
-	var rows []map[string]any
-	switch platform {
-	case platCline:
-		rows = apiModelList()
-	case platZen:
-		for _, zm := range zenModelList() {
-			if id, _ := zm["id"].(string); id != "" {
-				rows = append(rows, map[string]any{"id": id})
-			}
-		}
-	case platWorkBuddy:
-		rows = workbuddyModelEntries()
-	case platOther:
-		rows = otherModelList()
-	case platFreepi:
-		rows = gateway.FreepiModelList()
-	case platTraework:
-		rows = gateway.TraeworkModelEntries()
-	case platXhxwork:
-		rows = gateway.XhxworkModelEntries()
-	case platLoomy:
-		rows = gateway.LoomyModelEntries()
-	}
+	rows := platformCatalogEntries(platform)
 	ids := make([]string, 0, len(rows))
 	for _, m := range rows {
 		if id, _ := m["id"].(string); id != "" {

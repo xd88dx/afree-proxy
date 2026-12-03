@@ -213,9 +213,25 @@ print("extra_in_live:", [str(p.relative_to(live)) for p in live.rglob("*")
 ```
 
 行为自证:接管是否真的生效,看 `DISABLE_DIRECT=true` 下直连绑定账号的额度查询——日志应出现 `no usable egress (bound exits down or isolation denies direct)`(fail-closed),而不是静默成功。
-### misakano 面板族三平台移植要点（traework/xhxwork/loomy，2026-11-30）
+### vendor 面板族四平台移植要点（WorkBuddy + traework/xhxwork/loomy）
 
-- 三树统一走 `scripts/vendor_misakano_panels.py`（整树拷贝 + 幂等注入，EXTRA_ROOT_PRESERVE
+**术语（2026-12-03 勘误）**：四个上游同属 `misakano7545`——
+`workbuddy2api-panel`（最早接入）、`traework2api-panel`、`xiaohuanxiong2api-panel`、
+`loomy2api-panel`。**不要**把 WorkBuddy 排除在“面板族”之外，也不要说
+“workbuddy2api-panel vs misakano7545/*-panel”。真正的区分只有**接入线**：
+
+| 接入线 | 平台 | 脚本 | 方式 |
+|---|---|---|---|
+| WB 线 | WorkBuddy | `scripts/sync_workbuddy.py` | 三方 vendor 合并（基线 `workbuddy-vendor-baseline.json`） |
+| 克隆重建线 | traework/xhxwork/loomy | `scripts/vendor_misakano_panels.py` | 整树拷贝 + 幂等注入 |
+
+**“新增身份默认不参与路由”是四平台共同不变量**。WB 侧由各新增路径显式调用
+`SetPoolEnabled(false)`（`panel/login.go`、`panel/import.go`、`panel/apikey.go`，
+以及 `pool.Reconcile` 的热重载新号分支）；后加三平台由 `AccountAddedHook`
+（仅 routing 无记录才落 false）统一兜底。2026-12-03 审计发现 WB 的 `apikey.go`
+与热重载路径漏了这条，已补并加回归测试。
+
+- 后加三树统一走 `scripts/vendor_misakano_panels.py`（整树拷贝 + 幂等注入，EXTRA_ROOT_PRESERVE
   保留 `afree_bridge.go` 门面）；门面只导出桥接层需要的类型/函数/钩子。
 - vendor 注入点（REWRITES，锚点计数强校验）：panel app.js fetch 基址
   （`/panel/api/`→`api/`）；pool 反代开关钩子 `RoutingAllowed`（pickLocked 候选过滤，
@@ -435,3 +451,24 @@ grep -o 'placeholder="[^"]\+"' internal/panel/html.go | sed 's/^placeholder="//;
 ### 优先级建议(2026-12-02)
 
 L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ L2(绑定补实现,最大)→ L5/L6/L7(维持/等上游/手动)。
+
+## 11. 平台共通面归一化（2026-12-03 起，追加式）
+
+目标是新增平台/改共通行为时只动一处，而不是逐平台复制。已完成与待办：
+
+| 面 | 状态 | 落点 |
+|---|---|---|
+| 平台注册完整性 | 已做 | `internal/app/platform_registry.go`；未注册平台 fail-open，`platform_registry_test.go` 锁 7 个静态平台 |
+| 平台键单一来源 | 已做 | `internal/blacklist` 的 `PlatXxx` 引用 `internal/platform.KindXxx` |
+| 目录能力点 | 已做 | `platform.Catalog`（`ModelEntries`）；`platformModelIDs`/批量封禁走 registry，不再 switch |
+| 目录刷新调度 | 已做 | `internal/catalog.Refresher` + `internal/app/catalog_refreshers.go`；cline/zen/freepi/other/traework/xhxwork/loomy 统一 5min + 启动首刷，WB 保留 vendor 10min TTL |
+| 新增身份默认禁用 | 已做 | 四平台共同不变量；WB 补齐 `apikey.go` 与热重载新号，后加三平台由 `AccountAddedHook` 兜底 |
+| 删除/清空一致性 | 已做 | zen/other 清 `KeyNicknames`；loomy 清代理绑定；misakano 清空补 `state.json`/`usage.jsonl`/`bindings` |
+| 备份运行态 | 已做 | misakano 三平台补 `state.json` + `usage.jsonl`；other state 事实合并改嵌套感知 |
+| 账号/凭据管理 | **待做** | zen/other/freepi 的 `KeyStatus` + 五组端点可抽 `internal/keypool`；六张凭据表可抽 `TABLE_SPECS` |
+| 备份段形态 | **待做** | `ConfigBackup` 每平台一组具名字段；可演进为 `platforms: map[string]RawMessage` + 适配器解释 |
+| 分发链 | **待做** | chat/messages/responses 仍按平台硬编码顺序；registry 的 `Slice()` 尚未成为分发来源 |
+
+归一化原则：只统一“问法”和共享编排，各平台“答法”（凭据启用语义、模型命名空间、
+持久化形态、媒体可服务性等）保留在适配器内。
+

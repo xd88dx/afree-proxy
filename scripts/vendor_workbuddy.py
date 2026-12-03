@@ -428,6 +428,9 @@ PRESERVE_RELATIVE = (
     Path("panel/autotask_claim_test.go"),
     Path("panel/credit_upgrade_test.go"),
     Path("panel/frontend_test.go"),
+    # 2026-12-03：API Key 添加路径补“新增身份默认不参与路由”（login/import 早已
+    # 有，apikey 漏了）。整文件保留，re-vendor 不冲掉。
+    Path("panel/apikey.go"),
     Path("panel/import.go"),
     Path("panel/index.go"),
     Path("panel/index.html"),
