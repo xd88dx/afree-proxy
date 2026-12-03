@@ -100,6 +100,15 @@ func (d *Descriptor) ClearData() int {
 	return d.ClearFn()
 }
 
+// ClearDataKey 清空数据响应里的计数字段名（无 ClearFn 的平台返回空串）。
+// 「删全部数据」按注册表驱动，响应形状仍由各平台自己的 ClearKey 决定。
+func (d *Descriptor) ClearDataKey() string {
+	if d.ClearFn == nil {
+		return ""
+	}
+	return d.ClearKey
+}
+
 func (d *Descriptor) RuleKindList() []string   { return d.RuleKinds }
 func (d *Descriptor) PrefixList() []string     { return d.Prefixes }
 func (d *Descriptor) ComboTargetAllowed() bool { return d.ComboTarget }

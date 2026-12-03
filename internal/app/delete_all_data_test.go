@@ -11,50 +11,30 @@ import (
 	"afree-proxy/internal/platform"
 )
 
-// 删全部数据的平台覆盖（2026-12-03 P4-2 守卫）。
+// 删全部数据的平台覆盖（P4-2，2026-12-03）。
 //
-// 登记表：平台 kind -> 删全部数据响应里的计数字段。新增平台若没接清理，
-// 本测试立即失败——「删了没删干净」此前靠人眼核对 admin_data.go 的调用链。
-// 顺序语义（先停引擎→删盘→重启）仍由各 clear* 函数内部承担，本表只保证
-// 每个平台确实被调用。
-var deleteAllDataFields = map[string]string{
-	platform.KindCline:     "clineAccounts",
-	platform.KindZen:       "opencodeKeys",
-	platform.KindOther:     "otherKeys",
-	platform.KindFreepi:    "freepiKeys",
-	platform.KindWorkBuddy: "workbuddyAccounts",
-	platform.KindTraework:  "traeworkAccounts",
-	platform.KindXhxwork:   "xhxworkAccounts",
-	platform.KindLoomy:     "loomyAccounts",
-}
-
-// TestDeleteAllDataCoversEveryPlatform 每个注册平台都必须在删除响应里有
-// 计数段；并实际跑一次空态删除，确认响应结构完整。
+// 清理现在由注册表驱动：每个平台把 ClearFn 挂在自己的描述符上，
+// handleAdminDeleteAllData 遍历 registry 调用。因此不变量是：
+//  1. 每个注册平台（other 子平台除外）都实现了 platform.Clearer 且
+//     ClearDataKey 非空——漏挂即"删了没删干净"；
+//  2. 响应里必须出现每个平台的 ClearDataKey；
+//  3. 注册一个新平台（仅测试）后，不改 admin_data.go 也能被清理。
 func TestDeleteAllDataCoversEveryPlatform(t *testing.T) {
 	for _, kind := range platformRegistry.Kinds() {
-		if kind == platform.KindOther || len(kind) > len(platform.KindOther) && kind[:len(platform.KindOther)+1] == platform.KindOther+":" {
-			continue // other 子平台数据归父段 otherKeys
+		if isOtherSubPlatform(kind) {
+			continue // other 子平台数据归父键 other
 		}
-		if _, ok := deleteAllDataFields[kind]; !ok {
-			t.Errorf("platform %q is registered but has no delete-all-data entry (silent residue otherwise)", kind)
+		p := platformRegistry.Lookup(kind)
+		if _, ok := p.(platform.Clearer); !ok {
+			t.Errorf("platform %q does not implement platform.Clearer (delete-all would silently skip it)", kind)
+			continue
 		}
-	}
-	for kind, field := range deleteAllDataFields {
-		if platformRegistry.Lookup(kind) == nil {
-			t.Errorf("deleteAllDataFields has entry %q but the platform is not registered", kind)
-		}
-		found := false
-		for _, v := range deleteAllDataFields {
-			if v == field {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("deleteAllDataFields[%q] = %q is unreachable", kind, field)
+		if kd, ok := p.(interface{ ClearDataKey() string }); !ok || kd.ClearDataKey() == "" {
+			t.Errorf("platform %q has no ClearDataKey (response would not report it)", kind)
 		}
 	}
 
-	// 空态实跑：所有计数字段必须存在（值可为 0）。
+	// 空态实跑：每个平台的计数字段都必须出现在响应里。
 	tmp := testDataDir(t)
 	t.Setenv("DATA_DIR", tmp)
 	savedPool := cline.RawPool()
@@ -78,9 +58,63 @@ func TestDeleteAllDataCoversEveryPlatform(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parse response: %v", err)
 	}
-	for _, field := range deleteAllDataFields {
-		if _, ok := resp.Data[field]; !ok {
-			t.Errorf("delete-all response missing field %q", field)
+	for _, kind := range platformRegistry.Kinds() {
+		if isOtherSubPlatform(kind) {
+			continue
+		}
+		kd := platformRegistry.Lookup(kind).(interface{ ClearDataKey() string })
+		if _, ok := resp.Data[kd.ClearDataKey()]; !ok {
+			t.Errorf("delete-all response missing field %q for platform %q", kd.ClearDataKey(), kind)
 		}
 	}
+}
+
+// TestDeleteAllDataDrivesNewPlatform 注册一个假平台（仅测试），不改
+// admin_data.go 也应被清理并出现在响应里——证明清理确实是表驱动。
+func TestDeleteAllDataDrivesNewPlatform(t *testing.T) {
+	// 注册表是进程级单例：测试结束必须还原，避免污染其它用例。
+	saved := platform.NewRegistry()
+	for _, k := range platformRegistry.Kinds() {
+		saved.Register(platformRegistry.Lookup(k))
+	}
+	t.Cleanup(func() { platformRegistry.ResetFrom(saved) })
+
+	called := 0
+	platformRegistry.Register(&platform.Descriptor{
+		KindKey:  "fakeplat",
+		LabelTxt: "Fake",
+		ClearKey: "fakeKeys",
+		ClearFn:  func() int { called++; return 3 },
+	})
+
+	tmp := testDataDir(t)
+	t.Setenv("DATA_DIR", tmp)
+	savedPool := cline.RawPool()
+	cline.SetPool(nil)
+	t.Cleanup(func() { cline.SetPool(savedPool) })
+	prevOther, prevOtherPath := other.Get(), other.ConfigPath
+	t.Cleanup(func() { other.Set(prevOther); other.ConfigPath = prevOtherPath })
+	other.ConfigPath = tmp + "/other-config.json"
+
+	rr := httptest.NewRecorder()
+	handleAdminDeleteAllData(rr, httptest.NewRequest("POST", "/admin/api/data/delete-all", nil))
+	if rr.Code != 200 {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+	}
+	if called != 1 {
+		t.Errorf("new platform ClearFn called %d times, want 1", called)
+	}
+	var resp struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Data["fakeKeys"] != float64(3) {
+		t.Errorf("fakeKeys = %v, want 3", resp.Data["fakeKeys"])
+	}
+}
+
+func isOtherSubPlatform(kind string) bool {
+	return len(kind) > len(platform.KindOther) && kind[:len(platform.KindOther)+1] == platform.KindOther+":"
 }

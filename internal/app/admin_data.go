@@ -10,6 +10,7 @@ import (
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
+	"afree-proxy/internal/platform"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/zen"
@@ -39,43 +40,66 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clineAccounts, clientKeys := clearPoolForDataDelete()
-	zenKeys := clearOpenCodeKeysForDataDelete()
-	otherKeys := clearOtherKeysForDataDelete()
-	freepiKeys := clearFreepiKeysForDataDelete()
-	traeworkAccounts := clearMisakanoAccountsForDataDelete("traework")
-	xhxworkAccounts := clearMisakanoAccountsForDataDelete("xhxwork")
-	loomyAccounts := clearMisakanoAccountsForDataDelete("loomy")
+	// 平台凭据清理按注册表驱动（P4-2）：每个平台把清理函数挂在自己的
+	// 描述符 ClearFn 上，这里只遍历——新增平台漏挂 ClearFn 时
+	// TestDeleteAllDataCoversEveryPlatform 会红灯。
+	// 顺序约束不变：各 clear* 内部完成「停引擎 → 删盘 → 重启 + 重挂出口」，
+	// 不要把这段拆成两趟（misakano 的 flusher 会把刚删的 state 写回）。
+	// 客户端 key 数要在清理前取（cline 的 ClearFn 会把它清零）。
+	clientKeys := len(globalClientKeys())
+	platformCounts := clearAllPlatformDataForDelete()
+
+	// 非平台凭据类数据：仍显式调用（它们不属于任何平台的凭据）。
 	sessions := clearZenSessionsForDataDelete()
 	endpoints := clearZenEndpointsForDataDelete()
-	workbuddyAccounts := clearWorkbuddyAccountsForDataDelete()
 	proxies := clearProxyPoolForDataDelete()
 	combos := clearCombosForDataDelete()
 	streamLearned := clearClineStreamLearnedForDataDelete()
 	toolRename := clearToolRenameForDataDelete()
 	clearRequestLogsForDataDelete()
 
+	data := map[string]any{
+		"clientKeys":    clientKeys,
+		"sessions":      sessions,
+		"endpoints":     endpoints,
+		"proxies":       proxies,
+		"combos":        combos,
+		"streamLearned": streamLearned,
+		"toolRename":    toolRename,
+	}
+	for k, v := range platformCounts {
+		data[k] = v
+	}
+
 	WriteAPI(w, http.StatusOK, apiResponse{
 		Success: true,
 		Message: "All persisted data deleted",
-		Data: map[string]any{
-			"clineAccounts":     clineAccounts,
-			"clientKeys":        clientKeys,
-			"opencodeKeys":      zenKeys,
-			"otherKeys":         otherKeys,
-			"freepiKeys":        freepiKeys,
-			"traeworkAccounts":  traeworkAccounts,
-			"xhxworkAccounts":   xhxworkAccounts,
-			"loomyAccounts":     loomyAccounts,
-			"sessions":          sessions,
-			"endpoints":         endpoints,
-			"workbuddyAccounts": workbuddyAccounts,
-			"proxies":           proxies,
-			"combos":            combos,
-			"streamLearned":     streamLearned,
-			"toolRename":        toolRename,
-		},
+		Data:    data,
 	})
+}
+
+// clearAllPlatformDataForDelete 遍历注册表调用各平台 ClearFn，返回
+// 「响应字段名 → 清理计数」。跳过 other 子平台（其数据归父键 other）。
+func clearAllPlatformDataForDelete() map[string]int {
+	out := map[string]int{}
+	for _, p := range platformRegistry.Slice() {
+		kind := p.Kind()
+		if strings.HasPrefix(kind, platOtherPrefix) {
+			continue
+		}
+		c, ok := p.(platform.Clearer)
+		if !ok {
+			continue
+		}
+		key := kind
+		if kd, ok := p.(interface{ ClearDataKey() string }); ok {
+			if k := kd.ClearDataKey(); k != "" {
+				key = k
+			}
+		}
+		out[key] = c.ClearData()
+	}
+	return out
 }
 
 // clearToolRenameForDataDelete 清空工具改名配置（afree-config.json 的

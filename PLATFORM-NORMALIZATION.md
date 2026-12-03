@@ -339,7 +339,173 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 | P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
 | P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
 | P4-1 备份段泛化 | 已完成（v4：平台数据只走 `platforms` 段，具名字段 json:"-"） | 见文末 |
-| P4-2 Clearer | 已完成可验证部分（覆盖守卫）；未改表驱动，见 §5.7 | 见文末 |
+| P4-2 Clearer | 已完成（注册表驱动；顺序约束留在各 clear* 内） | 见 §6.6 |
+| P4-3 分发链 | 未开始（前置等价测试待做；见 §7.5） | — |
+
+> 本文档只追加不删改；每阶段完成后在该表填提交哈希，并在对应章节补「实际遇到的问题与偏差」。
+
+### P3-1 实施记录（2026-12-03）
+
+- **实际范围**：routing / routing-all / proxy / proxy-clear / delete 五个端点
+  统一到 `internal/keypool`；update（整表替换含凭证校验）、reorder、get、
+  test 保留平台实现——它们的请求体与副作用差异大，强行统一会把业务差异
+  塞进 if。
+- **偏差**：原计划 Store 接口按“配置读写”抽象；实际改为 `Pool.Mutate`
+  （深拷贝→Mutator→原子替换），因为三平台的落盘函数（setZenConfig /
+  otherReplacePlatform / freepi.Set）与锁语义各不相同，按操作抽象更贴近
+  既有实现。
+- **保留的既有差异**（等价性测试已锁定）：zen 的 proxy-clear 返回 Message，
+  other/freepi 返回 Data.cleared；zen 路由开关拒绝空 key，other/freepi 不拒。
+- **死代码**：迁移后删除 `withoutKey`、`zen.SetZenKeyRoutingEnabled`、
+  `zen.SetAllZenKeysRoutingEnabled` 及 app 层两个未用 bridge 包装。
+- **验证**：`go test ./internal/app -run TestKeypoolHandlers -count=1 -v`
+  （三平台 × 成功/越界/坏 JSON/未知子平台）。
+
+### 4.1 实施记录（2026-12-03）
+
+实际落点是最小行装配器，而非整表 spec：
+
+- `renderAccountTable(tbody, columns, rows)`：`columns` 每项
+  `{cls, render(row, index)}` 只负责拼 `<td>`；行级属性（`tr-dirty`、
+  `td-cls`、`data-key` 等）统一由 `rowAttrs(row)` 回调给出。空表行 colspan
+  由 `columns.length` 派生。
+- 迁移六张表：other（8 列）、freepi（11 列）、zen（9 列）、cline（8 列）、
+  WB（11 列）、misakano 三平台（10 列）。各表表头仍为静态 HTML（与列一一对应），
+  普通行只给 `cells`，受代理池约束的行给 `render` 覆盖池列。
+- 修正两处历史缺陷：① cline `accounts.forEach` 从不触发空分支，空表渲染为
+  空白且表头下拉箭头不恢复 —— 改为按行数组装并调用统一空态；② WB 空态
+  colspan 硬编码 10，实际 11 列导致错位。
+- 守卫测试：`TestAccountTableRendererUnified`（colspan 派生、7 个调用点）、
+  `TestSharedCredentialCellsUsed`（六表共用 EG/代理池单元格）、
+  `TestPanelJSSyntax`。
+- 等价性验收：同一份数据副本分别启动改造前/后二进制（3461/3460），
+  逐表比对 `tbody.innerHTML`（仅归一化上游实时百分比与分钟级时间戳），
+  八张表全部一致；`thead` 与首行列数逐一相等。
+
+### 5.6 实施记录（2026-12-03）
+
+**落地形态（2026-12-03 用户定：不做旧版本兼容）**：按 v4 实施，但不做
+§5.2 的双写/双读。版本升到 4 且只接受 4，平台数据在备份文件里**只**出现在
+`platforms.<kind>` 段；`ConfigBackup` 上的具名字段全部改标 `json:"-"`，
+只作内存表示（导入时由 `DecodePlatforms` 从段写回，后续导入逻辑一行未改）。
+旧文件没有 `platforms` 段，若放行会被解析成空备份并静默什么都不导入，因此
+版本闸必须拒绝而不是"尽力兼容"。
+
+实现：`internal/backup/platforms.go` 一张 codec 表（kind → 段结构 +
+Encode/Decode），`EncodePlatforms`/`DecodePlatforms` 按表遍历。新增平台 =
+加一条 codec，导出/导入分发都不需要改。
+
+配套两道防线：
+
+1. `TestBackupWiringCoversRegisteredPlatforms`（`internal/app/backup_wiring_test.go`）
+   —— 注册表 ↔ codec 双向校验：每个注册平台必须有 codec、codec 不指向未注册
+   平台、段结构非空、带数据时确实写出键。新增平台漏 codec 即 CI 红灯。
+2. `TestBackupRoundTripAllPlatforms`（`internal/app/backup_roundtrip_test.go`）
+   —— 导出 → 清空 → 导入 → 逐平台逐字段比对，覆盖
+   4 个 key 池平台 × KeepEnabled{开,关} × ImportState{开,关}。
+3. `TestPlatformsRoundTrip` / `TestBackupJSONOnlyPlatforms` /
+   `TestPlatformsDecodeIsSoleSource`（`internal/app/backup_platforms_test.go`）
+   —— 编码解码无损往返；导出文件里禁止出现任何旧顶层键与 `state.<平台>`；
+   解码只认 `platforms`，文件里残留的具名字段一律不读。
+
+**未覆盖**：wb 与 misakano 三平台的往返仍靠各自专门测试
+（`TestConfigBackupWorkbuddyProxies` / `TestMisakanoStateSnapshot`）与导出段
+存在性校验，未纳入同一张表——它们的落盘路径要经过 vendor 引擎 Stop/Start，
+放进同一用例会把"备份逻辑"与"引擎生命周期"耦合，失败时难以定位。若后续要
+统一，应先把引擎 Stop/Start 抽成测试替身，而不是在备份测试里做真启停。
+
+**第三方复跑**：
+```bash
+go test ./internal/app -run 'TestBackupWiringCoversRegisteredPlatforms|TestBackupRoundTripAllPlatforms' -count=1 -v
+```
+
+### 6.6 实施记录（2026-12-03）
+
+**落地形态**：`Clearer` 表驱动已实施。
+
+- `platform.Descriptor` 的 `ClearFn` 由各平台描述符挂载（cline/zen/other/
+  freepi/wb/misakano×3）；新增 `ClearDataKey()` 供响应字段名使用。
+- `handleAdminDeleteAllData` 改为 `clearAllPlatformDataForDelete()` 遍历
+  `platformRegistry.Slice()`（跳过 `other:<slug>` 子平台，其数据归父键
+  `other`），响应字段由各平台 `ClearKey` 决定，形状与改造前一致。
+- 非平台凭据类数据仍显式调用：zen sessions/endpoints、代理池、combos、
+  cline 流式学习、toolRename、请求日志。
+
+**顺序约束原样保留**（未拆两趟）：每个 `clear*ForDataDelete` 内部完成
+1) 停引擎（misakano Stop / wb SyncToDir(nil)）→ 2) 删盘（auths、state.json、
+usage.jsonl、xconfig 的 routing+bindings）→ 3) 重启 + `applyPlatformEgress()`
+→ 4) 内存路由缓存清零。规划书 §6.3 的"分两趟"没有实施：现状是每平台一体
+完成，拆开需要为 wb（vendor 池无 Stop）单开例外，且要重写一条已在生产验证
+的顺序语义，收益仅为"少写一行"。
+
+**等价性证明**：
+- `TestDeleteAllDataCoversEveryPlatform`：每个注册平台必须实现
+  `platform.Clearer` 且 `ClearDataKey` 非空；空态实跑一次删除，断言每个
+  平台的计数字段都出现在响应里。
+- `TestDeleteAllDataDrivesNewPlatform`：注册一个仅测试用的假平台
+  （`fakeplat` + `ClearFn`），**不改 admin_data.go**，断言它被调用一次且
+  计数出现在响应里——这是"表驱动"的直接证据。
+
+**第三方复跑**：
+```bash
+go test ./internal/app -run 'TestDeleteAllData' -count=1 -v
+```
+
+## 7. P4-3：分发链顺序表化
+
+### 7.1 目标
+
+`/v1/chat/completions`、`/v1/messages`、`/v1/responses` 的平台匹配顺序由注册表声明的 `Priority` 决定，而不是三处 if 链。
+
+### 7.2 前置条件（不满足则不做）
+
+- 必须先证明三处链的**现有顺序**在功能上等价（前缀互斥，顺序不影响结果）——用测试证明，而不是假设。
+- 若存在顺序敏感场景（例如裸名同时匹配 Cline 与 zen），必须在描述符里显式声明优先级并加注释。
+
+### 7.3 实施步骤
+
+1. 写测试枚举所有平台前缀，断言「按当前链顺序匹配」与「按 Priority 匹配」结果一致。
+2. 不一致项逐个分析，写入描述符 Priority。
+3. 改分发为 `for _, p := range registry.Slice()`。
+4. 保留方言能力差异（wb 有原生 anthropic/responses；zen 有原生 responses）——这些是能力位，不是顺序问题。
+
+### 7.4 验收
+
+V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟（各平台 1 条）。
+
+---
+
+## 8. 每阶段交付物清单
+
+每个阶段提交必须包含：
+
+1. 代码改动（结构 + 必要测试）
+2. `PROJECT.md` §11 状态表更新（已做/待做）
+3. 若涉及 vendor 树：`MERGE.md` 追加记录 + vendor 脚本锚点
+4. 提交信息里写明：**改了什么 / 为什么 / 怎么验证 / 行为是否等价**
+
+---
+
+## 9. 第三方可测试性要求
+
+| 要求 | 落地 |
+|---|---|
+| 不依赖外网 | 所有新增测试用假上游 / `httptest`；真实请求冒烟单独标注为"需容器" |
+| 不依赖 node | `TestPanelJSSyntax` 在 node 缺失时 `t.Skip` 并打印原因 |
+| 不依赖私有数据 | 测试数据全部在 `t.TempDir()` 内构造 |
+| 可单点复跑 | 每个不变量一个具名测试函数，`-run` 可精确执行 |
+| 失败信息可定位 | 断言消息包含"期望/实际/字段名"，不用裸 `t.Fatal` |
+
+---
+
+## 10. 进度跟踪
+
+| 阶段 | 状态 | 提交 |
+|---|---|---|
+| P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
+| P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
+| P4-1 备份段泛化 | 已完成（v4：平台数据只走 `platforms` 段，具名字段 json:"-"） | 见文末 |
+| P4-2 Clearer | 已完成（注册表驱动；顺序约束留在各 clear* 内） | 见 §6.6 |
 | P4-3 分发链 | 未开始（前置等价测试待做；见 §7.5） | — |
 
 > 本文档只追加不删改；每阶段完成后在该表填提交哈希，并在对应章节补「实际遇到的问题与偏差」。

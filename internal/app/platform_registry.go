@@ -56,6 +56,7 @@ func clineDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"cline:", "cline-free/"},
 		RuleKinds:   []string{"acc"},
 		ClearKey:    "clineAccounts",
+		ClearFn:     func() int { n, _ := clearPoolForDataDelete(); return n },
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn: func() bool {
@@ -112,6 +113,7 @@ func workbuddyDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"wbcn:", "wbgb:", "cn:", "global:"},
 		RuleKinds:   []string{"wb"},
 		ClearKey:    "workbuddyAccounts",
+		ClearFn:     clearWorkbuddyAccountsForDataDelete,
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn: func() bool {
@@ -145,6 +147,7 @@ func zenDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"opcd:", "zen:"},
 		RuleKinds:   []string{"key"},
 		ClearKey:    "opencodeKeys",
+		ClearFn:     clearOpenCodeKeysForDataDelete,
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn: func() bool {
@@ -189,6 +192,7 @@ func freepiDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"freepi:"},
 		RuleKinds:   []string{"freepi"},
 		ClearKey:    "freepiKeys",
+		ClearFn:     clearFreepiKeysForDataDelete,
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn: func() bool {
@@ -218,6 +222,7 @@ func traeworkDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"twcn:", "twgb:"},
 		RuleKinds:   []string{"traework"},
 		ClearKey:    "traeworkAccounts",
+		ClearFn:     func() int { return clearMisakanoAccountsForDataDelete("traework") },
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn:  func() bool { return traework.RoutableCount() > 0 },
@@ -239,6 +244,7 @@ func xhxworkDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"stxhx:"},
 		RuleKinds:   []string{"xhxwork"},
 		ClearKey:    "xhxworkAccounts",
+		ClearFn:     func() int { return clearMisakanoAccountsForDataDelete("xhxwork") },
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn:  func() bool { return xhxwork.RoutableCount() > 0 },
@@ -260,6 +266,7 @@ func loomyDescriptor() *platform.Descriptor {
 		Prefixes:    []string{"loomy:"},
 		RuleKinds:   []string{"loomy"},
 		ClearKey:    "loomyAccounts",
+		ClearFn:     func() int { return clearMisakanoAccountsForDataDelete("loomy") },
 		ComboTarget: true,
 		BanKeyValid: true,
 		RoutableFn:  func() bool { return loomy.RoutableCount() > 0 },
@@ -282,6 +289,7 @@ func otherParentDescriptor() *platform.Descriptor {
 		LabelTxt:    "Other",
 		RuleKinds:   nil, // 子平台规则 kind 由 exitpool 的 otherRuleKindsFn 动态提供
 		ClearKey:    "otherKeys",
+		ClearFn:     clearOtherKeysForDataDelete,
 		ComboTarget: false,
 		BanKeyValid: false,
 		RoutableFn: func() bool {
