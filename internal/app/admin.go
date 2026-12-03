@@ -7,6 +7,7 @@ import (
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/keypool"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -1651,12 +1652,7 @@ func handleAdminAccountClearProxies(w http.ResponseWriter, r *http.Request) {
 // POST /admin/api/keys/proxy/clear 一键清空全部 zen key 的代理绑定，
 // 全部回到"全局"默认值（启用状态不受影响）。
 func handleZenKeyClearProxies(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
-		return
-	}
-	n := clearAllKeyProxies()
-	panel.WriteAPI(w, http.StatusOK, panel.ApiResponse{Success: true, Message: fmt.Sprintf("Cleared bindings on %d key(s)", n)})
+	keypool.HandleClearProxies(w, r, zenKeyPoolImpl, keypool.ClearMessage)
 }
 
 // handleRequestStats GET /admin/api/request-stats —— 仪表盘统计区数据：

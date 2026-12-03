@@ -336,10 +336,27 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 
 | 阶段 | 状态 | 提交 |
 |---|---|---|
-| P3-1 keypool | 未开始 | — |
+| P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
 | P3-2 renderAccountTable | 未开始 | — |
 | P4-1 备份段泛化 | 未开始 | — |
 | P4-2 Clearer | 未开始 | — |
 | P4-3 分发链 | 未开始 | — |
 
 > 本文档只追加不删改；每阶段完成后在该表填提交哈希，并在对应章节补「实际遇到的问题与偏差」。
+
+### P3-1 实施记录（2026-12-03）
+
+- **实际范围**：routing / routing-all / proxy / proxy-clear / delete 五个端点
+  统一到 `internal/keypool`；update（整表替换含凭证校验）、reorder、get、
+  test 保留平台实现——它们的请求体与副作用差异大，强行统一会把业务差异
+  塞进 if。
+- **偏差**：原计划 Store 接口按“配置读写”抽象；实际改为 `Pool.Mutate`
+  （深拷贝→Mutator→原子替换），因为三平台的落盘函数（setZenConfig /
+  otherReplacePlatform / freepi.Set）与锁语义各不相同，按操作抽象更贴近
+  既有实现。
+- **保留的既有差异**（等价性测试已锁定）：zen 的 proxy-clear 返回 Message，
+  other/freepi 返回 Data.cleared；zen 路由开关拒绝空 key，other/freepi 不拒。
+- **死代码**：迁移后删除 `withoutKey`、`zen.SetZenKeyRoutingEnabled`、
+  `zen.SetAllZenKeysRoutingEnabled` 及 app 层两个未用 bridge 包装。
+- **验证**：`go test ./internal/app -run TestKeypoolHandlers -count=1 -v`
+  （三平台 × 成功/越界/坏 JSON/未知子平台）。

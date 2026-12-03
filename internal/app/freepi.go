@@ -17,6 +17,7 @@ import (
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/panel"
 )
 
@@ -361,50 +362,12 @@ func handleFreepiKeyGet(w http.ResponseWriter, r *http.Request) {
 
 // POST /admin/api/freepi/keys/routing  body: { index, enabled }
 func handleFreepiKeySetRouting(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Index   int  `json:"index"`
-		Enabled bool `json:"enabled"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	c := freepi.Get()
-	if req.Index < 0 || req.Index >= len(c.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	next := freepi.CloneConfig(c)
-	next.KeyRoutingEnabled[c.Keys[req.Index]] = req.Enabled
-	freepi.Set(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d routing enabled=%v", req.Index+1, req.Enabled)})
+	keypool.HandleSetRouting(w, r, freepiKeyPoolImpl)
 }
 
 // POST /admin/api/freepi/keys/routing/all  body: { enabled }
 func handleFreepiKeySetRoutingAll(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Enabled bool `json:"enabled"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	n := 0
-	freepiSetNext(func(next *freepi.Config) {
-		for _, k := range next.Keys {
-			next.KeyRoutingEnabled[k] = req.Enabled
-			n++
-		}
-	})
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("routing enabled=%v on %d key(s)", req.Enabled, n)})
+	keypool.HandleSetRoutingAll(w, r, freepiKeyPoolImpl)
 }
 
 // POST /admin/api/freepi/keys/reorder  body: { order: [oldIndex,...] }
@@ -460,83 +423,19 @@ func handleFreepiKeysReorder(w http.ResponseWriter, r *http.Request) {
 
 // POST /admin/api/freepi/keys/delete  body: { index }
 func handleFreepiKeyDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Index int `json:"index"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	cur := freepi.Get()
-	if req.Index < 0 || req.Index >= len(cur.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	next := freepi.CloneConfig(cur)
-	key := next.Keys[req.Index]
-	next.Keys = append(next.Keys[:req.Index], next.Keys[req.Index+1:]...)
-	delete(next.KeyBindings, key)
-	delete(next.KeyRoutingEnabled, key)
-	delete(next.KeyNicknames, key)
-	freepi.Set(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d deleted", req.Index+1)})
+	keypool.HandleDelete(w, r, freepiKeyPoolImpl)
 }
 
 // POST /admin/api/freepi/keys/proxy  body: { index, main, backup }
 func handleFreepiKeySetProxy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Index  int    `json:"index"`
-		Main   string `json:"main"`
-		Backup string `json:"backup"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	main := strings.TrimSpace(req.Main)
-	backup := strings.TrimSpace(req.Backup)
-	cur := freepi.Get()
-	if req.Index < 0 || req.Index >= len(cur.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	key := cur.Keys[req.Index]
-	backup = resolveBackupSlot(backup, cur.KeyBindings[key].Backup)
-	if err := validateProxyBinding(main, backup); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	next := freepi.CloneConfig(cur)
-	if main == "" && backup == "" {
-		delete(next.KeyBindings, key)
-	} else {
-		next.KeyBindings[key] = freepi.Binding{Main: main, Backup: backup}
-	}
-	freepi.Set(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Key proxy binding saved"})
+	keypool.HandleSetProxy(w, r, freepiKeyPoolImpl)
 }
 
 // POST /admin/api/freepi/keys/proxy/clear —— 清绑定（不含"全部置禁用"：
 // 置禁用走暂存启停按钮，二者前端绑 together，见 stageClearFreepiKeyProxies）。
 // body: {}
 func handleFreepiKeyClearProxies(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	n := len(freepi.Get().KeyBindings)
-	freepiSetNext(func(next *freepi.Config) {
-		next.KeyBindings = map[string]freepi.Binding{}
-	})
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"cleared": n}})
+	keypool.HandleClearProxies(w, r, freepiKeyPoolImpl, keypool.ClearData)
 }
 
 // POST /admin/api/freepi/keys/test  body: { index }

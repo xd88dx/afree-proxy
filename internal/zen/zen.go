@@ -450,50 +450,6 @@ func ReconcileZenKeyRouting(next, cur *ZenConfigData) {
 	next.KeyRoutingEnabled = routing
 }
 
-// SetZenKeyRoutingEnabled 写入 key 的路由参与状态（面板"启用"勾选）。
-// 写时复制：ZenConfig  是被请求路径并发读取的活配置。
-func SetZenKeyRoutingEnabled(index int, enabled bool) error {
-	cfg := GetZenConfig()
-	if index < 0 || index >= len(cfg.Keys) {
-		return fmt.Errorf("key index out of range")
-	}
-	key := cfg.Keys[index]
-	if key == "" {
-		return fmt.Errorf("empty key cannot participate in routing")
-	}
-	next := *cfg
-	en := make(map[string]bool, len(cfg.KeyRoutingEnabled)+1)
-	for k, v := range cfg.KeyRoutingEnabled {
-		en[k] = v
-	}
-	en[key] = enabled
-	next.KeyRoutingEnabled = en
-	SetZenConfig(&next)
-	return nil
-}
-
-// SetAllZenKeysRoutingEnabled 一键启用/禁用全部 key 的路由参与（面板入口）。
-// 空 key 跳过。返回实际改写的 key 数。
-func SetAllZenKeysRoutingEnabled(enabled bool) int {
-	cfg := GetZenConfig()
-	en := make(map[string]bool, len(cfg.KeyRoutingEnabled)+len(cfg.Keys))
-	for k, v := range cfg.KeyRoutingEnabled {
-		en[k] = v
-	}
-	n := 0
-	for _, k := range cfg.Keys {
-		if k == "" {
-			continue
-		}
-		en[k] = enabled
-		n++
-	}
-	next := *cfg
-	next.KeyRoutingEnabled = en
-	SetZenConfig(&next)
-	return n
-}
-
 // ReorderZenKeys 按旧 index 置换重排 zen key 池（管理面板拖拽排序）。
 // order[i] = 重排后第 i 个位置上的原 index；面板只见掩码不见 key 明文，
 // 因此协议用 index 置换而非 key 值。order 必须覆盖全部 key（缺失的按原相对

@@ -5,6 +5,7 @@ import (
 	"afree-proxy/internal/reqlog"
 
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/other"
 	"context"
 	"encoding/json"
@@ -608,61 +609,12 @@ func handleOtherKeyGet(w http.ResponseWriter, r *http.Request) {
 
 // POST /admin/api/other/keys/routing  body: { slug, index, enabled }
 func handleOtherKeySetRouting(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Slug    string `json:"slug"`
-		Index   int    `json:"index"`
-		Enabled bool   `json:"enabled"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	cur := other.PlatformBySlug(req.Slug)
-	if cur == nil {
-		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
-		return
-	}
-	if req.Index < 0 || req.Index >= len(cur.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	next := other.ClonePlatform(cur)
-	next.KeyRoutingEnabled[cur.Keys[req.Index]] = req.Enabled
-	otherReplacePlatform(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d routing enabled=%v", req.Index+1, req.Enabled)})
+	keypool.HandleSetRouting(w, r, otherKeyPoolImpl)
 }
 
 // POST /admin/api/other/keys/routing/all  body: { slug, enabled }
 func handleOtherKeySetRoutingAll(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Slug    string `json:"slug"`
-		Enabled bool   `json:"enabled"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	cur := other.PlatformBySlug(req.Slug)
-	if cur == nil {
-		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
-		return
-	}
-	next := other.ClonePlatform(cur)
-	n := 0
-	for _, k := range next.Keys {
-		next.KeyRoutingEnabled[k] = req.Enabled
-		n++
-	}
-	otherReplacePlatform(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("routing enabled=%v on %d key(s)", req.Enabled, n)})
+	keypool.HandleSetRoutingAll(w, r, otherKeyPoolImpl)
 }
 
 // POST /admin/api/other/keys/reorder  body: { slug, order: [oldIndex,...] }
@@ -723,105 +675,17 @@ func handleOtherKeysReorder(w http.ResponseWriter, r *http.Request) {
 
 // POST /admin/api/other/keys/delete  body: { slug, index }
 func handleOtherKeyDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Slug  string `json:"slug"`
-		Index int    `json:"index"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	cur := other.PlatformBySlug(req.Slug)
-	if cur == nil {
-		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
-		return
-	}
-	if req.Index < 0 || req.Index >= len(cur.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	next := other.ClonePlatform(cur)
-	key := next.Keys[req.Index]
-	next.Keys = append(next.Keys[:req.Index], next.Keys[req.Index+1:]...)
-	delete(next.KeyBindings, key)
-	delete(next.KeyRoutingEnabled, key)
-	// 昵称表同 key 明文键，删除 key 时必须一起清（2026-12-03 补齐，
-	// 与 freepi 删除保持一致）。
-	delete(next.KeyNicknames, key)
-	otherReplacePlatform(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d deleted", req.Index+1)})
+	keypool.HandleDelete(w, r, otherKeyPoolImpl)
 }
 
 // POST /admin/api/other/keys/proxy  body: { slug, index, main, backup }
 func handleOtherKeySetProxy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Slug   string `json:"slug"`
-		Index  int    `json:"index"`
-		Main   string `json:"main"`
-		Backup string `json:"backup"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	main := strings.TrimSpace(req.Main)
-	backup := strings.TrimSpace(req.Backup)
-	cur := other.PlatformBySlug(req.Slug)
-	if cur == nil {
-		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
-		return
-	}
-	if req.Index < 0 || req.Index >= len(cur.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	key := cur.Keys[req.Index]
-	backup = resolveBackupSlot(backup, cur.KeyBindings[key].Backup)
-	if err := validateProxyBinding(main, backup); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	next := other.ClonePlatform(cur)
-	if main == "" && backup == "" {
-		delete(next.KeyBindings, key)
-	} else {
-		next.KeyBindings[key] = other.Binding{Main: main, Backup: backup}
-	}
-	otherReplacePlatform(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Key proxy binding saved"})
+	keypool.HandleSetProxy(w, r, otherKeyPoolImpl)
 }
 
 // POST /admin/api/other/keys/proxy/clear  body: { slug }
 func handleOtherKeyClearProxies(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	var req struct {
-		Slug string `json:"slug"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	cur := other.PlatformBySlug(req.Slug)
-	if cur == nil {
-		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
-		return
-	}
-	next := other.ClonePlatform(cur)
-	n := len(next.KeyBindings)
-	next.KeyBindings = map[string]other.Binding{}
-	otherReplacePlatform(next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"cleared": n}})
+	keypool.HandleClearProxies(w, r, otherKeyPoolImpl, keypool.ClearData)
 }
 
 // POST /admin/api/other/keys/test  body: { slug, index, model }

@@ -16,6 +16,7 @@ import (
 
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/keypool"
 )
 
 // ============ Zen 免费模型管理 API ============
@@ -689,53 +690,13 @@ func testZenKey(key string, index int, modelID string) (map[string]any, string) 
 // 设置单个 zen key 的路由参与状态（面板"启用"勾选列）。禁用的 key 不进入
 // 请求轮转（选号时跳过）。
 func handleZenKeySetRouting(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 512))
-	if err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	defer r.Body.Close()
-	var req struct {
-		Index   int  `json:"index"`
-		Enabled bool `json:"enabled"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	if err := setZenKeyRoutingEnabled(req.Index, req.Enabled); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d routing enabled=%v", req.Index+1, req.Enabled)})
+	keypool.HandleSetRouting(w, r, zenKeyPoolImpl)
 }
 
 // POST /admin/api/opencode/keys/routing/all  body: { enabled }
 // 一键启用/停用全部 key 的路由参与（面板批量入口）。
 func handleZenKeySetRoutingAll(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 512))
-	if err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	defer r.Body.Close()
-	var req struct {
-		Enabled bool `json:"enabled"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	n := setAllZenKeysRoutingEnabled(req.Enabled)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("routing enabled=%v on %d key(s)", req.Enabled, n)})
+	keypool.HandleSetRoutingAll(w, r, zenKeyPoolImpl)
 }
 
 // POST /admin/api/opencode/keys/reorder  body: { order: [oldIndex,...] }
@@ -772,56 +733,7 @@ func handleZenKeysReorder(w http.ResponseWriter, r *http.Request) {
 // 会话/收割状态由 setZenConfig 的 normalize 按存活 key 列表裁剪。删空后
 // key 池为空，平台转为不可路由（不再回退匿名 key）。
 func handleZenKeyDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 512))
-	if err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	defer r.Body.Close()
-	var req struct {
-		Index int `json:"index"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	cfg := getZenConfig()
-	if req.Index < 0 || req.Index >= len(cfg.Keys) {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "key index out of range"})
-		return
-	}
-	key := cfg.Keys[req.Index]
-	next := *cfg
-	keys := make([]string, 0, len(cfg.Keys)-1)
-	keys = append(keys, cfg.Keys[:req.Index]...)
-	keys = append(keys, cfg.Keys[req.Index+1:]...)
-	next.Keys = keys
-	next.KeyRoutingEnabled = withoutKey(cfg.KeyRoutingEnabled, key)
-	// 该 key 的代理绑定一并删除（绑定按 key 明文存，key 不在了绑定就是垃圾）。
-	next.KeyBindings = withoutKey(cfg.KeyBindings, key)
-	// 昵称表同 key 明文键，删除 key 时必须一起清（否则长跑配置单调增长；
-	// freepi 删除已有此清理，zen/other 2026-12-03 补齐）。
-	next.KeyNicknames = withoutKey(cfg.KeyNicknames, key)
-	setZenConfig(&next)
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: fmt.Sprintf("key #%d deleted", req.Index+1)})
-}
-
-// withoutKey 复制删掉指定 key 条目的 map（nil 安全）。
-func withoutKey[V any](m map[string]V, key string) map[string]V {
-	if len(m) == 0 {
-		return m
-	}
-	out := make(map[string]V, len(m))
-	for k, v := range m {
-		if k != key {
-			out[k] = v
-		}
-	}
-	return out
+	keypool.HandleDelete(w, r, zenKeyPoolImpl)
 }
 
 // POST /admin/api/opencode/keys/proxy  body: { index, main, backup }
@@ -829,28 +741,5 @@ func withoutKey[V any](m map[string]V, key string) map[string]V {
 // 两者都为空 = 解除绑定，key 回到全局代理规则。key 按索引定位（与 keys/test
 // 相同的契约），绑定表持久化到 zen 配置。
 func handleZenKeySetProxy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
-	if err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	defer r.Body.Close()
-	var req struct {
-		Index  int    `json:"index"`
-		Main   string `json:"main"`
-		Backup string `json:"backup"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
-		return
-	}
-	if err := setKeyProxyBinding(req.Index, req.Main, req.Backup); err != nil {
-		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Key proxy binding saved"})
+	keypool.HandleSetProxy(w, r, zenKeyPoolImpl)
 }
