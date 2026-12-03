@@ -1138,6 +1138,18 @@ function credCooldownCell(cooling, until, activeTitle) {
 function renderAccountTable(tb, columns, rows, opts) {
   opts = opts || {};
   if (!tb) return;
+  // 表头由列定义同源派生（R3）：heads 与 columns 一一对应，写入 thead。
+  // 此前 5 张表的表头写在各自 panel_tab.html 的静态 <thead> 里，增删列时
+  // 要和单元格两处同步，漏改即错位（2026-12-02 已发生过一次）。
+  if (opts.heads) {
+    const table = tb.closest('table');
+    const head = table && table.querySelector('thead');
+    if (head) head.innerHTML = '<tr>' + opts.heads.join('') + '</tr>';
+    if (opts.heads.length !== columns.length) {
+      // 不静默：列数与表头数不一致说明有人只改了一处。
+      console.error('account table head/column mismatch: ' + opts.heads.length + ' vs ' + columns.length);
+    }
+  }
   if (!rows || !rows.length) {
     tb.innerHTML = '<tr><td colspan="' + columns.length + '" class="empty">' + (opts.empty || T('no_keys_configured')) + '</td></tr>';
     return;
@@ -2550,6 +2562,19 @@ function renderWorkbuddyAccounts() {
   ];
   renderAccountTable(tbody, columns, wbAccounts, {
     empty: 'No accounts yet',
+    heads: [
+      '<th style="width:44px">#</th>',
+      '<th data-i18n="Account">' + T('Account') + '</th>',
+      '<th data-i18n="Status">' + T('Status') + '</th>',
+      '<th data-i18n="Credits">' + T('Credits') + '</th>',
+      '<th style="text-align:center" title="Current share of account traffic from pool.account_share, normalized within the share table (written by Weight optimize; \'-\' = not in the table, falls back to weighted random)" data-i18n="weight_col">' + T('weight_col') + '</th>',
+      '<th title="' + esc(T('Counted locally by this proxy — not the official free quota')) + '" data-i18n="Today/Total tokens">' + T('Today/Total tokens') + '</th>',
+      '<th data-i18n="Last used">' + T('Last used') + '</th>',
+      '<th title="' + esc(T('Main exit first, backup as fallback; both down = row skipped (isolation).')) + '" data-i18n="Proxy binding">' + T('Proxy binding') + '</th>',
+      '<th style="text-align:center" data-i18n="Actions">' + T('Actions') + '</th>',
+      '<th style="text-align:center" data-i18n="gateway_switch" title="' + esc(T('gateway_switch_line')) + '">' + T('gateway_switch') + '</th>',
+      '<th style="text-align:center" data-i18n="account_switch" title="' + esc(T('account_master_switch_wb')) + '">' + T('account_switch') + '</th>',
+    ],
     rowAttrs: account => {
       const id = wbRowId(account);
       const realm = String(account.realm || 'cn');
@@ -3681,6 +3706,16 @@ async function loadAccounts() {
     ];
     renderAccountTable(tbody, columns, list, {
       empty: 'No accounts yet',
+      heads: [
+        '<th style="width:44px">#</th>',
+        '<th data-i18n="Account">' + T('Account') + '</th>',
+        '<th data-i18n="Status">' + T('Status') + '</th>',
+        '<th title="' + esc(T('Counted locally by this proxy — not the official free quota')) + '" data-i18n="Today/Total tokens">' + T('Today/Total tokens') + '</th>',
+        '<th data-i18n="Last used">' + T('Last used') + '</th>',
+        '<th title="' + esc(T('Main exit first, backup as fallback; both down = row skipped (isolation).')) + '" data-i18n="Proxy binding">' + T('Proxy binding') + '</th>',
+        '<th style="text-align:center" data-i18n="Actions">' + T('Actions') + '</th>',
+        '<th style="text-align:center" title="' + esc(T('Routing participation. New rows start disabled — tick Pool to enable.')) + '" data-i18n="Pool">' + T('Pool') + '</th>',
+      ],
       rowAttrs: a => 'draggable="true" data-drag-id="' + esc(a.accountId) + '" data-realm="' + declaredRowRealm('acc') + '"',
       ctx: a => {
         const pMain = a.proxyMain || '';
@@ -6142,6 +6177,17 @@ function renderOcKeyStates(ks) {
   ];
   renderAccountTable(tb, columns, ks, {
     empty: 'No opencode keys configured',
+    heads: [
+      '<th style="width:50px">#</th>',
+      '<th style="width:130px" data-i18n="Account">' + T('Account') + '</th>',
+      '<th title="x-opencode-org-id resolved per key from console/api/orgs; \'- (fallback)\' means the configured fallback is used because discovery returned nothing" data-i18n="org" data-i18n-title="org_col_title">' + T('org') + '</th>',
+      '<th data-i18n="Status">' + T('Status') + '</th>',
+      '<th title="' + esc(T('Counted locally by this proxy — not the official free quota')) + '" data-i18n="Today/Total tokens">' + T('Today/Total tokens') + '</th>',
+      '<th data-i18n="Last used">' + T('Last used') + '</th>',
+      '<th title="' + esc(T('Main exit first, backup as fallback; both down = row skipped (isolation).')) + '" data-i18n="Proxy binding">' + T('Proxy binding') + '</th>',
+      '<th style="width:130px;text-align:center" data-i18n="Actions">' + T('Actions') + '</th>',
+      '<th style="text-align:center" title="Routing participation: unchecked keys never enter request rotation. Newly added keys start disabled — tick Pool to enable. Sessions are minted per upstream call." data-i18n="Pool">' + T('Pool') + '</th>',
+    ],
     rowAttrs: k => 'draggable="true" data-drag-id="' + k.index + '" data-realm="' + declaredRowRealm('key') + '"',
     ctx: k => {
       const pMain = k.proxyMain || '';
@@ -7761,6 +7807,16 @@ function renderOtherKeys(ks) {
     { cell: k => credRoutingCell('data-otr', k.index, k.routingEnabled !== false) },
   ];
   renderAccountTable(tb, columns, ks, {
+    heads: [
+      '<th style="width:50px">#</th>',
+      '<th style="width:170px" data-i18n="Account">' + T('Account') + '</th>',
+      '<th data-i18n="Status">' + T('Status') + '</th>',
+      '<th title="' + esc(T('Counted locally by this proxy — not the official free quota')) + '" data-i18n="Today/Total tokens">' + T('Today/Total tokens') + '</th>',
+      '<th data-i18n="Last used">' + T('Last used') + '</th>',
+      '<th title="' + esc(T('Main exit first, backup as fallback; both down = row skipped (isolation).')) + '" data-i18n="Proxy binding">' + T('Proxy binding') + '</th>',
+      '<th style="width:130px;text-align:center" data-i18n="Actions">' + T('Actions') + '</th>',
+      '<th style="text-align:center" title="' + esc(T('Routing participation. New rows start disabled — tick Pool to enable.')) + '" data-i18n="Pool">' + T('Pool') + '</th>',
+    ],
     rowAttrs: k => 'draggable="true" data-drag-id="' + k.index + '" data-realm="' + esc(realm) + '"',
     ctx: k => {
       const pMain = k.proxyMain || '';
@@ -8207,11 +8263,7 @@ async function loadMisakanoAccounts(p) {
 // renderMisakanoHead 表头由渲染器按同一 cfg.proxy 标志生成：表头与单元格同源，
 // 三个平台 tab 不再各写一份 thead（2026-12-02 列错位事故的根因就是两处结构各改
 // 一半：traework 有绑定列表头但渲染器没开 proxy，xhxwork/loomy 相反）。
-function renderMisakanoHead(p) {
-  const cfg = MK_PLATFORMS[p];
-  const tb = _(cfg.tbody);
-  const head = tb && tb.closest('table')?.querySelector('thead');
-  if (!head) return;
+function misakanoHeads(cfg) {
   const cols = [
     '<th style="width:44px">#</th>',
     '<th>' + T('Account') + '</th>',
@@ -8224,7 +8276,7 @@ function renderMisakanoHead(p) {
   cols.push('<th style="text-align:center">' + T('Actions') + '</th>');
   cols.push('<th style="text-align:center" title="' + esc(T('gateway_reverse_proxy_switch_unchecked_model_ses')) + '">' + T('gateway_switch') + '</th>');
   cols.push('<th style="text-align:center" title="' + esc(T('account_switch_off_the_account_does_not_exist_c')) + '">' + T('account_switch') + '</th>');
-  head.innerHTML = '<tr>' + cols.join('') + '</tr>';
+  return cols;
 }
 
 // renderMisakanoKeys 账号表渲染（列：#/账号/状态/额度/今日累计/最近使用/[绑定]/操作/
@@ -8235,7 +8287,6 @@ function renderMisakanoKeys(p, accs) {
   const cfg = MK_PLATFORMS[p];
   const tb = _(cfg.tbody);
   if (!tb) return;
-  renderMisakanoHead(p);
   mkSnapshot[p] = {};
   const columns = [
     { cell: (a, i) => '<td>' + (i + 1) + '</td>' },
@@ -8287,6 +8338,7 @@ function renderMisakanoKeys(p, accs) {
   );
   renderAccountTable(tb, columns, accs, {
     empty: T('no_keys_configured'),
+    heads: misakanoHeads(cfg),
     rowAttrs: a => {
       const realm = (a.detail && a.detail.realm) || '';
       return 'draggable="true" data-drag-id="' + esc(a.id) + '" data-realm="' + esc(declaredRowRealm(p, realm)) + '"';
@@ -9130,6 +9182,19 @@ function renderFreepiKeys(ks) {
     { cell: k => credRoutingCell('data-fr', k.index, k.routingEnabled !== false) },
   ];
   renderAccountTable(tb, columns, ks, {
+    heads: [
+      '<th style="width:50px">#</th>',
+      '<th style="width:170px" data-i18n="Account">' + T('Account') + '</th>',
+      '<th data-i18n="Status">' + T('Status') + '</th>',
+      '<th style="text-align:center" title="Remaining / daily allowance from the /me snapshot (free). Refills at UTC midnight." data-i18n="Credits">' + T('Credits') + '</th>',
+      '<th style="text-align:center" title="Scheduling weight = remaining credits (unknown = 1). Higher balance serves more traffic — credits level out." data-i18n="weight_col">' + T('weight_col') + '</th>',
+      '<th style="text-align:center" title="Threads bound to this key with activity in the last 10 minutes." data-i18n="Active sessions">' + T('Active sessions') + '</th>',
+      '<th title="' + esc(T('Counted locally by this proxy — not the official free quota')) + '" data-i18n="Today/Total tokens">' + T('Today/Total tokens') + '</th>',
+      '<th data-i18n="Last used">' + T('Last used') + '</th>',
+      '<th title="' + esc(T('Main exit first, backup as fallback; both down = row skipped (isolation).')) + '" data-i18n="Proxy binding">' + T('Proxy binding') + '</th>',
+      '<th style="width:130px;text-align:center" data-i18n="Actions">' + T('Actions') + '</th>',
+      '<th style="text-align:center" title="' + esc(T('Routing participation. New rows start disabled — tick Pool to enable.')) + '" data-i18n="Pool">' + T('Pool') + '</th>',
+    ],
     rowAttrs: k => 'draggable="true" data-drag-id="' + k.index + '" data-realm="' + declaredRowRealm('freepi') + '"',
     ctx: k => {
       const pMain = k.proxyMain || '';

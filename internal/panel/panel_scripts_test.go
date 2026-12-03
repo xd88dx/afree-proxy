@@ -85,4 +85,25 @@ func TestAccountTableRendererUnified(t *testing.T) {
 	if n := strings.Count(js, "renderAccountTable("); n != 7 {
 		t.Errorf("renderAccountTable call sites = %d, want 7 (definition + six renderers)", n)
 	}
+	// R3：表头必须由列定义同源派生——每个 renderAccountTable 调用点都要传
+	// heads，且 5 个平台 panel_tab.html 不再自带静态 <th>（否则增删列仍要
+	// 改两处，2026-12-02 列错位事故的根因）。
+	if n := strings.Count(js, "heads: ["); n != 5 {
+		t.Errorf("inline heads arrays = %d, want 5 (cline/zen/other/freepi/workbuddy)", n)
+	}
+	if n := strings.Count(js, "heads: misakanoHeads(cfg)"); n != 1 {
+		t.Errorf("misakano heads wiring = %d, want 1", n)
+	}
+	for _, p := range []string{"cline", "zen", "other", "freepi", "workbuddy"} {
+		body, err := os.ReadFile(filepath.Join("..", p, "panel_tab.html"))
+		if err != nil {
+			t.Fatalf("read %s panel_tab.html: %v", p, err)
+		}
+		// 只看凭据表本身：其表头第一个 <th> 是 #（宽度 44/50px）。
+		// 其它表（cline 的 Headers 表、wb 的 share 表）与列定义无关。
+		if strings.Contains(string(body), `<thead><tr><th style="width:44px">#`) ||
+			strings.Contains(string(body), `<thead><tr><th style="width:50px">#`) {
+			t.Errorf("%s panel_tab.html still ships a static credential-table <thead>; header must come from heads", p)
+		}
+	}
 }
