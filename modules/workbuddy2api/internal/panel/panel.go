@@ -765,6 +765,14 @@ func (p *Panel) nicknames() map[string]string {
 // modelsRefresh 模型目录「刷新模型」按钮的后端：先失效 global 1h 缓存与
 // 面板兜底快照，再走一次 models() 全量重探（CN 侧本就无缓存）。快照失效让
 // 上游真变了目录时前端不会拿到一小时前的旧数据。
+// serverModelsCacheInvalidator 由 server 装配层注入（server→panel 单向依赖，
+// panel 不能反向 import server）。刷新按钮必须同时失效 /v1/models 的动态目录
+// 缓存，否则面板已刷新而对外目录仍是 10min 旧快照。
+var serverModelsCacheInvalidator func()
+
+// SetServerModelsCacheInvalidator 装配层注入动态目录缓存失效函数。
+func SetServerModelsCacheInvalidator(fn func()) { serverModelsCacheInvalidator = fn }
+
 func (p *Panel) modelsRefresh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -775,6 +783,9 @@ func (p *Panel) modelsRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.cfg.Upstream.InvalidateGlobalModelsCache()
+	if serverModelsCacheInvalidator != nil {
+		serverModelsCacheInvalidator()
+	}
 	panelModelsSnapshot.mu.Lock()
 	panelModelsSnapshot.fetched = time.Time{}
 	panelModelsSnapshot.mu.Unlock()

@@ -82,30 +82,32 @@ type (
 // ---- 函数（var 别名保持签名逐字节精确）----
 
 var (
-	AuthLoadDir                   = auth.LoadDir
-	AuthSetGlobalEnabled          = auth.SetGlobalEnabled
-	ConfigLoad                    = config.Load
-	ConfigDefault                 = config.Default
-	ConfigParse                   = config.ParseConfig
-	PanelNew                      = panel.New
-	PoolNew                       = pool.New
-	SessionNew                    = session.New
-	UsageNew                      = usage.New
-	LivecfgNew                    = livecfg.New
-	RatelimitNewTracker           = ratelimit.NewTracker
-	LivecfgNormalizeAllowedModels = livecfg.NormalizeAllowedModels
-	LivecfgNormalizeHiddenModels  = livecfg.NormalizeHiddenModels
-	LivecfgNormalizeIPBlacklist   = livecfg.NormalizeIPBlacklist
-	LivecfgNormalizeModelAliases  = livecfg.NormalizeModelAliases
-	RedisNew                      = redisstore.New
-	ReqlogNew                     = reqlog.New
-	SchedNew                      = scheduler.New
-	ServerNewHandler              = server.NewHandler
-	ServerResolveModel            = server.ResolveModel
-	ServerSetChatLogOutput        = server.SetChatLogOutput
-	UpNew                         = upstream.New
-	UpNewDNSDialer                = upstream.NewDNSDialer
-	UpSetModelCatalogPath         = upstream.SetModelCatalogPath
+	AuthLoadDir                    = auth.LoadDir
+	AuthSetGlobalEnabled           = auth.SetGlobalEnabled
+	ConfigLoad                     = config.Load
+	ConfigDefault                  = config.Default
+	ConfigParse                    = config.ParseConfig
+	PanelNew                       = panel.New
+	PoolNew                        = pool.New
+	SessionNew                     = session.New
+	UsageNew                       = usage.New
+	LivecfgNew                     = livecfg.New
+	RatelimitNewTracker            = ratelimit.NewTracker
+	LivecfgNormalizeAllowedModels  = livecfg.NormalizeAllowedModels
+	LivecfgNormalizeHiddenModels   = livecfg.NormalizeHiddenModels
+	LivecfgNormalizeIPBlacklist    = livecfg.NormalizeIPBlacklist
+	LivecfgNormalizeModelAliases   = livecfg.NormalizeModelAliases
+	RedisNew                       = redisstore.New
+	ReqlogNew                      = reqlog.New
+	SchedNew                       = scheduler.New
+	ServerNewHandler               = server.NewHandler
+	ServerResolveModel             = server.ResolveModel
+	ServerSetChatLogOutput         = server.SetChatLogOutput
+	ServerInvalidateModelsCache    = server.InvalidateDynamicModelsCache
+	PanelSetModelsCacheInvalidator = panel.SetServerModelsCacheInvalidator
+	UpNew                          = upstream.New
+	UpNewDNSDialer                 = upstream.NewDNSDialer
+	UpSetModelCatalogPath          = upstream.SetModelCatalogPath
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

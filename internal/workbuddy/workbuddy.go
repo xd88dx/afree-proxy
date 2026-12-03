@@ -405,6 +405,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 达标未领的；执行体在面板，间隔由 config schedule.task_sweep_* 控制。
 	sch.SetSweepRunner(pn.RunTaskSweepNow)
 	pn.SetGrowthConcurrency(cfg.Schedule.GrowthConcurrency)
+	// 面板「刷新模型」同时失效 /v1/models 的动态目录缓存（单向依赖：
+	// 装配层把 server 侧失效函数注入 panel）。
+	wbbridge.PanelSetModelsCacheInvalidator(wbbridge.ServerInvalidateModelsCache)
 
 	h := wbbridge.ServerNewHandler(wbbridge.ServerConfig{
 		Pool:         p,

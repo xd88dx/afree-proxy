@@ -254,6 +254,17 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## WorkBuddy
 
+### 2026-12-03 — 本地补丁：刷新模型同步失效 /v1/models 动态缓存
+
+- 现象：面板「刷新模型」只清 global 1h 缓存与面板快照，`server.dynamicModelsCache`
+  （/v1/models 的 CN/GL 目录，TTL 10min）不动，点完刷新对外目录仍可能旧 10 分钟。
+- 修复：`server/handler.go` 新增 `InvalidateDynamicModelsCache()`（清 ids/fetched/
+  负缓存）；`panel/panel.go` 增加 `SetServerModelsCacheInvalidator` 钩子并在
+  `modelsRefresh` 调用（panel 不能反向 import server，钩子由装配层注入）；
+  `internal/workbuddy/workbuddy.go` 装配点接线；`afree_bridge.go` 补两个别名。
+- 回归：`server/models_cache_invalidate_test.go`。
+- 两个 vendor 文件属上游跟踪文件（非整文件 PRESERVE），下次三方合并按本地补丁保留。
+
 ### 2026-12-03 — 本地补丁：新增身份默认禁用补齐两条路径
 
 - 四平台共同不变量“新增身份默认不参与路由”，WB 原有 `panel/login.go`、

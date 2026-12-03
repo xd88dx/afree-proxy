@@ -1094,6 +1094,13 @@ func APIModelList() []map[string]any {
 	if CatalogFeedOnly() {
 		free = FeedFreeModels(free)
 	}
+	return apiModelEntries(free)
+}
+
+// apiModelEntries 把模型快照装箱成对外条目。字段名是 snake_case 契约：
+// /v1/models 与面板 /admin/api/models 共用本函数（2026-12-03 收口；此前面板
+// 直接序列化 ModelInfo，camelCase 导致前端元数据标签全部读不到）。
+func apiModelEntries(free []*ModelInfo) []map[string]any {
 	out := make([]map[string]any, 0, len(free))
 	for _, m := range free {
 		item := map[string]any{

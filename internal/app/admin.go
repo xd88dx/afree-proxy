@@ -1542,16 +1542,12 @@ func handleAdminModels(w http.ResponseWriter, r *http.Request) {
 	// 对外提供模型目录——列出来也调不通。credentialsEnabled 供前端区分
 	// 「无凭据」（引导启用账号）与「目录为空」两种空态。
 	credentialsEnabled := platformHasRoutableCredential(platCline)
-	models := []*ModelInfo{}
-	if credentialsEnabled {
-		models = getFreeModels()
-		// 「仅展示插件免费」开关（2026-11-11 用户定）：插件 UI 的 FREE 组是
-		// 官方推荐位（recommended-models free 组）。开启后目录只列该组模型，
-		// 服务端过滤=数据事实生效；开关状态落盘 afree-config.json。
-		if globalClineCatalogFeedOnly() {
-			models = feedFreeModels(models)
-		}
-	}
+	// 用 APIModelList 而不是裸 getFreeModels：面板与 /v1/models 必须同一份
+	// snake_case 字段（context_length/max_output_tokens/metadata_source…）。
+	// 裸 ModelInfo 走 camelCase，前端 modelMetaTags 读不到，标签整块丢失
+	// （2026-12-03 审计实证）。APIModelList 内部同样执行可路由门控与
+	// CatalogFeedOnly 过滤，不会绕过既有语义。
+	models := cline.APIModelList()
 	panel.WriteAPI(w, http.StatusOK, panel.ApiResponse{Success: true, Data: map[string]any{
 		"models":             models,
 		"lastSync":           cline.LastSyncTime(),

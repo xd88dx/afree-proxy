@@ -1185,6 +1185,17 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 	return infos
 }
 
+// InvalidateDynamicModelsCache 清空 /v1/models 的动态目录缓存（含负缓存）。
+// 面板「刷新模型」按钮经注入的钩子调用——不回清这里，上游目录变更后对外
+// /v1/models 仍会给 dynamicModelsTTL 内的旧快照。
+func InvalidateDynamicModelsCache() {
+	dynamicModelsCache.Lock()
+	dynamicModelsCache.ids = nil
+	dynamicModelsCache.fetched = time.Time{}
+	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.Unlock()
+}
+
 // cachedModelsSnapshot 只读模型目录缓存（TTL 内快照）；缓存冷/空 → nil。
 // 不发起任何上游调用（hint 判定用：错误路径加一次 FetchModels 网络调用既拖慢
 // 错误响应、又污染上游调用语义）。
