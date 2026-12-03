@@ -2607,7 +2607,7 @@ function updateWorkbuddySummary() {
 }
 async function loadWorkbuddyAccounts() {
   const tbody = _('wbAccountsBody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="empty">Loading...</td></tr>';
+  if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="empty">Loading...</td></tr>';
   try {
     await loadProxyListCache();
     const [overview] = await Promise.all([wbCall('overview'), loadWorkbuddyProxyState()]);
@@ -2621,7 +2621,7 @@ async function loadWorkbuddyAccounts() {
       wbAccounts = [];
       renderWorkbuddyAccounts();
     } else if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="9" class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="11" class="empty">' + esc(T('failed_to_load_workbuddy_accounts') + e.message) + '</td></tr>';
     }
     updateWorkbuddySummary();
   }
