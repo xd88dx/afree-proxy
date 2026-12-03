@@ -7,11 +7,8 @@ import (
 	"strings"
 
 	"afree-proxy/internal/blacklist"
-	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
-	"afree-proxy/internal/traework"
-	"afree-proxy/internal/workbuddy"
-	"afree-proxy/internal/xhxwork"
+	"afree-proxy/internal/platform"
 )
 
 func RoutePlatformKeyOf(model string) string {
@@ -21,26 +18,10 @@ func RoutePlatformKeyOf(model string) string {
 		// Cline 裸名，再撞上可路由性闸报成"平台无可用凭据"，排查方向被带偏。
 		return ""
 	}
-	switch {
-	case strings.HasPrefix(model, workbuddy.WbRealmPrefixCN), strings.HasPrefix(model, workbuddy.WbRealmPrefixGlobal),
-		strings.HasPrefix(model, workbuddy.VendorRealmPrefixCN), strings.HasPrefix(model, workbuddy.VendorRealmPrefixGlobal):
-		return blacklist.PlatWorkBuddy
-	case strings.HasPrefix(model, "opcd:"), strings.HasPrefix(model, "zen:"):
-		// opcd: 现行前缀（2026-11-28 由 zen: 改名）；zen: 旧形态仅用于存量
-		// 数据/日志分类，对外请求面由目录闸硬切。
-		return blacklist.PlatZen
-	case strings.HasPrefix(model, "freepi:"):
-		return blacklist.PlatFreepi
-	case traework.IsPlatformModel(model):
-		return blacklist.PlatTraework
-	case xhxwork.IsPlatformModel(model):
-		return blacklist.PlatXhxwork
-	case loomy.IsPlatformModel(model):
-		return blacklist.PlatLoomy
-	case strings.HasPrefix(model, "cline:"):
-		// cline: 新对外前缀（2026-11-28 由 cline-free/ 改名）。cline-free/
-		// 旧形态与裸名一样落冒号分支之外的兜底（无冒号 → Cline）。
-		return blacklist.PlatCline
+	if kind := platform.MatchPrefix(model); kind != "" {
+		// 内置前缀归属收口到 platform.PrefixTable（P4-3）：前缀互斥已由
+		// TestPrefixTableIsDisjoint 证明，匹配顺序不影响结果。
+		return kind
 	}
 	if i := strings.IndexByte(model, ':'); i > 0 {
 		if p := other.PlatformByPrefix(model[:i]); p != nil {

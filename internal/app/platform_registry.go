@@ -53,7 +53,7 @@ func clineDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindCline,
 		LabelTxt:    "Cline",
-		Prefixes:    []string{"cline:", "cline-free/"},
+		Prefixes:    platform.PrefixesOf(platform.KindCline),
 		RuleKinds:   []string{"acc"},
 		ClearKey:    "clineAccounts",
 		ClearFn:     func() int { n, _ := clearPoolForDataDelete(); return n },
@@ -110,7 +110,7 @@ func workbuddyDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindWorkBuddy,
 		LabelTxt:    "WorkBuddy",
-		Prefixes:    []string{"wbcn:", "wbgb:", "cn:", "global:"},
+		Prefixes:    platform.PrefixesOf(platform.KindWorkBuddy),
 		RuleKinds:   []string{"wb"},
 		ClearKey:    "workbuddyAccounts",
 		ClearFn:     clearWorkbuddyAccountsForDataDelete,
@@ -144,7 +144,7 @@ func zenDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindZen,
 		LabelTxt:    "OpenCode",
-		Prefixes:    []string{"opcd:", "zen:"},
+		Prefixes:    platform.PrefixesOf(platform.KindZen),
 		RuleKinds:   []string{"key"},
 		ClearKey:    "opencodeKeys",
 		ClearFn:     clearOpenCodeKeysForDataDelete,
@@ -189,7 +189,7 @@ func freepiDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindFreepi,
 		LabelTxt:    "FreePI",
-		Prefixes:    []string{"freepi:"},
+		Prefixes:    platform.PrefixesOf(platform.KindFreepi),
 		RuleKinds:   []string{"freepi"},
 		ClearKey:    "freepiKeys",
 		ClearFn:     clearFreepiKeysForDataDelete,
@@ -219,7 +219,7 @@ func traeworkDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindTraework,
 		LabelTxt:    "TraeWork",
-		Prefixes:    []string{"twcn:", "twgb:"},
+		Prefixes:    platform.PrefixesOf(platform.KindTraework),
 		RuleKinds:   []string{"traework"},
 		ClearKey:    "traeworkAccounts",
 		ClearFn:     func() int { return clearMisakanoAccountsForDataDelete("traework") },
@@ -241,7 +241,7 @@ func xhxworkDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindXhxwork,
 		LabelTxt:    "XhxWork",
-		Prefixes:    []string{"stxhx:"},
+		Prefixes:    platform.PrefixesOf(platform.KindXhxwork),
 		RuleKinds:   []string{"xhxwork"},
 		ClearKey:    "xhxworkAccounts",
 		ClearFn:     func() int { return clearMisakanoAccountsForDataDelete("xhxwork") },
@@ -263,7 +263,7 @@ func loomyDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindLoomy,
 		LabelTxt:    "Loomy",
-		Prefixes:    []string{"loomy:"},
+		Prefixes:    platform.PrefixesOf(platform.KindLoomy),
 		RuleKinds:   []string{"loomy"},
 		ClearKey:    "loomyAccounts",
 		ClearFn:     func() int { return clearMisakanoAccountsForDataDelete("loomy") },

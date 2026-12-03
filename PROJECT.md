@@ -470,8 +470,8 @@ L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ 
 | 账号/凭据管理（后端） | 已做 | `internal/keypool` 统一 routing/routing-all/proxy/proxy-clear/delete 五端点；update/reorder/get/test 保留平台差异 |
 | 账号/凭据表（前端） | 已做 | `renderAccountTable` 统一行装配：六张表只声明列数组，空表 colspan 由列数派生（修掉 WB 11 列表写 colspan=10 的错位） |
 | 备份接线 | 已做（v4） | 平台数据在备份文件里只出现在 `platforms.<kind>` 段（`internal/backup/platforms.go` codec 表），`ConfigBackup` 具名字段已 `json:"-"`；版本只接受 4。新增平台 = 加一条 codec。`backup_wiring_test.go` / `backup_platforms_test.go` / `backup_roundtrip_test.go` 守卫 |
-| 分发链 | **待做** | chat/messages/responses 仍按平台硬编码顺序；registry 的 `Slice()` 尚未成为分发来源 |
-| 数据清空 | 已做（守卫） | `delete_all_data_test.go` 以 kind→计数字段登记表双向校验，新增平台漏接清理即 CI 红灯；另实跑空态删除校验响应结构。清理顺序（停池→删盘→重启）仍留在各 `clear*` 函数内，未改表驱动 |
+| 分发链 | 部分完成 | 前缀归属收口到 `platform.PrefixTable`（`gateway.RoutePlatformKeyOf` 查表、描述符前缀同源、前缀互斥有测试）；三处 handler 分发仍按平台选执行器（wb/zen 原生方言、traework 缓冲重试等能力差异，非顺序问题），见 PLATFORM-NORMALIZATION.md §7.5 |
+| 数据清空 | 已做（注册表驱动） | 各平台描述符挂 `ClearFn` + `ClearDataKey`，`handleAdminDeleteAllData` 遍历 registry；`TestDeleteAllDataDrivesNewPlatform` 用假平台证明不改 handler 也能被清理。顺序（停池→删盘→重启）留在各 `clear*` 内 |
 
 归一化原则：只统一“问法”和共享编排，各平台“答法”（凭据启用语义、模型命名空间、
 持久化形态、媒体可服务性等）保留在适配器内。
