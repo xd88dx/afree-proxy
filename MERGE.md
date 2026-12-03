@@ -612,6 +612,19 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：go build/vet 三模块全绿；全量 `go test -count=1` 无失败；`go test -race ./internal/app/` ok（39.9s）。
 - 基线 seal `833fee87d7ea`（上游 main）。
 
+### 2026-12-03 — 833fee87 → 0bd4cff8（27 提交，2 文件冲突 + 15 PRESERVE∩上游改动三方合并）
+
+- 上游 `misakano7545/workbuddy2api-panel`：模型限流页重构（#312 全局生效/仅观察、额度三层视图）、账号级 token 配额预过滤 + 6004 先换号/先换模型（#311 limit_order）、`/v1/models` 单列付费变体（#310 `paidId`，带 `paid_variant_of`；afree 经 `Server.ModelList()` 自动透出，前缀翻译不变）、延迟感知选号（#307 TTFB EWMA 乘性因子，新 `pool/latency.go`）、全池额度耗尽后降级 DeepSeek v4（#308）、模型规则积分线（#309）、入站 BOM 配置可读 + 代理探测超时默认 30s（hub#62/#63）、在途占满回 429 `pool_busy`（#316）、proxypool 启动预热与自检行不再算活跃上报失败（#317）、品牌词改写默认只作用身份消息（#318，`sanitize_brand_scope` 默认 all→identity）、国际版版本段 5.11.7/2.176.0 与出站形态对齐真机抓包、refresh 失败日志带死法标签、控制台写失败不中断日志链、Windows 托盘/统一桌面数据目录（#303，桌面专用，afree 不装配）。27 提交 158 文件 +14366/-811。
+- **无新配置键**（本轮 cmd/server/config.go 变化仅桌面 auth_dir 与注释；afree vendored config 包按既有拷贝段合并）。`modules/workbuddy2api/config.example.json` 吸收上游两处：删 `auth_dir`、`sanitize_brand_scope` all→identity（TestConfigExampleParses 绿）。
+- 冲突 2 文件手工并集：
+  - `config/config.go`（3 块）：上游 ClientVersion/CLI 注释更新 + 新 `LoginBindProxy`/`ProxyExitLookup`/`SanitizeBrandScope`（identity 默认）取 THEIRS；`ParseConfigInto` 入口 BOM 剥离（上游）与本地单值→CN/Global 迁移（`migrateModelRateFilterSplit`）并存（先剥 BOM 再迁移）。
+  - `panel/panel.go`（1 块）：上游付费变体列表块（#310）与本地「无错且空才 503、有错继续走 stale 回放」早退条件并集——保留本仓 stale 快照回放语义，不取上游 `len(out)==0` 直接 502。
+- PRESERVE∩上游改动 15 文件（panel/app.js、index.html、login.go、panel.go、pool/{entry,pick,pool_test,state}、scheduler/scheduler.go、server/handler.go、upstream/{client,desktop,global_models,headers}.go、loginsite/loginsite.go）：sync 脚本已是 `preserve=False` 直接三方合并，全部 0 冲突落库；本地补丁符号复核在位（handler `hold` 降级链、pick `UnableForce`、scheduler `WarnThrottled`、index.html 代理池导航 hidden、egress `doHTTP`/`ProxyFor`）。
+- 装配面判定：付费变体经 `Server.ModelList()` 自动进 afree `/v1/models`（无需新增装配）；BOM/探测超时/pool_busy/延迟选号/DeepSeek 降级/模型规则积分线全在 vendor 树内自洽；`sanitize_brand_scope` 默认改 identity 由 vendor `Default()` 生效（品牌词不再改写用户原文，#318）；`LoginBindProxy` 默认 true 在 afree 侧无消费方（不接 vendor ProxyPool、面板导航 hidden），inert。
+- 版本号：`WorkbuddyVersion` 2026.11.30-misakano+afree → 2026.12.03-misakano+afree，基线注释同步 0bd4cff8。
+- 验证：主仓 + 三 vendor module `go build`/`go vet` 全绿；`go test $GOALL -count=1` 零失败；`CGO_ENABLED=1 go test -race ./internal/app/` ok（41s）；gofmt 干净；i18n 正/反向与 endpoint 审计 0 缺口（156 路由）。
+- 基线 seal `0bd4cff8`（上游 main）。源树 main ff 至 misakano/main。
+
 ## loomy
 
 ### 2026-12-01 — 本地补丁：模型倍率筛选（vendored 注入，需求 4，参考 wb 同语义）
@@ -863,6 +876,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-03 — bddad619（0.6.28）→ b3f0ed24（0.6.30）（2 提交，纯版本推进）
+
+- 上游 `pingmike2/freepi-magpie-plugin` 两个提交均**纯版本 bump**（`index.mjs`/`package.json` 各 1 行：0.6.29、0.6.30），patch 核实无逻辑变更。
+- 吸收：`ClientVersion` 0.6.28 → 0.6.30（`internal/freepi/config.go`），注释同步改口——对齐参考插件当前版本，防服务端最低版本闸抬底（面板 `clientVersion` 覆盖机制不受影响）。
+- 验证：随本轮全量验证（三 module build/vet/test + race）全绿。
 
 ### 2026-11-30 — 上游协议取证（生产只读诊断）：/me 的 `lane` 字段与额度耗尽的三种形态（零代码改动）
 
@@ -921,6 +939,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-03 — 副线复核（opencode2api 零新提交；magpie 约 300+ 提交，1 项 zen 取证与跟进建议）
+
+- **opencode2api**：HEAD 仍 `fc7744a509`（2026-11-29），自 2026-11-30 基线零新提交，本次未涉及。
+- **magpie**（基线 `6be5a8ff`/2026-11-30 → `fd571383ed`/2026-12-03，约 300+ 提交）：绝大多数为 GUI/deck/会话/备份等与本仓无关面，按平台过滤后**零吸纳**；1 项与 zen 直接相关：
+  - `fd571383ed`「opencode: Zen free requests go as OpenCode 2.4.4 sends them」：OpenCode **2.4.3 起对 opencode.ai 网关的请求体一律 gzip**（上游 commit 1564bd56ea），2.4.4 真机抓包还带 12 个工具；**声明 ≥2.4.3 的 UA 却发未压缩体即被判非 OpenCode**（实测一条成功、之后 429 FreeUsageLimitError）。另 `retry-after-ms` 在 OpenCode/OpenAI/Anthropic SDK 中优先于 `Retry-After`，free 模型 429 应按该头停歇。
+  - 本仓现状：`zenNativeUA = opencode/latest/2.2.7/cli`（plain body，与 2.2.7 行为自洽），不落「高版本 UA + 未压缩体」的不一致面，**本次不改**。跟进建议（待可用性审计触发）：若免费层开始拒 2.2.7，升级需三项同做——UA 2.4.4、请求体 gzip、工具清单对齐 12 项，并让 429 的 `retry-after-ms` 优先于 `Retry-After` 参与冷却。
+  - 基线推进：magpie 记到 `fd571383ed`（2026-12-03）。
 
 ### 2026-11-30 — 副线复核（opencode2api 79277140→fc7744a509 6 提交零吸纳；Trae2api-cn / cline-proxy / trae vendor / freepi 插件零新提交）
 
