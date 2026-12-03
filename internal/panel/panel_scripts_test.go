@@ -106,4 +106,64 @@ func TestAccountTableRendererUnified(t *testing.T) {
 			t.Errorf("%s panel_tab.html still ships a static credential-table <thead>; header must come from heads", p)
 		}
 	}
+
+}
+
+// 三张 key 表（zen/other/freepi）的批量路由/清代理/保存必须共用一份实现：
+// 此前各写一份（相似度 0.87~0.94），改一处漏两处。这里断言共享实现存在、
+// 且三个平台入口只是薄壳。
+func TestKeyTableHelpersShared(t *testing.T) {
+	js := strings.Join(panelScriptBlocks(t), "\n")
+	for _, fn := range []string{
+		"function stageAllKeyRouting(",
+		"function stageClearKeyTableProxies(",
+		"async function saveKeyTableEdits(",
+		"const KEY_TABLE = {",
+	} {
+		if !strings.Contains(js, fn) {
+			t.Errorf("shared key-table helper missing: %s", fn)
+		}
+	}
+	// 每个平台入口只允许一行转发（函数体 <= 3 行）。
+	for _, fn := range []string{"stageAllKeysRouting", "stageAllOtherKeysRouting", "stageAllFreepiKeysRouting",
+		"stageClearZenKeyProxies", "stageClearOtherKeyProxies", "stageClearFreepiKeyProxies"} {
+		i := strings.Index(js, "function "+fn+"(")
+		if i < 0 {
+			t.Errorf("%s missing", fn)
+			continue
+		}
+		n, ok := functionBodyLines(js, fn)
+		if !ok {
+			t.Errorf("%s body not found", fn)
+			continue
+		}
+		if n > 5 {
+			t.Errorf("%s is %d lines, want a thin wrapper (<=5)", fn, n)
+		}
+	}
+}
+
+// functionBodyLines 按花括号配对统计一个顶层函数的行数（不含其后注释）。
+func functionBodyLines(js, fn string) (int, bool) {
+	i := strings.Index(js, "function "+fn+"(")
+	if i < 0 {
+		return 0, false
+	}
+	k := strings.Index(js[i:], "{")
+	if k < 0 {
+		return 0, false
+	}
+	depth := 0
+	for j := i + k; j < len(js); j++ {
+		switch js[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.Count(js[i:j], "\n") + 1, true
+			}
+		}
+	}
+	return 0, false
 }

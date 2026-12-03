@@ -1160,6 +1160,68 @@ function renderAccountTable(tb, columns, rows, opts) {
       columns.map(c => c.cell(r, i, ctx)).join('') + '</tr>';
   }).join('');
 }
+// ===== key 表暂存/保存共享实现（2026-12-04）=====
+// zen/other/freepi 三张 key 表的「批量路由暂存 / 清代理暂存 / 保存」此前
+// 各写一份（相似度 0.87~0.94），差异只有 tbody、data-eg、路由属性名、
+// 快照表、接口前缀与 slug。这里收成一份，平台用 KEY_TABLE 声明差异。
+const KEY_TABLE = {
+  key:    { body: 'ocKeysBody',    eg: 'key',    attr: 'data-zr',  snap: () => keySnapshot,      api: '/opencode/keys', slug: () => '' },
+  other:  { body: 'otherKeysBody', eg: 'other',  attr: 'data-otr', snap: () => otherKeySnapshot, api: '/other/keys',    slug: () => (currentOtherPlatform() || {}).slug || '' },
+  freepi: { body: 'freepiKeysBody', eg: 'freepi', attr: 'data-fr', snap: () => freepiKeySnapshot, api: '/freepi/keys',   slug: () => '' },
+};
+function stageAllKeyRouting(plat, enabled) {
+  const spec = KEY_TABLE[plat];
+  let staged = 0, same = 0;
+  document.querySelectorAll('#' + spec.body + ' input[' + spec.attr + ']').forEach(cb => {
+    const snap = spec.snap()[cb.dataset[spec.attr.slice(5)]];
+    if (snap && snap.routing === enabled) { same++; return; }
+    cb.checked = enabled;
+    markRowDirty(cb.closest('tr'), plat);
+    staged++;
+  });
+  stageBatchResult(staged, same, 0);
+}
+function stageClearKeyTableProxies(plat) {
+  const spec = KEY_TABLE[plat];
+  document.querySelectorAll('#' + spec.body + ' tr').forEach(row => {
+    if (!row.querySelector('.eg-input[data-eg="' + spec.eg + '"][data-slot="main"]')) return;
+    let dirty = stageRowBindingClear(row, plat);
+    const cb = row.querySelector('input[' + spec.attr + ']');
+    if (cb && cb.checked) { cb.checked = false; dirty = true; }
+    if (dirty) markRowDirty(row, plat);
+  });
+}
+async function saveKeyTableEdits(plat, reload) {
+  const spec = KEY_TABLE[plat];
+  const rows = [...document.querySelectorAll('#' + spec.body + ' tr')].filter(r => r.querySelector('.eg-input'));
+  let changed = 0, failed = 0;
+  for (const row of rows) {
+    const mainInput = row.querySelector('.eg-input[data-eg="' + spec.eg + '"][data-slot="main"]');
+    const index = Number(mainInput.dataset.egid);
+    const main = mainInput.dataset.value || '';
+    const rcb = row.querySelector('input[' + spec.attr + ']');
+    const snap = spec.snap()[index] || { main: '', backup: '', routing: true };
+    const backup = row.querySelector('.eg-input[data-eg="' + spec.eg + '"][data-slot="backup"]')?.dataset.value ?? snap.backup;
+    const slug = spec.slug();
+    const extra = slug ? { slug: slug } : {};
+    try {
+      if (main !== snap.main || backup !== snap.backup) {
+        await api('POST', spec.api + '/proxy', Object.assign({ index: index, main: main, backup: backup }, extra));
+      }
+      if (rcb && rcb.checked !== snap.routing) {
+        await api('POST', spec.api + '/routing', Object.assign({ index: index, enabled: rcb.checked }, extra));
+      }
+      if (main !== snap.main || backup !== snap.backup || (rcb && rcb.checked !== snap.routing)) changed++;
+      row.classList.remove('tr-dirty');
+    } catch (e) { failed++; }
+  }
+  clearDirtyMarks(spec.body, spec.body.replace('Body', '') + 'SaveBtn');
+  if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
+  else if (!changed) toast(T('no_changes_to_save'), 'info');
+  else toast(T('saved'), 'success');
+  reload();
+}
+
 // ========== i18n（English / 简体中文） ==========
 // 机制：I18N 按 key→{en,zh} 对照（将来加德语只需在 LANGS 追加 'de' 并在
 // 各词条加 de 列，lookup 逻辑不动）。静态文案用 data-i18n="key" 标记；
@@ -4683,16 +4745,8 @@ async function batchTestAccounts() {
 
 function stageClearZenKeyProxies() {
   if (!confirm(T('clear_proxy_bindings_on_all_keys_and_disable_rou'))) return;
-  document.querySelectorAll('#ocKeysBody tr').forEach(row => {
-    const main = row.querySelector('.eg-input[data-eg="key"][data-slot="main"]');
-    if (!main) return;
-    let dirty = stageRowBindingClear(row, 'key');
-    const cb = row.querySelector('input[data-zr]');
-    if (cb && cb.checked) { cb.checked = false; dirty = true; }
-    if (dirty) markRowDirty(row, 'key');
-  });
+  return stageClearKeyTableProxies('key');
 }
-
 
 // ========== 出口绑定联想下拉（combobox） ==========
 // 选项固定为 全局 / 直连，其后是代理池按输入联想。联想阈值：有效字符 ≥3
@@ -4701,6 +4755,7 @@ function stageClearZenKeyProxies() {
 const EGRESS_DIRECT = 'direct';
 // 代理展示名：优先别名（URL 的 #fragment 随行持久化），无别名时打码凭据段。
 // 绑定下拉、冷却状态等只显示别名，不暴露完整地址。
+
 function egLabel(v) {
   if (!v) return T('global');
   if (v === EGRESS_DIRECT) return T('direct');
@@ -6212,42 +6267,11 @@ function renderOcKeyStates(ks) {
 }
 
 function stageAllKeysRouting(enabled) {
-  let staged = 0, same = 0;
-  document.querySelectorAll('#ocKeysBody input[data-zr]').forEach(cb => {
-    const snap = keySnapshot[parseInt(cb.dataset.zr, 10)];
-    if (snap && snap.routing === enabled) { same++; return; }
-    cb.checked = enabled;
-    markRowDirty(cb.closest('tr'), 'key');
-    staged++;
-  });
-  stageBatchResult(staged, same, 0);
+  return stageAllKeyRouting('key', enabled);
 }
+
 async function saveKeyEdits() {
-  const rows = [...document.querySelectorAll('#ocKeysBody tr')].filter(r => r.querySelector('.eg-input'));
-  let changed = 0, failed = 0;
-  for (const row of rows) {
-    const mainInput = row.querySelector('.eg-input[data-eg="key"][data-slot="main"]');
-    const idx = parseInt(mainInput.dataset.egid, 10);
-    const main = mainInput.dataset.value || '';
-    const rcb = row.querySelector('input[data-zr]');
-    const snap = keySnapshot[idx] || { main: '', backup: '', routing: true };
-    const backup = row.querySelector('.eg-input[data-eg="key"][data-slot="backup"]')?.dataset.value ?? snap.backup;
-    try {
-      if (main !== snap.main || backup !== snap.backup) {
-        await api('POST', '/opencode/keys/proxy', { index: idx, main: main, backup: backup });
-      }
-      if (rcb && rcb.checked !== snap.routing) {
-        await api('POST', '/opencode/keys/routing', { index: idx, enabled: rcb.checked });
-      }
-      if (main !== snap.main || backup !== snap.backup || (rcb && rcb.checked !== snap.routing)) changed++;
-      row.classList.remove('tr-dirty');
-    } catch (e) { failed++; }
-  }
-  clearDirtyMarks('ocKeysBody', 'ocKeysSaveBtn');
-  if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
-  else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved'), 'success');
-  loadOcConfig();
+  return saveKeyTableEdits('key', () => loadOcConfig());
 }
 
 // 复位：丢弃 key 表的全部暂存修改，按上次保存的状态重绘
@@ -7841,56 +7865,16 @@ function renderOtherKeys(ks) {
 }
 
 function stageAllOtherKeysRouting(enabled) {
-  let staged = 0, same = 0;
-  document.querySelectorAll('#otherKeysBody input[data-otr]').forEach(cb => {
-    const snap = otherKeySnapshot[cb.dataset.otr];
-    if (snap && snap.routing === enabled) { same++; return; }
-    cb.checked = enabled;
-    markRowDirty(cb.closest('tr'), 'other');
-    staged++;
-  });
-  stageBatchResult(staged, same, 0);
+  return stageAllKeyRouting('other', enabled);
 }
+
 // 清空代理（暂存）：全部 key 清绑定 + 路由全部禁用，与 Other 页同语义
 function stageClearOtherKeyProxies() {
-  document.querySelectorAll('#otherKeysBody tr').forEach(row => {
-    const main = row.querySelector('.eg-input[data-eg="other"][data-slot="main"]');
-    if (!main) return;
-    let dirty = stageRowBindingClear(row, 'other');
-    const cb = row.querySelector('input[data-otr]');
-    if (cb && cb.checked) { cb.checked = false; dirty = true; }
-    if (dirty) markRowDirty(row, 'other');
-  });
+  return stageClearKeyTableProxies('other');
 }
 
 async function saveOtherKeyEdits() {
-  const p = currentOtherPlatform();
-  if (!p) return;
-  const rows = [...document.querySelectorAll('#otherKeysBody tr')].filter(r => r.querySelector('.eg-input'));
-  let changed = 0, failed = 0;
-  for (const row of rows) {
-    const mainInput = row.querySelector('.eg-input[data-eg="other"][data-slot="main"]');
-    const index = Number(mainInput.dataset.egid);
-    const main = mainInput.dataset.value || '';
-    const rcb = row.querySelector('input[data-otr]');
-    const snap = otherKeySnapshot[index] || { main: '', backup: '', routing: true };
-    const backup = row.querySelector('.eg-input[data-eg="other"][data-slot="backup"]')?.dataset.value ?? snap.backup;
-    try {
-      if (main !== snap.main || backup !== snap.backup) {
-        await api('POST', '/other/keys/proxy', { slug: p.slug, index: index, main: main, backup: backup });
-      }
-      if (rcb && rcb.checked !== snap.routing) {
-        await api('POST', '/other/keys/routing', { slug: p.slug, index: Number(rcb.dataset.otr), enabled: rcb.checked });
-      }
-      if (main !== snap.main || backup !== snap.backup || (rcb && rcb.checked !== snap.routing)) changed++;
-      row.classList.remove('tr-dirty');
-    } catch (e) { failed++; }
-  }
-  clearDirtyMarks('otherKeysBody', 'otherKeysSaveBtn');
-  if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
-  else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved'), 'success');
-  loadOtherConfig(); loadStats();
+  return saveKeyTableEdits('other', () => { loadOtherConfig(); loadStats(); });
 }
 
 function resetOtherKeyEdits() {
@@ -9219,55 +9203,16 @@ function renderFreepiKeys(ks) {
 }
 
 function stageAllFreepiKeysRouting(enabled) {
-  let staged = 0, same = 0;
-  document.querySelectorAll('#freepiKeysBody input[data-fr]').forEach(cb => {
-    const snap = freepiKeySnapshot[cb.dataset.fr];
-    if (snap && snap.routing === enabled) { same++; return; }
-    cb.checked = enabled;
-    markRowDirty(cb.closest('tr'), 'freepi');
-    staged++;
-  });
-  stageBatchResult(staged, same, 0);
+  return stageAllKeyRouting('freepi', enabled);
 }
 
 // 清空代理（暂存）：全部 key 清绑定 + 路由全部禁用（暂存语义，随 Save 生效）
 function stageClearFreepiKeyProxies() {
-  document.querySelectorAll('#freepiKeysBody tr').forEach(row => {
-    const main = row.querySelector('.eg-input[data-eg="freepi"][data-slot="main"]');
-    if (!main) return;
-    let dirty = stageRowBindingClear(row, 'freepi');
-    const cb = row.querySelector('input[data-fr]');
-    if (cb && cb.checked) { cb.checked = false; dirty = true; }
-    if (dirty) markRowDirty(row, 'freepi');
-  });
+  return stageClearKeyTableProxies('freepi');
 }
 
 async function saveFreepiKeyEdits() {
-  const rows = [...document.querySelectorAll('#freepiKeysBody tr')].filter(r => r.querySelector('.eg-input'));
-  let changed = 0, failed = 0;
-  for (const row of rows) {
-    const mainInput = row.querySelector('.eg-input[data-eg="freepi"][data-slot="main"]');
-    const index = Number(mainInput.dataset.egid);
-    const main = mainInput.dataset.value || '';
-    const rcb = row.querySelector('input[data-fr]');
-    const snap = freepiKeySnapshot[index] || { main: '', backup: '', routing: true };
-    const backup = row.querySelector('.eg-input[data-eg="freepi"][data-slot="backup"]')?.dataset.value ?? snap.backup;
-    try {
-      if (main !== snap.main || backup !== snap.backup) {
-        await api('POST', '/freepi/keys/proxy', { index: index, main: main, backup: backup });
-      }
-      if (rcb && rcb.checked !== snap.routing) {
-        await api('POST', '/freepi/keys/routing', { index: Number(rcb.dataset.fr), enabled: rcb.checked });
-      }
-      if (main !== snap.main || backup !== snap.backup || (rcb && rcb.checked !== snap.routing)) changed++;
-      row.classList.remove('tr-dirty');
-    } catch (e) { failed++; }
-  }
-  clearDirtyMarks('freepiKeysBody', 'freepiKeysSaveBtn');
-  if (failed) toast(T('save_failed_for') + failed + T('account_s'), 'error');
-  else if (!changed) toast(T('no_changes_to_save'), 'info');
-  else toast(T('saved'), 'success');
-  loadFreepiConfig(); loadStats();
+  return saveKeyTableEdits('freepi', () => { loadFreepiConfig(); loadStats(); });
 }
 
 function resetFreepiKeyEdits() {
