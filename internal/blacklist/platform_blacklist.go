@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/platform"
 )
 
 // ============================================================================
@@ -70,10 +71,10 @@ func FlushPlatformBan() {
 }
 
 // PlatformBanKeyValid 校验封禁键：基础平台或存在的 Other 子平台
-// （other:<slug>）。未知键拒绝——拼写错误静默入库等于封了个寂寞。
+// （other:<slug>）。基础平台合法性由描述符声明（BanKeyAllowed），不再硬编码
+// 列表；未知键拒绝——拼写错误静默入库等于封了个寂寞。
 func PlatformBanKeyValid(key string) bool {
-	switch key {
-	case PlatCline, PlatZen, PlatWorkBuddy, PlatFreepi, PlatTraework, PlatXhxwork, PlatLoomy:
+	if p, ok := platform.Default.Lookup(key).(platform.BanKeyProvider); ok && p.BanKeyAllowed() {
 		return true
 	}
 	if slug, ok := strings.CutPrefix(key, "other:"); ok && slug != "" {

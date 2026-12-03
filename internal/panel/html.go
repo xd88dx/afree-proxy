@@ -3876,7 +3876,28 @@ function proxyRateSet(match, rate) {
 // 下拉行右侧展示的最近在线率：无样本返回 null（不标注）。底色按每 20%
 // 一档共五档（见 proxyRateTier），替代旧"低率标红"的单档口径。
 // eg 表单的 data-eg 值 → 出口冷却的平台 kind（acc/key 是历史字段名，其余同名）。
-const EG_KIND_TO_PK = { acc: 'cline', key: 'zen', wb: 'wb', other: 'other', freepi: 'freepi', traework: 'traework', xhxwork: 'xhxwork', loomy: 'loomy' };
+// ===== 平台单一事实表（2026-12-03 前端归一化）=====
+// 此前 6 张表各自硬编码平台清单/标签/表格 id（EG_KIND_TO_PK / BIND_TBODY /
+// REORDER_KINDS / REORDER_PLATFORMS / BLACKLIST_PLATFORM_LABEL /
+// PLATFORM_BAN_BASE），新增平台要逐张补、漏一张就少一个页签或一行菜单。
+// 现在只维护本表，其余全部派生。字段：
+//   key    面板内部键（历史命名：acc=cline、key=zen、wb=workbuddy）
+//   kind   后端平台键（备份/接口）
+//   keep   KeepEnabled 备份键（与后端 "wb" 等保持一致）
+//   ban    整平台封禁键（workbuddy 与面板键不同名）
+//   tbody  该平台账号/凭据表 id
+const PLATFORM_SPECS = [
+  { key: 'acc',      kind: 'cline',     label: 'Cline',     keep: 'cline',     ban: 'cline',     tbody: '#accountTableBody' },
+  { key: 'freepi',   kind: 'freepi',    label: 'FreePI',    keep: 'freepi',    ban: 'freepi',    tbody: '#freepiKeysBody' },
+  { key: 'key',      kind: 'zen',       label: 'OpenCode',  keep: 'zen',       ban: 'zen',       tbody: '#ocKeysBody' },
+  { key: 'wb',       kind: 'wb',        label: 'WorkBuddy', keep: 'wb',        ban: 'workbuddy', tbody: '#wbAccountsBody' },
+  { key: 'loomy',    kind: 'loomy',     label: 'Loomy',     keep: 'loomy',     ban: 'loomy',     tbody: '#loomyAccountsBody' },
+  { key: 'xhxwork',  kind: 'xhxwork',   label: 'XhxWork',   keep: 'xhxwork',   ban: 'xhxwork',   tbody: '#xhxworkAccountsBody' },
+  { key: 'traework', kind: 'traework',  label: 'TraeWork',  keep: 'traework',  ban: 'traework',  tbody: '#traeworkAccountsBody' },
+  { key: 'other',    kind: 'other',     label: 'Other',     keep: 'other',     ban: null,        tbody: '#otherKeysBody' }
+];
+const PLATFORM_BY_KEY = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s]));
+const EG_KIND_TO_PK = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s.kind]));
 // proxyRecentRate 出口的最近在线率徽章。kind = 调用方所在平台（eg 的 data-eg
 // 值，可空）：平台级冷却**只影响对应平台**的徽章——wb 被冷却时，wb 页显示 ∞，
 // cline 页照常显示真实在线率（cline 用它是正常的）；无平台上下文（代理池
@@ -3963,7 +3984,7 @@ function stageRowBindingClear(row, kind) {
 }
 
 // 各凭据页的表格容器（键 -> tbody 选择器），一键代理按页取行。
-const BIND_TBODY = { acc: '#accountTableBody', key: '#ocKeysBody', wb: '#wbAccountsBody', other: '#otherKeysBody', freepi: '#freepiKeysBody', traework: '#traeworkAccountsBody', xhxwork: '#xhxworkAccountsBody', loomy: '#loomyAccountsBody' };
+const BIND_TBODY = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s.tbody])); // 派生自 PLATFORM_SPECS
 
 // 一键代理：按行序把主代理依次绑定为 [直连, 代理池第1项, 代理池第2项, ...]。
 // 仅暂存——与 Enable/Disable all、Clear bindings 同一口径，必须点 Save 才落盘。
@@ -4025,21 +4046,12 @@ function stageProxiesByOrder(kind) {
 // 按各表行序从上到下依次回填。重选后逐平台自动调用既有保存函数落盘。
 // 注意：懒加载 —— 各平台表格仅在访问过对应页后渲染，重排前先逐类加载；
 // 自动保存会连带保存所选平台各表所有未落盘的暂存改动。
-const REORDER_KINDS = ['acc', 'wb', 'key', 'other', 'freepi', 'traework', 'xhxwork', 'loomy']; // 逐平台处理序（历史序，非展示序；平台间互不依赖）
+const REORDER_KINDS = PLATFORM_SPECS.map(s => s.key); // 逐平台处理序（派生，平台间互不依赖）
 // 弹窗平台行展示序 = REORDER_PLATFORMS（下方，菜单单一口径序），与本数组无关。
 // 平台展示顺序单一口径：Cline → FreePI → OpenCode → WorkBuddy → Loomy →
 // XhxWork → TraeWork → Other（2026-12-01 用户定）。排除规则卡片与批量追加
-// 排除共用。
-const REORDER_PLATFORMS = [
-  { key: 'acc', label: 'Cline' },
-  { key: 'freepi', label: 'FreePI' },
-  { key: 'key', label: 'OpenCode' },
-  { key: 'wb', label: 'WorkBuddy' },
-  { key: 'loomy', label: 'Loomy' },
-  { key: 'xhxwork', label: 'XhxWork' },
-  { key: 'traework', label: 'TraeWork' },
-  { key: 'other', label: 'Other' }
-];
+// 排除共用。2026-12-03：改为从 PLATFORM_SPECS 派生（顺序即该表顺序）。
+const REORDER_PLATFORMS = PLATFORM_SPECS.map(s => ({ key: s.key, label: s.label }));
 const REORDER_LOADERS = { acc: loadAccounts, key: loadOcConfig, wb: ensureWorkbuddyConsole,
                           other: loadOtherConfig, freepi: loadFreepiConfig,
                           traework: () => loadMisakanoAccounts('traework'), xhxwork: () => loadMisakanoAccounts('xhxwork'), loomy: () => loadMisakanoAccounts('loomy') };
@@ -4954,16 +4966,26 @@ function onImportFileChange(event) {
 function impKeepRowsFor(parsed) {
   const rows = [];
   const has = a => Array.isArray(a) && a.length > 0;
-  if (has(parsed.accounts)) rows.push({ key: 'cline', label: 'Cline' });
-  if (has(parsed.zen && parsed.zen.keys)) rows.push({ key: 'zen', label: 'OpenCode' });
-  if (parsed.workbuddy && parsed.workbuddy.authFiles && Object.keys(parsed.workbuddy.authFiles).length > 0) rows.push({ key: 'wb', label: 'WorkBuddy' });
-  (parsed.other && Array.isArray(parsed.other.platforms) ? parsed.other.platforms : []).forEach(p => {
-    if (p && p.slug && has(p.keys)) rows.push({ key: 'other:' + p.slug, label: p.name || p.slug });
+  // 派生自主表：keep 键 → 该平台在备份里的段存在性判据。
+  // Other 子平台逐行（key 用 "other:<slug>"，与后端 KeepEnabled 对齐）。
+  const present = {
+    cline: has(parsed.accounts),
+    zen: has(parsed.zen && parsed.zen.keys),
+    wb: !!(parsed.workbuddy && parsed.workbuddy.authFiles && Object.keys(parsed.workbuddy.authFiles).length > 0),
+    freepi: has(parsed.freepi && parsed.freepi.keys),
+    traework: !!(parsed.traeworkAccounts && Object.keys(parsed.traeworkAccounts).length > 0),
+    xhxwork: !!(parsed.xhxworkAccounts && Object.keys(parsed.xhxworkAccounts).length > 0),
+    loomy: !!(parsed.loomyAccounts && Object.keys(parsed.loomyAccounts).length > 0)
+  };
+  PLATFORM_SPECS.forEach(s => {
+    if (s.key === 'other') {
+      (parsed.other && Array.isArray(parsed.other.platforms) ? parsed.other.platforms : []).forEach(p => {
+        if (p && p.slug && has(p.keys)) rows.push({ key: 'other:' + p.slug, label: p.name || p.slug });
+      });
+      return;
+    }
+    if (present[s.keep]) rows.push({ key: s.keep, label: s.label });
   });
-  if (parsed.freepi && has(parsed.freepi.keys)) rows.push({ key: 'freepi', label: 'FreePI' });
-  if (parsed.traeworkAccounts && Object.keys(parsed.traeworkAccounts).length > 0) rows.push({ key: 'traework', label: 'TraeWork' });
-  if (parsed.xhxworkAccounts && Object.keys(parsed.xhxworkAccounts).length > 0) rows.push({ key: 'xhxwork', label: 'xhxwork' });
-  if (parsed.loomyAccounts && Object.keys(parsed.loomyAccounts).length > 0) rows.push({ key: 'loomy', label: 'loomy' });
   return rows;
 }
 
@@ -5463,12 +5485,9 @@ async function loadModels() {
 // Test = 用该平台第一个启用凭据发一次真实请求；Unblock = 只移出名单，
 // 后续同样的上游错误会再次自动封禁（手动封禁解禁后不会自动恢复）。
 // 顺序与左侧导航菜单一致（Cline → FreePI → OpenCode → WorkBuddy → Other）。
-const BLACKLIST_PLATFORM_LABEL = {
-  cline: 'Cline', freepi: 'FreePI', zen: 'OpenCode',
-  workbuddy: 'WorkBuddy',
-  loomy: 'Loomy', xhxwork: 'XhxWork', traework: 'TraeWork',
-  other: 'Other'
-};
+const BLACKLIST_PLATFORM_LABEL = Object.fromEntries(
+  PLATFORM_SPECS.filter(s => s.ban).map(s => [s.ban, s.label])
+); // 派生自 PLATFORM_SPECS（封禁键 → 展示名）
 // 已拉黑模型 ID 集合（对外 ID，如 wbgb:gpt-6-luna）。设置页各模型块渲染前
 // 统一过滤——黑名单的语义是「不再对外提供」，不能只过滤 /v1/models 而把
 // 设置页列表漏掉（此前 wb 块走 /admin/workbuddy/api/models 没过滤）。
@@ -5750,15 +5769,7 @@ const refreshWbModels = btn => refreshCatalog(btn, { label: 'WorkBuddy', wb: tru
 // 长输入框 + chips（与代理排除规则卡片同款 tagbox 样式）+ 右侧「确认」按钮：
 // 点选/去选只改暂存集（platformBansStaged），点「确认」一次性算差集批量下发
 // （新增 → ban，取消 → unban）后统一落盘；chip 的 × 也只是取消暂存。
-const PLATFORM_BAN_BASE = [
-  { key: 'cline', label: 'Cline' },
-  { key: 'freepi', label: 'FreePI' },
-  { key: 'zen', label: 'OpenCode' },
-  { key: 'workbuddy', label: 'WorkBuddy' },
-  { key: 'loomy', label: 'Loomy' },
-  { key: 'xhxwork', label: 'XhxWork' },
-  { key: 'traework', label: 'TraeWork' }
-];
+const PLATFORM_BAN_BASE = PLATFORM_SPECS.filter(s => s.ban).map(s => ({ key: s.ban, label: s.label })); // 派生：顺序即 PLATFORM_SPECS
 let platformBans = new Set();       // 服务器已落盘的封禁集
 let platformBansStaged = new Set(); // 面板暂存集（点「确认」才下发）
 async function loadPlatformBans() {

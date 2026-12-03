@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/platform"
 )
 
 const (
@@ -169,21 +170,7 @@ func failoverBindingsFor(ruleKind string) FailoverBindings {
 // ruleKindsFor 冷却 kind → 排除规则 kind 列表。other 展开为全部子平台；
 // 无法映射的 kind 返回 false（保守不触发）。
 func ruleKindsFor(cooldownKind string) ([]string, bool) {
-	switch cooldownKind {
-	case KindCline:
-		return []string{"acc"}, true
-	case KindZen:
-		return []string{"key"}, true
-	case KindWb:
-		return []string{"wb"}, true
-	case KindFreepi:
-		return []string{"freepi"}, true
-	case KindTraework, KindXhxwork, KindLoomy:
-		// misakano 三平台（2026-12-02 审计补）：出口差分判定放行到统一链路，
-		// 占位适配器（Pairs 恒空/Rebind no-op）按既有语义跳过修复段、保留
-		// 排除段消费；此前 kind 无映射直接返回，三平台出口故障不进判定。
-		return []string{cooldownKind}, true
-	case KindOther:
+	if cooldownKind == KindOther {
 		failoverMu.Lock()
 		fn := otherRuleKindsFn
 		failoverMu.Unlock()
@@ -195,6 +182,11 @@ func ruleKindsFor(cooldownKind string) ([]string, bool) {
 			return nil, false
 		}
 		return slugs, true
+	}
+	// 平台事实收口在 platform 包（规则键 ↔ 平台键别名），共享层不再维护
+	// 映射表；other 子平台动态展开见下。
+	if kinds, ok := platform.RuleKindsFor(cooldownKind); ok {
+		return kinds, true
 	}
 	return nil, false
 }

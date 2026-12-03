@@ -1,183 +1,358 @@
 package app
 
 import (
+	"context"
+	"strings"
+
+	"afree-proxy/internal/cline"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/platform"
 	"afree-proxy/internal/traework"
+	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/xhxwork"
+	"afree-proxy/internal/zen"
 )
 
 // ============================================================================
-// 平台注册表装配（2026-11-17 结构重构 P3 第一步）
+// 平台注册表装配（2026-12-03 Phase 2 归一化）
 //
-// 五平台以 Platform 适配器注册进 registry，共享层（platform_routability/
-// platform_blacklist 等）逐步改查 registry——共享层不再 switch 各平台符号，
-// 新平台注册即接入。适配器是既有判定函数的薄包装，行为逐字节等价：
-// 各平台"凭据启用"语义不变（见 platform_routability.go 顶部口径表）。
+// 每个平台注册一个 platform.Descriptor，把共享层要问的能力点（可路由/目录/
+// 走池开关/探测/出口规则 kind/别名与封禁键合法性）收口到一张表。共享层只查
+// registry，不再逐平台 switch——新增平台只改这里 + platform.Kind 常量。
 //
-// other 子平台是动态多实例：每个 slug 一个 "other:<slug>" 复合键。子平台
-// 增删时 ReconcileOtherPlatforms 按当前配置重建注册（静态注册只做一次的
-// 模型对动态子平台不成立）。
+// other 子平台是动态多实例：每个 slug 一个 "other:<slug>" 复合键，子平台增删
+// 时 ReconcileOtherPlatforms 整表重建；另注册一个父键 "other" 承载走池开关/
+// 探测/目录聚合（封禁与别名不允许父键，见 Descriptor 标志位）。
 // ============================================================================
 
-// platformRegistry 全局注册表（装配根唯一实例）。
-var platformRegistry = platform.NewRegistry()
+// platformRegistry 指向 platform.Default：app 与共享层共用同一张表，避免两套
+// 注册表漂移（此前共享层拿不到 registry，只能各自 switch）。
+var platformRegistry = platform.Default
 
-// ---- 静态平台适配器（other 走动态注册）----
+func init() {
+	registerStaticPlatformsInto(platformRegistry)
+}
 
-type clinePlatform struct{}
+func registerStaticPlatformsInto(r *platform.Registry) {
+	r.Register(clineDescriptor())
+	r.Register(workbuddyDescriptor())
+	r.Register(zenDescriptor())
+	r.Register(freepiDescriptor())
+	r.Register(traeworkDescriptor())
+	r.Register(xhxworkDescriptor())
+	r.Register(loomyDescriptor())
+	r.Register(otherParentDescriptor())
+}
 
-func (clinePlatform) Kind() string { return platform.KindCline }
-func (clinePlatform) Routable() bool {
-	p := loadPool()
-	poolMu.Lock()
-	defer poolMu.Unlock()
-	for _, a := range p.Accounts {
-		if a != nil && accountStatusLocked(a) == "active" && accountPoolEnabled(a) {
-			return true
+// ---- Cline ----
+
+func clineDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindCline,
+		LabelTxt:    "Cline",
+		Prefixes:    []string{"cline:", "cline-free/"},
+		RuleKinds:   []string{"acc"},
+		ClearKey:    "clineAccounts",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn: func() bool {
+			p := loadPool()
+			poolMu.Lock()
+			defer poolMu.Unlock()
+			for _, a := range p.Accounts {
+				if a != nil && accountStatusLocked(a) == "active" && accountPoolEnabled(a) {
+					return true
+				}
+			}
+			return false
+		},
+		EntriesFn: func() []map[string]any { return apiModelList() },
+		UseProxiesFn: func() *bool {
+			p := cline.LoadPool()
+			cline.PoolMu.Lock()
+			v := p.UseProxies
+			cline.PoolMu.Unlock()
+			if v == nil {
+				return nil
+			}
+			copied := *v
+			return &copied
+		},
+		SetUseProxiesFn: func(v *bool) {
+			cline.MutateConfig(func(p *cline.AccountPool) { p.UseProxies = v })
+		},
+		ProbeFn: func(ctx context.Context, model string) (map[string]any, string) {
+			p := loadPool()
+			poolMu.Lock()
+			var acc *Account
+			for _, a := range p.Accounts {
+				if a != nil && accountStatusLocked(a) == "active" && accountPoolEnabled(a) {
+					acc = a
+					break
+				}
+			}
+			poolMu.Unlock()
+			if acc == nil {
+				return map[string]any{"ok": false, "model": model, "error": "no enabled cline account"}, "error"
+			}
+			return testAccount(ctx, acc)
+		},
+	}
+}
+
+// ---- WorkBuddy ----
+
+func workbuddyDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindWorkBuddy,
+		LabelTxt:    "WorkBuddy",
+		Prefixes:    []string{"wbcn:", "wbgb:", "cn:", "global:"},
+		RuleKinds:   []string{"wb"},
+		ClearKey:    "workbuddyAccounts",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn: func() bool {
+			if *workbuddySub == nil || (*workbuddySub).Pool == nil {
+				return false
+			}
+			return len((*workbuddySub).Pool.AvailableUIDs()) > 0
+		},
+		EntriesFn: func() []map[string]any { return gateway.WorkbuddyModelEntries() },
+		UseProxiesFn: func() *bool {
+			return workbuddy.WkbdConfigUseProxies()
+		},
+		SetUseProxiesFn: func(v *bool) {
+			workbuddy.MutateWkbdConfig(func(k *workbuddy.WkbdConfigData) { k.UseProxies = v })
+		},
+		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
+			if *workbuddySub == nil || (*workbuddySub).Panel == nil {
+				return map[string]any{"ok": false, "model": model, "error": "workbuddy subsystem not loaded"}, "error"
+			}
+			return (*workbuddySub).Panel.ProbeModel(model)
+		},
+	}
+}
+
+// ---- OpenCode / zen ----
+
+func zenDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindZen,
+		LabelTxt:    "OpenCode",
+		Prefixes:    []string{"opcd:", "zen:"},
+		RuleKinds:   []string{"key"},
+		ClearKey:    "opencodeKeys",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn: func() bool {
+			cfg := getZenConfig()
+			for _, k := range cfg.Keys {
+				if k != "" && zenKeyRoutingEnabled(k) {
+					return true
+				}
+			}
+			return false
+		},
+		EntriesFn: func() []map[string]any { return zenModelList() },
+		UseProxiesFn: func() *bool {
+			return zen.ZenConfigUseProxies()
+		},
+		SetUseProxiesFn: func(v *bool) {
+			zen.MutateZenConfigFile(func(z *zen.ZenConfigFileData) { z.ZenUseProxies = v })
+		},
+		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
+			bare := model
+			if i := strings.IndexByte(model, ':'); i >= 0 {
+				bare = model[i+1:]
+			}
+			cfg := getZenConfig()
+			for i, k := range cfg.Keys {
+				if k == "" || !zenKeyRoutingEnabled(k) {
+					continue
+				}
+				return testZenKey(k, i, bare)
+			}
+			return map[string]any{"ok": false, "model": model, "error": "no enabled zen key"}, "error"
+		},
+	}
+}
+
+// ---- FreePI ----
+
+func freepiDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindFreepi,
+		LabelTxt:    "FreePI",
+		Prefixes:    []string{"freepi:"},
+		RuleKinds:   []string{"freepi"},
+		ClearKey:    "freepiKeys",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn: func() bool {
+			c := freepi.Get()
+			for _, k := range c.Keys {
+				if k != "" && c.RoutingEnabled(k) {
+					return true
+				}
+			}
+			return false
+		},
+		EntriesFn:       func() []map[string]any { return gateway.FreepiModelList() },
+		UseProxiesFn:    func() *bool { return freepi.CurrentUseProxies() },
+		SetUseProxiesFn: func(v *bool) { freepi.SetConfigUseProxies(v) },
+		ProbeFn: func(ctx context.Context, model string) (map[string]any, string) {
+			return gateway.FreepiProbeModel(ctx, model)
+		},
+	}
+}
+
+// ---- vendor 面板族后加三平台 ----
+
+func traeworkDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindTraework,
+		LabelTxt:    "TraeWork",
+		Prefixes:    []string{"twcn:", "twgb:"},
+		RuleKinds:   []string{"traework"},
+		ClearKey:    "traeworkAccounts",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn:  func() bool { return traework.RoutableCount() > 0 },
+		EntriesFn:   func() []map[string]any { return gateway.TraeworkModelEntries() },
+		UseProxiesFn: func() *bool {
+			return traework.UseProxies()
+		},
+		SetUseProxiesFn: func(v *bool) { traework.SetUseProxies(v) },
+		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
+			return gateway.MisakanoProbeModel(platform.KindTraework, model)
+		},
+	}
+}
+
+func xhxworkDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindXhxwork,
+		LabelTxt:    "XhxWork",
+		Prefixes:    []string{"stxhx:"},
+		RuleKinds:   []string{"xhxwork"},
+		ClearKey:    "xhxworkAccounts",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn:  func() bool { return xhxwork.RoutableCount() > 0 },
+		EntriesFn:   func() []map[string]any { return gateway.XhxworkModelEntries() },
+		UseProxiesFn: func() *bool {
+			return xhxwork.UseProxies()
+		},
+		SetUseProxiesFn: func(v *bool) { xhxwork.SetUseProxies(v) },
+		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
+			return gateway.MisakanoProbeModel(platform.KindXhxwork, model)
+		},
+	}
+}
+
+func loomyDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindLoomy,
+		LabelTxt:    "Loomy",
+		Prefixes:    []string{"loomy:"},
+		RuleKinds:   []string{"loomy"},
+		ClearKey:    "loomyAccounts",
+		ComboTarget: true,
+		BanKeyValid: true,
+		RoutableFn:  func() bool { return loomy.RoutableCount() > 0 },
+		EntriesFn:   func() []map[string]any { return gateway.LoomyModelEntries() },
+		UseProxiesFn: func() *bool {
+			return loomy.UseProxies()
+		},
+		SetUseProxiesFn: func(v *bool) { loomy.SetUseProxies(v) },
+		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
+			return gateway.MisakanoProbeModel(platform.KindLoomy, model)
+		},
+	}
+}
+
+// ---- Other（父键：走池/探测/目录聚合；封禁与别名只认子平台键）----
+
+func otherParentDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:     platform.KindOther,
+		LabelTxt:    "Other",
+		RuleKinds:   nil, // 子平台规则 kind 由 exitpool 的 otherRuleKindsFn 动态提供
+		ClearKey:    "otherKeys",
+		ComboTarget: false,
+		BanKeyValid: false,
+		RoutableFn: func() bool {
+			for _, p := range other.Get().Platforms {
+				if otherPlatformHasRoutableKey(&p) {
+					return true
+				}
+			}
+			return false
+		},
+		EntriesFn:       func() []map[string]any { return gateway.OtherModelList() },
+		UseProxiesFn:    func() *bool { return other.CurrentUseProxies() },
+		SetUseProxiesFn: func(v *bool) { other.SetConfigUseProxies(v) },
+		ProbeFn:         otherProbe,
+	}
+}
+
+// otherProbe 按模型前缀定位子平台，取第一个参与路由的 key 探测。
+func otherProbe(ctx context.Context, model string) (map[string]any, string) {
+	pfx := model
+	if i := strings.IndexByte(model, ':'); i >= 0 {
+		pfx = model[:i]
+	}
+	p := other.PlatformByPrefix(pfx)
+	if p == nil {
+		return map[string]any{"ok": false, "model": model, "error": "unknown other sub-platform: " + pfx}, "error"
+	}
+	bare := model
+	if i := strings.IndexByte(model, ':'); i >= 0 {
+		bare = model[i+1:]
+	}
+	for i, k := range p.Keys {
+		if !p.RoutingEnabled(k) {
+			continue
 		}
+		return otherTestKey(p.Slug, i, bare)
 	}
-	return false
+	return map[string]any{"ok": false, "model": model, "error": "no enabled key on " + p.Slug}, "error"
 }
 
-type workbuddyPlatform struct{}
-
-func (workbuddyPlatform) Kind() string { return platform.KindWorkBuddy }
-func (workbuddyPlatform) Routable() bool {
-	if *workbuddySub == nil || (*workbuddySub).Pool == nil {
-		return false
+// otherSlugDescriptor other 子平台（仅 Routable/Catalog；父键能力由 otherParentDescriptor 承担）。
+func otherSlugDescriptor(slug string) *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:  platOtherPrefix + slug,
+		LabelTxt: slug,
+		RoutableFn: func() bool {
+			return otherPlatformHasRoutableKey(other.PlatformBySlug(slug))
+		},
+		EntriesFn: func() []map[string]any {
+			return gateway.OtherModelEntriesFor(slug)
+		},
 	}
-	return len((*workbuddySub).Pool.AvailableUIDs()) > 0
-}
-
-type zenPlatform struct{}
-
-func (zenPlatform) Kind() string { return platform.KindZen }
-func (zenPlatform) Routable() bool {
-	cfg := getZenConfig()
-	for _, k := range cfg.Keys {
-		if k != "" && zenKeyRoutingEnabled(k) {
-			return true
-		}
-	}
-	return false
-}
-
-// otherPlatform 单个子平台的适配器（kind = "other:<slug>"）。
-type otherPlatform struct{ slug string }
-
-func (p otherPlatform) Kind() string { return platOtherPrefix + p.slug }
-func (p otherPlatform) Routable() bool {
-	return otherPlatformHasRoutableKey(other.PlatformBySlug(p.slug))
 }
 
 // platOtherPrefix other 子平台复合键前缀（registry 键与封禁/路由判定同口径）。
 const platOtherPrefix = "other:"
 
-// registerStaticPlatforms 静态平台注册（进程一次）。
-func registerStaticPlatforms() {
-	registerStaticPlatformsInto(platformRegistry)
-}
-
-// traeworkPlatform 新 TraeWork 适配器（misakano traework2api 引擎）。
-type traeworkPlatform struct{}
-
-func (traeworkPlatform) Kind() string   { return platform.KindTraework }
-func (traeworkPlatform) Routable() bool { return traework.RoutableCount() > 0 }
-
-// xhxworkPlatform 小浣熊适配器（misakano xiaohuanxiong2api 引擎）。
-type xhxworkPlatform struct{}
-
-func (xhxworkPlatform) Kind() string   { return platform.KindXhxwork }
-func (xhxworkPlatform) Routable() bool { return xhxwork.RoutableCount() > 0 }
-
-// loomyPlatform 讯飞 Loomy 适配器（misakano loomy2api 引擎）。
-type loomyPlatform struct{}
-
-func (loomyPlatform) Kind() string   { return platform.KindLoomy }
-func (loomyPlatform) Routable() bool { return loomy.RoutableCount() > 0 }
-
-// freepiPlatform FreePI 静态适配器：Routable = 有参与路由的 key。
-type freepiPlatform struct{}
-
-func (freepiPlatform) Kind() string { return platform.KindFreepi }
-func (freepiPlatform) Routable() bool {
-	c := freepi.Get()
-	for _, k := range c.Keys {
-		if k != "" && c.RoutingEnabled(k) {
-			return true
-		}
-	}
-	return false
-}
-
-// registerStaticPlatformsInto 把静态平台注册进指定表（重建路径复用）。
-// 漏注册的平台在 platformHasRoutableCredential 里会按"未注册 = 可路由"
-// 放行，可路由性闸就形同虚设，新增平台务必在此登记。
-func registerStaticPlatformsInto(r *platform.Registry) {
-	r.Register(clinePlatform{})
-	r.Register(workbuddyPlatform{})
-	r.Register(zenPlatform{})
-	r.Register(freepiPlatform{})
-	r.Register(traeworkPlatform{})
-	r.Register(xhxworkPlatform{})
-	r.Register(loomyPlatform{})
-}
-
 // ReconcileOtherPlatforms 按当前 other 配置重建子平台注册：整表重建（静态
-// 四平台 + 现存子平台逐slug）。other 配置变更（增删子平台）后调用；频率极低
-// （面板子平台增删才触发），适配器全是无状态结构体，整表重建最简单。
+// 平台 + 现存子平台逐 slug）。other 配置变更（增删子平台）后调用；频率极低。
 func ReconcileOtherPlatforms() {
 	fresh := platform.NewRegistry()
 	registerStaticPlatformsInto(fresh)
 	for i := range other.Get().Platforms {
-		fresh.Register(otherPlatform{slug: other.Get().Platforms[i].Slug})
+		slug := other.Get().Platforms[i].Slug
+		fresh.Register(otherSlugDescriptor(slug))
 	}
 	platformRegistry.ResetFrom(fresh)
 }
 
-// init 装配：静态平台注册。other 子平台动态：首次 Load 后由
-// ReconcileOtherPlatforms 补齐（other.Load 的调用方负责触发）。
-func init() {
-	registerStaticPlatforms()
-}
-
-// ============ 目录能力点（platform.Catalog，2026-12-03 Phase 2）============
-//
-// 只给「目录条目」这一件事收口：黑名单批量封禁、面板单平台目录、/v1/models
-// 聚合都改查 registry，新增平台实现一次即可接入，不必再逐处 switch。
-// 各平台仍各自决定「有没有可路由凭据 / 返回哪些条目」——那是业务差异。
-
-func (clinePlatform) ModelEntries() []map[string]any { return apiModelList() }
-func (workbuddyPlatform) ModelEntries() []map[string]any {
-	return gateway.WorkbuddyModelEntries()
-}
-func (zenPlatform) ModelEntries() []map[string]any { return zenModelList() }
-func (freepiPlatform) ModelEntries() []map[string]any {
-	return gateway.FreepiModelList()
-}
-func (traeworkPlatform) ModelEntries() []map[string]any {
-	return gateway.TraeworkModelEntries()
-}
-func (xhxworkPlatform) ModelEntries() []map[string]any {
-	return gateway.XhxworkModelEntries()
-}
-func (loomyPlatform) ModelEntries() []map[string]any {
-	return gateway.LoomyModelEntries()
-}
-func (p otherPlatform) ModelEntries() []map[string]any {
-	return gateway.OtherModelEntriesFor(p.slug)
-}
-
 // platformCatalogEntries 按平台键取目录条目（未注册或未实现 Catalog 返回 nil）。
-// "other" 父键聚合全部子平台（批量封禁按父平台操作的历史口径）。
 func platformCatalogEntries(kind string) []map[string]any {
-	if kind == platOther {
-		return otherModelList()
-	}
 	if c, ok := platformRegistry.Lookup(kind).(platform.Catalog); ok {
 		return c.ModelEntries()
 	}

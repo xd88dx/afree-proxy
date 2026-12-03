@@ -2,9 +2,8 @@ package app
 
 import (
 	"afree-proxy/internal/blacklist"
-	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
-	"afree-proxy/internal/other"
+	"afree-proxy/internal/platform"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -297,72 +296,13 @@ func handleModelBlacklistTest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// testBlacklistModel 按平台分派到各平台既有的探测实现（都取第一个启用凭据）。
-// ctx 透传给 cline 的 testAccount（其他平台探测实现尚不接收 ctx）。
-
-// testBlacklistModel 按平台分派到各平台既有的探测实现（都取第一个启用凭据）。
-// ctx 透传给 cline 的 testAccount（其他平台探测实现尚不接收 ctx）。
-func testBlacklistModel(ctx context.Context, platform, model string) (map[string]any, string) {
-	bare := model
-	if i := strings.IndexByte(model, ':'); i >= 0 {
-		bare = model[i+1:]
+// testBlacklistModel 按平台分派到注册表里的 Prober（各平台实现一次探测）。
+// 2026-12-03 Phase 2：不再逐平台 switch；新增平台实现 ProbeModel 即接入。
+func testBlacklistModel(ctx context.Context, platformKey, model string) (map[string]any, string) {
+	if p, ok := platformRegistry.Lookup(platformKey).(platform.Prober); ok {
+		return p.ProbeModel(ctx, model)
 	}
-	switch platform {
-	case platWorkBuddy:
-		if workbuddySub == nil || (*workbuddySub).Panel == nil {
-			return map[string]any{"ok": false, "model": model, "error": "workbuddy subsystem not loaded"}, "error"
-		}
-		return (*workbuddySub).Panel.ProbeModel(model)
-	case platZen:
-		cfg := getZenConfig()
-		for i, k := range cfg.Keys {
-			if k == "" || !zenKeyRoutingEnabled(k) {
-				continue
-			}
-			return testZenKey(k, i, bare)
-		}
-		return map[string]any{"ok": false, "model": model, "error": "no enabled zen key"}, "error"
-	case platOther:
-		// 子平台按前缀定位：模型 ID 形如 <prefix>:<model>。
-		pfx := model
-		if i := strings.IndexByte(model, ':'); i >= 0 {
-			pfx = model[:i]
-		}
-		p := other.PlatformByPrefix(pfx)
-		if p == nil {
-			return map[string]any{"ok": false, "model": model, "error": "unknown other sub-platform: " + pfx}, "error"
-		}
-		for i, k := range p.Keys {
-			if !p.RoutingEnabled(k) {
-				continue
-			}
-			return otherTestKey(p.Slug, i, bare)
-		}
-		return map[string]any{"ok": false, "model": model, "error": "no enabled key on " + p.Slug}, "error"
-	case platCline:
-		// 与可路由性闸同口径（Status=active 且 PoolEnabled），且按池锁读取快照：
-		// 裸读 pool.Accounts 会与面板的写时复制替换竞态。
-		p := loadPool()
-		poolMu.Lock()
-		var acc *Account
-		for _, a := range p.Accounts {
-			if a != nil && accountStatusLocked(a) == "active" && accountPoolEnabled(a) {
-				acc = a
-				break
-			}
-		}
-		poolMu.Unlock()
-		if acc != nil {
-			return testAccount(ctx, acc)
-		}
-		return map[string]any{"ok": false, "model": model, "error": "no enabled cline account"}, "error"
-	case platFreepi:
-		return gateway.FreepiProbeModel(ctx, model)
-	case platTraework, platXhxwork, platLoomy:
-		// misakano 三平台：进程内最小非流请求（gateway 统一实现，2026-12-01）。
-		return gateway.MisakanoProbeModel(platform, model)
-	}
-	return map[string]any{"ok": false, "model": model, "error": "unknown platform: " + platform}, "error"
+	return map[string]any{"ok": false, "model": model, "error": "unknown platform: " + platformKey}, "error"
 }
 
 // ============================================================================

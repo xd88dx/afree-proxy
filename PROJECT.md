@@ -458,16 +458,19 @@ L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ 
 
 | 面 | 状态 | 落点 |
 |---|---|---|
-| 平台注册完整性 | 已做 | `internal/app/platform_registry.go`；未注册平台 fail-open，`platform_registry_test.go` 锁 7 个静态平台 |
+| 平台元数据单一来源（后端） | 已做 | `platform.Descriptor` + `platform.Default`：可路由/目录/走池开关/探测/出口规则 kind/别名与封禁键合法性全部由描述符声明，共享层（gateway/blacklist/exitpool）只查表；新增平台 = Kind 常量 + 一个描述符 |
+| 平台元数据单一来源（前端） | 已做 | `PLATFORM_SPECS` 一张表派生 `EG_KIND_TO_PK`/`BIND_TBODY`/`REORDER_KINDS`/`REORDER_PLATFORMS`/`BLACKLIST_PLATFORM_LABEL`/`PLATFORM_BAN_BASE`/导入 KeepEnabled 行 |
+| 平台注册完整性 | 已做 | 未注册平台可路由性改为 fail-closed；`platform_registry_test.go` 校验 8 键、Catalog、标签、前缀与 Other 保留表一致 |
 | 平台键单一来源 | 已做 | `internal/blacklist` 的 `PlatXxx` 引用 `internal/platform.KindXxx` |
-| 目录能力点 | 已做 | `platform.Catalog`（`ModelEntries`）；`platformModelIDs`/批量封禁走 registry，不再 switch |
-| 目录刷新调度 | 已做 | `internal/catalog.Refresher` + `internal/app/catalog_refreshers.go`；cline/zen/freepi/other/traework/xhxwork/loomy 统一 5min + 启动首刷，WB 保留 vendor 10min TTL |
+| 目录能力点 | 已做 | `platform.Catalog`（`ModelEntries`）；`platformModelIDs`/批量封禁走 registry |
+| 目录刷新调度 | 已做 | `internal/catalog.Refresher` + `internal/app/catalog_refreshers.go`；7 条线统一 5min + 启动首刷，WB 保留 vendor 10min TTL |
 | 新增身份默认禁用 | 已做 | 四平台共同不变量；WB 补齐 `apikey.go` 与热重载新号，后加三平台由 `AccountAddedHook` 兜底 |
 | 删除/清空一致性 | 已做 | zen/other 清 `KeyNicknames`；loomy 清代理绑定；misakano 清空补 `state.json`/`usage.jsonl`/`bindings` |
 | 备份运行态 | 已做 | misakano 三平台补 `state.json` + `usage.jsonl`；other state 事实合并改嵌套感知 |
 | 账号/凭据管理 | **待做** | zen/other/freepi 的 `KeyStatus` + 五组端点可抽 `internal/keypool`；六张凭据表可抽 `TABLE_SPECS` |
 | 备份段形态 | **待做** | `ConfigBackup` 每平台一组具名字段；可演进为 `platforms: map[string]RawMessage` + 适配器解释 |
 | 分发链 | **待做** | chat/messages/responses 仍按平台硬编码顺序；registry 的 `Slice()` 尚未成为分发来源 |
+| 数据清空 | **待做** | 仍是逐平台显式调用（顺序有语义）；可演进为 `Clearer` + 注册表驱动，但需保留“先停池/后重启”等顺序约束 |
 
 归一化原则：只统一“问法”和共享编排，各平台“答法”（凭据启用语义、模型命名空间、
 持久化形态、媒体可服务性等）保留在适配器内。

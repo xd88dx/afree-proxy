@@ -101,7 +101,9 @@ type Model struct {
 // 旧形态 zen: / cline-free/ 一并保留——存量分类仍识别它们，Other 子平台
 // 前缀同样不得抢占。历史前缀（含 2026-11-30 下线的 tacn:/tagb:）防御性
 // 保留：防止存量 combo target / 黑名单条目里的旧前缀与运营子平台撞名。
-var ReservedPrefixes = []string{"opcd:", "zen:", "wbcn:", "wbgb:", "cline:", "cline-free/", "tacn:", "tagb:", "freepi:", "twcn:", "twgb:", "stxhx:", "loomy:"}
+// cn:/global: 是 WorkBuddy 的引擎 realm 前缀（VendorRealmPrefix*），
+// RoutePlatformKeyOf 会按 WB 分类，Other 抢占即归属错乱（2026-12-03 补）。
+var ReservedPrefixes = []string{"opcd:", "zen:", "wbcn:", "wbgb:", "cn:", "global:", "cline:", "cline-free/", "tacn:", "tagb:", "freepi:", "twcn:", "twgb:", "stxhx:", "loomy:"}
 
 // DefaultConfig 出厂配置：无子平台、并发/重试默认值在平台 normalize 时补齐。
 func DefaultConfig() *Config {
@@ -541,4 +543,14 @@ func releaseSem(s chan struct{}) {
 	if s != nil {
 		<-s
 	}
+}
+
+// IsReservedPrefix 报告 prefix（含冒号形态）是否已被内置平台占用。
+func IsReservedPrefix(prefix string) bool {
+	for _, r := range ReservedPrefixes {
+		if r == prefix {
+			return true
+		}
+	}
+	return false
 }

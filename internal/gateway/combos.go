@@ -4,6 +4,7 @@ import (
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/platform"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/xhxwork"
@@ -71,12 +72,11 @@ func resolveCombo(id string) *gwconfig.Combo {
 	return nil
 }
 
-// comboPlatformValid 自定义别名的平台白名单（六平台）。面板保存与备份导入
-// 共用同一份口径——新平台接入时两处一起改。
-func comboPlatformValid(platform string) bool {
-	switch platform {
-	case "cline", "zen", "workbuddy", "freepi", "traework", "xhxwork", "loomy":
-		return true
+// comboPlatformValid 自定义别名的平台白名单：由平台描述符声明
+// （ComboTarget），不再硬编码六平台列表。other 父键/子平台不允许。
+func comboPlatformValid(platformKey string) bool {
+	if p, ok := platform.Default.Lookup(platformKey).(platform.ComboTargeter); ok {
+		return p.ComboTargetAllowed()
 	}
 	return false
 }
@@ -252,3 +252,6 @@ func SetCombosForTest(list []*gwconfig.Combo, loaded bool) {
 	defer CombosMu.Unlock()
 	combosList, combosLoaded = list, loaded
 }
+
+// ComboPlatformValidForTest 供装配根一致性测试断言别名白名单口径。
+func ComboPlatformValidForTest(k string) bool { return comboPlatformValid(k) }
