@@ -204,7 +204,10 @@ func clearWorkbuddyAccountsForDataDelete() int {
 		k.ShareOptimize = nil
 	})
 	if sub := *workbuddySub; sub != nil {
-		sub.ShareOptimizeSched.Store(nil) // 复位回默认行为（未配置语义）
+		// 必须存 typed nil：atomic.Value.Store(nil) 会 panic
+		// （sync/atomic: store of nil value into Value）。消费者
+		// （StartWorkbuddyShareOptimizeLoop）已判 `!ok || sched == nil`。
+		sub.ShareOptimizeSched.Store((*workbuddy.WbShareSched)(nil)) // 复位回默认行为（未配置语义）
 		if sub.Usage != nil {
 			if err := sub.Usage.ImportRaw([]byte(`{"buckets":[]}`)); err != nil {
 				log.Printf("workbuddy data delete: usage ledger reset failed: %v", err)

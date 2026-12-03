@@ -9,6 +9,7 @@ import (
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/platform"
+	"afree-proxy/internal/workbuddy"
 )
 
 // 删全部数据的平台覆盖（P4-2，2026-12-03）。
@@ -112,6 +113,30 @@ func TestDeleteAllDataDrivesNewPlatform(t *testing.T) {
 	}
 	if resp.Data["fakeKeys"] != float64(3) {
 		t.Errorf("fakeKeys = %v, want 3", resp.Data["fakeKeys"])
+	}
+}
+
+// TestClearWorkbuddyAccountsDoesNotPanic 回归：2026-11-27 引入的
+// `ShareOptimizeSched.Store(nil)` 会在 WB 子系统运行时 panic
+// （sync/atomic: store of nil value into Value），导致"删除全部数据"500。
+// 必须存 typed nil。
+func TestClearWorkbuddyAccountsDoesNotPanic(t *testing.T) {
+	savedSub := *workbuddySub
+	t.Cleanup(func() { *workbuddySub = savedSub })
+	*workbuddySub = &workbuddySubsystem{}
+
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("clearWorkbuddyAccountsForDataDelete panicked: %v", r)
+		}
+	}()
+	if n := clearWorkbuddyAccountsForDataDelete(); n != 0 {
+		t.Errorf("accounts = %d, want 0", n)
+	}
+	if v := (*workbuddySub).ShareOptimizeSched.Load(); v != nil {
+		if sched, ok := v.(*workbuddy.WbShareSched); !ok || sched != nil {
+			t.Errorf("ShareOptimizeSched = %#v, want typed nil", v)
+		}
 	}
 }
 
