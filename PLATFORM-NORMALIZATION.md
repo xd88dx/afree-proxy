@@ -339,7 +339,7 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 | P3-1 keypool | 已完成（5 端点；update/reorder/get/test 保留平台差异） | 见文末 |
 | P3-2 renderAccountTable | 已完成（行装配统一；列仍按平台声明） | 见文末 |
 | P4-1 备份段泛化 | 已完成可验证部分（接线守卫 + 往返等价）；v4 `platforms` map 推迟，见文末 | 见文末 |
-| P4-2 Clearer | 未开始 | — |
+| P4-2 Clearer | 已完成可验证部分（覆盖守卫）；未改表驱动，见 §5.7 | 见文末 |
 | P4-3 分发链 | 未开始 | — |
 
 > 本文档只追加不删改；每阶段完成后在该表填提交哈希，并在对应章节补「实际遇到的问题与偏差」。
@@ -412,3 +412,29 @@ V1–V9 + 分发等价测试；另外用本机容器做一次真实请求冒烟�
 ```bash
 go test ./internal/app -run 'TestBackupWiringCoversRegisteredPlatforms|TestBackupRoundTripAllPlatforms' -count=1 -v
 ```
+
+### 6.6 实施记录（2026-12-03）
+
+**范围收缩（有证据的取舍）**：`Clearer` 表驱动未实施。规划书 §6.3 要求
+"分两趟：先全部 Stop，再全部删盘，再全部 Start"，但现状不是这样——每个平台
+在自己的 `clear*ForDataDelete` 内部 Stop→删盘→Start 一体化完成。改成两趟
+会把每个平台的清理函数拆成两半，且必须为 wb（vendor 池无 Stop 概念）单独
+开例外；收益是"新增平台少写一行"，成本是把一条已经在生产验证过的顺序语义
+重构掉。按「准确性 > 形式统一」，只加不变量守卫：
+
+`TestDeleteAllDataCoversEveryPlatform`（`internal/app/delete_all_data_test.go`）：
+- 登记表 `kind → 删除响应计数字段`；
+- 双向校验：注册表每个平台必须有登记，登记的 kind 必须仍注册、字段必须可达；
+- 空态实跑一次 `handleAdminDeleteAllData`，校验响应包含全部计数字段。
+
+新增平台时漏接清理 → CI 红灯；「删了没删干净」不再依赖人眼核对
+`admin_data.go` 的调用链。
+
+**保留的顺序约束**（各 clear* 内部，不得简化）：
+1. 停引擎（misakano 三平台 Stop / wb SyncToDir(nil)）——池 flusher 与 usage
+   落盘会把刚删的文件写回；
+2. 删盘（auths / state.json / usage.jsonl / xconfig 的 routing+bindings）；
+3. 重启引擎 + `applyPlatformEgress()` 重挂出口；
+4. 内存路由缓存同步清零（否则后续 SetRouting* 回写旧表）。
+
+**第三方复跑**：`go test ./internal/app -run TestDeleteAllDataCoversEveryPlatform -count=1 -v`

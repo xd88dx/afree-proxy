@@ -469,9 +469,9 @@ L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ 
 | 备份运行态 | 已做 | misakano 三平台补 `state.json` + `usage.jsonl`；other state 事实合并改嵌套感知 |
 | 账号/凭据管理（后端） | 已做 | `internal/keypool` 统一 routing/routing-all/proxy/proxy-clear/delete 五端点；update/reorder/get/test 保留平台差异 |
 | 账号/凭据表（前端） | 已做 | `renderAccountTable` 统一行装配：六张表只声明列数组，空表 colspan 由列数派生（修掉 WB 11 列表写 colspan=10 的错位） |
-| 备份段形态 | **待做** | `ConfigBackup` 每平台一组具名字段；可演进为 `platforms: map[string]RawMessage` + 适配器解释 |
+| 备份接线 | 已做（守卫） | `backup_wiring_test.go` 用注册表 ↔ `ConfigBackup`/`StateBackup` 字段双向校验，新增平台漏接线即 CI 红灯；`backup_roundtrip_test.go` 覆盖 key 池四平台往返。v4 `platforms` map 未做——旧版只接受精确 version，双写拿不到降级收益 |
 | 分发链 | **待做** | chat/messages/responses 仍按平台硬编码顺序；registry 的 `Slice()` 尚未成为分发来源 |
-| 数据清空 | **待做** | 仍是逐平台显式调用（顺序有语义）；可演进为 `Clearer` + 注册表驱动，但需保留“先停池/后重启”等顺序约束 |
+| 数据清空 | 已做（守卫） | `delete_all_data_test.go` 以 kind→计数字段登记表双向校验，新增平台漏接清理即 CI 红灯；另实跑空态删除校验响应结构。清理顺序（停池→删盘→重启）仍留在各 `clear*` 函数内，未改表驱动 |
 
 归一化原则：只统一“问法”和共享编排，各平台“答法”（凭据启用语义、模型命名空间、
 持久化形态、媒体可服务性等）保留在适配器内。
