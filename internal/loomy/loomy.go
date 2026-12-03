@@ -179,6 +179,16 @@ func RoutingEnabled(name string) bool {
 	return true
 }
 
+// ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。
+// 备份导入直接写 xconfig 后必须调用：lmCfgLoaded 是一次性 latch，
+// 不重置会让内存保留导入前的 routing（表现为 routable=0、目录被隐藏）。
+func ReloadXConfig() {
+	lmCfgMu.Lock()
+	lmCfgLoaded = false
+	lmCfg = lmConfigData{}
+	lmCfgMu.Unlock()
+}
+
 // SetRoutingEnabled 改写单个账号的反代开关并落盘。
 func SetRoutingEnabled(name string, enabled bool) {
 	lmCfgMu.Lock()

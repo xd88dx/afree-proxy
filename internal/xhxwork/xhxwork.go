@@ -157,6 +157,16 @@ func RoutingEnabled(uid string) bool {
 	return true
 }
 
+// ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。
+// 备份导入直接写 xconfig 后必须调用：xhCfgLoaded 是一次性 latch，
+// 不重置会让内存保留导入前的 routing（表现为 routable=0、目录被隐藏）。
+func ReloadXConfig() {
+	xhCfgMu.Lock()
+	xhCfgLoaded = false
+	xhCfg = xhxConfigData{}
+	xhCfgMu.Unlock()
+}
+
 // SetRoutingEnabled 改写单个 uid 的反代开关并落盘。
 func SetRoutingEnabled(uid string, enabled bool) {
 	xhCfgMu.Lock()

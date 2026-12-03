@@ -141,11 +141,14 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 		statePath string
 		usagePath string
 		key       string
+		// reload 丢弃引擎内存里的意志缓存（导入直接写盘，不重置 latch 会让
+		// 内存保留导入前的 routing → routable=0、目录被隐藏）。
+		reload func()
 	}
 	plats := []plat{
-		{cb.TraeworkConfig, cb.TraeworkXConfig, cb.TraeworkAccounts, nil, traework.DataDir(), traeworkXConfigPath(), traeworkStatePath(), traeworkUsagePath(), "traework"},
-		{cb.XhxworkConfig, cb.XhxworkXConfig, cb.XhxworkAccounts, nil, xhxwork.DataDir(), xhxworkXConfigPath(), xhxworkStatePath(), xhxworkUsagePath(), "xhxwork"},
-		{cb.LoomyConfig, cb.LoomyXConfig, cb.LoomyAccounts, nil, loomy.DataDir(), loomyXConfigPath(), loomyStatePath(), loomyUsagePath(), "loomy"},
+		{cb.TraeworkConfig, cb.TraeworkXConfig, cb.TraeworkAccounts, nil, traework.DataDir(), traeworkXConfigPath(), traeworkStatePath(), traeworkUsagePath(), "traework", traework.ReloadXConfig},
+		{cb.XhxworkConfig, cb.XhxworkXConfig, cb.XhxworkAccounts, nil, xhxwork.DataDir(), xhxworkXConfigPath(), xhxworkStatePath(), xhxworkUsagePath(), "xhxwork", xhxwork.ReloadXConfig},
+		{cb.LoomyConfig, cb.LoomyXConfig, cb.LoomyAccounts, nil, loomy.DataDir(), loomyXConfigPath(), loomyStatePath(), loomyUsagePath(), "loomy", loomy.ReloadXConfig},
 	}
 	if cb.State != nil {
 		plats[0].state = cb.State.Traework
@@ -206,6 +209,9 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 			// 不沿用启用状态：清空 routing/bindings（本机原有的 true 记录不能
 			// 留用），但保留 useProxies/maxOnly 等平台行为设置。
 			resetMisakanoRoutingForImport(p.key)
+		}
+		if p.reload != nil {
+			p.reload()
 		}
 		if p.state != nil {
 			if len(p.state.State) > 0 {
