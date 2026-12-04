@@ -43,6 +43,26 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-04 — 生产 404：目录拉取瞬断回落静态表，`-max` 模型消失（stale-while-error）
+
+- 现象：ZCode 会话中断，报 `model twcn:deepseek-v4.1-flash-max is not served by
+  this gateway`（404，retryable=false）。生产日志同秒：`[models] 2 个账号拉模型表失败`、
+  代理 11101/11111 `connection refused`、`model gate reject ... -> 404`。
+- 根因：`fetchDynamicModels()` 全地区拉取失败返回 nil → `modelList()` 回落
+  staticModels（裸名、无 `-max` 变体）；面板开着「筛选Max模型」时非 max 条目全部
+  被过滤，整个 TraeWork 目录瞬间清空，在途 `-max` 请求被网关 `modelIsServed` 判 404。
+- 修复（vendor 注入，`apply_traework_stale_catalog`）：对齐 WorkBuddy 的
+  stale-while-error——失败/负缓存期内回放未超龄（`modelsServeStaleMax=1h`）的
+  上次成功目录，只有冷启动或快照超龄才回落静态表；新增
+  `server/afree_catalog_stale_test.go` 两条回归（失败回放、`-max` 变体不消失）。
+- 同批修 vendor 脚本：9ac161f 误删 57 个顶层定义（`apply_*_pool_rewrites`、
+  `TRAE_RATE_*`、`DISCOVERY_*`、`XHX_RATE_*` 等）而调用点仍在，脚本必 NameError；
+  已从 9ac161f^ 按原顺序恢复，并补 TTL 注释同步改写（此前 re-vendor 后注释仍写 1h）。
+- 验证：`python scripts/vendor_misakano_panels.py traework2api` 端到端重放成功，
+  产出与活树除既有补丁外零漂移（pool.go 两字段位置差异为等价格式，已还原）；
+  `go build ./...`、`go vet`、traework 全模块 + `internal/gateway`/`internal/traework`
+  测试全绿。
+
 ### 2026-12-03 — 本地补丁：模型目录自动刷新（TTL 1h→10min + 强制刷新入口）
 
 - 现象：面板/网关模型目录最长滞后 1 小时，与 WorkBuddy 的 10min TTL 不一致。
@@ -207,6 +227,20 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - Trae2api-cn：HEAD 仍 `f6eeeba`，helper 比对基线沿用 2026-11-27（上游未动 web_login.py，无需重跑）。
 
 ## xhxwork
+
+### 2026-12-04 — 生产故障：目录刷新 401 且失败不可见（预刷新令牌 + 错误透出）
+
+- 现象：生产 xhx 模型目录每轮刷新失败，但 catalog 层零日志（`Refresh: ... return nil`），
+  面板手动刷新回 `200 + refreshed:0`，无法区分凭据失效与上游不可达。
+- 根因（只读取证）：两账号 access_token 均未过期，上游对 `model_catalog`/
+  `user_info`/`bills` 一律 401 `AUTH_AUTHORIZATION_VERIFY_FAILED`——会话被上游吊销；
+  代码侧目录路径从不预刷新令牌，与 chat 路径（attempt 内预刷新可自愈）行为不一致。
+- 修复：`internal/xhxwork.RefreshModels()` 拉目录前 `RefreshTokenIfNeeded(refreshSkew=
+  10min)`，换票后 `SaveAtomic` 落盘（refresh_token 轮换）；返回 `(n, error)`，
+  refresher 与面板端点上抛错误（`internal/app/catalog_refreshers.go`、
+  `handleMisakanoModelsRefresh`，失败 502）。**生产账号仍需人工重新登录**。
+- 验证：`go build ./...`/`go vet ./...` 全绿；域包测试通过；本机容器冒烟可见
+  `[catalog] xhxwork refresh failed: ... 401 authorization_verify_error` 与手动 502 原话。
 
 ### 2026-12-03 — 模型目录自动刷新 + 备份运行态（afree 侧）
 
@@ -671,6 +705,27 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 基线 seal `0bd4cff8`（上游 main）。源树 main ff 至 misakano/main。
 
 ## loomy
+
+### 2026-12-04 — 生产故障：额度刷新是死配置 + 出口 ctx key 跨包不一致
+
+- 现象：生产 loomy 额度长期停在 2026-12-01，`quota_refresh_minutes=30` 保存后
+  无任何效果；目录/额度刷新从不按账号绑定出口出站。
+- 根因一：`quota_refresh_minutes` **死配置**，全仓无读取方，也没有周期额度循环。
+  修复：新增 `internal/loomy/quota_refresh.go`（周期刷新器：热读间隔、抖动错峰、
+  `QuotaStop` 随 Stop 关闭；`RefreshQuotas()` 逐账号拉 `points/records` 写回落盘，
+  skipped/failed 分计数留日志）；刷新成功后 `Pool.Flush()`，否则 `state.json` 的
+  quotaAt 停在旧值、重启时 `ApplyState` 覆盖 auths 新快照（桥接补 `PoolFlush` 导出）。
+- 根因二：`modules/loomy2api/internal/server/afree_egress.go` 与 vendor `upstream`
+  各自定义私有 `egressRTKey struct{}`，类型不同永不相等——`server.WithEgressRT`
+  写入的 ctx 不被 `upstream.Do` 读取，per-账号出口绑定**从未生效**。修复：server 层
+  改为直接 `upstream.WithEgressRT`（同 key）；afree 侧只读刷新统一走
+  `withAccountEgress`（fail-closed 报错，不静默回落平台池）。
+- 目录错误透出：`ModelCache.Get` 吞错 → 新增 `server/afree_models_refresh.go`
+  的 `RefreshNow` 返回真实错误，`internal/loomy.RefreshModels()` 返回 `(n, error)`。
+- vendor 登记：`scripts/vendor_misakano_panels.py` 的 `LOOMY_SERVER_FILE_CONTENT`
+  换新、新增 `LOOMY_MODELS_REFRESH_FILE` 整文件常量（re-vendor 可重放）。
+- 验证：9 条新回归（跨包 key、额度计数/落盘/state.json、错误透出）通过；本机容器
+  冒烟 1min 间隔刷新 `2 ok` 且 quotaAt 落盘，手动刷新 loomy `success:true + 13 条`。
 
 ### 2026-12-03 — 模型目录自动刷新 + 默认在途上限 3 + 备份运行态
 

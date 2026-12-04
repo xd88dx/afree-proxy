@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"afree-proxy/internal/gwconfig"
+	"afree-proxy/internal/toolrename"
 )
 
 const testDSMLPipe = "\uFF5C\uFF5C"
@@ -697,5 +698,46 @@ func TestDSMLHasMarkupSinglePipe(t *testing.T) {
 	}
 	if dsmlHasMarkup("普通正文，无标记 | 与半角竖线") {
 		t.Fatalf("半角竖线不应命中快筛")
+	}
+}
+
+// TestTextCallGWRenamedDSMLStream 2026-12-04 生产事故端到端回归：
+// zen 出站改名后，上游把 DSML 工具调用写成带假名的文本（SSE content 里引号
+// 被 JSON 转义为 \"）。链路是 restoreWriter（字节级还原）包在 textCallGW
+// 外层（proxy.go 3502/3564 顺序），还原先发生、DSML 层才能拿到真名。
+// 修复前 RestoreWriter 只认未转义的 "假名"，正文里的假名永不还原，DSML
+// 层真名清单判定失败 → 标记文本透出 → ZCode 会话中断。
+func TestTextCallGWRenamedDSMLStream(t *testing.T) {
+	withZenRenameConfig(t, "byt")
+	m := zenGuardMapping(testBashTools())
+	if m == nil {
+		t.Fatal("改名映射应生效")
+	}
+	fake := m.Rename("Bash")
+
+	content := "<" + testDSMLPipe + "DSML" + testDSMLPipe + " calls>" +
+		"<" + testDSMLPipe + "DSML" + testDSMLPipe + ` invoke name="` + fake + `">` +
+		"<" + testDSMLPipe + "DSML" + testDSMLPipe + ` parameter name="command" string="true">ls -la</` +
+		testDSMLPipe + "DSML" + testDSMLPipe + " parameter>" +
+		"</" + testDSMLPipe + "DSML" + testDSMLPipe + " invoke>" +
+		"</" + testDSMLPipe + "DSML" + testDSMLPipe + " calls>"
+	sse := sseLine(map[string]any{"choices": []any{map[string]any{"index": float64(0), "delta": map[string]any{"content": content}}}})
+
+	rec := httptest.NewRecorder()
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw.Header().Set("Content-Type", "text/event-stream")
+	gw.WriteHeader(http.StatusOK)
+
+	w := toolrename.NewRestoreWriter(gw, m)
+	_, _ = w.Write([]byte(sse))
+	_, _ = w.Write([]byte(sseLine(map[string]any{"choices": []any{map[string]any{"index": float64(0), "delta": map[string]any{}, "finish_reason": "stop"}}})))
+	_, _ = w.Write([]byte("data: [DONE]\n\n"))
+
+	body := rec.Body.String()
+	if strings.Contains(body, fake) {
+		t.Fatalf("假名未还原，仍透出: %s", body)
+	}
+	if !strings.Contains(body, `"tool_calls"`) || !strings.Contains(body, "ls -la") {
+		t.Fatalf("未还原成结构化工具调用: %s", body)
 	}
 }

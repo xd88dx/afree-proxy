@@ -207,3 +207,40 @@ func TestNormalizePrefixRules(t *testing.T) {
 		t.Fatalf("无勾选平台不应校验: %v", err)
 	}
 }
+
+// TestRestoreWriterEscapedQuotes 2026-12-04 生产事故回归：SSE 的 content 字段里
+// 引号是 JSON 转义形态（\"假名\"），而 tool_calls 是未转义形态（"假名"）。
+// 原实现只匹配后者，导致正文里的假名（DeepSeek DSML 工具调用文本）永不还原，
+// 网关 DSML 层拿真名清单判定失败 → 标记文本透出 → 客户端会话中断。
+func TestRestoreWriterEscapedQuotes(t *testing.T) {
+	withRenameConfig(t, "byt", map[string]bool{"zen": true})
+	m := Build(KindZen, []string{"Bash"})
+	fake := m.RealToFake["Bash"]
+
+	t.Run("正文内的转义假名", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := NewRestoreWriter(rwOf(&buf), m)
+		src := `data: {"choices":[{"delta":{"content":"invoke name=\"` + fake + `\" 完成"}}]}` + "\n\n"
+		_, _ = w.Write([]byte(src))
+		got := buf.String()
+		if strings.Contains(got, fake) {
+			t.Fatalf("正文转义假名未还原: %s", got)
+		}
+		if !strings.Contains(got, `\"Bash\"`) {
+			t.Fatalf("未还原成转义真名: %s", got)
+		}
+	})
+
+	t.Run("转义形态跨 Write 边界", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := NewRestoreWriter(rwOf(&buf), m)
+		full := `\"` + fake + `\"`
+		half := len(full) / 2
+		_, _ = w.Write([]byte(`{"content":"x ` + full[:half]))
+		_, _ = w.Write([]byte(full[half:] + ` y"}`))
+		got := buf.String()
+		if strings.Contains(got, fake) || !strings.Contains(got, `\"Bash\"`) {
+			t.Fatalf("跨边界转义还原失败: %s", got)
+		}
+	})
+}

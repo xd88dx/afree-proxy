@@ -158,7 +158,7 @@ func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"accounts": rows,
 		"routable": traework.RoutableCount(),
 	}})
@@ -174,7 +174,7 @@ func handleTraeworkRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	traework.SetRoutingEnabled(body.UID, *body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleTraeworkAccountEnable 账号总开关（与反代开关分离：关 = 账号不存在，
@@ -205,7 +205,7 @@ func handleTraeworkAccountEnable(w http.ResponseWriter, r *http.Request) {
 		}
 		s.Pool.Disable(body.UID, "disabled from afree panel")
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleTraeworkAccountNickname 账号备注（存 auth 文件 account.nickname）：
@@ -241,7 +241,7 @@ func handleTraeworkAccountNickname(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "save credential: " + err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleTraeworkProxy 保存/清除单账号出口绑定(2026-12-02 L2,wb 同款):
@@ -269,7 +269,7 @@ func handleTraeworkProxy(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 func handleTraeworkRoutingAll(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +281,7 @@ func handleTraeworkRoutingAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := traework.SetRoutingAll(*body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"updated": n}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
 }
 
 func handleTraeworkDelete(w http.ResponseWriter, r *http.Request) {
@@ -304,7 +304,7 @@ func handleTraeworkDelete(w http.ResponseWriter, r *http.Request) {
 	_ = traework.SetTraeworkProxyBinding(body.UID, "", "") // 删除账号同步清出口绑定(2026-12-02 L2)
 	// 凭据文件落盘（auths/ 里删文件；引擎 Save 由 flusher 兜底，这里显式触发）。
 	_ = os.Remove(traework.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
@@ -313,7 +313,7 @@ func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"config":     s.Cfg,
 		"routable":   traework.RoutableCount(),
 		"accounts":   len(s.Pool.List()),
@@ -344,12 +344,12 @@ func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		// 模型目录「筛选Max模型」（2026-12-03）：落平台意志文件 trae-config.json，
 		// 目录与请求闸由 gateway 侧同源过滤，无需重启。
 		traework.SetMaxOnly(*probe.MaxOnly)
-		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 		return
 	}
 	if probe.UseProxies != nil {
 		traework.SetUseProxies(probe.UseProxies)
-		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 		return
 	}
 	restart, err := traework.SaveConfigPatch(raw)
@@ -357,7 +357,7 @@ func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
 }
 
 // ---- xhxwork（与 traework 同构）----
@@ -397,7 +397,7 @@ func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"accounts": rows,
 		"routable": xhxwork.RoutableCount(),
 	}})
@@ -413,7 +413,7 @@ func handleXhxworkRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	xhxwork.SetRoutingEnabled(body.UID, *body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleXhxworkAccountEnable 账号总开关（与 traework 同构）。
@@ -443,7 +443,7 @@ func handleXhxworkAccountEnable(w http.ResponseWriter, r *http.Request) {
 		}
 		s.Pool.Disable(body.UID, "disabled from afree panel")
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleXhxworkAccountNickname 账号备注（与 traework 同构）。
@@ -478,7 +478,7 @@ func handleXhxworkAccountNickname(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "save credential: " + err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleXhxworkProxy 保存/清除单账号出口绑定(2026-12-02 L2b,traework 同构)。
@@ -505,7 +505,7 @@ func handleXhxworkProxy(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 func handleXhxworkRoutingAll(w http.ResponseWriter, r *http.Request) {
@@ -517,7 +517,7 @@ func handleXhxworkRoutingAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := xhxwork.SetRoutingAll(*body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"updated": n}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
 }
 
 func handleXhxworkDelete(w http.ResponseWriter, r *http.Request) {
@@ -539,7 +539,7 @@ func handleXhxworkDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = xhxwork.SetXhxworkProxyBinding(body.UID, "", "") // 删除账号同步清出口绑定(2026-12-02 L2b)
 	_ = os.Remove(xhxwork.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 func handleXhxworkConfig(w http.ResponseWriter, r *http.Request) {
@@ -548,7 +548,7 @@ func handleXhxworkConfig(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"config":     s.Cfg,
 		"routable":   xhxwork.RoutableCount(),
 		"accounts":   len(s.Pool.List()),
@@ -573,7 +573,7 @@ func handleXhxworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &probe)
 	if probe.UseProxies != nil {
 		xhxwork.SetUseProxies(probe.UseProxies)
-		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 		return
 	}
 	restart, err := xhxwork.SaveConfigPatch(raw)
@@ -581,7 +581,7 @@ func handleXhxworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
 }
 
 // ---- loomy ----
@@ -631,7 +631,7 @@ func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"accounts": rows,
 		"routable": loomy.RoutableCount(),
 	}})
@@ -647,7 +647,7 @@ func handleLoomyRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loomy.SetRoutingEnabled(body.Name, *body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleLoomyAccountEnable 账号总开关（vendor Account.Enabled；落 auths 文件）。
@@ -664,7 +664,7 @@ func handleLoomyAccountEnable(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleLoomyAccountNickname 账号备注（vendor Account.Remark，落 auths 文件）。
@@ -686,7 +686,7 @@ func handleLoomyAccountNickname(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 // handleLoomyProxy 保存/清除单账号出口绑定(2026-12-02 L2c,name 键)。
@@ -713,7 +713,7 @@ func handleLoomyProxy(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 func handleLoomyRoutingAll(w http.ResponseWriter, r *http.Request) {
@@ -725,7 +725,7 @@ func handleLoomyRoutingAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := loomy.SetRoutingAll(*body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"updated": n}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
 }
 
 func handleLoomyDelete(w http.ResponseWriter, r *http.Request) {
@@ -755,7 +755,7 @@ func handleLoomyDelete(w http.ResponseWriter, r *http.Request) {
 	_ = loomy.SetLoomyProxyBinding(body.Name, "", "")
 	s.Pool.Remove(body.Name)
 	_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", body.Name+".json"))
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
 func handleLoomyConfig(w http.ResponseWriter, r *http.Request) {
@@ -764,7 +764,7 @@ func handleLoomyConfig(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
 		return
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"config":     s.Cfg,
 		"routable":   loomy.RoutableCount(),
 		"accounts":   s.Pool.Count(),
@@ -789,7 +789,7 @@ func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &probe)
 	if probe.UseProxies != nil {
 		loomy.SetUseProxies(probe.UseProxies)
-		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"ok": true}})
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 		return
 	}
 	restart, err := loomy.SaveConfigPatch(raw)
@@ -798,7 +798,7 @@ func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// traework/xhxwork 同构：透传 vendor RestartFields 语义的重启提示。
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"restartRequired": restart}})
+	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
 }
 
 // handleMisakanoModels 平台段模型目录：与 /v1/models 同口径（平台段 + 封禁/
@@ -811,7 +811,7 @@ func handleMisakanoModels(kind string) http.HandlerFunc {
 		if models == nil {
 			models = []map[string]any{}
 		}
-		writeAPI(w, http.StatusOK, apiResponse{Data: map[string]any{"models": models}})
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"models": models}})
 	}
 }
 
@@ -825,15 +825,22 @@ func handleMisakanoModelsRefresh(kind string) http.HandlerFunc {
 			return
 		}
 		var n int
+		var err error
 		switch kind {
 		case "traework":
 			n = traework.RefreshModels()
 		case "xhxwork":
-			n = xhxwork.RefreshModels()
+			n, err = xhxwork.RefreshModels()
 		case "loomy":
-			n = loomy.RefreshModels()
+			n, err = loomy.RefreshModels()
 		default:
 			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "unknown platform: " + kind})
+			return
+		}
+		if err != nil {
+			// 失败要如实报给前端：此前目录拉不到也回 200 + refreshed:0，
+			// 用户只能看到「刷新了 0 个」，分不清是凭据失效还是上游不可达。
+			writeAPI(w, http.StatusBadGateway, apiResponse{Error: err.Error()})
 			return
 		}
 		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"refreshed": n}})

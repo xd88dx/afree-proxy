@@ -241,9 +241,11 @@ print("extra_in_live:", [str(p.relative_to(live)) for p in live.rglob("*")
   整体替换 upstream.HTTP/StreamHTTP（动态出口 RoundTripper，DISABLE_DIRECT fail-closed）。
 - 面板挂载 `/admin/<x>/`：挂载层必须补 `r2.RemoteAddr = "127.0.0.1:0"`——vendor 面板
   「空密钥 = 仅本机」闸在容器网桥环境下判 RemoteAddr 非环回而 401。
-- 模型目录翻译：traework 的 vendored `modelList()` 动态拉取失败时回落 staticModels（裸名），
-  引擎 `resolveModel` 口径裸名=cn 域，网关侧按同口径翻译；loomy 模型缓存冷时拉取失败回落
-  兜底表（7 个 imodel/ 模型）。
+- 模型目录翻译：traework 的 vendored `modelList()` 动态拉取失败时**先回放未超龄的
+  上次成功目录**（`modelsServeStaleMax=1h`，stale-while-error，2026-12-04 生产 404
+  修复），只有冷启动从未成功过才回落 staticModels（裸名）——静态表没有 `-max` 变体，
+  瞬断回落会把在途客户端打成 404；引擎 `resolveModel` 口径裸名=cn 域，网关侧按同口径
+  翻译；loomy 模型缓存冷时拉取失败回落兜底表（7 个 imodel/ 模型）。
 - 源面板 API（`/admin/<x>/api/*`）不进主 mux，endpoint 审计按 panel_prefixes 豁免。
 
 ### 全局策略适配清单（每平台必查）
@@ -475,4 +477,56 @@ L4(约 15 行,立即可做)→ L1(带迁移的布局统一)→ L3(真探活)→ 
 
 归一化原则：只统一“问法”和共享编排，各平台“答法”（凭据启用语义、模型命名空间、
 持久化形态、媒体可服务性等）保留在适配器内。
+
+## 12. 2026-12-04 生产刷新故障修复台账（xhxwork + loomy）
+
+**事故**：生产环境 xhxwork / loomy 的模型目录刷新与额度刷新都不工作，且失败完全
+不可见。逐项根因与修复（均已本地容器冒烟验证）：
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| loomy 额度永远停在 2026-12-01 | `quota_refresh_minutes` 是**死配置**：全仓无代码读取，也没有周期额度刷新循环；只在人工点「刷新额度」时更新 | 新增 `internal/loomy/quota_refresh.go`：周期刷新器（间隔读配置支持热改，抖动错峰，`QuotaStop` 随子系统关闭）+ `RefreshQuotas()` 按账号经绑定出口拉 `points/records`，写回并落盘，跳过/失败分别计数留日志 |
+| loomy 刷新后的额度重启后回退 | 刷新只改账号字段，不改 pool 脏标记，autosave 不触发，`state.json` 的 quotaAt 停在旧值；重启时 `ApplyState` 用旧快照覆盖 auths 新值 | 额度刷新成功后显式 `Pool.Flush()`（桥接新增 `PoolFlush` 导出） |
+| loomy 目录/额度刷新绑定出口从未生效 | `modules/loomy2api/internal/server/afree_egress.go` 与 vendor `upstream` 各自定义私有 `egressRTKey struct{}`，`server.WithEgressRT` 写入的 ctx 永不被 `upstream.Do` 读出——per-账号绑定从未生效，绑定直连的账号也走平台池 | `afree_egress.go` 改为直接复用 `upstream.WithEgressRT`（跨包同 key）；`afree_bridge.go` 增 `WithUpstreamEgressRT`/`WithServerEgressRT`；loomy 只读刷新路径统一走 `withAccountEgress`（fail-closed 时报错而非静默回落） |
+| 目录刷新失败不可见 | xhxwork/loomy 的 refresher 一律 `return nil`，上游 401 时没有任何日志；面板手动刷新也回 `200 + refreshed:0`，分不清凭据失效还是上游不可达 | `RefreshModels` 改为返回 `(n, error)`：xhx 拉目录前先 `RefreshTokenIfNeeded(refreshSkew=10min)`（此前目录路径从不换票，chat 能自愈而目录每轮 401），换票后落盘 refresh_token；refresher 与面板端点都上抛错误（面板失败回 502） |
+| 面板响应 `success:false` | 32 处 `apiResponse{Data:...}` 缺 `Success` 字段，前端恒判失败 | 统一补 `Success: true` |
+
+**生产 xhx 结论（代码无法解决，需用户操作）**：两账号 access_token 远未过期，上游对
+`model_catalog`/`user_info`/`bills` 一律返回 401 `AUTH_AUTHORIZATION_VERIFY_FAILED /
+authorization_verify_error`——会话已被上游吊销，**必须在面板重新登录两个 xhx 账号**。
+
+**验证**：`go build ./...`、`go vet ./...` 全绿；`go test ./internal/loomy/...
+./internal/xhxwork/... ./internal/app/... ./internal/catalog/... -count=1` 通过（含
+9 条新回归：跨包出口 key、额度计数/落盘/state.json 同步、目录刷新错误透出）。
+本机容器冒烟：loomy 额度 1min 间隔刷新 `2 ok`，`auths/*.json` 与 `state.json` 的
+`quota_updated_at` 均更新；手动刷新端点 loomy 回 `success:true + 13 条`，xhx 回 502
+带上游原话。
+
+**vendor 登记**：`scripts/vendor_misakano_panels.py` 的 `LOOMY_SERVER_FILE_CONTENT`
+替换为新 `afree_egress.go`，新增 `LOOMY_MODELS_REFRESH_FILE`（`server/afree_models_refresh.go`，
+afree 自有文件，整文件常量重放）——重放 vendor 不丢修复。
+
+## 13. 2026-12-04 本机 ZCode 会话中断排查（DSML 泄漏 + traework 目录瞬断 404）
+
+用户报「工具调用文本导致会话中断，2:16–2:56 又多次中断」。逐条取证后确认是**两个
+独立缺陷 + 一类环境因素**，分别修复/归因：
+
+| 现象 | 根因 | 修复/结论 |
+|---|---|---|
+| 会话气泡出现 `<｜｜DSML｜｜ ...>` 原始文本（含假名 `byt_d1e9567da9a8`），生产同刻 `[dsml] WARN: 1 个 DSML 块识别到但判定失败、原文透出` | `internal/toolrename` 的 `restoreWriter` 只匹配未转义 `"假名"`；SSE content 里是 JSON 转义形态 `\"假名\"`，假名未还原 → DSML 层 allowlist（真名）判定失败 → 原文透出 | `restoreWriter` 同时匹配两种引号形态（`maxTok`/`holdTail` 适配转义前缀，命中后按原形态回写真名）；新增 `TestRestoreWriterEscapedQuotes` 与端到端 `TestTextCallGWRenamedDSMLStream`。另核 zen 改名候选与 restore 映射同源（当前请求工具名减 `ZenGateToolSpecs`；历史独有工具名不在 `RealToFake`、出站不改假名），**无覆盖缺口** |
+| `model twcn:deepseek-v4.1-flash-max is not served by this gateway`（404，retryable=false） | 12:18:02 代理池瞬断（11101/11111 connection refused）→ traework 两个 cn 号拉模型表全失败 → `fetchDynamicModels` 返回 nil → `modelList` 回落 staticModels（无 `-max` 变体），「筛选Max模型」下目录瞬间清空 | vendor 注入 stale-while-error（`apply_traework_stale_catalog`，`modelsServeStaleMax=1h`）；详见 `MERGE.md` TraeWork 2026-12-04 |
+| 02:54 `ECONNRESET`/`EHOSTUNREACH`、03:03 `Headers Timeout` | 本机到生产（10.10.10.5:3123）瞬时网络故障；生产容器 `restarts=0`、`StartedAt` 未变 | 非代码缺陷，未改 |
+
+**量化归因（newapi logs，12-03 14:00 起 2217 条成功请求）**：prompt>400k 占 30.9%
+（p50 187k、p90 673k、max 1.03M）；`use_time` p90 39s、max 460s——超大上下文叠加免费层
+慢 TTFB 是「停滞/手动继续」的主因，不是代理逻辑缺陷。
+
+**vendor 脚本同批修复**：9ac161f 误删 57 个顶层定义（`apply_*_pool_rewrites`、
+`TRAE_RATE_*`、`DISCOVERY_*`、`XHX_RATE_*` 等）但调用点仍在，脚本必 `NameError`；
+已从 `9ac161f^` 按原顺序恢复，`python scripts/vendor_misakano_panels.py traework2api`
+端到端重放成功（产出与活树除既有补丁外零漂移）。
+
+**验证**：`go build ./...`、`go vet` 全绿；`internal/toolrename`、`internal/gateway`、
+`internal/traework`、`modules/traework2api/...` 测试全绿（含新增 4 条回归）。
+
 

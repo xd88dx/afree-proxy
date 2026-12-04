@@ -288,14 +288,20 @@ func RewriteResponsesForm(obj map[string]any, m *Mapping) {
 // `"<真名>"`。带引号匹配（假名 token 全网唯一，带引号后误伤面为零）；跨
 // Write 边界的部分 token 用 pending 缓冲衔接。协议无关——chat/responses/
 // anthropic 三形态、流式与非流式一份实现。
+//
+// 两种出现形态都要认（2026-12-04 生产事故回归）：
+//   - `"假"`：tool_calls/function.name 等 JSON 结构字段，引号未转义；
+//   - `\"假\"`：JSON 字符串正文里（如 SSE content 里的 DSML 工具调用文本），
+//     引号被 JSON 转义。只认前者时正文里的假名永不还原，网关 DSML 层拿
+//     真名清单判定失败 → 标记文本透出 → 客户端会话中断。
 func NewRestoreWriter(w http.ResponseWriter, m *Mapping) http.ResponseWriter {
 	if m == nil || len(m.FakeToReal) == 0 {
 		return w
 	}
 	maxLen := 0
 	for f := range m.FakeToReal {
-		if len(f)+2 > maxLen {
-			maxLen = len(f) + 2
+		if len(f)+4 > maxLen {
+			maxLen = len(f) + 4
 		}
 	}
 	return &restoreWriter{ResponseWriter: w, m: m, maxTok: maxLen}
@@ -308,7 +314,12 @@ type restoreWriter struct {
 	pending []byte
 }
 
-// tokenPrefixAt 判断 buf 末尾是否悬着某个 `"假名"` 的部分前缀；返回应扣留的字节数。
+// tokenForms 一个假名的两种引号形态（未转义 / 转义）。
+func tokenForms(fake string) []string {
+	return []string{`"` + fake + `"`, `\"` + fake + `\"`}
+}
+
+// tokenPrefixAt 判断 buf 末尾是否悬着某个 `"假名"` 或 `\"假名\"` 的部分前缀；返回应扣留的字节数。
 func (r *restoreWriter) holdTail(buf []byte) int {
 	max := r.maxTok
 	if len(buf) < max {
@@ -316,13 +327,11 @@ func (r *restoreWriter) holdTail(buf []byte) int {
 	}
 	for k := max; k > 0; k-- {
 		suf := buf[len(buf)-k:]
-		if suf[0] != '"' {
-			continue
-		}
 		for fake := range r.m.FakeToReal {
-			full := `"` + fake + `"`
-			if strings.HasPrefix(full, string(suf)) && len(suf) < len(full) {
-				return k
+			for _, full := range tokenForms(fake) {
+				if strings.HasPrefix(full, string(suf)) && len(suf) < len(full) {
+					return k
+				}
 			}
 		}
 	}
@@ -334,20 +343,29 @@ func (r *restoreWriter) Write(p []byte) (int, error) {
 	var out []byte
 	for {
 		best := -1
-		bestFake := ""
-		for fake := range r.m.FakeToReal {
-			idx := bytes.Index(buf, []byte(`"`+fake+`"`))
-			if idx >= 0 && (best < 0 || idx < best) {
-				best = idx
-				bestFake = fake
+		var bestFake, bestReal string
+		bestEsc := false
+		for fake, real := range r.m.FakeToReal {
+			plain := []byte(`"` + fake + `"`)
+			esc := []byte(`\"` + fake + `\"`)
+			if idx := bytes.Index(buf, plain); idx >= 0 && (best < 0 || idx < best) {
+				best, bestFake, bestReal, bestEsc = idx, fake, real, false
+			}
+			if idx := bytes.Index(buf, esc); idx >= 0 && (best < 0 || idx < best) {
+				best, bestFake, bestReal, bestEsc = idx, fake, real, true
 			}
 		}
 		if best < 0 {
 			break
 		}
 		out = append(out, buf[:best]...)
-		out = append(out, []byte(`"`+r.m.FakeToReal[bestFake]+`"`)...)
-		buf = buf[best+len(bestFake)+2:]
+		if bestEsc {
+			out = append(out, []byte(`\"`+bestReal+`\"`)...)
+			buf = buf[best+len(bestFake)+4:]
+		} else {
+			out = append(out, []byte(`"`+bestReal+`"`)...)
+			buf = buf[best+len(bestFake)+2:]
+		}
 	}
 	if hold := r.holdTail(buf); hold > 0 {
 		out = append(out, buf[:len(buf)-hold]...)

@@ -351,6 +351,9 @@ var dynamicModelsCache struct {
 const (
 	dynamicModelsTTL        = 10 * time.Minute
 	modelsFetchFailCooldown = 5 * time.Minute
+	// modelsServeStaleMax 失败时允许回放陈旧快照的上限（同 WorkBuddy）：
+	// 上游/代理瞬断不该把已服务的模型（尤其 -max 档）从目录里抹掉。
+	modelsServeStaleMax = time.Hour
 )
 
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
@@ -479,16 +482,22 @@ func (h *Handler) modelList() []map[string]any {
 // 只拉一边会让另一边的模型在 /v1/models 与 mapModel 校验里凭空消失。
 func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 	dynamicModelsCache.RLock()
-	if len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL {
-		out := dynamicModelsCache.ids
-		dynamicModelsCache.RUnlock()
-		return out
+	fresh := len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL
+	staleOK := len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < modelsServeStaleMax
+	stale := dynamicModelsCache.ids
+	cooling := !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown
+	dynamicModelsCache.RUnlock()
+	if fresh {
+		return stale
 	}
-	if !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown {
-		dynamicModelsCache.RUnlock()
+	// 负缓存期内不再打上游；缓存里还有未超龄快照就回放而不是打空
+	// （2026-12-04 生产事故：一次代理瞬断让目录回落静态表，-max 档全部消失）。
+	if cooling {
+		if staleOK {
+			return stale
+		}
 		return nil
 	}
-	dynamicModelsCache.RUnlock()
 
 	var merged []upstream.ModelInfo
 	realmByModel := map[string]string{}
@@ -553,6 +562,11 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 		dynamicModelsCache.Lock()
 		dynamicModelsCache.lastFail = time.Now()
 		dynamicModelsCache.Unlock()
+		// 本次全地区失败：回放上次成功目录（stale-while-error），不回落静态表。
+		// 冷启动从未成功过时 stale 为空，仍按原语义由 modelList 回落静态表。
+		if staleOK {
+			return stale
+		}
 		return nil
 	}
 	dynamicModelsCache.Lock()

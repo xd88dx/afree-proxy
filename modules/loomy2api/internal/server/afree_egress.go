@@ -11,22 +11,17 @@ package server
 import (
 	"context"
 	"net/http"
+
+	"github.com/misakano7545/loomy2api-panel/internal/upstream"
 )
 
-type egressRTKey struct{}
-
 // WithEgressRT 把本次出站使用的 RoundTripper 挂进 ctx(upstream.Do 消费)。
+//
+// 必须复用 upstream 包的 ctx key：两个包各自定义私有 struct{} key 时类型不同，
+// upstream.Do 的取值恒 miss，per-账号出口绑定会静默失效、全部回落平台级走池
+// （2026-12-04 生产实测：绑定 direct 与绑定代理的账号表现完全一致，绑定表形同虚设）。
 func WithEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {
-	return context.WithValue(ctx, egressRTKey{}, tr)
-}
-
-// egressRTFrom ctx 取出站 RT;无 → nil。
-func egressRTFrom(ctx context.Context) http.RoundTripper {
-	if ctx == nil {
-		return nil
-	}
-	tr, _ := ctx.Value(egressRTKey{}).(http.RoundTripper)
-	return tr
+	return upstream.WithEgressRT(ctx, tr)
 }
 
 // EgressRTHook 宿主注入的按账号出口解析钩子(nil = 上游原样)。

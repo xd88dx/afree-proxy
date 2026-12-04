@@ -282,22 +282,40 @@ func Stop() {
 	}
 }
 
-// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
+// refreshSkew 目录刷新前的令牌预刷新窗口（与 vendor chat 路径同口径：
+// access token 在窗口内即将到期就先换一张再拉目录）。
+const refreshSkew = 10 * time.Minute
+
+// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数与错误。
 // 面板查询只读 Catalog()，catalog 冷时回落静态兜底表——必须显式 RefreshModels。
-func RefreshModels() int {
+func RefreshModels() (int, error) {
 	s := Current()
 	if s == nil || s.Pool == nil || s.Up == nil {
-		return 0
+		return 0, nil
 	}
 	a := s.Pool.PeekExcluding(nil)
 	if a == nil {
-		return 0
+		return 0, nil
+	}
+	// 拉目录前先换票：catalog 端点只认 access_token，与 chat 路径同口径预刷新。
+	// 此前目录刷新从不换票，access_token 一旦过期/被上游提前吊销，目录就每轮
+	// 401 空转，而 chat 能靠 attempt 里的预刷新自愈——同一份凭证两条路径行为
+	// 不一致（2026-12-04 生产排查：catalog 恒 401、chat 侧无流量无从比对）。
+	refreshed, err := s.Up.RefreshTokenIfNeeded(a, refreshSkew)
+	if err != nil {
+		return 0, fmt.Errorf("token refresh: %w", err)
+	}
+	if refreshed {
+		// refresh_token 每次换票都轮换：新值只有落盘成功才算真到手，否则重启
+		// 后拿旧票去换会被上游判失效（与 vendor chat 路径的注释同源）。
+		if serr := a.SaveAtomic(); serr != nil {
+			log.Printf("[xhxwork] token 落盘失败 uid=%s（重启后需重新登录该账号）: %v", a.UID, serr)
+		}
 	}
 	if _, err := s.Up.RefreshModels(a, true); err != nil {
-		log.Printf("[xhxwork] model catalog refresh failed: %v", err)
-		return 0
+		return 0, err
 	}
-	return len(s.Up.Catalog())
+	return len(s.Up.Catalog()), nil
 }
 
 // ============ 出口接管 ============

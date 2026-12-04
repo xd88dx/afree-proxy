@@ -52,6 +52,10 @@ var (
 	PoolNew           = pool.New
 	PoolLoadAccs      = pool.LoadAccounts
 	PoolSaveAccount   = pool.SaveAccount
+	// PoolFlush (*Pool).Flush：强制写 state.json 快照。额度刷新只改账号字段
+	// 不会让 pool 变脏，不显式 Flush 则 state.json 的 quotaAt 永远停在上一
+	// 次变脏时刻，重启时 ApplyState 会用旧额度覆盖 auths 里的新快照。
+	PoolFlush = (*pool.Pool).Flush
 	PoolOptions       = panel.PoolOptions
 	PanelNew          = panel.New
 	ServerNew         = server.New
@@ -66,6 +70,22 @@ var (
 // 2026-12-02 L2c):按账号名返回 RoundTripper,vendor chat 出站钉定;nil 函数 =
 // 上游原样。
 func SetServerEgressHook(f func(name string) (http.RoundTripper, bool)) { server.EgressRTHook = f }
+
+// WithUpstreamEgressRT 把宿主解析出的账号出口 RT 挂进 ctx，供 upstream.Do 消费。
+//
+// 用途：afree 侧自己的只读上游调用（额度刷新、目录刷新）需要走与该账号 chat
+// 相同的出口。vendor 面板的 refreshAll 不经过 server 层，拿不到账号绑定，
+// 只能落平台级走池——绑定 direct 的账号会被错误地经代理出站。
+// 复用 upstream 包的 ctx key，与 server.WithEgressRT 完全同源。
+func WithUpstreamEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {
+	return upstream.WithEgressRT(ctx, tr)
+}
+
+// WithServerEgressRT 暴露 vendor server 层的 WithEgressRT（回归测试用：
+// 断言它与 upstream.Do 读取的 key 同源，防止再退回各包私有 key）。
+func WithServerEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {
+	return server.WithEgressRT(ctx, tr)
+}
 
 // SetPoolRoutingAllowed 注入反代开关钩子（pool.RoutingAllowed）：返回 false
 // 的账号不参与选号。装配时挂接 afree 侧 routing 表（新增身份默认禁用）。

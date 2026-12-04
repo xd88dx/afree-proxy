@@ -109,8 +109,11 @@ func platformCatalogRefreshers() []*catalog.Refresher {
 			Interval: catalogRefreshInterval,
 			Initial:  1,
 			Refresh: func() error {
-				xhxwork.RefreshModels()
-				return nil
+				// 错误必须上抛：此前一律 return nil，上游 401/会话失效时
+				// refresher 记不出任何一行日志（2026-12-04 生产排查时只看到
+				// 平台内部日志、看不到 catalog 层失败）。
+				_, err := xhxwork.RefreshModels()
+				return err
 			},
 		}),
 		catalog.New(catalog.Options{
@@ -118,8 +121,8 @@ func platformCatalogRefreshers() []*catalog.Refresher {
 			Interval: catalogRefreshInterval,
 			Initial:  1,
 			Refresh: func() error {
-				loomy.RefreshModels()
-				return nil
+				_, err := loomy.RefreshModels()
+				return err
 			},
 		}),
 	}

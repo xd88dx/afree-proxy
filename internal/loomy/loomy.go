@@ -88,6 +88,8 @@ type Subsystem struct {
 	Srv    *lmbridge.Handler
 	Pnl    *lmbridge.Panel
 	Ledger *lmbridge.UsageLedger
+	// QuotaStop 停掉额度定时刷新协程（Stop 调用；配置导入会重启子系统）。
+	QuotaStop func()
 }
 
 var (
@@ -355,11 +357,17 @@ func Start() (*Subsystem, error) {
 	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Acc: accClient, Srv: h, Pnl: pn, Ledger: ledger}
 	// 启动预热目录：冷缓存下严格模型校验会拿 7 条兜底表判“模型不存在”，
 	// 真实模型被 404。拿到 session 就同步拉一次（失败仍回退兜底表）。
-	if session := anySession(s); session != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		_ = h.Models.Get(ctx, session)
-		cancel()
+	if a := anyAccount(s); a != nil {
+		cctx, ok := withAccountEgress(context.Background(), a.Name)
+		if !ok {
+			log.Printf("loomy: startup model catalog refresh skipped, no usable egress for %s", a.Name)
+		} else {
+			ctx, cancel := context.WithTimeout(cctx, 15*time.Second)
+			_ = h.Models.Get(ctx, a.Session)
+			cancel()
+		}
 	}
+	s.QuotaStop = startQuotaRefresher()
 	sub = s
 	return s, nil
 }
@@ -546,17 +554,17 @@ func writeErr(rw http.ResponseWriter, code int, msg string) {
 
 // ============ 模型目录（afree /v1/models loomy 段）============
 
-// anySession 取任一可用登录态（只读目录查询用；空串 = 无可用账号）。
-func anySession(s *Subsystem) string {
+// anyAccount 取任一可用账号（只读目录/额度查询用；nil = 无可用账号）。
+func anyAccount(s *Subsystem) *lmbridge.Account {
 	if s == nil || s.Pool == nil {
-		return ""
+		return nil
 	}
 	for _, a := range s.Pool.All() {
 		if a.Enabled && a.SessionValid() {
-			return a.Session
+			return a
 		}
 	}
-	return ""
+	return nil
 }
 
 // ReloadAccounts 重新扫描 auths 并对齐活池（配置导入后立即生效，无需重启）。
@@ -570,6 +578,9 @@ func Stop() {
 	if old == nil {
 		return
 	}
+	if old.QuotaStop != nil {
+		old.QuotaStop()
+	}
 	if old.Pool != nil {
 		old.Pool.Close()
 	}
@@ -578,20 +589,45 @@ func Stop() {
 	}
 }
 
-// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
-func RefreshModels() int {
+// withAccountEgress 把账号绑定出口挂进 ctx（fail-closed 时返回 false）。
+// 与 chat 路径同源：LoomyEgressRT 解析绑定 → WithUpstreamEgressRT 挂载；
+// tr=nil（未绑定/隔离关）不挂，vendor 回落平台级走池。afree 自己的只读
+// 调用（目录/额度刷新）此前不带出口，绑定 direct 的账号也被迫走池。
+func withAccountEgress(ctx context.Context, name string) (context.Context, bool) {
+	tr, ok := LoomyEgressRT(name)
+	if !ok {
+		return ctx, false
+	}
+	if tr != nil {
+		ctx = lmbridge.WithUpstreamEgressRT(ctx, tr)
+	}
+	return ctx, true
+}
+
+// RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数与错误。
+//
+// 错误必须透出：此前调用 ModelCache.Get（只回兜底表、错误仅写日志），
+// 上游 401/超时时目录刷新器看不到任何失败（2026-12-04 生产排查实测）。
+func RefreshModels() (int, error) {
 	s := Current()
 	if s == nil || s.Srv == nil {
-		return 0
+		return 0, nil
 	}
-	session := anySession(s)
-	if session == "" {
-		return 0
+	a := anyAccount(s)
+	if a == nil {
+		return 0, nil
 	}
-	s.Srv.Models.Invalidate()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, ok := withAccountEgress(context.Background(), a.Name)
+	if !ok {
+		return 0, fmt.Errorf("loomy: no usable egress for %s (fail-closed)", a.Name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	return len(s.Srv.Models.Get(ctx, session))
+	list, err := s.Srv.Models.RefreshNow(ctx, a.Session)
+	if err != nil {
+		return 0, err
+	}
+	return len(list), nil
 }
 
 // ModelEntries 引擎模型缓存 → afree 目录条目（loomy: 前缀化）。
@@ -601,14 +637,22 @@ func ModelEntries() []map[string]any {
 	if s == nil || s.Srv == nil || RoutableCount() == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	a := anyAccount(s)
+	if a == nil {
+		return nil
+	}
+	ctx, ok := withAccountEgress(context.Background(), a.Name)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	models := s.Srv.Models.Cached()
 	if len(models) == 0 {
 		// 缓存冷：同步拉一次。必须带有效 session——空 session 会被上游拒绝，
 		// 引擎随即回退到 7 条无免费标签的 FallbackModels，面板/网关目录
 		// 就会长期缺免费标签，直到人工点“刷新模型”。
-		models = s.Srv.Models.Get(ctx, anySession(s))
+		models = s.Srv.Models.Get(ctx, a.Session)
 	}
 	out := make([]map[string]any, 0, len(models))
 	for _, m := range models {
