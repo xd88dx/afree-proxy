@@ -145,6 +145,8 @@ th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--border);fo
 /* 凭据表统一对齐（2026-12-02 用户定）：除账号列外，表头与数据全部居中。
    账号列用 :has(#tbody) 提高优先级，压过上面按 tbody 的通用 th 居中规则。 */
 table.cred-grid th,table.cred-grid td{text-align:center}
+/* 自定义别名列表：表头与数据全部居中（2026-12-05 用户定）。 */
+table.combo-grid th,table.combo-grid td{text-align:center}
 table.cred-grid th:nth-child(2),table.cred-grid td:nth-child(2),
 table:has(#accountTableBody) th:nth-child(2),
 table:has(#ocKeysBody) th:nth-child(2),
@@ -650,7 +652,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         </div>
       </div>
     </div>
-    <div class="hint" style="margin-bottom:14px" data-i18n="Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.">Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.</div>
+    <div class="hint" style="margin-bottom:14px" data-i18n="exclusion_scope_hint">Exclusions and manual cooldowns apply to both batch operations — one-click bind and reorder-by-latency — and manual cooldowns are also skipped by runtime routing; the binding cap applies to reorder only. Manual bindings are unrestricted. Credentials of platforms declared CN-domain above skip automatic assignment, and the exits they hold are never reassigned within the same platform.</div>
     <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px;margin-bottom:12px">
       <div style="display:flex;gap:10px;align-items:flex-start">
         <div style="flex:1;position:relative">
@@ -1353,7 +1355,7 @@ const I18N = {
   'Proxy isolation: each credential only egresses via its bound exits; when none is available it is skipped — never another exit or direct. Forced on when': { en: 'Proxy isolation: each credential only egresses via its bound exits; when none is available it is skipped — never another exit or direct. Forced on when', zh: '代理隔离：每个凭据只从绑定的出口出站，都不可用则跳过——绝不改走其他出口或直连。设有' },
   '=true.': { en: '=true.', zh: '=true 时强制开启。' },
   'Backup proxy — off by default: every identity uses its main proxy only; a cooling or removed main proxy is skipped for that round. On: the backup proxy serves as the fallback for the main one.': { en: 'Backup proxy — off by default: every identity uses its main proxy only; a cooling or removed main proxy is skipped for that round. On: the backup proxy serves as the fallback for the main one.', zh: '备用代理：默认关闭——每个身份只走主代理，主代理冷却或被移除时直接跳过。开启后：备用代理作为主代理的兜底。' },
-  'Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.': { en: 'Blacklist, binding cap and manual cooldown apply only to batch operations — one-click bind and reorder-by-latency. WorkBuddy CN-domain accounts are excluded, and the proxies they hold are never reassigned within their platform. Manual bindings and runtime routing are unrestricted.', zh: '拉黑、绑定上限与手动冷却只约束「一键代理」「凭据延迟重排」两个批量操作；WorkBuddy 国内域账号不参与，其占用的代理不会被同平台账号再分配。手动绑定与运行期路由不受限。' },
+  'exclusion_scope_hint': { en: 'Exclusions and manual cooldowns apply to both batch operations — one-click bind and reorder-by-latency — and manual cooldowns are also skipped by runtime routing; the binding cap applies to reorder only. Manual bindings are unrestricted. Credentials of platforms declared CN-domain above skip automatic assignment, and the exits they hold are never reassigned within the same platform.', zh: '排除规则与手动冷却约束「一键代理」「凭据延迟重排」两个批量操作，手动冷却同时让运行期路由跳过该出口；绑定上限只作用于延迟重排。手动绑定不受限。上方声明为国内域的平台，其凭据不参与自动分配，占用的出口也不会被同平台账号再分配。' },
   'excluded': { en: ' · excluded', zh: ' · 已排除' },
   'row_s_left_unchanged_every_allowed_proxy_is_excl': { en: ' row(s) left unchanged — every allowed proxy is excluded or at cap', zh: ' 行无法改绑：可用代理都已拉黑或达到上限' },
   'latency_reorder_finished_with_errors_loads_faile': { en: 'Latency reorder finished with errors — loads failed: ', zh: '延迟重排完成但有错误——加载失败：' },
@@ -5202,6 +5204,10 @@ async function deleteKey(key) {
   try {
     await api('POST', '/keys/delete', { key });
     toast('Key deleted', 'success');
+    // 刚生成的 key 提示框里可能还留着这把已删 key 的明文——删除后立即清掉，
+    // 不留已失效凭据的残留（2026-12-05 用户定）。
+    const shown = _('keyGenResult').querySelector('[data-copy]');
+    if (shown && shown.dataset.copy === key) _('keyGenResult').innerHTML = '';
     loadKeys();
   } catch (e) { toast(T('delete_failed') + e.message, 'error'); }
 }
@@ -7303,7 +7309,12 @@ function ppBulkRenderMenu() {
   menu.innerHTML = (rows || '<div class="pr-opt-empty">' + T(q ? 'No match' : 'No pool proxies left to exclude') + '</div>');
 }
 function ppBulkPick(p, on) {
-  if (on) ppBulkSel.add(p); else ppBulkSel.delete(p);
+  // 暂存集统一按备注名（ppAliasOf）作键——加载、chips 渲染、保存提交都按这个
+  // 口径查（2026-11-26 主键）。菜单行与 chip 的 × 传的是池内完整 URL，这里
+  // 必须先归一再写入，否则加进去查不到（chip 不出现）、按 URL 也删不掉备注名
+  // 键（× 无效）——2026-12-05 修。
+  const k = ppAliasOf(p) || p;
+  if (on) ppBulkSel.add(k); else ppBulkSel.delete(k);
   ppBulkSyncChips();
   ppBulkRenderMenu();
 }
@@ -9546,11 +9557,11 @@ async function loadCombos() {
     const d = await api('GET', '/combos');
     const combos = d.data.combos || [];
     if (!combos.length) { _('combosList').innerHTML = '<div class="hint">No combos yet — create one with the form above.</div>'; return; }
-    _('combosList').innerHTML = '<div class="table-wrap"><table><thead><tr><th style="text-align:left" data-i18n="Alias ID">Alias ID</th><th data-i18n="Platform">Platform</th><th style="text-align:left" data-i18n="Target model">Target model</th><th data-i18n="Proxy">Proxy</th><th data-i18n="Created">Created</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>' +
+    _('combosList').innerHTML = '<div class="table-wrap"><table class="combo-grid"><thead><tr><th data-i18n="Alias ID">Alias ID</th><th data-i18n="Platform">Platform</th><th data-i18n="Target model">Target model</th><th data-i18n="Proxy">Proxy</th><th data-i18n="Created">Created</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>' +
       combos.map(c => '<tr>' +
-        '<td style="text-align:left;font-family:monospace;font-weight:600">' + esc(c.id) + '</td>' +
+        '<td style="font-family:monospace;font-weight:600">' + esc(c.id) + '</td>' +
         '<td><span class="model-tag">' + esc(c.platform === 'zen' ? 'opencode' : c.platform) + '</span></td>' +
-        '<td style="text-align:left;font-family:monospace">' + esc(c.target) + '</td>' +
+        '<td style="font-family:monospace">' + esc(c.target) + '</td>' +
         '<td>' + (c.useProxies ? '<span class="model-tag" style="color:var(--accent2)">socks5 pool</span>' : '-') + '</td>' +
         '<td style="font-size:11px">' + (c.createdAt ? new Date(c.createdAt).toLocaleString(TZ, TIME_OPT) : '-') + '</td>' +
         '<td><button class="btn btn-sm btn-danger" data-delcombo="' + esc(c.id) + '">' + T('delete') + '</button></td>' +
