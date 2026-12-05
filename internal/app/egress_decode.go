@@ -10,79 +10,26 @@ package app
 // 这里按 Content-Encoding 解压，语义与 vendor wire.decodeBody 一致。
 
 import (
-	"compress/flate"
-	"compress/gzip"
-	"fmt"
-	"io"
 	"net/http"
-	"strings"
 
-	"github.com/andybalholm/brotli"
-	"github.com/klauspost/compress/zstd"
+	"afree-proxy/internal/kit"
 )
 
-// decodeEgressBody 按 Content-Encoding 包一层解压 reader；未知编码原样放行。
+// decodeEgressBody 按 Content-Encoding 解压（2026-12-06 审计 M3 收敛为
+// kit.DecodeResponse 的薄包装——此前与 kit/http.go 各自维护一份 gzip/deflate/
+// br/zstd 实现，kit 版多编码逆序与 deflate 的 zlib 先试分支更完备）。
+// 未知编码 kit 侧 fail-open 原样放行；ContentLength/Uncompressed 在此补齐
+// （kit 版不动这两个字段，此处维持 egressRoundTripper 既有语义）。
 func decodeEgressBody(resp *http.Response) (*http.Response, error) {
 	if resp == nil || resp.Body == nil {
 		return resp, nil
 	}
-	enc := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
-	if enc == "" || enc == "identity" {
+	if err := kit.DecodeResponse(resp); err != nil {
+		// 解码失败 fail-open：body 保持可读状态交回调用方（与未解压一致，
+		// 不会比现在更差）。
 		return resp, nil
 	}
-	var rc io.ReadCloser
-	switch enc {
-	case "gzip":
-		zr, err := gzip.NewReader(resp.Body)
-		if err != nil {
-			resp.Body.Close()
-			return nil, fmt.Errorf("egress gzip decode: %w", err)
-		}
-		rc = zr
-	case "deflate":
-		rc = flate.NewReader(resp.Body)
-	case "br":
-		rc = io.NopCloser(brotli.NewReader(resp.Body))
-	case "zstd":
-		zr, err := zstd.NewReader(resp.Body)
-		if err != nil {
-			resp.Body.Close()
-			return nil, fmt.Errorf("egress zstd decode: %w", err)
-		}
-		rc = &zstdReadCloser{d: zr, raw: resp.Body}
-	default:
-		// 不认识的编码不猜：原样返回，交给上层判断。
-		return resp, nil
-	}
-	resp.Body = &decodedEgressBody{Reader: rc, raw: resp.Body}
-	resp.Header.Del("Content-Encoding")
-	resp.Header.Del("Content-Length")
 	resp.ContentLength = -1
 	resp.Uncompressed = true
 	return resp, nil
-}
-
-// decodedEgressBody 关闭解压器时一并关闭底层连接（SSE 长流不泄漏）。
-type decodedEgressBody struct {
-	io.Reader
-	raw io.ReadCloser
-}
-
-func (b *decodedEgressBody) Close() error {
-	if c, ok := b.Reader.(io.Closer); ok {
-		_ = c.Close()
-	}
-	return b.raw.Close()
-}
-
-// zstdReadCloser zstd.Decoder 的 Close 不关底层 body。
-type zstdReadCloser struct {
-	d   *zstd.Decoder
-	raw io.ReadCloser
-}
-
-func (z *zstdReadCloser) Read(p []byte) (int, error) { return z.d.Read(p) }
-func (z *zstdReadCloser) Close() error {
-	z.d.Close()
-	return z.raw.Close()
 }

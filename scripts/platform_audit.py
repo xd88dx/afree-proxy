@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """平台可用性自动检测（随镜像分发，启动时播种到数据目录 scripts/）。
 
-用法：python platform_audit.py -P <平台前缀>  如 -P "crow:" / -P "tacn:"；
+用法：python platform_audit.py -P <平台前缀>  如 -P "cline:" / -P "twcn:"（旧 tacn:/crow: 已随平台下线）；
 结果表格落脚本同目录 audit/<前缀>-audit.txt（固定名覆盖，只留最新）。
 
 流程：自动发现清单 → 逐模型 plain + agent(10工具+stream) 两维度实测

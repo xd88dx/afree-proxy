@@ -391,9 +391,8 @@ func defaultConfigJSON(c *lmbridge.LMConfig) string {
 
 // SaveConfigPatch 管理API（/admin/api/loomy/config/update）保存引擎配置
 // 补丁：走 vendor Config.Save（merge 补丁 → validate → 落盘 → 热生效 →
-// 返回真正变更的 restartKeys 键），afree 侧补充池参数热改与 upstream 重建
-// （新 Up 要重新挂动态出口）。此前自行 load+unmarshal 绕过了 vendor Save，
-// 重启语义丢失且注释「热生效」言过其实——2026-12-02 审计修复。
+// 返回真正变更的 restartKeys 键），afree 侧补充池参数热改。upstream 重建
+// 已删（2026-12-06 审计 M4）：见函数尾注释。
 func SaveConfigPatch(raw []byte) ([]string, error) {
 	subMu.Lock()
 	defer subMu.Unlock()
@@ -408,24 +407,15 @@ func SaveConfigPatch(raw []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 热生效补充：池参数与上游客户端重建（结构体字段替换；与
-	// applyPlatformEgress 协同——新 Up 对象要重新挂动态出口）。upstream/
-	// proxy 属 restartKeys，变更时调用方已收到重启提示；此处仍重建保证
-	// 重启前新客户端也生效（与既有行为一致）。
+	// 池参数热改保留（纯内存选项，无共享指针竞态）。upstream/proxy 属
+	// restartKeys——此处**不再重建 Up**（2026-12-06 审计 M4）：Srv/Pnl/
+	// Models 在 Start 时已捕获旧指针，热换 sub.Up 只对 quota 刷新直调面
+	// 生效，「重启前新客户端也生效」不成立；且 sub.Up 写在 subMu 内而
+	// quota 刷新协程读 s.Up 不持锁，是 data race。与 wb/traework 口径
+	// 一致：重启生效（面板 restartKeys 提示已有）。
 	sub.Pool.SetOptions(lmbridge.PoolOptions(sub.Cfg))
-	upTimeout := time.Duration(sub.Cfg.TimeoutSecond) * time.Second
-	sub.Up = lmbridge.UpstreamNew(sub.Cfg.Upstream, sub.Cfg.LoomyVersion, sub.Cfg.Proxy, upTimeout)
-	if egressRebind != nil {
-		egressRebind(sub.Up)
-	}
 	return restart, nil
 }
-
-// egressRebind app 层注入：配置热更新后把新 upstream client 重新挂动态出口。
-var egressRebind func(*lmbridge.UpClient)
-
-// SetEgressRebind app 装配点注入。
-func SetEgressRebind(f func(*lmbridge.UpClient)) { egressRebind = f }
 
 // AdminHandler 把源面板挂到 /admin/loomy/ 下（wb 同款路径重写：面板路由
 // 固定 /panel/ 前缀）。

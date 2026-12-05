@@ -421,7 +421,9 @@ func guardBadToolCalls(lines []string, params map[string]any, ren *toolrename.Ma
 	// 热路径快速跳过：逐行扫描，无 DSML 分隔符也无工具调用的响应连 Join 都不做。
 	signal := false
 	for _, ln := range lines {
-		if strings.Contains(ln, dsmlPipe) || strings.Contains(ln, `"tool_calls"`) {
+		// dsmlHasMarkup 含单竖线漂移形态（dsmlPipeLoose）——门口快筛若只认
+		// 双竖线，漂移形态的破损块会整体漏过守卫（2026-12-06 审计 G3）。
+		if dsmlHasMarkup(ln) || strings.Contains(ln, `"tool_calls"`) {
 			signal = true
 			break
 		}

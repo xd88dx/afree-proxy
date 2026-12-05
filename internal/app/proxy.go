@@ -91,8 +91,9 @@ func StartProxy(host string, port int) error {
 	// 差分故障转移的平台适配器（2026-11-24 用户定）：读各平台绑定表 + 改绑
 	// 写回，注册必须先于任何上游请求（触发挂平台级冷却分支）。
 	RegisterFailoverAdapters()
-	// 排除条目 TTL 复核循环（2026-11-26 用户定）：差分排除的条目每小时探活，
-	// 连续 2 次恢复可达自动解禁——上游解封后条目不再永久残留。
+	// 排除条目 TTL 复核循环（2026-11-26 用户定，后改每半小时/1 次）：差分排除
+	// 的条目按 failoverReviewInterval 探活，连续 1 次恢复可达自动解禁——上游解封
+	// 后条目不再永久残留。
 	exitpool.StartFailoverReviewLoop()
 	// 延迟重排定时 worker（2026-11-26 用户定）：proxyReorderCron 命中时全平台
 	// 跑一轮冻结-供给-修复重排（cron 热生效，空 = 不调度）。
@@ -336,7 +337,9 @@ func liveActiveAccountCount() int {
 // JSON 双形态，与 collectStreamResponse 同判据但不做内容聚合——调用方只要
 // usage，如 Test 探测的记账口）。无 usage 返回 nil。
 // reqIDSeq 配合纳秒时间戳生成短请求 id，贯穿一次请求的全部日志（归因用）。
-// 未知进程是危险的（可能干掉合法持有端口的服务）。
+// freePort 开发便利：Windows 上强杀占用端口的进程。仅当显式设置
+// KILL_PORT_ON_START=true 时启用 —— 默认关闭（生产环境无差别强杀未知进程
+// 是危险的，可能干掉合法持有端口的服务）。
 func freePort(port int) {
 	if v, ok := kit.EnvBool("KILL_PORT_ON_START"); !ok || !v {
 		return

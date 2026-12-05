@@ -12,7 +12,7 @@ description: 评估 afree-proxy 服务真实可用性的完整配方——从本
 | 信息 | 位置 | 取用方式 |
 |---|---|---|
 | newapi 渠道映射 | `D:/DockerApp/newapi/data/one-api.db`（newapi 容器挂载） | **先复制到临时目录再读**（运行中容器的库不能直接 open）；`channels` 表：`id/type/name/base_url/status/test_model/models/model_mapping/key` |
-| afree 凭据盘点 | `D:/DockerApp/afree/*.json` + `workbuddy/auths/` + `workbuddy/state.json` | 直接读；cline/zen/trae 是 accounts，other 是 platforms[]（含 keys+keyBindings+keyNicknames），freepi 在 freepi-config.json 的 keys（freepi-state.json 是记账/冷却/credits），wb 看 state.json 的 disabled（amd/tkhb 已于 2026-11-15、oprt 已于 2026-11-16 删除） |
+| afree 凭据盘点 | `D:/DockerApp/afree/*.json` + `workbuddy/auths/` + `workbuddy/state.json` + `traework/auths/` + `xhxwork/auths/` + `loomy/auths/`（misakano 三平台引擎凭据） | 直接读；cline/zen/trae 是 accounts，other 是 platforms[]（含 keys+keyBindings+keyNicknames），freepi 在 freepi-config.json 的 keys（freepi-state.json 是记账/冷却/credits），wb 看 state.json 的 disabled（amd/tkhb 已于 2026-11-15、oprt 已于 2026-11-16 删除） |
 | afree 网关 | `http://127.0.0.1:3457` | `/health`、`/v1/models`、`/v1/chat/completions`；API key `8008208820`（compose）；面板 `POST /admin/api/login {password:pass1234}`，**token 在响应 `data.token` 层** |
 | 容器日志 | `docker logs afree` | 失败根因的第一现场（EOF/冷却/blacklist/gate reject） |
 | 上游代码 | 本地 git 对象（merge 历史里有上游哈希） | `git show <上游哈希>:<文件>` 对比 |
@@ -101,7 +101,7 @@ git show <上游哈希>:internal/app/models.go | grep -n "muse\|seed\|prune"
 # 上游有同样的 seed/保护且无黑名单机制 → 同样问题，非移植缺陷
 ```
 
-上游仓库哈希速查：fork 线上游对象在本地 git（merge 历史）；vendor 线基线：WorkBuddy 在 `scripts/workbuddy-vendor-baseline.json`，misakano 三平台（traework/xhxwork/loomy）基线登记在 `scripts/vendor_misakano_panels.py` 内（2026-11-30 换线；旧 `trae2api-vendor-baseline.json` / `trae-helper-baseline.json` 已随旧线删除）。
+上游仓库哈希速查：fork 线上游对象在本地 git（merge 历史）；vendor 线基线：WorkBuddy 在 `scripts/workbuddy-vendor-baseline.json`，misakano 三平台（traework/xhxwork/loomy）**尚无三方合并基线**（`vendor_misakano_panels.py` 头部明文：整树拷贝重建，首次上游同步时随 sync 流程建立；2026-11-30 换线，旧 `trae2api-vendor-baseline.json` / `trae-helper-baseline.json` 已随旧线删除）。
 
 ## 4. 修复与验证
 

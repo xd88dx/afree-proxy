@@ -36,13 +36,13 @@ jobs:
           go-version: '1.26'
 
       # workspace 模式下 `./...` 只匹配主 module 的包（不穿透 modules/ 子目录
-      # module，2026-11-17 实测 go list ./... 不含 modules/ 子 module（主仓包数随平台增长，2026-11-27 为 19）——vendor 两树必须显式
+      # module，2026-11-17 实测 go list ./... 不含 modules/ 子 module（主仓包数随平台增长，2026-12-06 为 24）——vendor 四树必须显式
       # 按模块路径列出，漏了就是只测主 module 的假绿。
       - name: Build
-        run: go build ./... github.com/misakano7545/workbuddy2api-panel/... trae2api/...
+        run: go build ./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...
 
       - name: Vet
-        run: go vet ./... github.com/misakano7545/workbuddy2api-panel/... trae2api/...
+        run: go vet ./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...
 
       # 端点闭合性对账（2026-11-19 handleWkbdShareOptimize 漏注册事故的固化
       # 护栏）：handler 消费面 / 前端 api() 调用 / wbCall→vendor 三方向对账，
@@ -56,12 +56,12 @@ jobs:
       # test 二进制直接 "flag provided but not defined" 退出（2026-11-08 踩过）。
       # 固定 seed 让失败可复现。
       - name: Test (shuffled)
-        run: go test ./... github.com/misakano7545/workbuddy2api-panel/... trae2api/... -count=1 -shuffle=1
+        run: go test ./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/... -count=1 -shuffle=1
 
       # -race：本仓库大量使用包级可变状态，而默认测试只覆盖串行路径。
       # Linux runner 有 cgo，可以跑；这是唯一能自动发现未加锁访问的关卡。
       - name: Test (race)
-        run: go test ./... github.com/misakano7545/workbuddy2api-panel/... trae2api/... -count=1 -race
+        run: go test ./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/... -count=1 -race
 
   docker:
     name: Docker image (amd64 + arm64)

@@ -9,7 +9,7 @@ import "time"
 // 只能选各自平台当前模型列表中的模型，保存时校验。
 type Combo struct {
 	ID         string    `json:"id"`
-	Platform   string    `json:"platform"` // cline | zen | workbuddy | trae
+	Platform   string    `json:"platform"` // 由描述符 ComboTarget 驱动：cline/freepi/zen/wb/loomy/xhxwork/traework（other 子平台不允许）
 	Target     string    `json:"target"`
 	UseProxies bool      `json:"useProxies,omitempty"` // 该别名的上游调用走出口代理池（round-robin）
 	CreatedAt  time.Time `json:"createdAt"`

@@ -78,10 +78,21 @@ func SnapshotManualCooled() map[string]bool {
 	return out
 }
 
+// ClearManualCooled 清空手动冷却表（2026-12-06 审计 E3）：备份导入的
+// "整体替换"语义清场步骤——ImportHealthBackup 先清空再按备份恢复，否则
+// 本机旧标记跨导入存活（只加不减）。池编辑路径的 manualKept 保留语义
+// 走 setProxyPool 内部快照/恢复，不经过这里。
+func ClearManualCooled() {
+	cooldownsMu.Lock()
+	manualCooled = map[int]bool{}
+	cooldownsMu.Unlock()
+}
+
 // RestoreManualCooled 落盘 URL 键 → 内存索引键。池内不存在的 URL 先按精确
 // URL、再按备注名（别名）回退重锚定——与 IdxInPool 同语义：备注名相同即同
 // 一代理（2026-10-18 用户定），订阅更新换端口后手动冷却仍能跟到新行。两者
-// 都不命中（代理真被移除）丢弃。
+// 都不命中（代理真被移除）丢弃。只添加不清除——整体替换场景由调用方先
+// ClearManualCooled。
 func RestoreManualCooled(m map[string]bool) {
 	if len(m) == 0 {
 		return

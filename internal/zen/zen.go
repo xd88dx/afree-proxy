@@ -49,7 +49,7 @@ type ZenModel struct {
 // 7 条免费模型快照，在首次成功同步之前作为可服务模型集，并绑定短别名
 // （mimo/pickle/muse-spark…）与 muse-spark 的 responses 端点提示。删除后：
 // 冷启动模型表为空直到首次 SyncZenModels 成功（注册表免认证，启动即拉 +
-// 30s×10 快速重试链）；短别名不再解析（zen:<id>/裸 <id> 照常；410 迁移别名
+// 30s×10 快速重试链）；短别名不再解析（opcd:<id>/裸 <id> 照常，旧 zen:<id> 仅存量解析；410 迁移别名
 // 不受影响，持久化在 zen-config.json）；端点判定完全由目录 provider.npm
 // （ZenNPMToUpstream）+ 端点学习器承担。
 
@@ -3523,8 +3523,14 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 				if stripTools {
 					// 指纹自愈的 strip 必须跨 410 重建存活，否则重建会把
 					// 客户端工具带回来（重建走的是完整 BuildZenBody）。
+					// auto-only 模型（crouton-alpha-free）收 none 必 400，
+					// 与 daily-429 strip 分支同口径降级（2026-12-06 审计 G2）。
 					body["tools"] = ZenGateTools()
-					body["tool_choice"] = "none"
+					if reqModel, _ := params["model"].(string); ZenToolChoiceAutoOnly(reqModel) {
+						body["tool_choice"] = "auto"
+					} else {
+						body["tool_choice"] = "none"
+					}
 				}
 				bodyJSON, err = kit.MarshalWireJSON(body)
 				if err != nil {

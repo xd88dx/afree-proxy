@@ -9,10 +9,9 @@ import (
 
 	"afree-proxy/internal/exitpool"
 
-	xhbridge "github.com/misakano7545/xiaohuanxiong2api-panel"
 	"afree-proxy/internal/kit"
-
-	)
+	xhbridge "github.com/misakano7545/xiaohuanxiong2api-panel"
+)
 
 // egress_binding.go —— XhxWork per-账号出口绑定(2026-12-02 L2,照 wb 的
 // workbuddy_proxy.go 模板):绑定存 xhx-config.json(顶层意志文件)的 bindings 段;
@@ -119,6 +118,13 @@ func (o observedRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := o.tr.RoundTrip(req)
 	if o.url != "" {
 		recordProxyFromXhx(o.kind, o.url, err == nil, err, time.Since(start).Milliseconds())
+	}
+	// 绑定路径响应解压（2026-12-06 审计 M3）：vendor 显式声明
+	// Accept-Encoding: gzip/br/zstd（指纹），Go 关闭自动解压，平台级出口在
+	// egressRoundTripper 解压而绑定 RT 此前绕过——上游返回 br 时 SSE 解析
+	// 必失败。kit.DecodeResponse 未知编码 fail-open，失败原样放行。
+	if resp != nil {
+		_ = kit.DecodeResponse(resp)
 	}
 	return resp, err
 }

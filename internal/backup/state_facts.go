@@ -16,9 +16,10 @@ import (
 //     导入方勾选「导入统计数据」时应用；不勾选时**保留本机现值**。
 //
 // 对 other 这两个以 JSON 往返（不暴露包内类型）的平台，合并
-// 在 JSON 层做：键面约定 cool = 事实、keyTokens/tokens = 统计。trae 段不走
-// 本文件（2026-11-04 起由 trae2apiRestoreBackup 单独处理 config/routing/
-// accounts 全段）。旧版备份带统计字段时同样被本合并忽略（统计不迁移）。
+// 在 JSON 层做：键面约定 cool = 事实、keyTokens/tokens = 统计。旧 trae 引擎
+// 段已随 2026-11-30 平台换线整体移除（trae2apiRestoreBackup 不复存在），现行
+// misakano 三平台走 platforms.<kind> codec（backup v4）。旧版备份带统计字段时
+// 同样被本合并忽略（统计不迁移）。
 // ============================================================================
 
 // StateFactsTopKeys other 形态的账号事实键（其余键一律保留本机）。

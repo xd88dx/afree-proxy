@@ -2328,15 +2328,30 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 
 	resp, _, err := callZenAPI(r.Context(), openAIReq, true)
 	if err != nil && isWrongEndpoint(err) {
-		learnZenEndpoint(zm.ID, "responses")
+		// 与 /v1/chat 的端点学习同语义（2026-12-06 审计 G1）：只在 responses
+		// 真的成功后才持久化——裸 500 既是"走错端点"也是上游瞬时故障的形态，
+		// 未验证落盘会把 chat 原生模型永久钉死在 responses（learned 条目目录
+		// 同步永不重播种，只能人工删文件）。
 		log.Printf("  anthropic zen endpoint auto-learn: model=%s chat/completions rejected (%v), retrying responses",
 			zm.ID, kit.Truncate(err.Error(), 120))
 		resp2, _, rerr := callZenResponsesAPI(r.Context(), openAIReq, true)
 		if rerr != nil {
-			log.Printf("  anthropic zen responses api error: %v", rerr)
+			if isWrongEndpointResponses(rerr) {
+				// 反向纠错（chat 路径 handleZenResponsesNative 同款）：responses
+				// 上报"该用 chat"，学回 chat。本请求不再重试——messages 侧没有
+				// 原始 chat params 且客户端要 Anthropic 形态；学习纠正后下一次
+				// 请求自然直走 chat 端点。
+				learnZenEndpoint(zm.ID, "")
+				log.Printf("  anthropic zen endpoint auto-learn: model=%s responses rejected (%v), learned back to chat",
+					zm.ID, kit.Truncate(rerr.Error(), 120))
+				writeUpstreamAPIError(w, zm.ID, rerr, zenClientErrorStatus(rerr))
+				return
+			}
+			log.Printf("  anthropic zen responses api error: %v — NOT learning", rerr)
 			writeUpstreamAPIError(w, zm.ID, rerr, zenClientErrorStatus(rerr))
 			return
 		}
+		learnZenEndpoint(zm.ID, "responses")
 		defer resp2.Body.Close()
 		usedKey := takeUsedKey(resp2)
 		// 同直连分支：真流式模式走增量转换，缓冲模式保留聚合+守卫。
@@ -3114,8 +3129,7 @@ func getNested(obj map[string]any, keys ...any) any {
 	return current
 }
 
-// freePort 开发便利：Windows 上强杀占用端口的进程。仅当显式设置
-// KILL_PORT_ON_START=true 时启用 —— 默认关闭，生产环境无差别强杀
+// sortModelEntriesByID 按模型 id 升序稳定排序（/v1/models 段内恒序）。
 func sortModelEntriesByID(list []map[string]any) {
 	sort.SliceStable(list, func(i, j int) bool {
 		a, _ := list[i]["id"].(string)

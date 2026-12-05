@@ -1,7 +1,7 @@
 // Package platform 承载平台契约：kind 常量、Platform 能力点接口、注册表。
 //
 // 定位（2026-11-17 结构重构 P3）：平台代码逐步出仓为独立包（internal/cline、
-// internal/zen、internal/trae、internal/workbuddy、internal/other），它们只
+// internal/zen、internal/workbuddy、internal/other 及后续各平台包），它们只
 // import 本契约；装配根（internal/app）在启动时把各平台实现注册进 registry，
 // 分发链/可路由性闸/封禁平台判定等共享层改由 registry 驱动——共享层不再
 // switch 各平台符号，新增平台注册即接入（分发顺序语义由注册顺序承载，保持

@@ -1,13 +1,13 @@
 ---
 name: sync-upstream
-description: 同步 afree-proxy 各平台上游线的完整流程与陷阱清单——fork 上游 foxy1402/cline-proxy 的 git merge 线（含 Cline 与 OpenCode 两个平台）、misakano7545 面板族四条 vendor 克隆重建线（workbuddy2api-panel、traework2api-panel、xiaohuanxiong2api-panel、loomy2api-panel，统一由 scripts/vendor_misakano_panels.py 管理）、freepi-magpie-plugin 的 Go 移植参考线（internal/freepi）、yetone/magpie 全平台参考线（纯参考不合并）。旧 XCool-603/trae2api 与 Trae2api-cn 副线已于 2026-11-30 TraeWork 换基线时退役。凡是要"同步上游/sync upstream/合并上游更新/GitHub 提示 behind/上游有新提交/更新 vendor 树/跟进 freepi 插件"时使用，即使用户只说了"更新一下"。
+description: 同步 afree-proxy 各平台上游线的完整流程与陷阱清单——fork 上游 foxy1402/cline-proxy 的 git merge 线（含 Cline 与 OpenCode 两个平台）、misakano7545 面板族三条 vendor 克隆重建线（traework2api-panel、xiaohuanxiong2api-panel、loomy2api-panel，统一由 scripts/vendor_misakano_panels.py 管理；workbuddy2api-panel 是第四条 misakano 线但走 sync_workbuddy.py 三方合并，不归克隆脚本）、freepi-magpie-plugin 的 Go 移植参考线（internal/freepi）、yetone/magpie 全平台参考线（纯参考不合并）。旧 XCool-603/trae2api 与 Trae2api-cn 副线已于 2026-11-30 TraeWork 换基线时退役。凡是要"同步上游/sync upstream/合并上游更新/GitHub 提示 behind/上游有新提交/更新 vendor 树/跟进 freepi 插件"时使用，即使用户只说了"更新一下"。
 ---
 
 # 上游同步配方
 
-本仓的同步口径以**六条线**为准（2026-11-08 用户定，2026-11-21 增 freepi）——一个平台对应一条入口，cline/opencode 共用同一上游（cline-proxy），trae/workbuddy 各自独立，opencode 另有副线、trae 另有副线可供吸纳：
+本仓的同步口径以**八条线**为准（2026-11-08 用户定，2026-11-21 增 freepi，2026-11-30 立 misakano 三线）——一个平台对应一条入口，cline/opencode 共用同一上游（cline-proxy），trae/workbuddy 各自独立，opencode 另有副线、trae 另有副线可供吸纳：
 
-| | cline | workbuddy | opencode（主线） | opencode（副线） | trae（主线） | trae（副线） | freepi（主线） | 全平台参考线（magpie） |
+| | cline | workbuddy | opencode（主线） | opencode（副线） | traework（主线） | xhxwork（主线） | loomy（主线） | freepi（主线） | 全平台参考线（magpie） |
 |---|---|---|---|---|---|---|---|---|
 | 上游 | `foxy1402/cline-proxy`（主线） | `misakano7545/workbuddy2api-panel`（主线） | `foxy1402/cline-proxy`（主线，与 cline 同一上游） | `jasonxu114514/opencode2api`（副线，只看更新、吸纳有价值逻辑） | `misakano7545/traework2api-panel`（主线，2026-11-30 换线） | `misakano7545/xiaohuanxiong2api-panel`（主线，2026-11-30 立线） | `misakano7545/loomy2api-panel`（主线，2026-11-30 立线） | `pingmike2/freepi-magpie-plugin`（freepi.ai provider 插件，单文件 index.mjs，Go 移植参考线） | `yetone/magpie`（纯参考不合并） |
 | 对应平台 | Cline | WorkBuddy | OpenCode | OpenCode | TraeWork | xhxwork | loomy | FreePI | 全平台 |
@@ -49,7 +49,7 @@ description: 同步 afree-proxy 各平台上游线的完整流程与陷阱清单
 5. 提交信息用中文、说明上游哈希与本地适配点；fork 线结束必须 `git push origin main`（不推 GitHub 的 behind 提示不会消除，同步就没生效）。
 6. **收尾必写 `MERGE.md` 台账**（用户 2026-10-27 要求）：仓库根 `MERGE.md` 按 Cline / TraeWork / WorkBuddy / OpenCode / FreePI 五条线记录同步历史（另有「副线评估与 magpie」一节）。每次同步在对应线追加一节 `### YYYY-MM-DD — <基线短哈希> → <目标短哈希>`，写明上游仓库与合并方式、基线与目标、吸收项（带原因）、丢弃项（带原因）、本地定制保留清单、验证结果；未涉及的线保留原文并写"本次未涉及上游同步"。历史记录只追加不删改。
    **分节前先判平台归属，写错节等于台账失效**：`foxy1402/cline-proxy` 是**一个上游承载两条平台线**——`zen*.go` / `admin_zen.go` / 面板 `oc*` 字段 / `ZEN_*` 配置 / `internal/kit/http.go`（`DecodeResponse` 只被 `zen.go` 调用）属于 **OpenCode**；Cline 账号池与 `/v1` 通用转发/方言转换属于 **Cline**。判据命令：`git diff --name-only <本地旧HEAD> <merge提交> | grep -iE 'zen|opencode'` 与 `| grep -i cline`，两者只应付出一条线；不要因为上游叫 cline-proxy 就把 zen 改动记在 Cline 下。
-7. **根 `AGENTS.md` 是其他 agent 的唯一自动入口**:`MERGE.md` 和本 skill 都不会被其他 agent 自动加载。根目录按「通用 / 专属」拆两份——`AGENTS.md` 放**跨项目通用规则**(git 纪律、验证要求、删除判据、上游台账格式),`PROJECT.md` 放**本项目专属事实**(平台归属表、六条线入口、flaky 不修、本地定制清单、部署流程);`AGENTS.md` 顶部强指向 `PROJECT.md` 并要求动手前必读。改动这些规则时同步更新对应文件,否则下一个 agent 会重犯。
+7. **根 `AGENTS.md` 是其他 agent 的唯一自动入口**:`MERGE.md` 和本 skill 都不会被其他 agent 自动加载。根目录按「通用 / 专属」拆两份——`AGENTS.md` 放**跨项目通用规则**(git 纪律、验证要求、删除判据、上游台账格式),`PROJECT.md` 放**本项目专属事实**(平台归属表、八条线入口、flaky 不修、本地定制清单、部署流程);`AGENTS.md` 顶部强指向 `PROJECT.md` 并要求动手前必读。改动这些规则时同步更新对应文件,否则下一个 agent 会重犯。
 8. **本机 git 出网必须用 URL 级代理键**(2026-10-28 实测):只设 `http.proxy` / `https.proxy` / `ALL_PROXY` 环境变量时,Windows schannel 后端仍报 `schannel: failed to receive handshake, SSL/TLS connection failed`;`-c http.sslBackend=openssl` 也无效。唯一验证可用的形式是三条一起给:
    `git -c 'http.https://github.com.proxy=socks5h://127.0.0.1:10808' -c 'http.proxy=socks5h://127.0.0.1:10808' -c 'https.proxy=socks5h://127.0.0.1:10808' ls-remote|fetch ...`
    端口用哪个以 AGENTS.md §10 的五候选实测表为准（用前先探，通即用；示例里的 10808 只是当时实测值）。仓库无持久代理配置(`git config --list --show-origin | grep proxy` 为空),每条 git 网络命令都要带。连通性判据看 `ls-remote` 是否吐出哈希;shell 显示 `exit=0` 而工具 `exit_code=128` 时按失败处理。
@@ -108,17 +108,17 @@ python scripts/vendor_misakano_panels.py traework2api # 只重建单树
 - **改写锚点随上游漂移时**：vendor 脚本对计数不匹配直接 RuntimeError 报锚点失效——misakano 线修 `scripts/vendor_misakano_panels.py` 的对应锚点常量（写法参照其 TRAE_RATE_* / TRAE_TEST_FIXTURE_* 系列），WorkBuddy 线修 `scripts/vendor_workbuddy.py` 的 REWRITES。
 - 源树 WIP 白名单：`internal/server/{chat,server}.go` 修改 + `textcall{,_test}.go` 新增是**合法**（与补丁同源）；`internal/` 下出现清单外未提交内容会被拒绝同步。
 - 上游若自行合并了 textcall 修复：补丁 `git apply --check` 失败 → 从 vendor 脚本移除补丁引用并记录台账。
-- 版本号：上游 `internal/server/server.go` 的 `Version` var ↔ 本地 `internal/app/trae_bridge.go` 的 `trae2apiVersion`，sync 尾部会提醒对齐。
+- 版本号：上游（workbuddy 线）`internal/server/server.go` 的 `Version` var ↔ 本地 `internal/workbuddy/workbuddy.go` 的 `WorkbuddyVersion`，sync 尾部会提醒对齐；misakano 三线版本常量在各自域包 `internal/{traework,xhxwork,loomy}/*.go` 的 `Version`。
 
 **Trae 比对线已随 2026-11-30 换线退役**：`check_trae_helper.py`、`internal/trae/trae2api_helper_script.go`、`scripts/trae-helper-baseline.json` 均已删除，本流程不再存在（misakano traework2api 线无内嵌 helper 比对面）。
 
-Go 侧旧引擎（原 `internal/trae/`，Trae2api-cn 的 Go 重写）已于 2026-11-04 整体删除——TraeWork 行为面由 TraeWork vendor 线（XCool-603/trae2api）承接，本线只剩 helper 脚本模板的比对职责。历史差异结论见 `MERGE.md` TraeWork 节（已随引擎退役归档）。
+Go 侧旧引擎（原 `internal/trae/`，Trae2api-cn 的 Go 重写）已于 2026-11-04 整体删除；其承接方 XCool-603/trae2api vendor 线也于 2026-11-30 随平台换线退役——现行 TraeWork 行为面由 misakano7545/traework2api-panel 线承接（见上表）。历史差异结论见 `MERGE.md` TraeWork 节（已随引擎退役归档）。
 
 ## 3. 验证命令（三条线通用）
 
 ```bash
 # 本机 Go 直跑（首选；go1.27.2 已在 PATH）
-GOALL='./... github.com/misakano7545/workbuddy2api-panel/... trae2api/...' && go build $GOALL && go vet $GOALL && go test $GOALL -count=1 && go test -race ./internal/app/  # 2026-11-27 对齐 PROJECT.md §4：./... 不穿透 modules/ 两子 module，漏列即假绿
+GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...' && go build $GOALL && go vet $GOALL && go test $GOALL -count=1 && go test -race ./internal/app/  # 2026-11-27 对齐 PROJECT.md §4：./... 不穿透 modules/ 两子 module，漏列即假绿
 # race 本机直跑（2026-10-30 起）：gcc 已在全局 PATH（C:\AppSelf\Mingw\bin），CGO_ENABLED=1 即可，不再跳过
 # 同步引入/触及并发代码（goroutine/共享 struct）时 race 必跑——上游「不 join 的 goroutine 直写共享 struct」普通模式测不出（webagent.go 教训）
 

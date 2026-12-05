@@ -104,6 +104,8 @@ docker run -d --name afree-proxy \
 | `APPLY_SYSTEM_PROMPT_OVERRIDE`           | `false`       | `true` 启用工作目录下 `override.md` 作为系统提示词替换（容器内即 `/app/override.md`；默认保留客户端自己的提示词）                                                                                                                                                           |
 | `CLINE_FORCE_STREAM`                     | `false`       | `true` 时 Cline 上游一律走流式：客户端要非流式也由网关把 SSE 聚合回普通 JSON；默认按模型元数据/自学习逐模型判定。其余平台恒为上游流式（客户端要非流式时由网关聚合），不受此开关影响。 |
 | `CLINE_HEADER_TIMEOUT`                   | `60`          | Cline 上游「等响应头」看门狗秒数（0 = 关闭），超时换号重试；不影响头到达之后的流式 body                                                                                                                                                                                     |
+| `ZEN_HEADER_TIMEOUT`                     | `60`          | zen 上游「等响应头」看门狗秒数（0 = 关闭），超时按上游错误处理；同上不影响流式 body                                                                                                                                                                                          |
+| `TEXTCALL_MAX_PER_RESPONSE`              | `30`          | 单响应文本工具调用转换上限（DSML/XML 还原器共用），超限按正文放行                                                                                                                                                                                                            |
 | `PROXY_COOLDOWN_STRIKES`                 | `3`           | 同一出口在 60 秒窗口内连续失败多少次才触发冷却；默认 3，非法值（<1）回落默认。启动期读取一次。 |
 | `UNABLE_FORCE`                           | `false`       | 全冷却兜底开关（全平台统一）。`false`（默认）：平台凭据**全部冷却**时一律拒绝（冷却凭据绝不参与路由），拒绝消息统一为 `no <platform> ... routable` 模板；`true`：全平台统一从冷却中的凭据里选**最早到期者**顶班，保持请求流动。禁用/暂停/session 失效/额度耗尽的凭据绝不参与兜底。 |
 | `DISABLE_DIRECT`                         | `false`       | 直连禁用开关（全平台统一，含 Loomy 登录/短信等账号服务）。`true`：出口为直连的凭据全部失效——绑定直连哨兵的凭据在隔离过滤阶段剔除；未绑定凭据在面板直连模式或代理池空兜底下同样失效，请求报 `no ... exit ... DISABLE_DIRECT`。`false`（默认）与既有行为相同 |
@@ -150,7 +152,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 **Claude Code / Cline** — Anthropic 方言 `POST /v1/messages`，同 Base URL 同 key。
 **OpenAI Responses 方言** — `POST /v1/responses`（工具调用、流式事件、usage 全翻译）。
 
-`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen/freepi/other/traework/xhxwork/loomy 统一由 `internal/catalog` 调度：启动即刷 + 每 5min 一轮，冷启动/失败重试按平台声明；traework 动态拉取失败回落静态表、loomy 冷缓存回落兜底表；wb 按需 10min TTL 探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
+`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen/freepi/other/traework/xhxwork/loomy 统一由 `internal/catalog` 调度：启动即刷 + 每 5min 一轮，冷启动/失败重试按平台声明；traework 动态拉取失败先回放未超龄（1h）的上次成功目录、仅冷启动回落静态表，loomy 冷缓存回落兜底表；wb 按需 10min TTL 探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
 
 ### Combos（别名模型）
 
@@ -211,7 +213,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | 账号选号 | 这次请求用哪个账号 / key     | 面板「账号轮转策略」下拉，或 `POOL_STRATEGY`（env 优先，默认 `round_robin`）；TraeWork 用引擎权重调度 | `data/afree-config.json` 的 `strategy`      |
 | 出口选路 | 这次请求从哪条线路 / IP 出去 | 面板「代理池」页的调度策略                                       | `data/proxy-config.json` 的 `proxyStrategy` |
 
-代理池配置（代理列表、出口策略、订阅、各平台走池开关）存在 `data/proxy-config.json`，不寄居在任何平台配置里——代理池是全局能力（6 个平台共用：Cline / FreePI / TraeWork / OpenCode / WorkBuddy / Other），不属于 OpenCode zen。出口策略：`round_robin`（默认）/ `random` / `fill`。
+代理池配置（代理列表、出口策略、订阅、各平台走池开关）存在 `data/proxy-config.json`，不寄居在任何平台配置里——代理池是全局能力（8 个平台共用：Cline / FreePI / TraeWork / XhxWork / Loomy / OpenCode / WorkBuddy / Other），不属于 OpenCode zen。出口策略：`round_robin`（默认）/ `random` / `fill`。
 
 WorkBuddy 的账号调度用 vendor 自己的国内/国际分区策略，与 `POOL_STRATEGY` 无关。
 
@@ -261,8 +263,9 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 ├── main.go                  入口、CLI flags、运行检测
 ├── internal/
 │   ├── app/                 装配根：StartProxy 组装、admin/panel handler、桥接别名（*_bridge.go）
-│   ├── gateway/             /v1 网关：三端点、分发链、缓冲聚合重试、anthropic↔openai 翻译、
-│   │                        responses↔chat、combos 别名、textcall 闸、溢出归一、/v1/models 聚合
+│   ├── gateway/             /v1 网关：三端点、分发登记表、流式模式总闸（真流式/缓冲守卫）、
+│   │                        anthropic↔openai 翻译、responses↔chat、combos 别名、坏 tool_call 闸、
+│   │                        DSML/XML/textcall 还原、溢出归一、/v1/models 聚合
 │   ├── platform/            平台契约（Platform 接口 + Registry）
 │   ├── cline/               Cline 平台域：账号池/WorkOS 认证/上游调用/免费模型目录/cline-config
 │   ├── zen/                 OpenCode(zen) 平台域：key 池/会话铸造/端点学习/egress 钉定/zen-config
@@ -274,13 +277,16 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额
 │   ├── exitpool/            代理域：出口池/隔离绑定/健康/探测（proxy-config/proxy-state）
 │   ├── blacklist/           模型黑名单 + 平台封禁（存储与判定）
-│   ├── panel/               管理面板：认证、html.go 共享骨架（9104 行）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
+│   ├── panel/               管理面板：认证、html.go 共享骨架（约 9600 行）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
 │   ├── backup/              配置备份导出/导入
 │   ├── reqlog/              请求日志与 per-route 统计
 │   ├── gwconfig/            afree 全局配置、env 解析、config-manifest
-│   ├── kit/                 跨模块纯工具（数据路径/env/合批落盘/zen ID 铸造）
+│   ├── kit/                 跨模块纯工具（数据路径/env/合批落盘/zen ID 铸造/jsonwire/http 解码）
+│   ├── catalog/             模型目录统一刷新调度器（7 条线 5min + 启动首刷）
+│   ├── keypool/             key 池平台统一管理端点（routing/proxy/delete 等五端点归一）
+│   ├── inprocpipe/          进程内 HTTP 管道（misakano 跨端点真流式）
 │   ├── textcall/            文本工具调用解析共享件
-│   └── toolrename/          出站工具改名六平台（面板网关设置项；zen 在域包出站 body 接线）
+│   └── toolrename/          出站工具改名（面板网关设置项，8 个平台键；zen 在域包出站 body 接线，其余经网关 dispatch 表统一接线）
 ├── modules/traework2api/    vendored traework2api 引擎（misakano7545/traework2api-panel；
 │                            独立 Go module；afree_bridge.go 唯一消费门面；
 │                            scripts/vendor_misakano_panels.py 生成，勿手改）

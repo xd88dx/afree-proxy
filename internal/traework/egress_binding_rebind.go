@@ -1,8 +1,6 @@
 package traework
 
 import (
-	"strings"
-
 	"afree-proxy/internal/exitpool"
 )
 
@@ -83,10 +81,9 @@ func TraeworkRebindMain(ruleKind, from, to string) int {
 // 修——此前同代理出现在主/备双槽时按次序误改备槽)。与 app 包 mainSlotMatch
 // 同判据(域包无法 import app,复制同语义)。
 func mainSlotMatchTraework(main, backup, from, to string) bool {
-	if strings.TrimSpace(main) == "" {
-		return false
-	}
-	return exitpool.SameAlias(main, from)
+	// 判据下沉 exitpool.MainSlotMatch（2026-12-06 审计 E2）：旧复制品缺
+	// 直连哨兵分支，"排除直连"的强制改绑对本平台静默 no-op。
+	return exitpool.MainSlotMatch(main, backup, from, to)
 }
 
 // TraeworkProxyBindingPairs 适配器消费面:全部非空绑定对(去凭据标识)。

@@ -20,11 +20,11 @@
 | WorkBuddy      | `modules/workbuddy2api/`（vendor 独立 module）+ 其根门面 `afree_bridge.go`；域 `internal/workbuddy/`，桥接 `internal/app/wb_bridge.go`、面板 `internal/app/wb_handlers.go` | `wb*`               |
 | FreePI         | `internal/freepi/`（key 池四件套，单平台形态）；桥接 `internal/app/freepi.go`、网关 `internal/gateway/freepi_serve.go` | `freepi*`           |
 
-**vendor 独立 module 化（2026-11-17）**：两树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，trae=`trae2api`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-11-27 核对为 19 个，随新增平台包增长；关键论点是 modules/ 两子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
+**vendor 独立 module 化（2026-11-17）**：两树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，trae=`trae2api`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-06 核对为 24 个，随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
 
 管理面板前端 **P5 拆分**：共享骨架（head/CSS/导航骨架/共享 tab/JS）在 `internal/panel/html.go`；**平台导航项与 tab 片段在 `internal/<x>/panel_nav.html` / `panel_tab.html`**（各平台包 embed，panel 按拆分前顺序拼装，产物与拆分前字节一致——切分时机器验证）。`oc*` 属于 OpenCode 而不是 Cline。改平台 UI 片段去平台包，改共享 UI 去panel/html.go。
 
-## 3. 上游同步：六条线（主线 merge/vendor/移植参考 + 副线吸纳）+ magpie 参考线，台账 `MERGE.md`
+## 3. 上游同步：八条线（主线 merge/vendor/移植参考 + 副线吸纳）+ magpie 参考线，台账 `MERGE.md`
 
 同步口径（2026-11-08 用户定，2026-11-21 增 freepi）：一个平台对应一条入口，**cline/opencode 共用 cline-proxy 主线**（按改动文件归属分节），opencode 另有 opencode2api 副线、trae 另有 Trae2api-cn 副线负责「看近期更新、吸纳有价值逻辑」：
 
@@ -155,9 +155,9 @@ WB vendored config 三节死配置删除（2026-11-15，探测结论见会话）
 
 **已随旧引擎移除（2026-11-04 换线）**：Trae 991502 防护三件套（账号会话闸门/读取超时看门狗/断流 Work 回落，原 `internal/trae/`）——vendored trae2api 自带分级冷却/熔断/降权与流中空闲监控（`trae.idle_timeout_seconds`，引擎 `cooldown.*` 三档），防护语义由引擎承担。历史细节（accountGate 权益并发/看门狗 env/Work 回落）见 git 历史与 MERGE.md 归档；旧引擎专属 env（`TRAE_ACCOUNT_PARALLEL_LIMIT`/`TRAE_REMOTE_FIRST_EVENT_TIMEOUT`/`TRAE_STREAM_IDLE_TIMEOUT`/`TRAE_REMOTE_DEBUG`）与 `TRAE_STRATEGY` 一并作废。
 
-## 5b. TraeWork（vendored trae2api）移植规则与全局策略清单（2026-11-04 定稿）
+## 5b. TraeWork（vendored trae2api）移植规则与全局策略清单（2026-11-04 定稿；**旧线已随 2026-11-30 平台换线退役，本节仅作历史模板与全局策略参照**——`modules/trae2api/`、`internal/trae/`、`scripts/vendor_trae2api.py`、`tacn:`/`tagb:` 前缀均已删除，现行 TraeWork（misakano 基线）见 §3 traework 线与 `scripts/vendor_misakano_panels.py`。§5c 起为现行口径）
 
-**新增其他平台时按此清单逐项适配**——每一条都是换线过程中实测踩坑后的结论，缺一条就是静默缺口。
+**新增其他平台时按此清单逐项适配**——每一条都是换线过程中实测踩坑后的结论，缺一条就是静默缺口。（注意：本节 vendor 相关命令引用的文件已不存在，实操以 §5c misakano 清单为准。）
 
 ### 数据与装配
 - vendor 树 `modules/trae2api/`（`scripts/vendor_trae2api.py` 生成，勿手改）；域 `internal/trae/`；helper 资产 `internal/trae/trae2api_helper*.go`。
@@ -333,7 +333,7 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 
 ## 7. 死配置判据（本仓）
 
-不要把本仓没有路由入口的上游端点暴露成面板开关。判据：`grep -rn '"/v1' internal/app/*.go | grep -v _test` —— 主 mux 只注册 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/models`、`/v1/health`（另有不带 `/v1` 前缀的同名别名路由与 `/api/web-auth`、`/trae/oauth/helper` 两个 trae 授权端点（2026-11-04 复核仍有效））；workbuddy 的 `/v1/embeddings`、`/v1/search`、`/v1/fetch`、`/v1/images/*` 从未挂到主 mux（生产一律 404）。
+不要把本仓没有路由入口的上游端点暴露成面板开关。判据：`grep -rn '"/v1' internal/app/*.go | grep -v _test` —— 主 mux 只注册 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/models`、`/v1/health`（另有不带 `/v1` 前缀的同名别名路由与 `/health`；旧 trae 授权端点 `/api/web-auth`、`/trae/oauth/helper` 已随 2026-11-30 平台换线移除）；workbuddy 的 `/v1/embeddings`、`/v1/search`、`/v1/fetch`、`/v1/images/*` 从未挂到主 mux（生产一律 404）。
 
 ## 8. 面板文案与中文翻译（每次改面板 / 同步上游必查）
 

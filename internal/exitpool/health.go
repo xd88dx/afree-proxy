@@ -511,8 +511,10 @@ func ImportHealthBackup(f *HealthFile) {
 	}
 	testStats = nextTests
 	testMu.Unlock()
-	// 手动冷却表随备份还原（URL 键 → 索引键）。备份没带该段（旧备份）= 清空
-	// 本机表——导入语义是整体替换，不是合并。
+	// 手动冷却表随备份还原（URL 键 → 索引键）。导入语义是整体替换不是合并
+	// （2026-12-06 审计 E3 落实）：先清空本机表再按备份恢复——备份没带该段
+	// （旧备份）= 清空；此前 RestoreManualCooled 只加不减，旧标记跨导入存活。
+	ClearManualCooled()
 	RestoreManualCooled(f.ManualCooled)
 	FlushHealth()
 }

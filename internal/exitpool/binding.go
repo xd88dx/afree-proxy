@@ -44,7 +44,7 @@ type BindingConfig struct {
 	// ProxyExclusionStamps 差分排除条目的 TTL 复核台账（2026-11-26 用户定）：
 	// 键 = proxyURL+"\x00"+kind，值 = "since|target|okCount"（RFC3339 时间、
 	// 排除时的目标 host、连续探活通过计数）。只有差分自动写入的条目有台账
-	// ——手动条目不复核（永不自动移除）。每小时探活一次，连续 2 次恢复可达
+	// ——手动条目不复核（永不自动移除）。每半小时探活一次（failoverReviewInterval），连续 1 次恢复可达
 	// 自动移除该 kind（exit-failover-ttl）。
 	ProxyExclusionStamps map[string]string `json:"proxyExclusionStamps,omitempty"`
 	// ZoneRealms 平台域声明集（2026-11-26 用户定，2026-12-05 改为每平台一个

@@ -53,8 +53,8 @@ type otherSegment struct {
 }
 
 type freepiSegment struct {
-	Config     *freepi.Config `json:"config,omitempty"`
-	UseProxies *bool          `json:"useProxies,omitempty"`
+	Config     *freepi.Config  `json:"config,omitempty"`
+	UseProxies *bool           `json:"useProxies,omitempty"`
 	State      json.RawMessage `json:"state,omitempty"`
 }
 
@@ -355,12 +355,12 @@ func decodeWorkbuddySegment(cb *ConfigBackup, raw json.RawMessage) error {
 // misakanoFields 按 kind 取/放具名字段。三平台形状相同，差异只在字段名，
 // 用取值器避免三份几乎相同的编解码函数各自漂移。
 type misakanoFields struct {
-	config    *json.RawMessage
-	xconfig   *json.RawMessage
-	accounts  *map[string]json.RawMessage
-	useProxy  **bool
-	state     func(cb *ConfigBackup) *MisakanoStateBackup
-	setState  func(cb *ConfigBackup, v *MisakanoStateBackup)
+	config   *json.RawMessage
+	xconfig  *json.RawMessage
+	accounts *map[string]json.RawMessage
+	useProxy **bool
+	state    func(cb *ConfigBackup) *MisakanoStateBackup
+	setState func(cb *ConfigBackup, v *MisakanoStateBackup)
 }
 
 func misakanoFieldsFor(cb *ConfigBackup, kind string) misakanoFields {
@@ -369,22 +369,52 @@ func misakanoFieldsFor(cb *ConfigBackup, kind string) misakanoFields {
 		return misakanoFields{
 			config: &cb.TraeworkConfig, xconfig: &cb.TraeworkXConfig,
 			accounts: &cb.TraeworkAccounts, useProxy: &cb.TraeworkUseProxies,
-			state:    func(c *ConfigBackup) *MisakanoStateBackup { if c.State == nil { return nil }; return c.State.Traework },
-			setState: func(c *ConfigBackup, v *MisakanoStateBackup) { if c.State == nil { c.State = &StateBackup{} }; c.State.Traework = v },
+			state: func(c *ConfigBackup) *MisakanoStateBackup {
+				if c.State == nil {
+					return nil
+				}
+				return c.State.Traework
+			},
+			setState: func(c *ConfigBackup, v *MisakanoStateBackup) {
+				if c.State == nil {
+					c.State = &StateBackup{}
+				}
+				c.State.Traework = v
+			},
 		}
 	case platform.KindXhxwork:
 		return misakanoFields{
 			config: &cb.XhxworkConfig, xconfig: &cb.XhxworkXConfig,
 			accounts: &cb.XhxworkAccounts, useProxy: &cb.XhxworkUseProxies,
-			state:    func(c *ConfigBackup) *MisakanoStateBackup { if c.State == nil { return nil }; return c.State.Xhxwork },
-			setState: func(c *ConfigBackup, v *MisakanoStateBackup) { if c.State == nil { c.State = &StateBackup{} }; c.State.Xhxwork = v },
+			state: func(c *ConfigBackup) *MisakanoStateBackup {
+				if c.State == nil {
+					return nil
+				}
+				return c.State.Xhxwork
+			},
+			setState: func(c *ConfigBackup, v *MisakanoStateBackup) {
+				if c.State == nil {
+					c.State = &StateBackup{}
+				}
+				c.State.Xhxwork = v
+			},
 		}
 	default: // loomy
 		return misakanoFields{
 			config: &cb.LoomyConfig, xconfig: &cb.LoomyXConfig,
 			accounts: &cb.LoomyAccounts, useProxy: &cb.LoomyUseProxies,
-			state:    func(c *ConfigBackup) *MisakanoStateBackup { if c.State == nil { return nil }; return c.State.Loomy },
-			setState: func(c *ConfigBackup, v *MisakanoStateBackup) { if c.State == nil { c.State = &StateBackup{} }; c.State.Loomy = v },
+			state: func(c *ConfigBackup) *MisakanoStateBackup {
+				if c.State == nil {
+					return nil
+				}
+				return c.State.Loomy
+			},
+			setState: func(c *ConfigBackup, v *MisakanoStateBackup) {
+				if c.State == nil {
+					c.State = &StateBackup{}
+				}
+				c.State.Loomy = v
+			},
 		}
 	}
 }

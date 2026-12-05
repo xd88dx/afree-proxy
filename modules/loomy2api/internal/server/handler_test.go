@@ -526,6 +526,10 @@ func TestAnthropicNonStreamForcesUpstreamStream(t *testing.T) {
 // 走流式聚合，上游 429 必须按 429 透出：agent 侧靠状态码决定退避，改判 502 会被
 // 当成网关坏了直接放弃。
 func TestCollectStreamPreservesUpstreamStatus(t *testing.T) {
+	// case 1 的上游 429 会把唯一账号打进冷却，case 2/3 靠全冷却兜底继续选号
+	//（a4558b22 起兜底需 UNABLE_FORCE=true，2026-12-06 审计 C2 同步）。
+	pool.UnableForce = func() bool { return true }
+	t.Cleanup(func() { pool.UnableForce = nil })
 	fs := newFakeUpstream(t, jsonHandler(429, `{"error":{"message":"模型服务当前繁忙","type":"rate_limit_error"}}`))
 	h, _, _ := newTestHandler(t, fs.srv.URL, nil)
 

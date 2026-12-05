@@ -6,8 +6,8 @@ import (
 
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/gwconfig"
-	"afree-proxy/internal/kit"
 	"afree-proxy/internal/keypool"
+	"afree-proxy/internal/kit"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -86,8 +86,10 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/headers/reset", panel.AdminCORS(auth(handleAdminHeadersReset)))
 	mux.HandleFunc("/admin/api/config/export", panel.AdminCORS(auth(handleAdminConfigExport)))
 	mux.HandleFunc("/admin/api/config/import", panel.AdminCORS(auth(handleAdminConfigImport)))
-	// 代理池订阅：手动触发一次更新（面板"立即更新"按钮）
-	mux.HandleFunc("/admin/api/proxypool/subscription/update", panel.AdminCORS(auth(handleProxySubUpdate)))
+	// 代理池订阅：手动触发一次更新（面板"立即更新"按钮）——ONLY_ROUTER 实例
+	// 拒绝（2026-12-06 审计 E1：更新会 setProxyPool→RebindAllEverywhere 改写
+	// 绑定，与"绑定以主实例同步快照为准"矛盾；worker 已停但手动入口此前漏网）。
+	mux.HandleFunc("/admin/api/proxypool/subscription/update", panel.AdminCORS(auth(bindingWriteOnly(handleProxySubUpdate))))
 	// 手动解禁：清除某出口的全局/平台级冷却与失败计数（2026-10-31）
 	mux.HandleFunc("/admin/api/proxypool/cooldown/clear", panel.AdminCORS(auth(handleProxyCooldownClear)))
 	// 手动置冷：把某出口置入冷却（与 clear 对称，2026-10-31）

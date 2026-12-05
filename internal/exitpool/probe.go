@@ -69,7 +69,7 @@ type TestEntry struct {
 
 var (
 	testMu    sync.Mutex
-	testStats = map[string]*TestEntry{} // 键 = 池内原始 URL
+	testStats = map[string]*TestEntry{} // 键 = RuleKeyOf(URL)（无备注=URL，有备注=备注名）
 	// testRunning 防重入：一批没跑完时拒绝再次触发（前端按钮也会禁用，
 	// 这里兜底多标签页/脚本直调）。
 	testRunning atomic.Bool

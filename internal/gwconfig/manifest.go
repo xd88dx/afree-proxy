@@ -28,8 +28,8 @@ import (
 //   - workbuddy/config.json（vendor 子系统配置）
 //   - workbuddy/auths/*.json（wb 凭据文件，token 刷新会回写）
 //   - workbuddy/model_limits.json（模型限流映射策略，配置态）
-//   - trae2api/config.json（vendor 子系统配置，2026-11-05 迁入子系统目录）
-//   - trae2api/accounts/*.json（trae 凭据快照）
+//   - misakano 三平台子目录 config.json + auths/*.json（引擎配置与凭据快照，
+//     意志文件已迁顶层由 glob 收——2026-12-02 L1）
 // 状态态文件（*-state.json 等）不进清单——它们随请求高频变化，不属监测对象。
 //
 // 零噪声保证：与上次 entries 对比无变化时不写盘（连 updatedAt 都保持不变），

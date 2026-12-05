@@ -18,8 +18,8 @@ import (
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/traework"
-	"afree-proxy/internal/xhxwork"
 	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
 )
 
 // ---- cline（绑定住账号字段 ProxyMain/ProxyBackup，cline-config.json）----
@@ -253,9 +253,13 @@ func (traeworkFailoverBindings) Entries() []exitpool.BindingEntry {
 	return out
 }
 
-func (traeworkFailoverBindings) Rebind(from, to string) int { return traework.TraeworkRebind(from, to, true) }
+func (traeworkFailoverBindings) Rebind(from, to string) int {
+	return traework.TraeworkRebind(from, to, true)
+}
 
-func (traeworkFailoverBindings) RebindAll(from, to string) int { return traework.TraeworkRebind(from, to, false) }
+func (traeworkFailoverBindings) RebindAll(from, to string) int {
+	return traework.TraeworkRebind(from, to, false)
+}
 
 func (traeworkFailoverBindings) RebindMain(ruleKind, from, to string) int {
 	return traework.TraeworkRebindMain(ruleKind, from, to)
@@ -283,9 +287,13 @@ func (xhxworkFailoverBindings) Entries() []exitpool.BindingEntry {
 	return out
 }
 
-func (xhxworkFailoverBindings) Rebind(from, to string) int { return xhxwork.XhxworkRebind(from, to, true) }
+func (xhxworkFailoverBindings) Rebind(from, to string) int {
+	return xhxwork.XhxworkRebind(from, to, true)
+}
 
-func (xhxworkFailoverBindings) RebindAll(from, to string) int { return xhxwork.XhxworkRebind(from, to, false) }
+func (xhxworkFailoverBindings) RebindAll(from, to string) int {
+	return xhxwork.XhxworkRebind(from, to, false)
+}
 
 func (xhxworkFailoverBindings) RebindMain(ruleKind, from, to string) int {
 	return xhxwork.XhxworkRebindMain(ruleKind, from, to)
@@ -315,7 +323,9 @@ func (loomyFailoverBindings) Entries() []exitpool.BindingEntry {
 
 func (loomyFailoverBindings) Rebind(from, to string) int { return loomy.LoomyRebind(from, to, true) }
 
-func (loomyFailoverBindings) RebindAll(from, to string) int { return loomy.LoomyRebind(from, to, false) }
+func (loomyFailoverBindings) RebindAll(from, to string) int {
+	return loomy.LoomyRebind(from, to, false)
+}
 
 func (loomyFailoverBindings) RebindMain(ruleKind, from, to string) int {
 	return loomy.LoomyRebindMain(ruleKind, from, to)
@@ -451,21 +461,6 @@ func (freepiFailoverBindings) RebindAll(from, to string) int {
 	return n
 }
 
-// ---- misakano 面板族三平台（traework/xhxwork/loomy）：配置住各自
-// 意志文件（tw-config/xhx-config/loomy-config.json）的 useProxies/routing 段。
-// 出口语义只有平台级走池开关，无 per-key 绑定表——占位适配器让 failover 修复
-// 段跳过三平台而不是误报"无适配器"（2026-12-02 审计勘正：面板绑定列已摘除）。----
-
-// passthroughFailoverBindings misakano 三平台占位适配器：绑定住引擎内部
-// （vendor upstream client 字段按平台级动态出口解析），差分改绑面不覆盖。
-type passthroughFailoverBindings struct{}
-
-func (passthroughFailoverBindings) Pairs() []exitpool.Binding                { return nil }
-func (passthroughFailoverBindings) Entries() []exitpool.BindingEntry         { return nil }
-func (passthroughFailoverBindings) RebindMain(ruleKind, from, to string) int { return 0 }
-func (passthroughFailoverBindings) Rebind(from, to string) int               { return 0 }
-func (passthroughFailoverBindings) RebindAll(from, to string) int            { return 0 }
-
 // RegisterFailoverAdapters 装配根注册：各平台适配器 + other 子平台枚举。
 // 由 app 启动序列调用（Setup 内，代理域初始化后）。
 func RegisterFailoverAdapters() {
@@ -490,22 +485,9 @@ func RegisterFailoverAdapters() {
 
 // ---- RebindMain（只改 Main 槽，backup 原样——定时重排专用，2026-11-26）----
 
-// mainSlotMatch RebindMain 的槽位匹配（2026-11-26 修）：
-//   - from = 直连哨兵（reorder 对"排除直连"行的修复）→ 匹配 IsDirect 主槽；
-//   - 否则按别名匹配（订阅换端口的 SameAlias 语义）。
-//
-// 目标 to 与本行备用槽同代理时返回 false——ValidateBinding 禁止主备同代理，
-// 重排的候选集不排除本行备用槽，不加守卫会落盘非法绑定。
-func mainSlotMatch(main, backup, from, to string) bool {
-	if exitpool.IsDirect(from) {
-		if !exitpool.IsDirect(main) {
-			return false
-		}
-	} else if main == "" || !exitpool.SameAlias(main, from) {
-		return false
-	}
-	return backup == "" || exitpool.IsDirect(backup) || !exitpool.SameAlias(backup, to)
-}
+// mainSlotMatch 判据已下沉 exitpool.MainSlotMatch（2026-12-06 审计 E2，
+// 直连哨兵分支全域共享）；本包保留同名变量做调用点零改动。
+var mainSlotMatch = exitpool.MainSlotMatch
 
 func (clineFailoverBindings) RebindMain(ruleKind, from, to string) int {
 	// 平台声明国内域时全部账号不参与（cn 冻结与 Rebind 同口径，2026-11-26）：

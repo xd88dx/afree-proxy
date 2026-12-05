@@ -9,6 +9,7 @@ import (
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/platform"
 )
 
 // proxyIdxInPool 代理在当前池列表中的索引；不在池中（已被删除）返回 -1。
@@ -240,7 +241,16 @@ func inheritProxyExclusionsForNewPlatform(newSlug string) {
 	if binding == nil || len(binding.ProxyExclusions) == 0 || newSlug == "" {
 		return
 	}
-	leaves := map[string]bool{"acc": true, "trae": true, "key": true, "wb": true, "freepi": true}
+	// 叶子全集由注册表派生（2026-12-06 审计 E4）：硬编码 {acc,trae,key,wb,freepi}
+	// 含已下线的 trae、漏 misakano 三平台——继承判据与全局迁移都失真。
+	leaves := map[string]bool{}
+	for _, kind := range platformRegistry.Kinds() {
+		if d, ok := platformRegistry.Lookup(kind).(platform.RuleKindsProvider); ok {
+			for _, k := range d.RuleKindList() {
+				leaves[k] = true
+			}
+		}
+	}
 	for _, p := range other.Get().Platforms {
 		if p.Slug != newSlug {
 			leaves["other:"+p.Slug] = true
@@ -299,7 +309,14 @@ func migrateProxyExclusionsAll() {
 	if binding == nil || binding.ProxyExclusionsAllMigrated {
 		return
 	}
-	leaves := map[string]bool{"acc": true, "trae": true, "key": true, "wb": true, "freepi": true}
+	leaves := map[string]bool{}
+	for _, kind := range platformRegistry.Kinds() {
+		if d, ok := platformRegistry.Lookup(kind).(platform.RuleKindsProvider); ok {
+			for _, k := range d.RuleKindList() {
+				leaves[k] = true
+			}
+		}
+	}
 	for _, p := range other.Get().Platforms {
 		leaves["other:"+p.Slug] = true
 	}

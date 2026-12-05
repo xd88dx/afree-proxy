@@ -186,13 +186,13 @@ func resolveZenModel(id string) (*ZenModel, bool)               { return zen.Res
 func responsesSSEToChat(resp *http.Response) (map[string]any, error) {
 	return zen.ResponsesSSEToChat(resp)
 }
-func routeModel(id string) string                     { return zen.RouteModel(id) }
-func saveZenDepsLocked()                              { zen.SaveZenDepsLocked() }
-func saveZenEndpoints()                               { zen.SaveZenEndpoints() }
-func saveZenSessions()                                { zen.SaveZenSessions() }
-func saveZenSessionsLocked()                          { zen.SaveZenSessionsLocked() }
-func setZenConfig(c *ZenConfigData)                   { zen.SetZenConfig(c) }
-func setZenKeyBindings(m map[string]exitpool.Binding) { zen.SetZenKeyBindings(m) }
+func routeModel(id string) string                        { return zen.RouteModel(id) }
+func saveZenDepsLocked()                                 { zen.SaveZenDepsLocked() }
+func saveZenEndpoints()                                  { zen.SaveZenEndpoints() }
+func saveZenSessions()                                   { zen.SaveZenSessions() }
+func saveZenSessionsLocked()                             { zen.SaveZenSessionsLocked() }
+func setZenConfig(c *ZenConfigData)                      { zen.SetZenConfig(c) }
+func setZenKeyBindings(m map[string]exitpool.Binding)    { zen.SetZenKeyBindings(m) }
 func syncZenModels() (int, error)                        { return zen.SyncZenModels() }
 func uncoolZenKey(key string)                            { zen.UncoolZenKey(key) }
 func unparkZenKey(key string)                            { zen.UnparkZenKey(key) }

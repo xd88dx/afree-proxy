@@ -374,7 +374,11 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		APIKey:      "",
 		RedisMode:   redisMode,
 		StickyCount: stickyCount,
-		Version:     WorkbuddyVersion,
+		// 成长任务排程总闸（上游 cmd/server/main.go 同款装配）：缺了它
+		// RunGrowthQueueNow 恒被"成长任务未启用"死闸吃掉，任务中心的
+		// 待办扫描/自动 accept/动作/领奖排程轮全部静默空转（2026-12-06 审计 W1）。
+		AutoTasksEnabled: sch.GrowthEnabled,
+		Version:          WorkbuddyVersion,
 		// 上游新增的 panel.poll_interval_sec（前端自动刷新间隔；0 = 缺省 5s，
 		// 负值 = 关闭自动刷新）。panel.Config 是构造期静态值，与上游独立部署
 		// 同语义：改动在重启后生效。
@@ -382,8 +386,12 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		Live:            live,
 		// 模型限流映射 tracker（上游 PR #300，与网关共用同一实例）。
 		ModelLimits: modelLimits,
-		ProbeFile:   filepath.Join(dir, "output_probes.json"),
-		ConfigPath:  cfgPath,
+		// 模型降级路由表（上游 cmd/server/main.go 同款装配，2026-12-06 审计 W3）：
+		// 缺了它 overview 的 model_fallback 恒 null，限流页"⤳ 已路由至 X"
+		// 标注不出现。tracker 的 Deps.Fallback 已接，此处补 overview 回显环。
+		ModelFallback: func() map[string]string { return live.Load().ModelFallback },
+		ProbeFile:     filepath.Join(dir, "output_probes.json"),
+		ConfigPath:    cfgPath,
 		LoadConfig: func() (any, error) {
 			c, err := EnsureWorkbuddyConfig(cfgPath, authDir, stateFile)
 			if err != nil {

@@ -77,9 +77,10 @@ func LoomyGlobalExit() (string, bool) {
 	return url, true
 }
 
-// loomyAccountRT 账号服务（登录/短信/用户信息）的出站 Transport：与平台级
-// 出口同语义——走同一套池/直连决策，DISABLE_DIRECT 下拿不到出口就 fail-closed
-// 而不是静默直连。账号服务请求没有绑定账号，使用全局出口。
+// loomyAccountRT 账号服务（登录/短信/用户信息）的出站 Transport 兜底：域包
+// Start 时的初装值（DISABLE_DIRECT 下 fail-closed 而非静默直连）。生产路径
+// 由 app 层 applyLoomyEgress 在 Start 之后整体覆盖为平台级动态出口
+// （egressRoundTripper，同语义）——此兜底仅在 app 未接管时生效。
 type loomyAccountRT struct{}
 
 func (loomyAccountRT) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -127,6 +128,12 @@ func (o lmObservedRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := o.tr.RoundTrip(req)
 	if o.url != "" && recordProxyFromLm != nil {
 		recordProxyFromLm(exitpool.KindLoomy, o.url, err == nil, err, time.Since(start).Milliseconds())
+	}
+	// 绑定路径响应解压（2026-12-06 审计 M3，traework 同款）：vendor 显式声明
+	// Accept-Encoding（指纹），Go 关闭自动解压；kit.DecodeResponse 未知编码
+	// fail-open，失败原样放行。
+	if resp != nil {
+		_ = kit.DecodeResponse(resp)
 	}
 	return resp, err
 }

@@ -458,6 +458,13 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	if bindingChanged {
 		setProxyBindingConfig(&bindingNext)
 	}
+	if poolChanged && !exitpool.BindingsWritable() {
+		// ONLY_ROUTER 实例拒绝池段写入（2026-12-06 审计 E1）：setProxyPool 会
+		// 联动 RebindAllEverywhere 改写绑定，与"绑定以主实例同步快照为准"矛盾。
+		// 显式 409 而非静默跳过——用户需要知道这次保存没有生效。
+		WriteAPI(w, http.StatusConflict, apiResponse{Error: "pool writes are disabled by ONLY_ROUTER (bindings follow the primary instance's snapshot)"})
+		return
+	}
 	if poolChanged {
 		setProxyPool(&poolNext)
 	}

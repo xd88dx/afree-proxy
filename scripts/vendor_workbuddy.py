@@ -419,6 +419,11 @@ PRESERVE_RELATIVE = (
     # 而非还原原值——shuffle 下污染 TestLoginHTTPDisablesH2（CI Vet job
     # 五连红根因），改捕获原值还原。不写会被 re-vendor 冲回坏 cleanup。
     Path("panel/login_proxy_test.go"),
+    # 2026-12-06 补登记（审计 W2）：面板"刷新模型"同步失效 /v1/models 动态
+    # 目录缓存（3bc513e）的回归测试——被测函数在 handler.go（已在 PRESERVE），
+    # 测试文件此前漏登记，re-vendor 整树重建会静默删除它（dry-run
+    # extra_in_live:1 实证）。
+    Path("server/models_cache_invalidate_test.go"),
     Path("config/config.go"),
     Path("config/config_test.go"),
     Path("livecfg/livecfg.go"),

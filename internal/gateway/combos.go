@@ -90,7 +90,7 @@ func validateCombo(id, platform, target string) error {
 		return fmt.Errorf("invalid combo id %q: use 2-64 chars, letters/digits/._- and start with letter or digit", id)
 	}
 	if !comboPlatformValid(platform) {
-		return fmt.Errorf("invalid platform %q: must be cline, zen, workbuddy or trae", platform)
+		return fmt.Errorf("invalid platform %q: not a combo target (allowed set is driven by the platform registry)", platform)
 	}
 	target = strings.TrimSpace(target)
 	if target == "" {

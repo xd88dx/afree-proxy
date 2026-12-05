@@ -127,7 +127,7 @@ newapi 映射建议：死别名 → 替代（标注"无等价只能删"）
 | cline | `POST /admin/api/accounts/test {accountId}`（列表 `GET /admin/api/accounts`，字段是 **`accountId`** 不是 id） | `data.status=='active'` | — |
 | zen/other | `POST /admin/api/{opencode|other}/keys/test {index, model?}` | 同上 | Test 探测预算 60s，上游慢会误报 `context deadline exceeded`——复测再定性 |
 | other | `POST /admin/api/other/keys/test {slug, index, model}` | 同上 | — |
-| trae | `POST /admin/api/trae/accounts/test {uid}`，uid=完整 `trae-cn-*`（账号 json 文件名，不是纯数字 userId） | vendored 透传 | 用数字 uid 报"账号不存在" |
+| trae（旧引擎，已随 2026-11-30 换线退役） | `POST /admin/api/trae/accounts/test {uid}` 已不存在——现行 misakano 无独立逐凭据 test 端点，探测走黑名单「测试」（`/admin/api/models/blacklist/test` → `MisakanoProbeModel`） | — | 历史条目仅存档 |
 | workbuddy | `POST /admin/workbuddy/api/accounts/{uid}/test` | 扁平响应 `{ok,status,model,latencyMs,cooldownCleared}`，`status=='active'` | ① 挂载重写 `/admin/workbuddy/X → /panel/X`，**多写一层 panel 就是 404 page not found**；② 鉴权两层：外层 `adminAuthMiddleware` 吃 admin 会话 token（`/admin/api/login` 的 `data.token`），内层面板 `VerifyBearer(api_key)`；③ 响应是 vendored 扁平结构，**不走 afree apiResponse 包装**——按 `data.status` 解析恒得 null，全误报 FAIL |
 
 ### 11b. 出口池健康扫描与"死出口拖累面"分析

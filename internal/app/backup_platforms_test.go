@@ -35,7 +35,7 @@ func populatedBackup() *backup.ConfigBackup {
 			Slug: "sub", Prefix: "osub", Keys: []string{"ok"},
 			KeyRoutingEnabled: map[string]bool{"ok": true},
 		}}},
-		Freepi:          &freepi.Config{Keys: []string{"jwt"}, KeyRoutingEnabled: map[string]bool{"jwt": true}},
+		Freepi:           &freepi.Config{Keys: []string{"jwt"}, KeyRoutingEnabled: map[string]bool{"jwt": true}},
 		FreepiUseProxies: &on,
 		WorkBuddy: &backup.WorkbuddyBackup{
 			Config:    json.RawMessage(`{"x":1}`),

@@ -28,8 +28,8 @@ type PoolConfig struct {
 	// ReorderCron 延迟重排定时（2026-11-26 用户定）：5 字段分钟级 cron，空 =
 	// 不调度（面板可配，命中时全平台跑一轮重排）。
 	ReorderCron string `json:"proxyReorderCron,omitempty"`
-	// Zones 出口分区（2026-11-26 用户定）：出口 URL → "cn"/"global"（空/缺 =
-	// 不限）。自动分配与差分改绑按 ZoneCompatible 过滤；手动绑定不受限。
+	// Zones 出口分区（2026-11-26 用户定，2026-12-05 扁平化）：出口 URL → "cn"
+	// （空/缺 = 不限）。自动分配与差分改绑按 ZoneCompatible 过滤；手动绑定不受限。
 	Zones map[string]string `json:"proxyZones,omitempty"`
 	// 各平台走池开关已迁出（2026-11-17 配置重组）：平台键回归各平台配置文件
 	// （platform_proxies.go 分发），代理文件只剩代理域本体。

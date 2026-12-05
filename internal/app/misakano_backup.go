@@ -194,7 +194,13 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 				}
 			}
 			for name, raw := range p.accounts {
-				if err := os.WriteFile(filepath.Join(auths, name), raw, 0o600); err == nil {
+				// 文件名护栏（2026-12-06 审计 M5，wb 同款判据 backup.go:429）：
+				// 备份 JSON 的 key 未净化，Base 归一拒绝 ../ 穿越，只落 .json。
+				base := filepath.Base(name)
+				if base != name || !strings.HasSuffix(base, ".json") {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(auths, base), raw, 0o600); err == nil {
 					n++
 				}
 			}

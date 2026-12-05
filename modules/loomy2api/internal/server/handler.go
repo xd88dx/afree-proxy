@@ -392,7 +392,23 @@ func (h *Handler) chatOnce(w http.ResponseWriter, r *http.Request, req map[strin
 		lastAcc = acc
 		observeAccount(r.Context(), acc)
 		opts := h.Pool.Options()
-		resp, err := h.Upstream.Do(r.Context(), http.MethodPost, "chat/completions", acc.Session, req, extra)
+		// per-账号出口绑定(afree L2c,2026-12-06 审计 M2 补接):chatOnce 此前
+		// 不消费 EgressRTHook,绑定账号走平台级出口。attempt 内局部 ctx——
+		// 跨迭代复用会把上一账号的绑定 RT 带给下一账号(审计 M1)。
+		doCtx := r.Context()
+		if EgressRTHook != nil {
+			tr, ok := EgressRTHook(acc.Name)
+			if !ok {
+				h.Pool.Release(acc)
+				h.Pool.ReportFailure(acc, 0, "no usable egress proxy (fail-closed)", skey, model)
+				lastStatus, lastBody = http.StatusServiceUnavailable, "no usable egress proxy (fail-closed)"
+				continue
+			}
+			if tr != nil {
+				doCtx = WithEgressRT(doCtx, tr)
+			}
+		}
+		resp, err := h.Upstream.Do(doCtx, http.MethodPost, "chat/completions", acc.Session, req, extra)
 		if err != nil {
 			h.Pool.Release(acc)
 			h.Pool.ReportFailure(acc, 0, err.Error(), skey, model)
@@ -536,6 +552,7 @@ func (h *Handler) collectStream(ctx context.Context, req map[string]any, model, 
 
 		// per-账号出口绑定(afree L2c):钩子按账号名解析 RT 并挂进 ctx;
 		// fail-closed 时该账号本次请求失败,不回退其他出口/直连。
+		doCtx := ctx
 		if EgressRTHook != nil {
 			tr, ok := EgressRTHook(acc.Name)
 			if !ok {
@@ -544,12 +561,14 @@ func (h *Handler) collectStream(ctx context.Context, req map[string]any, model, 
 				lastErr = fmt.Errorf("no usable egress proxy for account %s (fail-closed)", acc.Name)
 				continue
 			}
+			// attempt 内局部 ctx(2026-12-06 审计 M1):跨迭代复用会把上一账号
+			// 的绑定 RT 带给未绑定的下一账号(出口越权复用)。
 			if tr != nil {
-				ctx = WithEgressRT(ctx, tr)
+				doCtx = WithEgressRT(doCtx, tr)
 			}
 		}
 
-		resp, err := h.Upstream.Do(ctx, http.MethodPost, "chat/completions", acc.Session, upReq, extra)
+		resp, err := h.Upstream.Do(doCtx, http.MethodPost, "chat/completions", acc.Session, upReq, extra)
 		if err != nil {
 			h.Pool.Release(acc)
 			h.Pool.ReportFailure(acc, 0, err.Error(), skey, model)
@@ -619,7 +638,23 @@ func (h *Handler) chatStream(w http.ResponseWriter, r *http.Request, req map[str
 		tried = append(tried, acc.Name)
 		lastAcc = acc
 		observeAccount(r.Context(), acc)
-		resp, err := h.Upstream.Do(r.Context(), http.MethodPost, "chat/completions", acc.Session, req, extra)
+		// per-账号出口绑定(afree L2c,2026-12-06 审计 M2 补接):chatStream(SSE
+		// 主路径)此前不消费 EgressRTHook,绑定账号走平台级出口。attempt 内
+		// 局部 ctx,防跨迭代携带上一账号的绑定 RT(审计 M1)。
+		doCtx := r.Context()
+		if EgressRTHook != nil {
+			tr, ok := EgressRTHook(acc.Name)
+			if !ok {
+				h.Pool.Release(acc)
+				h.Pool.ReportFailure(acc, 0, "no usable egress proxy (fail-closed)", skey, model)
+				lastStatus, lastBody = http.StatusServiceUnavailable, "no usable egress proxy (fail-closed)"
+				continue
+			}
+			if tr != nil {
+				doCtx = WithEgressRT(doCtx, tr)
+			}
+		}
+		resp, err := h.Upstream.Do(doCtx, http.MethodPost, "chat/completions", acc.Session, req, extra)
 		if err != nil {
 			h.Pool.Release(acc)
 			h.Pool.ReportFailure(acc, 0, err.Error(), skey, model)

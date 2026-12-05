@@ -221,6 +221,25 @@ func SameAlias(a, b string) bool {
 	return alias != "" && alias == AliasOf(b)
 }
 
+// MainSlotMatch RebindMain 的槽位匹配（2026-11-26 修，2026-12-06 审计 E2 从
+// app 包下沉导出——此前各平台复制品漏了直连哨兵分支，"排除直连"的强制改绑
+// 在 cline/zen 之外全平台静默 no-op）：
+//   - from = 直连哨兵（reorder 对"排除直连"行的修复）→ 匹配 IsDirect 主槽；
+//   - 否则按别名匹配（订阅换端口的 SameAlias 语义）。
+//
+// 目标 to 与本行备用槽同代理时返回 false——ValidateBinding 禁止主备同代理，
+// 重排的候选集不排除本行备用槽，不加守卫会落盘非法绑定。
+func MainSlotMatch(main, backup, from, to string) bool {
+	if IsDirect(from) {
+		if !IsDirect(main) {
+			return false
+		}
+	} else if main == "" || !SameAlias(main, from) {
+		return false
+	}
+	return backup == "" || IsDirect(backup) || !SameAlias(backup, to)
+}
+
 // ValidateBinding 校验一对绑定：代理槽位要么为空（全局）、要么是当前
 // 代理池里真实存在的代理、要么是直连哨兵；主备不能是同一个代理（否则"备"
 // 毫无意义，还掩盖配置错误）。主 = 直连时备只能是空或直连（UI 会自动跟随

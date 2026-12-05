@@ -23,7 +23,7 @@ services:
       # OAuth account org id, sent as x-opencode-org-id (optional; only needed when
       # using an OAuth token as the key — raw API keys carry no org information)
       - ZEN_ORG_ID=${ZEN_ORG_ID:-}
-      # Credential scheduling strategy, all platforms, default round_robin (fill / random)
+      # Credential scheduling strategy: Cline / OpenCode / Other / FreePI (WorkBuddy and misakano platforms use their own engine schedulers), default round_robin (fill / random)
       # WorkBuddy keeps its own vendor partition strategy.
       - POOL_STRATEGY=${POOL_STRATEGY:-round_robin}
       # (TRAE_STRATEGY removed 2026-11-27: deprecated since the 2026-11-04 weight-scheduling

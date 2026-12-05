@@ -867,12 +867,12 @@ func reviewExclusions() {
 			stamps[stampKey(it.proxyURL, it.kind)] = stampValue(time.Now(), it.target, okCount)
 			cp.ProxyExclusionStamps = stamps
 			SetBinding(&cp)
+			if perr == nil {
+				log.Printf("[exit-failover-ttl] exit %s recovered (probe %s ok, %d/%d) — keeping exclusion until threshold",
+					kit.MaskProxyURL(it.proxyURL), it.target, okCount, failoverReviewOK)
+			}
 		}
 		failoverWriteMu.Unlock()
-		if perr == nil && okCount < failoverReviewOK {
-			log.Printf("[exit-failover-ttl] exit %s recovered (probe %s ok, %d/%d) — keeping exclusion until threshold",
-				kit.MaskProxyURL(it.proxyURL), it.target, okCount, failoverReviewOK)
-		}
 	}
 }
 
@@ -880,6 +880,13 @@ func reviewExclusions() {
 // 跟随迁移，2026-11-26 用户定）：不做域过滤——国内凭据的绑定也要跟到新 URL
 // （与差分 Rebind 跳过国内槽位是两回事）。
 func RebindAllEverywhere(from, to string) {
+	// 写权限守卫（2026-12-06 审计 E1）：此前是唯一不查 BindingsWritable 的绑定
+	// 写原语——ONLY_ROUTER 实例手动触发订阅更新/保存 zen 池段会经此改写全部
+	// 平台绑定文件，与"绑定以主实例同步快照为准"矛盾。其余写原语
+	//（OnExitFailure/rebindDeadExit/reviewExclusions）各有守卫，此处兜底封死。
+	if !BindingsWritable() {
+		return
+	}
 	failoverMu.Lock()
 	defer failoverMu.Unlock()
 	for _, b := range failoverBindings {

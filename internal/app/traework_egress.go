@@ -3,18 +3,17 @@ package app
 // traework_egress.go —— TraeWork / xhxwork / loomy 三平台（misakano 面板族）
 // 的出站接管 RoundTripper（2026-11-30 平台基线变更）。
 //
-// 三引擎的 upstream.Client 把出站收敛在公开的 HTTP/StreamHTTP（loomy 仅
-// HTTP）字段上，但没有 per-request 的 ProxyFor 钩子（wb 有）。为不逐调用点
-// 改写 vendor 源，这里用**请求级动态出口 RoundTripper** 整体替换那些字段：
-// 每请求在 RoundTrip 里按平台语义解析出口（绑定/走池/DISABLE_DIRECT
-// fail-closed），再委托给该出口缓存的 *http.Transport。
+// 出站接管两层（2026-12-06 勘正：L2 落地后 per-账号绑定已实现，旧注释
+// 「无法实现」的勘误声明作废）：
 //
-// 语义对齐 wb 的 WorkbuddyProxyFor/WorkbuddyGlobalExit 的平台级部分：
-//   - 隔离关：按全局走池开关轮转（关 = 直连；DISABLE_DIRECT 时直连不放行）；
-//   - 隔离开：沿用走池开关。
-// 注意：misakano 三引擎没有 per-request 的 ProxyFor 钩子（wb 有），per-账号
-// 出口绑定在当前架构下无法实现——平台级走池开关是唯一出口意志面（2026-12-02
-// 审计勘正：此前注释声称的 tw-config.json bindings 段不存在）。
+//  1. 平台级：三引擎的 upstream.Client 把出站收敛在公开的 HTTP/StreamHTTP
+//     （loomy 仅 HTTP）字段上，这里用**请求级动态出口 RoundTripper** 整体替换
+//     那些字段——每请求按平台语义解析出口（走池/DISABLE_DIRECT fail-closed），
+//     委托给该出口缓存的 *http.Transport。
+//  2. per-账号绑定（2026-12-02 L2）：vendor 注入 ProxyFor/EgressRTHook 钩子
+//     （traework/xhx 按账号返回 RT、loomy server.EgressRTHook+ctx 载体），
+//     实现见各域包 egress_binding.go——绑定主→备 fail-closed、direct 哨兵
+//     真直连、未绑定回落平台级，与 wb 同构。
 //
 // 出口观测走 recordProxyOutcome（与 wb/trae 旧引擎同款 recordProxyOutcome
 // 面板健康表口径）。
@@ -116,7 +115,6 @@ func applyPlatformEgress() {
 	applyTraeworkEgress()
 	applyXhxworkEgress()
 	applyLoomyEgress()
-	initLoomyEgressRebind()
 	// 统一请求日志观测（2026-12-02）：vendored 选号后回调，回填账号/出口两列。
 	traework.EnableLogObserver()
 	xhxwork.EnableLogObserver()
@@ -187,22 +185,10 @@ func applyLoomyEgress() {
 	lmbridge.SetServerEgressHook(loomy.LoomyEgressRT)
 }
 
-// initLoomyEgressRebind loomy 配置热更新后的新 upstream client 重新挂出口。
-func initLoomyEgressRebind() {
-	loomy.SetEgressRebind(func(up *loomy.UpClient) {
-		if up != nil {
-			up.HTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindLoomy}}
-		}
-	})
-}
-
 const (
 	egressShortTimeout     = 120 * time.Second // 与引擎缺省一致
 	egressDiscoveryTimeout = 15 * time.Second  // host 发现短超时
 )
-
-// traeworkSetDiscoveryHTTP 别名（避免 app 包直接 import 两处 traework 名）。
-var traeworkSetDiscoveryHTTP = traework.SetDiscoveryHTTP
 
 // traeworkUseProxies 走池开关读取（nil = 缺省走池）。
 func traeworkUseProxies() *bool { return traework.UseProxies() }

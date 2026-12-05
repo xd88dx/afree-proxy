@@ -643,7 +643,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <div style="flex:1;position:relative">
           <div class="pr-tagbox pb-box" id="zoneRealmBox" style="margin-top:0;min-height:34px" onclick="toggleZoneRealmMenu(event)">
             <span id="zoneRealmChips" style="display:contents"></span>
-            <input class="pr-tagin" readonly placeholder="点击选择国内平台…" data-i18n-placeholder="pick_cn_platforms">
+            <input class="pr-tagin" readonly placeholder="Click to pick CN platforms…" data-i18n-placeholder="pick_cn_platforms">
           </div>
           <div id="zoneRealmMenu" class="pb-menu" style="display:none"></div>
         </div>
@@ -772,7 +772,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppHsSortToggle()" title="Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.">Avg handshake<span id="ppHsSortMark"></span></th>
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort." data-i18n="test_latency">Test latency<span id="ppTestSortMark"></span></th>
         <th style="text-align:center" data-i18n="Last OK">Last OK</th>
-        <th style="text-align:center" data-i18n="pp_zone_col">国内专属</th>
+        <th style="text-align:center" data-i18n="pp_zone_col">CN only</th>
         <th style="text-align:center" data-i18n="cooldown_1">Cooldown</th>
         <th style="text-align:center" title="Manual unban while a cooldown is active (global or platform-scoped): clears the cooldown and the failure counters so the exit rejoins the rotation immediately." data-i18n="Actions">Actions</th>
       </tr></thead>
@@ -841,7 +841,7 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
 <div class="section">
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span> <span data-i18n="tool_rename">Tool rename</span></div>
   <div class="section-body">
-    <div class="hint" style="margin-top:0" data-i18n="tool_rename_hint">出站请求把客户端工具名改写为「前缀+哈希」，响应自动还原真名。</div>
+    <div class="hint" style="margin-top:0" data-i18n="tool_rename_hint">Outbound requests rename client tools to prefix+hash; responses restore original names automatically.</div>
     <div class="form-row" style="margin-top:10px">
       <div class="field" style="flex:1;position:relative">
         <label data-i18n="tool_rename_platforms">Platforms</label>
@@ -2013,6 +2013,11 @@ const I18N = {
   'tool_rename_prefix': { en: 'Rename prefix', zh: '改写前缀' },
   'tool_rename_platforms': { en: 'Platforms', zh: '生效平台' },
   'tool_rename_pick_placeholder': { en: 'Click to pick platforms…', zh: '点击选择生效平台…' },
+  'oc_egress_disabled': { en: 'disabled — per-request rotation', zh: '已停用 — 按请求轮转出口' },
+  'oc_egress_direct': { en: 'no proxies — direct', zh: '无代理 — 直连' },
+  'oc_egress_stat_pre': { en: ' proxies · ', zh: ' 个代理 · ' },
+  'oc_egress_stat_mid': { en: ' keys bound', zh: ' 把 key 已绑定' },
+  'oc_egress_skipped_pre': { en: ' · skipped keys: ', zh: ' · 跳过 ' },
   'tool_rename_hint': { en: 'Outbound requests rename client tools to prefix+hash; responses restore original names automatically.', zh: '出站请求把客户端工具名改写为「前缀+哈希」，响应自动还原真名。' },
   'isolation_env_locked_hint': { en: 'PROXY_ISOLATION=true is set — isolation is forced on. Unset the env var (or set it to false) to control isolation from the panel.', zh: 'PROXY_ISOLATION=true 已设置——隔离被强制开启。取消该环境变量(或设为 false)才能在面板控制隔离。' },
   'account_rotation_strategy': { en: 'Account rotation strategy', zh: '账号轮转策略' },
@@ -4071,7 +4076,7 @@ function proxyRateTier(rate) {
 // 代理绑定与"启用"勾选的改动只落在 DOM（行高亮 + 保存按钮描边），点击各
 // 平台的"保存"按钮才逐行 diff 快照后提交后端，再刷新表格。清空代理/一键
 // 启用/一键禁用同样只是暂存，保存后才生效。
-const EDIT_SAVE_BTN = { acc: 'accSaveBtn', key: 'ocKeysSaveBtn', wb: 'wbSaveBtn', other: 'otherKeysSaveBtn', freepi: 'freepiKeysSaveBtn' };
+const EDIT_SAVE_BTN = { acc: 'accSaveBtn', key: 'ocKeysSaveBtn', wb: 'wbSaveBtn', other: 'otherKeysSaveBtn', freepi: 'freepiKeysSaveBtn', traework: 'traeworkSaveBtn', xhxwork: 'xhxworkSaveBtn', loomy: 'loomySaveBtn' };
 function markRowDirty(row, kind) {
   if (row) row.classList.add('tr-dirty');
   const btn = _(EDIT_SAVE_BTN[kind] || 'accSaveBtn');
@@ -4180,7 +4185,8 @@ const REORDER_LOADERS = { acc: loadAccounts, key: loadOcConfig, wb: ensureWorkbu
                           other: loadOtherConfig, freepi: loadFreepiConfig,
                           traework: () => loadMisakanoAccounts('traework'), xhxwork: () => loadMisakanoAccounts('xhxwork'), loomy: () => loadMisakanoAccounts('loomy') };
 const REORDER_SAVERS = { acc: saveAccountEdits, key: saveKeyEdits, wb: saveWorkbuddyEdits,
-                         other: saveOtherKeyEdits, freepi: saveFreepiKeyEdits };
+                         other: saveOtherKeyEdits, freepi: saveFreepiKeyEdits,
+                         traework: () => saveMisakanoEdits('traework'), xhxwork: () => saveMisakanoEdits('xhxwork'), loomy: () => saveMisakanoEdits('loomy') };
 // 打开重排确认弹窗：平台行固定 6 项（与菜单同序），默认全部勾选
 function openReorderDlg() {
   // 健康快照只在代理池页加载时刷新：重排可能从别的页触发，先拉最新状态，
@@ -4323,7 +4329,7 @@ const proxyManuallyCooled = v => {
 // 行识别靠渲染时写入的 tr data-realm（wb 由账号 realm）。
 function cnDomainOccupiedProxies() {
   const occ = new Set();
-  ['#wbAccountsBody', '#otherKeysBody', '#traeworkAccountsBody', '#xhxworkAccountsBody', '#loomyAccountsBody'].forEach(sel => {
+  Object.values(BIND_TBODY).forEach(sel => {
     document.querySelectorAll(sel + ' tr[data-realm="cn"]').forEach(r => {
       const m = r.querySelector('.eg-input[data-slot="main"]');
       const v = m ? m.dataset.value : '';
@@ -6129,15 +6135,16 @@ async function loadOcConfig() {
     if (_('ocPinProxy')) _('ocPinProxy').value = String(c.pinProxyPerKey !== false);
     const eg = c.egress || {};
     if (_('ocEgressInfo')) {
+      // T() 前后缀词条拆分（2026-12-06 审计 I2）：拼接串 MutationObserver 兜底
+      // 永远匹配不上（只翻整段等于词典键的节点），中文界面此前整行露英文。
       const un = eg.unassigned || 0;
       _('ocEgressInfo').innerHTML = !eg.enabled
-        ? '<span style="color:var(--text2)">disabled — per-request rotation</span>'
+        ? '<span style="color:var(--text2)">' + T('oc_egress_disabled') + '</span>'
         : (!eg.active
-            ? '<span style="color:var(--text2)">no proxies — direct</span>'
+            ? '<span style="color:var(--text2)">' + T('oc_egress_direct') + '</span>'
             : '<span style="color:' + (un > 0 ? 'var(--danger)' : 'var(--accent2)') + '">' +
-              (eg.proxies || 0) + ' prox' + ((eg.proxies || 0) === 1 ? 'y' : 'ies') + ' · ' +
-              (eg.assigned || 0) + '/' + (eg.identities || 0) + ' keys bound' +
-              (un > 0 ? ' · ' + un + ' key' + (un === 1 ? '' : 's') + ' skipped' : '') + '</span>');
+              (eg.proxies || 0) + T('oc_egress_stat_pre') + (eg.assigned || 0) + '/' + (eg.identities || 0) + T('oc_egress_stat_mid') +
+              (un > 0 ? T('oc_egress_skipped_pre') + un : '') + '</span>');
     }
     _('ocCompactAuto').value = String(c.compaction ? c.compaction.auto : true);
     _('ocCompactBuffer').value = c.compaction ? c.compaction.buffer : 80000;
