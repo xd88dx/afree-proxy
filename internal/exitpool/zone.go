@@ -1,26 +1,29 @@
 package exitpool
 
 // ============================================================================
-// 出口区域（zone，2026-11-26 用户定语义修正）
+// 出口区域（zone，2026-11-26 立，2026-12-05 简化为平台级二分）
 //
-// 出口两个区域值：国内（cn）/ 不限（空）。"国内保留"只约束声明了国内域的
-// 平台（zone.go 下半部声明表）：
+// 平台只有两种：有国内 / 没有国内（由平台声明勾选决定）。
 //
-//	凭据域 \ 出口区域 |  cn（国内） | 空（不限）
-//	cn（声明国内）      ✓ 独占使用    手动可绑（不参与自动化）
-//	intl（声明国际）    ✗ 不分配      ✓
-//	无域（未声明平台）  ✓ 当普通出口  ✓
+//	平台类型          | cn（国内专属出口） | 空（不限出口）
+//	没有国内的平台     ✓ 当普通出口        ✓
+//	有国内的平台·国内   ✓                  ✓
+//	有国内的平台·非国内 ✗ 不分配           ✓
 //
-// 即：cline 等未声明平台把国内出口当普通出口正常用；只有声明了国内域的
-// 凭据才专门使用国内出口（且完全不参与一键代理/重排/自动排除——手动绑定）。
-// 手动绑定不受限（面板仍可把任意出口绑给任意凭据）。
+// 有国内的平台：国内凭据用国内专属出口，国际（gb）凭据只用非国内出口（手动
+// 绑定不受限）。没有国内的平台（cline 等）不区分出口属性，所有出口都能用。
+// 账号级判定值只有三种：cn（国内）/ gb（有国内平台的国际凭据）/ 空
+//（平台没有国内概念，不区分）。
 //
 // 2026-11-26 起 global（国际保留出口）语义废除：区域下拉只有 不限/国内 两档，
 // 存量 global 值由 PruneZones 归空删除。
 // ============================================================================
 
-// ZoneCN 国内保留出口。
+// ZoneCN 国内专属出口。
 const ZoneCN = "cn"
+
+// RealmGB 有国内平台上的"国际"凭据（只用于分区判定，不对外展示）。
+const RealmGB = "gb"
 
 // NormalizeZone 区域值收敛：仅 cn 有效；global 已废除（2026-11-26 用户定，
 // 区域只有 不限/国内 两档），空串与其他值一律返回空（不限）。
@@ -37,77 +40,101 @@ func ZoneOf(proxyURL string) string {
 	return NormalizeZone(GetPool().Zones[RuleKeyOf(proxyURL)])
 }
 
-// ZoneCompatible 凭据域与出口区域是否兼容（自动分配候选判定）。
-// credRealm：cn（声明国内）/ global 或 intl（声明国际）/ 空 = 无域凭据
-// （未声明平台，cline/zen 等——国内出口对它们是普通出口）。
+// ZoneCompatible 凭据与出口区域是否兼容（自动分配候选判定）。
+// credRealm：cn（国内）/ gb（有国内平台的国际凭据）/ 空（平台没有
+// 国内概念，不区分出口属性）。
+// cn 出口：国内凭据可用；没有国内的平台当普通出口用；国际凭据不分配。
 func ZoneCompatible(exitZone, credRealm string) bool {
 	exitZone = NormalizeZone(exitZone)
 	if exitZone == "" {
 		return true
 	}
-	// 国内出口：声明国际的凭据不分配；声明国内与无域凭据可用。
-	switch credRealm {
-	case "global", "intl":
-		return false
-	}
-	return true
+	return credRealm != RealmGB
 }
 
 // ============================================================================
-// 平台域声明（2026-11-26 用户定）：哪些平台可作为国内平台，由面板声明菜单
-// 勾选（参考网关设置"封禁平台"同款交互）。声明集是 zone 兼容判定中"凭据
-// 有效域"的唯一来源——取代各平台 realm 的隐式写死判定。
+// 平台域声明（2026-11-26 用户定，2026-12-05 改为每平台一个勾选）：哪些平台
+// 可作为国内平台，由面板声明菜单勾选（与网关设置"封禁平台"同款交互）。声明
+// 集是 zone 兼容判定中"凭据有效域"的唯一来源——取代各平台 realm 的隐式写死
+// 判定。
 //
-// 声明键形态：
-//   "acc"/"key"/"freepi"                   整平台勾选 = 全部凭据 cn 域（zen 的
-//                                          排除规则口径即 "key"，不收 "zen"，
-//                                          2026-11-27 审计 S10）
-//   "wb:cn"/"wb:gb"                        wb 的 cn/global 区域凭据分别匹配
-//   "traework:cn"/"traework:gb"            TraeWork 的 cn/intl 区域凭据分别匹配
-//   "trae:cn"/"trae:gb"                    旧 TraeWork 引擎键（存量声明兼容，
-//                                          2026-11-30 换线后前端不再产生）
-//   "loomy"/"xhxwork"                      整平台勾选 = 全部凭据 cn 域
-//   "other:<slug>"                         other 子平台勾选 = 该子平台全部 key cn 域
+// 声明键形态（勾选 = 该平台有国内）：
+//   "acc"/"key"/"freepi"/"loomy"/"xhxwork"  整平台（只有国内一侧）
+//   "wb"/"traework"                         有 cn/gb 两侧的平台（zoneSplitPlatforms）
+//   "other:<slug>"                          other 子平台（只有国内一侧）
+// 旧子键 "wb:cn"/"wb:gb"/"traework:cn"/"traework:gb"/"trae:cn"/"trae:gb"
+// 仅存量配置兼容（任一出现 = 该平台已声明），保存时归一为平台键。
 //
-// 未声明的平台 = 无域 = 国内出口当普通出口用。手动绑定不受限。
+// 未勾选的平台 = 没有国内 = 不区分出口属性，所有出口当普通出口用。
+// 手动绑定不受限。
 // ============================================================================
 
-// DeclaredRealm 经平台域声明推导凭据有效域。platformKey 为排除规则口径
+// zoneSplitPlatforms 声明后按凭据自身区域分 cn/gb 两侧的平台；其余平台只有
+// 国内一侧（声明后全部凭据算国内）。
+var zoneSplitPlatforms = map[string]bool{
+	"wb":       true,
+	"traework": true,
+}
+
+// zoneLegacyDeclKeys 旧声明键 → 平台键（存量配置兼容；保存时归一）。
+var zoneLegacyDeclKeys = map[string]string{
+	"wb:cn": "wb", "wb:gb": "wb",
+	"traework:cn": "traework", "traework:gb": "traework",
+	"trae:cn": "traework", "trae:gb": "traework",
+	"trae": "traework", // 旧 TraeWork 引擎键
+}
+
+// ZoneDeclKey 声明键归一：旧子键/旧平台键映射为当前平台键，其余原样返回。
+func ZoneDeclKey(k string) string {
+	if p, ok := zoneLegacyDeclKeys[k]; ok {
+		return p
+	}
+	return k
+}
+
+// NormalizeZoneRealms 归一化声明集：旧键 → 平台键，去重，保序。
+func NormalizeZoneRealms(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, k := range in {
+		k = ZoneDeclKey(k)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// DeclaredRealm 推导凭据在出口分区里的归属。platformKey 为排除规则口径
 // （acc/key/wb/traework/freepi/loomy/xhxwork/other:<slug>）；credRealm 为凭据
-// 自身区域（wb/traework=auth.Realm，其余空）。返回 "cn"/"global"/""。
+// 自身区域（wb/traework=auth.Realm，其余空）。
+// 返回三种值：cn（国内）/ gb（有国内平台的国际凭据）/ ""（平台没有国内
+// 概念，不区分出口属性）。
 func DeclaredRealm(platformKey, credRealm string) string {
+	pk := ZoneDeclKey(platformKey)
 	has := func(k string) bool {
 		for _, d := range GetBinding().ZoneRealms {
-			if d == k {
+			if ZoneDeclKey(d) == k {
 				return true
 			}
 		}
 		return false
 	}
-	// 带区域子声明的平台（wb/traework）：凭据区域与声明键一一对应。
-	sub := map[string][2]string{ // credRealm -> [cn声明键, gb声明键]
-		"wb":       {"wb:cn", "wb:gb"},
-		"traework": {"traework:cn", "traework:gb"},
-		"trae":     {"trae:cn", "trae:gb"}, // 旧键存量兼容
-	}[platformKey]
-	if sub != ([2]string{}) {
-		switch credRealm {
-		case "cn":
-			if has(sub[0]) {
-				return "cn"
-			}
-		case "global", "intl":
-			if has(sub[1]) {
-				return "global"
-			}
+	if !has(pk) {
+		return "" // 平台没有国内：不区分出口属性
+	}
+	if zoneSplitPlatforms[pk] {
+		if credRealm == "cn" {
+			return ZoneCN
 		}
-		return ""
+		return RealmGB
 	}
-	// 整平台声明（勾选 = 全部凭据 cn 域）。
-	if has(platformKey) {
-		return "cn"
-	}
-	return ""
+	return ZoneCN // 只有国内一侧：全部凭据算国内
 }
 
 // RuleKeyOf 代理的规则/统计主键：备注名（#fragment）优先——订阅换端口时

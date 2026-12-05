@@ -366,17 +366,17 @@ func (f realmFake) Entries() []BindingEntry       { return f.entries }
 func (f realmFake) Rebind(from, to string) int    { return 0 }
 func (f realmFake) RebindAll(from, to string) int { return 0 }
 
-// TestPickReplacementZoneRealm 国内出口改绑的域约束（2026-11-26 用户定语义）：
-// 无域凭据绑定的国内出口故障 → 候选无 zone 约束（未声明平台把国内出口当
-// 普通出口）；声明国际凭据在场 → 替补限定不限出口。国内域槽位由适配器
-// Rebind 跳过（不参与改绑）。
+// TestPickReplacementZoneRealm 出口分区改绑的域约束（2026-12-05 澄清）：分区
+// 只对声明国内平台的平台生效——无域平台（cline 等）不区分出口属性，国内出口
+// 当普通候选（同地区优先）；声明国际（gb）凭据在场 → 替补限定不限出口。国内域
+// 槽位由适配器 Rebind 跳过（不参与改绑）。
 func TestPickReplacementZoneRealm(t *testing.T) {
 	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
 	t.Cleanup(func() { PathOverride = "" })
 	ActivatePool(&PoolConfig{Proxies: []string{
 		"socks5://h:1#x-us", // 不限
 		"socks5://h:2#f-jp", // 故障出口（不限）
-		"socks5://h:3#c-jp", // 国内（扫描序最靠后 → 同地区优先会先碰到它）
+		"socks5://h:3#c-jp", // 国内专属（扫描序最靠后 → 同地区优先会先碰到它）
 	}, Zones: map[string]string{"socks5://h:3#c-jp": ZoneCN}, Strategy: "round_robin"})
 	t.Cleanup(func() { ActivatePool(&PoolConfig{Strategy: "round_robin"}) })
 
@@ -389,14 +389,14 @@ func TestPickReplacementZoneRealm(t *testing.T) {
 		})
 	}
 
-	// 场景 A：无域凭据绑 f-jp → c-jp（国内出口对无域凭据是普通候选，且同地区优先）。
+	// 场景 A：无域凭据（未声明平台）绑 f-jp → c-jp 是普通候选且同地区优先。
 	register([]BindingEntry{{Key: "k1", Main: "socks5://h:2#f-jp", Realm: ""}})
 	got, ok := pickReplacement("", "socks5://h:2#f-jp", []string{"wb"})
 	if !ok || got != "socks5://h:3#c-jp" {
 		t.Fatalf("no-realm: got %q ok=%v, want c-jp", got, ok)
 	}
-	// 场景 B：声明国际凭据绑 f-jp → 候选限定不限出口，c-jp 跳过 → x-us。
-	register([]BindingEntry{{Key: "k2", Main: "socks5://h:2#f-jp", Realm: "global"}})
+	// 场景 B：有国内平台的国际（gb）凭据绑 f-jp → 候选限定不限出口，c-jp 跳过 → x-us。
+	register([]BindingEntry{{Key: "k2", Main: "socks5://h:2#f-jp", Realm: RealmGB}})
 	got, ok = pickReplacement("", "socks5://h:2#f-jp", []string{"wb"})
 	if !ok || got != "socks5://h:1#x-us" {
 		t.Fatalf("intl: got %q ok=%v, want x-us (cn exits excluded)", got, ok)
@@ -503,9 +503,9 @@ func setHS(t *testing.T, url string, hs int64) {
 	})
 }
 
-// TestRunReorderForKind 后端定时重排（2026-11-26 用户定）：cn 条目冻结且其
-// 出口不进供给（占用保护）；无域慢条目修复到最优候选——国内出口对无域凭据
-// 也是候选（新语义）；声明国际的快条目冻结。
+// TestRunReorderForKind 后端定时重排（2026-12-05 澄清）：cn 条目冻结且其
+// 出口不进供给；无域慢条目（未声明平台）不区分出口属性——国内出口当普通
+// 候选（同地区优先）；声明国际的快条目冻结。
 func TestRunReorderForKind(t *testing.T) {
 	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
 	t.Cleanup(func() { PathOverride = "" })
@@ -526,9 +526,9 @@ func TestRunReorderForKind(t *testing.T) {
 	setHS(t, "socks5://h:4#z-au", 900)
 
 	fk := &reorderFake{entries: []BindingEntry{
-		{Key: "cn-cred", Main: "socks5://h:1#a-jp", Realm: "cn"},         // cn：冻结
-		{Key: "slow-cred", Main: "socks5://h:3#c-fr", Realm: ""},         // 无域 + 慢 → 修复
-		{Key: "global-cred", Main: "socks5://h:2#b-us", Realm: "global"}, // global + 快 → 冻结
+		{Key: "cn-cred", Main: "socks5://h:1#a-jp", Realm: "cn"},        // cn：冻结
+		{Key: "slow-cred", Main: "socks5://h:3#c-fr", Realm: ""},        // 无域 + 慢 → 修复
+		{Key: "global-cred", Main: "socks5://h:2#b-us", Realm: RealmGB}, // 国际 + 快 → 冻结
 	}}
 	RegisterFailoverBindings("acc", fk)
 	t.Cleanup(func() {
@@ -541,15 +541,16 @@ func TestRunReorderForKind(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("changed = %d, want 1", n)
 	}
-	// 无域慢条目 c-fr 的候选含国内出口 z-au（快 900ms，比 b-us 更快）→ 选 z-au。
+	// 无域慢条目 c-fr 的候选含国内出口 z-au（快 900ms，比 b-us 更快）→ 选 z-au
+	//（未声明平台不区分出口属性）。
 	moves := fk.Moves()
 	if len(moves) != 1 || moves[0] != "main:socks5://h:3#c-fr->socks5://h:4#z-au" {
 		t.Fatalf("moves = %v, want c-fr -> z-au only", moves)
 	}
 }
 
-// TestRunReorderForKindIntlBlock 声明国际的凭据不可被重排到国内出口
-// （2026-11-26 用户定 B 语义：国际域唯一效果 = 不分配国内出口）。
+// TestRunReorderForKindIntlBlock 有国内平台的国际（gb）凭据不可被重排到国内
+// 出口（2026-12-05 简化：国际凭据只用非国内出口）。
 func TestRunReorderForKindIntlBlock(t *testing.T) {
 	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
 	t.Cleanup(func() { PathOverride = "" })
@@ -566,8 +567,8 @@ func TestRunReorderForKindIntlBlock(t *testing.T) {
 	setHS(t, "socks5://h:3#c-fr", 10000) // 更慢
 
 	fk := &reorderFake{entries: []BindingEntry{
-		{Key: "k1", Main: "socks5://h:2#b-us", Realm: "global"},
-		{Key: "k2", Main: "socks5://h:3#c-fr", Realm: "global"},
+		{Key: "k1", Main: "socks5://h:2#b-us", Realm: RealmGB},
+		{Key: "k2", Main: "socks5://h:3#c-fr", Realm: RealmGB},
 	}}
 	RegisterFailoverBindings("key", fk)
 	t.Cleanup(func() {

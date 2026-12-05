@@ -66,8 +66,8 @@ type BindingEntry struct {
 	Key    string // 凭据标识（uid/key/accountID，仅日志与日志域判定用）
 	Main   string
 	Backup string
-	// Realm 凭据域：cn / global / intl / 空（无域）。wb = auth.Realm()、
-	// trae = uid 前缀 trae-intl-、other = 子平台 Realm 字段、cline/zen/freepi = 空。
+	// Realm 凭据域（DeclaredRealm 推导）：cn（国内）/ gb（有国内平台的国际
+	// 凭据）/ 空（平台没有国内，不区分出口属性）。
 	Realm string
 	// Kind 条目所属的排除规则 kind（2026-11-26 修）：other 子平台条目 =
 	// "other:<slug>"，其余 = 注册键。定时重排按 ruleKind 过滤——other 的
@@ -530,33 +530,32 @@ func witnessExists(ctx context.Context, kind, failedURL, targetURL string, verif
 	return false
 }
 
-// pickReplacement 选替补：严格候选 = 池内、非故障口、域约束（2026-11-26
-// 用户定：改绑对象中若有声明国际的凭据（Realm=intl/global 绑在故障口），
-// 替补限定不限出口；声明国内的凭据槽位由适配器 Rebind 跳过、根本不进改绑，
-// 故无需"cn 故障口只挑 cn 候选"——剩余槽位的无域凭据用任意出口均符合
-// zone.go 矩阵）、未被规则 kind 排除、
-// 未被该平台任何凭据绑定（别名等价）、不在冷却（全局+平台级两层，2026-11-25
-// 补 R1——空 kind 只看全局层，会漏掉仅对该平台冷却的出口）。从后往前扫，
-// 同地区立即选中；无同地区取从后往前第一个候选。找不到返回 ("", false)。
+// pickReplacement 选替补：严格候选 = 池内、非故障口、域约束（2026-12-05
+// 简化：只有"有国内"的平台才分区——改绑对象里若有该平台的 gb（国际）凭据，
+// 替补限定不限出口；没有国内的平台（Realm 空，cline 等）不区分出口属性，
+// cn 出口当普通候选。国内凭据的槽位由适配器 Rebind 跳过、根本不进改绑）、
+// 未被规则 kind 排除、未被该平台任何凭据绑定（别名等价）、不在冷却（全局+
+// 平台级两层，2026-11-25 补 R1——空 kind 只看全局层，会漏掉仅对该平台冷却
+// 的出口）。从后往前扫，同地区立即选中；无同地区取从后往前第一个候选。
+// 找不到返回 ("", false)。
 func pickReplacement(kind, failedURL string, ruleKinds []string) (string, bool) {
 	cfg := GetPool()
 	reg := regionOf(failedURL)
-	// 改绑对象的域约束（2026-11-26 用户定语义）：国内域凭据的槽位由适配器
-	// Rebind 跳过（不参与自动排除）；剩余被改绑槽位中若有声明国际的凭据，
-	// 替补必须是不限出口（国际凭据不分配国内出口）；纯无域凭据无约束
-	//（未声明平台把国内出口当普通出口）。
-	intlBound := false
+	// 改绑对象的域约束：有国内平台的 gb 凭据在场时，替补必须是不限出口；
+	// 没有国内的平台（Realm 空）无约束、cn 出口当普通候选。
+	gbBound := false
 	for _, rk := range ruleKinds {
-		if b := failoverBindingsFor(rk); b == nil {
+		b := failoverBindingsFor(rk)
+		if b == nil {
 			continue
 		}
-		for _, e := range bindingsEntries(failoverBindingsFor(rk)) {
+		for _, e := range bindingsEntries(b) {
 			if e.Realm == "cn" {
 				continue
 			}
 			if SameAlias(e.Main, failedURL) || (e.Backup != "" && SameAlias(e.Backup, failedURL)) {
-				if e.Realm == "global" || e.Realm == "intl" {
-					intlBound = true
+				if e.Realm == RealmGB {
+					gbBound = true
 				}
 			}
 		}
@@ -580,8 +579,8 @@ func pickReplacement(kind, failedURL string, ruleKinds []string) (string, bool) 
 		if SameAlias(p, failedURL) {
 			continue
 		}
-		// 声明国际凭据在场：替补限定不限出口。
-		if intlBound && ZoneOf(p) != "" {
+		// 有国内平台的 gb 凭据在场：替补限定不限出口。
+		if gbBound && ZoneOf(p) != "" {
 			continue
 		}
 		excluded := false

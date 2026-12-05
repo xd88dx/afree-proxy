@@ -29,10 +29,11 @@ type FileData struct {
 	// 不调度。命中时对全部平台规则 kind 跑一轮冻结-供给-修复重排（reorder.go）。
 	ReorderCron string            `json:"proxyReorderCron,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
-	// Zones 出口分区（2026-11-26 用户定）：键 = 池内出口 URL，值 = "cn" /
-	// "global"（空/缺 = 不限）。语义 = 保留给对应域凭据的出口：自动分配
-	// （一键代理/延迟重排）与差分改绑的候选一律按 ZoneCompatible 过滤；
-	// 手动绑定不受限。随池清理（非池条目丢弃）。
+	// Zones 出口分区（2026-11-26 立，2026-12-05 简化为平台级二分）：键 = 池内
+	// 出口 URL，值 = "cn"（空/缺 = 不限）。平台只有两种：有国内 / 没有国内。
+	// "cn" 出口只对有国内平台的国内凭据分配；没有国内的平台不区分出口属性，
+	// 所有出口都能用。自动分配与差分改绑按 ZoneCompatible 过滤；手动绑定不受限。
+	// 随池清理（非池条目丢弃）。
 	Zones map[string]string `json:"proxyZones,omitempty"`
 	// ---- 出口健康统计已拆出到独立 proxy-state.json（proxy_health.go，
 	// 2026-10-31）：随请求高频变化的使用痕迹不进配置文件，外部监测配置变更

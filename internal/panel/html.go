@@ -638,7 +638,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h7"/></svg></span> Proxy exclusion rules</div>
   <div class="section-body">
     <div style="margin-bottom:12px">
-      <div style="font-size:12px;color:var(--text2);margin-bottom:6px" data-i18n="zone_realms_hint">CN platform declaration: pick which platforms count as CN-domain — their credentials become eligible for zone:cn exits. WorkBuddy has CN/Intl sub-options matching credential realms; unpicked platforms never use reserved exits.</div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:6px" data-i18n="zone_realms_hint">Platform declaration: tick a platform to mark it as having a domestic side. WorkBuddy and TraeWork split by credential region automatically — domestic credentials use CN-only exits, international (gb) credentials use non-CN exits only. Every other platform is domestic-only. Unticked platforms have no domestic side and may use every exit.</div>
       <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:10px">
         <div style="flex:1;position:relative">
           <div class="pr-tagbox pb-box" id="zoneRealmBox" style="margin-top:0;min-height:34px" onclick="toggleZoneRealmMenu(event)">
@@ -772,7 +772,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppHsSortToggle()" title="Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.">Avg handshake<span id="ppHsSortMark"></span></th>
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort." data-i18n="test_latency">Test latency<span id="ppTestSortMark"></span></th>
         <th style="text-align:center" data-i18n="Last OK">Last OK</th>
-        <th style="text-align:center" data-i18n="pp_zone_col">国内优先</th>
+        <th style="text-align:center" data-i18n="pp_zone_col">国内专属</th>
         <th style="text-align:center" data-i18n="cooldown_1">Cooldown</th>
         <th style="text-align:center" title="Manual unban while a cooldown is active (global or platform-scoped): clears the cooldown and the failure counters so the exit rejoins the rotation immediately." data-i18n="Actions">Actions</th>
       </tr></thead>
@@ -1329,7 +1329,7 @@ const I18N = {
   'auto_exclude': { en: 'Auto exclude', zh: '自动排除' },
   'pick_cn_platforms': { en: 'Click to pick CN platforms…', zh: '点击选择国内平台…' },
   'prefer_cn_hint': { en: 'On = CN exit (green, reserved for CN-domain credentials); off = unrestricted', zh: '开 = 国内出口（绿色，保留给国内域凭据）；关 = 全球不限' },
-  'zone_realms_hint': { en: 'Declared CN credentials exclusively use CN exits and opt out of automation; Intl = never assigned CN exits; undeclared platforms treat CN exits as ordinary.', zh: '勾选平台的凭据算国内域：独占国内出口、不参与自动化（手动绑定）；「国际」= 不分配国内出口；未勾选平台把国内出口当普通出口。' },
+  'zone_realms_hint': { en: 'Platform declaration: tick a platform to mark it as having a domestic side. WorkBuddy and TraeWork split by credential region automatically — domestic credentials use CN-only exits, international (gb) credentials use non-CN exits only. Every other platform is domestic-only. Unticked platforms have no domestic side and may use every exit.', zh: '平台声明：勾选即该平台有国内。WorkBuddy、TraeWork 按凭据区域自动分流——国内凭据用国内专属出口，国际（gb）凭据只用非国内出口；其余平台只有国内一侧。未勾选的平台没有国内，不区分出口属性，所有出口都能用。' },
   'auto_exclude_hint': { en: 'Differential auto-exclusion (off by default): when a platform-scoped cooldown fires, the exit is probed against the latency target; if the exit is reachable while other exits still reach the failing upstream host, the exit is added to that platform\'s exclusion rules and every credential bound to it is rebound to a replacement chosen from the pool tail-first with same-region preference.', zh: '差分自动排除（默认关）：平台级冷却触发时实时探测故障出口（对测速目标）；若该出口通、而其他出口仍能访问出错的上游域名，则把该出口加入该平台的排除规则，并把绑定它的全部凭据改绑到替补（按池序从后往前、同地区优先）。' },
   'Discard staged exclusions and reload the last saved state': { en: 'Discard staged exclusions and reload the last saved state', zh: '放弃暂存的排除修改，恢复为上次保存的状态' },
   'Click to pick platforms to ban…': { en: 'Click to pick platforms to ban…', zh: '点击选择要封禁的平台…' },
@@ -1603,7 +1603,7 @@ const I18N = {
   'Proxy': { en: 'Proxy', zh: '代理' },
   'Attempts': { en: 'Attempts', zh: '尝试数' },
   'Last OK': { en: 'Last OK', zh: '最近成功' },
-  'pp_zone_col': { en: 'Prefer CN', zh: '国内优先' },
+  'pp_zone_col': { en: 'CN only', zh: '国内专属' },
   'upstream_attempts_keyed_by_remark_name_kept_acros': { en: 'Upstream attempts that egressed via this proxy, keyed by remark name — kept across alias-preserving pool edits (subscription port changes included), pruned only when the proxy is removed', zh: '经此代理出网的上游尝试次数（按备注名记账——保留备注名的池编辑不清零，含订阅换端口；仅删除代理时剪除）' },
   'Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.': { en: 'Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.', zh: '成功尝试的平均隧道建立耗时（仅 TCP+TLS+CONNECT 握手——不含上游首字节与任务耗时）。越低越好。点击排序。' },
   'time_to_first_byte_from_request_start_to_the_fir': { en: 'Time to first byte: from request start to the first response byte (streaming = first upstream token; - = no response body, e.g. 413)', zh: '首字节耗时：请求开始到首个响应字节（流式=上游首 token 到达；-=无响应体如 413）' },
@@ -3838,7 +3838,7 @@ async function loadProxyListCache() {
     const d = await api('GET', '/opencode/config');
     proxyListCache = (d.data.proxies || []).slice();
     ppZones = d.data.proxyZones || {};
-    zoneRealms = d.data.zoneRealms || [];
+    zoneRealms = normalizeZoneRealms(d.data.zoneRealms || []);
     zoneRealmsStaged = new Set(zoneRealms);
     backupProxyOn = d.data.backupProxyEnabled === true;
     proxyExclusions = d.data.proxyExclusions || {};
@@ -3853,43 +3853,39 @@ async function loadProxyListCache() {
   } catch (e) { /* keep previous cache */ }
 }
 const maskProxyLabel = p => String(p || '').replace(/\/\/[^@/]*@/, '//***@');
-// ppZones 出口分区缓存（2026-11-26 用户定）：出口 URL → 'cn'/'global'（空 =
-// 不限）。语义与后端 zone.go 同矩阵——无分区出口对所有凭据可用；cn 保留出口
-// 仅 cn 域凭据（wb 的 cn 行）；global 保留出口仅国际域凭据（intl/global
-// 行）；无域平台（cline 等，行无 data-realm）不用保留出口。手动绑定不受限。
+// ppZones 出口分区缓存（2026-11-26 立，2026-12-05 简化为平台级二分）：出口
+// URL → 'cn'（空 = 不限）。平台只有两种：有国内 / 没有国内——没有国内的平台
+//（cline 等）不区分出口属性，所有出口都能用；有国内的平台国内凭据用国内
+// 专属出口、非国内凭据只用非国内出口。手动绑定不受限。
 let ppZones = {};
-// zoneRealms 平台域声明集（2026-11-26 用户定）：面板下拉勾选"哪些平台可作为
-// cn 平台"。键形态与后端 DeclaredRealm 同矩阵（'cline'/'zen'/'freepi'/
-// 'other:<slug>' 整平台；'wb:cn'/'wb:gb' 按凭据区域）。
+// zoneRealms 平台域声明集（2026-11-26 立，2026-12-05 改为每平台一个勾选）：
+// 勾选 = 该平台有国内。键为平台键（'acc'/'key'/'freepi'/'loomy'/'xhxwork'/
+// 'wb'/'traework'/'other:<slug>'）；旧子键（'wb:cn'/'wb:gb'/'traework:*'/
+// 'trae:*'）加载时经 normalizeZoneRealms 归一为平台键。
 let zoneRealms = [];
-// declaredRowRealm 凭据行的有效域（与后端 DeclaredRealm 同矩阵）：行渲染时
+// zoneSplitPlatforms 声明后按凭据区域分 cn/gb 两侧的平台（与后端 zone.go
+// 同表）；其余平台只有国内一侧，声明后全部凭据算国内。
+const zoneSplitPlatforms = { wb: true, traework: true };
+// declaredRowRealm 凭据行的分区归属（与后端 DeclaredRealm 同矩阵）：行渲染时
 // 写入 data-realm，供 zone 兼容过滤与 CN 占用保护统一消费。
 // kind = 排除规则口径（acc/key/wb/traework/freepi/loomy/xhxwork/other:<slug>）；
 // rowRealm = 凭据自身区域（wb/traework=账号 realm，其余空）。
+// 三种值：cn（国内）/ gb（有国内平台的国际凭据）/ ''（平台没有国内，不区分）。
 function declaredRowRealm(kind, rowRealm) {
-  const has = k => zoneRealms.indexOf(k) >= 0;
-  const sub = { wb: ['wb:cn', 'wb:gb'], traework: ['traework:cn', 'traework:gb'] }[kind];
-  if (sub) {
-    // 旧 TraeWork 引擎键（trae:cn/trae:gb）存量声明兼容：同平台别名。
-    const cnKey = kind === 'traework' && has('trae:cn') ? 'trae:cn' : sub[0];
-    const gbKey = kind === 'traework' && has('trae:gb') ? 'trae:gb' : sub[1];
-    if (rowRealm === 'cn') return has(cnKey) ? 'cn' : '';
-    if (rowRealm === 'global' || rowRealm === 'intl') return has(gbKey) ? 'global' : '';
-    return '';
-  }
-  return has(kind) ? 'cn' : '';
+  if (zoneRealms.indexOf(kind) < 0) return ''; // 平台没有国内：不区分出口属性
+  if (zoneSplitPlatforms[kind]) return rowRealm === 'cn' ? 'cn' : 'gb';
+  return 'cn'; // 只有国内一侧：全部凭据算国内
 }
 // ppAliasOf 代理行备注名（#fragment 后段）：备注名是规则/统计/区域的主键
 //（2026-11-26 用户定），ppZones 与排除表均按别名键。
 const ppAliasOf = u => { const i = String(u || '').lastIndexOf('#'); return i >= 0 ? String(u).slice(i + 1).trim() : ''; };
-// exitZoneCompatible 凭据域与出口区域兼容判定（与后端 zone.go 同矩阵，
-// 2026-11-26 用户定语义修正）：不限出口对所有凭据可用；国内出口对声明国际
-// 的凭据不分配，声明国内与无域凭据（未声明平台）可用。
+// exitZoneCompatible 凭据与出口区域兼容判定（与后端 zone.go 同矩阵，
+// 2026-12-05 平台级二分）：不限出口对所有人可用；国内专属出口对国内凭据
+// 与没有国内的平台（空值，不区分出口）可用，国际（gb）凭据不分配。
 function exitZoneCompatible(url, realm) {
   const z = ppZones[ppAliasOf(url)] || '';
   if (!z) return true;
-  if (realm === 'intl' || realm === 'global') return false;
-  return true;
+  return realm !== 'gb';
 }
 // ppZoneCell 健康表「区域」列单元格：不限/国内 下拉，onchange 即存（合并
 // 服务端最新表——快照覆盖统一修，2026-11-26 用户定）。
@@ -4127,9 +4123,10 @@ function stageProxiesByOrder(kind) {
   if (!rows.length) { toast(T('no_credentials_to_bind'), 'info'); return; }
   if (!proxyListCache.length) { toast(T('proxy_pool_is_empty'), 'info'); return; }
   // CN 域凭据行不参与一键代理（2026-11-26 用户定：国内凭据不参与自动化）：
-  // 绑定原样保留（手动绑定）。占用保护（cnOccupied）只对有国内凭据的平台
-  // 生效（2026-11-26 用户定收窄）——未声明平台把国内出口当普通出口，不受
-  // 占用保护约束。
+  // 绑定原样保留（手动绑定）。行级出口分区过滤仍由 exitZoneCompatible 负责
+  //（2026-12-05 澄清：声明国内平台的非 cn 行不分配国内专属出口；未声明平台
+  // 不区分出口属性）；cnOccupied 只是把已被国内凭据占用的出口提前移出候选，
+  // 避免空转。
   const skippedCN = rows.filter(r => r.dataset.realm === 'cn').length;
   if (skippedCN) rows = cnRowFilter(rows);
   const cnOccupied = platformHasCN(kind) ? cnDomainOccupiedProxies() : new Set();
@@ -4337,18 +4334,12 @@ function cnDomainOccupiedProxies() {
   return occ;
 }
 const cnRowFilter = rows => rows.filter(r => r.dataset.realm !== 'cn');
-// platformHasCN 平台是否声明了国内域（占用保护生效判定，2026-11-26 用户定
+// platformHasCN 平台是否声明了国内（占用保护生效判定，2026-11-26 用户定
 // 收窄：只在有国内凭据的平台上生效）。kind = 排除规则口径。
 function platformHasCN(kind) {
-  const has = k => zoneRealms.indexOf(k) >= 0;
-  if (kind === 'acc' || kind === 'key' || kind === 'freepi') return has(kind);
-  if (kind === 'wb') return has('wb:cn');
-  if (kind === 'traework') return has('traework:cn') || has('trae:cn');
-  if (kind === 'trae') return has('traework:cn') || has('trae:cn') || has('cn');
-  if (kind === 'loomy' || kind === 'xhxwork') return has(kind);
+  const has = k => zoneRealms.indexOf(zoneDeclKey(k)) >= 0;
   if (kind === 'other') return !!currentOtherSlug && has('other:' + currentOtherSlug);
-  if (kind && kind.indexOf('other:') === 0) return has(kind);
-  return false;
+  return has(kind);
 }
 // 一键代理前拉一次最新代理池状态：健康快照只在代理池页加载时刷新，
 // 凭据页点按钮时缓存可能是旧的，误判会绕过手动禁用。
@@ -4378,8 +4369,9 @@ function applyReorderRules(kind, parts) {
   const inPool = v => proxyListCache.indexOf(v) >= 0;
   // 供给偏好序：池内未被拉黑且未手动禁用的代理，快（延迟升序）→ 无记录（池序）→ 慢（延迟升序）
   // CN 域凭据占用的代理不进供给（2026-11-07 用户定）：专属出口不得被重排
-  // 分给其他凭据。占用保护只在有国内凭据的平台上生效（2026-11-26 用户定
-  // 收窄）——未声明平台把国内出口当普通出口，不受约束。
+  // 分给其他凭据。2026-12-05 澄清：只有声明国内平台的非 cn 行在候选阶段被
+  // exitZoneCompatible 排除；未声明平台不区分出口属性，cnOccupied 提前移出
+  // 只是避免空转。
   const cnOccupied = platformHasCN(kind) ? cnDomainOccupiedProxies() : new Set();
   const pref = proxyListCache.filter(p => !proxyExcludedFor(p, kind) && !proxyManuallyCooled(p) && !cnOccupied.has(p)).sort((a, b) => {
     const ta = proxyTierFor(a), tb = proxyTierFor(b);
@@ -6466,7 +6458,7 @@ async function loadProxyPool() {
     const c = oc.data;
     proxyListCache = (c.proxies || []).slice();
     ppZones = c.proxyZones || {};
-    zoneRealms = c.zoneRealms || [];
+    zoneRealms = normalizeZoneRealms(c.zoneRealms || []);
     zoneRealmsStaged = new Set(zoneRealms);
     syncProxyHealthCache((c.runtime || {}).proxyHealth);
     backupProxyOn = c.backupProxyEnabled === true;
@@ -7072,16 +7064,27 @@ const ppBulkSel = new Set();
 let ppBulkQuery = '';
 
 // ===== 平台域声明（2026-11-26 用户定，封禁平台同款交互）=====
-// 勾选哪些平台可作为 cn 平台：整平台键（acc/key/freepi/zen/other:<slug>）=
-// 全部凭据 cn 域；wb 提供 cn/gb 子选项按凭据区域匹配。声明集是 zone
-// 兼容判定中凭据有效域的唯一来源（declaredRowRealm），未声明 = 无域 =
-// 不用保留出口。点选/去选只改暂存集，「保存」整表下发落盘。
-// 声明菜单（2026-11-26 用户定）：全部行带勾选框；WorkBuddy/Other
-// 为父级——父级勾选 = 全选其子级，取消 = 全不选，部分子级选中呈半选态；
-// 无子级的平台（Cline/OpenCode/FreePI）单勾选框 = 全部凭据国内域。声明集
-// 是凭据有效域的唯一来源（declaredRowRealm），未声明 = 无域 = 国内出口当
-// 普通出口用。点选/去选只改暂存集，「保存」整表下发落盘。
+// 勾选哪些平台有国内：每平台一个勾选框（2026-12-05 扁平化，与封禁平台
+// 下拉同形态）；Other 保留子平台多选。声明集是 zone 兼容判定中凭据有效域
+// 的唯一来源（declaredRowRealm），未声明 = 没有国内 = 不区分出口属性。
+// 声明后：WorkBuddy/TraeWork 按凭据区域自动分 cn/gb 两侧；其余平台只有
+// 国内一侧。点选/去选只改暂存集，「保存」整表下发落盘。
 let zoneRealmsStaged = new Set();
+// 旧子键 → 平台键（存量配置兼容；加载时归一，保存时只落平台键）。
+const zoneLegacyDeclKeys = {
+  'wb:cn': 'wb', 'wb:gb': 'wb',
+  'traework:cn': 'traework', 'traework:gb': 'traework',
+  'trae:cn': 'traework', 'trae:gb': 'traework', 'trae': 'traework'
+};
+function zoneDeclKey(k) { return zoneLegacyDeclKeys[k] || k; }
+function normalizeZoneRealms(keys) {
+  const out = [];
+  (keys || []).forEach(k => {
+    k = zoneDeclKey(k);
+    if (k && out.indexOf(k) < 0) out.push(k);
+  });
+  return out;
+}
 // 组序 = 平台展示顺序单一口径（2026-12-01 用户定）：Cline → FreePI → OpenCode
 // → WorkBuddy → Loomy → XhxWork → TraeWork → Other。
 function zoneRealmGroups() {
@@ -7089,24 +7092,21 @@ function zoneRealmGroups() {
     { key: 'acc', label: 'Cline' },
     { key: 'freepi', label: 'FreePI' },
     { key: 'key', label: 'OpenCode' },
-    { group: 'WorkBuddy', children: [{ key: 'wb:cn', label: '国内', chip: 'WorkBuddy国内' }, { key: 'wb:gb', label: '国际', chip: 'WorkBuddy国际' }] },
+    { key: 'wb', label: 'WorkBuddy' },
     { key: 'loomy', label: 'Loomy' },
     { key: 'xhxwork', label: 'XhxWork' },
-    { group: 'TraeWork', children: [{ key: 'traework:cn', label: '国内', chip: 'TraeWork国内' }, { key: 'traework:gb', label: '国际', chip: 'TraeWork国际' }] },
+    { key: 'traework', label: 'TraeWork' },
     { group: 'Other', children: ((otherConfig && otherConfig.platforms) || []).map(p => ({ key: 'other:' + p.slug, label: p.name || p.slug })) }
   ];
 }
 function zoneRealmChildKeys(it) { return (it.children || []).map(c => c.key); }
-// zoneRealmLabelOf chip 标签：子级带平台父级前缀（WorkBuddy国内——裸"国内"
-// 分不清是谁的，2026-11-26 用户定）；菜单行仍用短标签（有父级标题上下文）。
+// zoneRealmLabelOf chip 标签：Other 子级直接显示子平台名；其余平台显示平台名。
 function zoneRealmLabelOf(key) {
+  key = zoneDeclKey(key);
   for (const it of zoneRealmGroups()) {
     if (it.key === key) return it.label;
     for (const c of (it.children || [])) if (c.key === key) return c.chip || c.label;
   }
-  // 旧 TraeWork 引擎键（存量声明）按平台别名显示。
-  if (key === 'trae:cn') return 'TraeWork国内';
-  if (key === 'trae:gb') return 'TraeWork国际';
   return key.indexOf('other:') === 0 ? key.slice(6) : key;
 }
 function renderZoneRealms() {
@@ -7167,6 +7167,7 @@ function toggleZoneRealmMenu(ev) {
   pbMenuToggle(_('zoneRealmMenu'), _('zoneRealmBox'), renderZoneRealms);
 }
 function stageZoneRealm(key, on) {
+  key = zoneDeclKey(key);
   if (on) zoneRealmsStaged.add(key); else zoneRealmsStaged.delete(key);
   renderZoneRealms();
 }

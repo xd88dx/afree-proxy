@@ -47,9 +47,9 @@ type BindingConfig struct {
 	// ——手动条目不复核（永不自动移除）。每小时探活一次，连续 2 次恢复可达
 	// 自动移除该 kind（exit-failover-ttl）。
 	ProxyExclusionStamps map[string]string `json:"proxyExclusionStamps,omitempty"`
-	// ZoneRealms 平台域声明集（2026-11-26 用户定）：面板下拉勾选"哪些平台
-	// 可作为 cn 平台"（参考封禁平台交互）。键形态与语义见 zone.go
-	// DeclaredRealm——zone 兼容判定中凭据有效域的唯一来源。
+	// ZoneRealms 平台域声明集（2026-11-26 用户定，2026-12-05 改为每平台一个
+	// 勾选）：面板勾选"哪些平台有国内"（封禁平台同款交互）。键为平台键，
+	// 语义见 zone.go DeclaredRealm——zone 兼容判定中凭据有效域的唯一来源。
 	ZoneRealms []string `json:"zoneRealms,omitempty"`
 }
 
@@ -110,7 +110,7 @@ func loadBindingLocked() *BindingConfig {
 		ReorderKeepSec:             f.ReorderKeepSec,
 		ProxyAutoFailover:          f.ProxyAutoFailover,
 		ProxyExclusionStamps:       f.ProxyExclusionStamps,
-		ZoneRealms:                 f.ZoneRealms,
+		ZoneRealms:                 NormalizeZoneRealms(f.ZoneRealms),
 	}
 	bindingLoadedPath = path
 	return bindingCfg

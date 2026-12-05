@@ -10,8 +10,8 @@ package exitpool
 //     快→无记录→慢 取最优；非强制行只在候选严格优于现状时才换（重排 diff 最小）。
 //
 // 与前端的差异（后端形态所然）：只动 Main 槽（MainRebinder），backup 原样；
-// 凭据域从 BindingEntry.Realm 取（wb=auth.Realm、trae=uid 前缀、other=子平台
-// Realm 字段、其余无域）；zone 兼容过滤复用 ZoneCompatible。
+// 凭据域从 BindingEntry.Realm 取（DeclaredRealm 推导：cn/gb/空）；zone 兼容
+// 过滤复用 ZoneCompatible。
 // ============================================================================
 
 import (
