@@ -815,9 +815,32 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		defer resp.Body.Close()
 		usedKey := takeUsedKey(resp)
 		if isStream {
-			// 实时转发（2026-11-27 审计 G3 注记）：WriteHeader(200) 已提交、
-			// 增量转换无缓冲，结构性无法在写 200 前过坏 tool_call 闸；非流式
-			// 分支下方已接闸。缓冲化需重估 TTFB 代价，暂缺。
+			recordUsage := func(u map[string]any) { recordZenKeyTokens(usedKey, usageTokens(u, chat)) }
+			if StreamBuffered() {
+				// 缓冲模式：先读全上游 chat SSE，写 200 前过坏 tool_call 闸。
+				body, readErr := io.ReadAll(resp.Body)
+				if readErr != nil {
+					writeUpstreamAPIError(w, chatModel, readErr, http.StatusBadGateway)
+					return
+				}
+				if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), chat, zenGuardMapping(chat)); bad != "" {
+					log.Printf("  responses zen chat buffered bad tool call, returning 502: %s", kit.Truncate(bad, 200))
+					writeJSON(w, http.StatusBadGateway, map[string]any{
+						"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
+					})
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Connection", "keep-alive")
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				w.WriteHeader(http.StatusOK)
+				var lastUsage map[string]any
+				chatStreamToResponses(w, sseBytesResponse(body), func(u map[string]any) { lastUsage = u })
+				recordChatUsage(recordUsage, map[string]any{"usage": lastUsage})
+				return
+			}
+			// 真流式：WriteHeader(200) 后逐帧转换。
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("Connection", "keep-alive")
@@ -826,7 +849,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			// 记账取末帧 usage，流完后记一次（逐帧记账会重复计入）。
 			var lastUsage map[string]any
 			chatStreamToResponses(w, resp, func(u map[string]any) { lastUsage = u })
-			recordChatUsage(func(u map[string]any) { recordZenKeyTokens(usedKey, usageTokens(u, chat)) }, map[string]any{"usage": lastUsage})
+			recordChatUsage(recordUsage, map[string]any{"usage": lastUsage})
 			return
 		}
 		raw, cerr := collectStreamResponse(resp)
@@ -875,8 +898,28 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	usageFn := cline.AccountUsageFn(acc, chat)
 	if isStream {
-		// 实时转发（2026-11-27 审计 G3 注记）：WriteHeader(200) 后逐帧转换，
-		// 结构性无法在写 200 前过坏 tool_call 闸；非流式两分支下方已接闸。
+		if StreamBuffered() {
+			// 缓冲模式：先读全上游 chat SSE，写 200 前过坏 tool_call 闸。
+			body, readErr := io.ReadAll(up.Body)
+			if readErr != nil {
+				writeUpstreamAPIError(w, chatModel, readErr, http.StatusBadGateway)
+				return
+			}
+			if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), chat, nil); bad != "" {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"error": map[string]any{"message": bad, "type": "upstream_error"},
+				})
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Connection", "keep-alive")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.WriteHeader(http.StatusOK)
+			chatStreamToResponses(w, sseBytesResponse(body), usageFn)
+			return
+		}
+		// 真流式：WriteHeader(200) 后逐帧转换。
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")

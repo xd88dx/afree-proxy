@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
 
 	lmbridge "github.com/misakano7545/loomy2api-panel"
@@ -473,15 +474,11 @@ func (s *Subsystem) ServeChat(rw http.ResponseWriter, r *http.Request, body []by
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := inprocessHTTP.Do(req)
-	if err != nil {
-		writeErr(rw, http.StatusBadGateway, "engine call: "+err.Error())
-		return
-	}
-	defer resp.Body.Close()
-	rw.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-	rw.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(rw, resp.Body)
+	// 直连引擎 mux（2026-12-05）：引擎边写边 Flush，SSE 逐帧真流式下发。
+	// 此前经 inprocessHTTP + captureResponse 整包缓冲，客户端首字节要等完整
+	// 生成结束。聊天主路径没有断流重试/坏调用闸依赖这块缓冲；跨端点路径仍走
+	// inprocessHTTP（外层 bufferedStreamCaller 负责缓冲重试）。
+	s.Srv.Routes().ServeHTTP(rw, req)
 }
 
 // inprocess 管道 client：请求直接进引擎 Routes mux（无网络环回）。
@@ -506,42 +503,7 @@ func (inprocessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	if s == nil || s.Srv == nil {
 		return nil, fmt.Errorf("loomy subsystem unavailable")
 	}
-	rec := &captureResponse{}
-	s.Srv.Routes().ServeHTTP(rec, req)
-	return rec.response(req), nil
-}
-
-type captureResponse struct {
-	code    int
-	header  http.Header
-	buf     strings.Builder
-	flushed bool
-}
-
-func (c *captureResponse) Header() http.Header {
-	if c.header == nil {
-		c.header = http.Header{}
-	}
-	return c.header
-}
-
-func (c *captureResponse) Write(b []byte) (int, error) { return c.buf.Write(b) }
-
-func (c *captureResponse) WriteHeader(code int) { c.code = code }
-
-func (c *captureResponse) Flush() { c.flushed = true }
-
-func (c *captureResponse) response(req *http.Request) *http.Response {
-	if c.code == 0 {
-		c.code = http.StatusOK
-	}
-	return &http.Response{
-		StatusCode: c.code,
-		Status:     fmt.Sprintf("%d %s", c.code, http.StatusText(c.code)),
-		Header:     c.header,
-		Body:       io.NopCloser(strings.NewReader(c.buf.String())),
-		Request:    req,
-	}
+	return inprocpipe.RoundTrip(req, s.Srv.Routes())
 }
 
 func writeErr(rw http.ResponseWriter, code int, msg string) {

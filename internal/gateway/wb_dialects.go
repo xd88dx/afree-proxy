@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/workbuddy"
@@ -44,8 +45,21 @@ func (h wbDialects) ServeAnthropicMessages(rw http.ResponseWriter, r *http.Reque
 	}
 
 	if req.Stream {
-		// 实时转发（2026-11-27 审计 G3 注记）：vendor SSE 逐帧直转，结构性
-		// 无法在写 200 前过坏 tool_call 闸；非流式分支下方已接闸。
+		if StreamBuffered() {
+			// 缓冲模式：vendor 返回的是 chat SSE，先读全、写 200 前过闸。
+			buf, readErr := io.ReadAll(resp.Body)
+			if readErr != nil {
+				writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, readErr.Error())
+				return
+			}
+			if bad := guardBadToolCalls(strings.SplitAfter(string(buf), "\n"), openAIReq, nil); bad != "" {
+				writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, bad)
+				return
+			}
+			handleAnthropicStreamWithUsage(rw, sseBytesResponse(buf), req.Model, toolSchemas, stopSequencesFrom(openAIReq), nil)
+			return
+		}
+		// 真流式：vendor SSE 逐帧直转。
 		handleAnthropicStreamWithUsage(rw, resp, req.Model, toolSchemas, stopSequencesFrom(openAIReq), nil)
 		return
 	}
@@ -89,8 +103,28 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 	}
 
 	if isStream {
-		// 实时转发（2026-11-27 审计 G3 注记）：vendor SSE 逐帧转换，结构性
-		// 无法在写 200 前过坏 tool_call 闸；非流式分支下方已接闸。
+		if StreamBuffered() {
+			// 缓冲模式：vendor 返回的是 chat SSE，先读全、写 200 前过闸。
+			buf, readErr := io.ReadAll(resp.Body)
+			if readErr != nil {
+				writeJSON(rw, http.StatusBadGateway, map[string]any{"error": readErr.Error()})
+				return
+			}
+			if bad := guardBadToolCalls(strings.SplitAfter(string(buf), "\n"), chat, nil); bad != "" {
+				writeJSON(rw, http.StatusBadGateway, map[string]any{
+					"error": map[string]any{"message": bad, "type": "upstream_error"},
+				})
+				return
+			}
+			rw.Header().Set("Content-Type", "text/event-stream")
+			rw.Header().Set("Cache-Control", "no-cache")
+			rw.Header().Set("Connection", "keep-alive")
+			rw.Header().Set("Access-Control-Allow-Origin", "*")
+			rw.WriteHeader(http.StatusOK)
+			chatStreamToResponses(rw, sseBytesResponse(buf), nil)
+			return
+		}
+		// 真流式：vendor SSE 逐帧转换。
 		rw.Header().Set("Content-Type", "text/event-stream")
 		rw.Header().Set("Cache-Control", "no-cache")
 		rw.Header().Set("Connection", "keep-alive")

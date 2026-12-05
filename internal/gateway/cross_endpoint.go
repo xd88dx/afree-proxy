@@ -117,8 +117,10 @@ func rejectCaller(msg string, authError bool) platformChatCall {
 // 回调为 nil，也不会逐帧重复记账。
 func bufferedStreamCaller(caller platformChatCall) platformChatCall {
 	return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
-		if !stream {
-			return caller(ctx, params, false)
+		if !stream || !StreamBuffered() {
+			// 真流式模式（STREAM_ATTEMPT 为空）：直通上游响应，交给下游
+			// chatStreamToResponses / handleAnthropicStreamWithUsage 逐帧转换。
+			return caller(ctx, params, stream)
 		}
 		var lastBrk error
 		for n := 1; n <= StreamMaxAttempts(); n++ {
@@ -233,15 +235,21 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 	}
 	defer resp.Body.Close()
 	if isStream {
-		if guardBufferedChatSSE(r.Context(), w, resp, chat) {
-			return
+		if StreamBuffered() {
+			if guardBufferedChatSSE(r.Context(), w, resp, chat) {
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.WriteHeader(http.StatusOK)
-		chatStreamToResponses(w, resp, nil)
+		// usageFn 在缓冲模式为 nil（bufferedStreamCaller 已记账）。真流式模式
+		// 下按末帧 usage 记一次：逐帧调用会重复计入，这里只收集、返回后记一次。
+		var lastUsage map[string]any
+		chatStreamToResponses(w, resp, func(u map[string]any) { lastUsage = u })
+		recordChatUsage(usageFn, map[string]any{"usage": lastUsage})
 		return
 	}
 	raw, cerr := collectStreamResponse(resp)
@@ -275,18 +283,22 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 // 聚合后 openAIToAnthropic 输出。记账口径与 handleResponsesViaChat 相同。
 func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropicReq, openAIReq map[string]any, toolSchemas map[string]map[string]bool, caller platformChatCall) {
 	if req.Stream {
-		resp, _, err := caller(r.Context(), openAIReq, true)
+		resp, usageFn, err := caller(r.Context(), openAIReq, true)
 		if err != nil {
 			writePlatformCallError(w, err)
 			return
 		}
 		defer resp.Body.Close()
-		if guardBufferedChatSSE(r.Context(), w, resp, openAIReq) {
-			return
+		if StreamBuffered() {
+			if guardBufferedChatSSE(r.Context(), w, resp, openAIReq) {
+				return
+			}
 		}
-		// 末参 onUsage 传 nil：记账已在 bufferedStreamCaller 以末帧完成，
-		// 回放路径不逐帧重复记账。
-		handleAnthropicStreamWithUsage(w, resp, req.Model, toolSchemas, stopSequencesFrom(openAIReq), nil)
+		// usageFn 在缓冲模式为 nil（bufferedStreamCaller 已记账）；真流式模式
+		// 只收集末帧 usage、返回后记一次，避免逐帧重复计入。
+		var lastUsage map[string]any
+		handleAnthropicStreamWithUsage(w, resp, req.Model, toolSchemas, stopSequencesFrom(openAIReq), func(u map[string]any) { lastUsage = u })
+		recordChatUsage(usageFn, map[string]any{"usage": lastUsage})
 		return
 	}
 	resp, usageFn, err := caller(r.Context(), openAIReq, false)

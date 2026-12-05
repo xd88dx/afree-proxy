@@ -38,7 +38,9 @@ import (
 //	                           开之前必须确认没有"只支持非流式"的模型——那些模型
 //	                           会直接失败（没有反向学习机制）。
 //	                           （CLINE_FORCE_STREAM 已于 2026-10-30 删除，统一到本开关）
-//	STREAM_ATTEMPT             流式首发+重试次数，默认 2
+//	STREAM_ATTEMPT             流式缓冲模式开关：非空 = 全平台全端点流式先完整
+//	                           缓冲、过守卫后回放，N>=1 为总尝试次数（含量首次，
+//	                           断流整单重试）；未设置 = 全部真流式。
 //	STRICT_MODEL_MATCH         "false" 时未知模型静默回退默认模型（默认显式 400）
 //	ALLOW_BANNED               "true" 时封禁的平台/模型退化为「仅目录摘除」：
 //	                           /v1/models 不再列出，但请求这些模型 ID 仍照常
@@ -252,11 +254,19 @@ func MaxRequestBodyBytes() int64 {
 	return 32 << 20
 }
 
-// StreamMaxAttempts 流式"缓冲+中断重试"路径的单请求总尝试次数（含首次），
-// STREAM_ATTEMPT 可配，默认 2（=1 次首发 + 1 次重试）。全局生效于
-// cline/zen/other 全部流式 chat 路径。重试整单
-// 重发、上游免费额度按次计费——调大前先权衡额度消耗。非法/小于 1 的值
-// 回落默认值。
+// StreamBuffered 流式"缓冲+守卫"模式总开关（2026-12-05 用户定）：
+// STREAM_ATTEMPT 非空即开启——全平台、全端点的流式请求都先完整缓冲、
+// 过守卫（坏工具调用/freepi 拒绝/纯错误帧）后再回放，断流整单重试。
+// 未设置或为空则全部走真流式：上游逐帧直写客户端，不缓冲、不重试、
+// 不做写 200 前的守卫（守卫依赖缓冲，二者不可兼得）。
+func StreamBuffered() bool {
+	return strings.TrimSpace(kit.EnvStr("STREAM_ATTEMPT")) != ""
+}
+
+// StreamMaxAttempts 缓冲模式下的单请求总尝试次数（含首次），
+// STREAM_ATTEMPT=N（N>=1）可配。仅在 StreamBuffered()=true 时被调用。
+// 非空但非法（0/负数/非数字）回落 2（fail-safe：宁可多留一次重试，
+// 也不因拼写错误把重试关掉）。重试整单重发、上游免费额度按次计费。
 func StreamMaxAttempts() int {
 	if n, ok := kit.EnvInt("STREAM_ATTEMPT"); ok && n >= 1 {
 		return n

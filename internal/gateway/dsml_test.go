@@ -372,6 +372,7 @@ func TestGuardBufferedChatSSEMessagesEndpoint(t *testing.T) {
 // /v1/messages 流式请求经前缀平台调用器返回缺 required 字段的 tool_call 时，
 // 出口必须 502，不能再以 200 放行让客户端本地抛 InputValidationError。
 func TestHandleAnthropicViaChatBadToolCall502(t *testing.T) {
+	t.Setenv("STREAM_ATTEMPT", "2")
 	req := anthropicReq{
 		Model:    "other:test",
 		Stream:   true,

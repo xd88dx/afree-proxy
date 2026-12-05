@@ -13,6 +13,7 @@ import (
 // afree 尚未向客户端提交字节——返回真实 502 而非"200+error 帧"伪成功，
 // 日志状态列与 agent 侧失败语义对齐。
 func TestBufferedPureErrorFrameBecomes502(t *testing.T) {
+	t.Setenv("STREAM_ATTEMPT", "2")
 	sse := strings.Join([]string{
 		": keepalive",
 		`data: {"error":{"message":"traectl: 上游 /api/agent/v3/create_agent_task HTTP 400: {\"code\":4001}","type":"upstream_error"}}`,
@@ -66,6 +67,7 @@ func TestBufferedPartialContentWithErrorStillReplayed(t *testing.T) {
 // role 占位块（content 为空串）与 usage 帧不算正文：纯 error 帧前带这些
 // 修饰帧时仍应改判 502。
 func TestBufferedRoleAndUsageFramesDoNotCountAsContent(t *testing.T) {
+	t.Setenv("STREAM_ATTEMPT", "2")
 	sse := strings.Join([]string{
 		`data: {"choices":[{"delta":{"role":"assistant","content":""}}]}`,
 		`data: {"usage":{"prompt_tokens":10,"completion_tokens":0}}`,

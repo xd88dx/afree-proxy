@@ -762,17 +762,22 @@ func sseDeltaHasContent(v any) bool {
 	return false
 }
 
-// handleStreamBufferedGeneric 全平台通用的流式"缓冲+中断重试"路径：
-// 上游 SSE 先完整缓冲、拿到 finish/[DONE] 才整体回放；中途断流则重新执行
-// attempt（平台内部自选新账号/key，出口绑定语义不变）。ctx 取消（客户端
-// 真断开）不重试。
+// handleStreamBufferedGeneric 流式出口（2026-12-05 改为模式闸）：
+//   - STREAM_ATTEMPT 非空（StreamBuffered）：上游 SSE 先完整缓冲、拿 finish/
+//     [DONE] 才回放；中途断流整单重试；写 200 前过守卫（坏工具调用 / freepi
+//     拒绝 / 纯错误帧）。
+//   - 为空：单次尝试、真流式逐帧转发，不缓冲、不重试、不做前置守卫。
 func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat string, params map[string]any, attempt streamAttemptFn) {
+	model, _ := params["model"].(string)
+	if !StreamBuffered() {
+		liveChatAttempt(w, r, plat, model, params, attempt)
+		return
+	}
 	rid := newReqID()
 	toolCount := 0
 	if tools, ok := params["tools"].([]any); ok {
 		toolCount = len(tools)
 	}
-	model, _ := params["model"].(string)
 	log.Printf("  [%s] client(%s): stream=true (buffered) tools=%d model=%s", rid, plat, toolCount, model)
 
 	var lastBrk error
@@ -2113,9 +2118,25 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	usageFn := cline.AccountUsageFn(acc, openAIReq)
 
 	if req.Stream {
-		// 实时转发（2026-11-27 审计 G3 注记）：200 与首帧已即时下发，结构性
-		// 无法在写 200 前过坏 tool_call 闸——坏调用的破窗在流式形态客观存在，
-		// 与 chat 路径 2026-11-25 前的形态相同；缓冲化需重估 TTFB 代价，暂缺。
+		if StreamBuffered() {
+			// 缓冲模式：先读全上游 chat SSE，写 200 前过坏工具调用闸；
+			// 命中 502 让 Claude Code 重试。代价 TTFB=上游完整响应时间。
+			buf, readErr := io.ReadAll(resp.Body)
+			if readErr != nil {
+				writeUpstreamAPIError(w, req.Model, readErr, http.StatusBadGateway)
+				return
+			}
+			lines := strings.SplitAfter(string(buf), "\n")
+			if bad := guardBadToolCalls(lines, openAIReq, nil); bad != "" {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"error": map[string]any{"message": bad, "type": "upstream_error"},
+				})
+				return
+			}
+			handleAnthropicStreamWithUsage(w, sseBytesResponse(buf), cline.NormalizeRequestModel(req.Model), toolSchemas, stopSequencesFrom(openAIReq), usageFn)
+			return
+		}
+		// 真流式：实时转发。结构性无法在写 200 前过坏 tool_call 闸。
 		handleAnthropicStreamWithUsage(w, resp, cline.NormalizeRequestModel(req.Model), toolSchemas, stopSequencesFrom(openAIReq), usageFn)
 		return
 	}
@@ -2309,10 +2330,15 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 
 	usedKey := takeUsedKey(resp)
 	if isStream {
-		// 全缓冲改造（2026-11-25）：常规 chat SSE 上游原本实时逐帧转发，
-		// 无法在写 200 前检查坏 tool_call。先读完再过同一道闸，命中 502
-		// 让 Claude Code 有机会重试；代价是 TTFB = 上游完整响应时间
-		//（agent 项目任务场景可接受，且 responses 两分支本就是聚合后重发）。
+		usageRecord := func(u map[string]any) { recordZenKeyTokens(usedKey, usageTokens(u, openAIReq)) }
+		if !StreamBuffered() {
+			// 真流式：逐帧转发，末帧 usage 收集后记一次。
+			var lastUsage map[string]any
+			handleAnthropicStreamWithUsage(w, resp, zm.ID, toolSchemas, stopSequencesFrom(openAIReq), func(u map[string]any) { lastUsage = u })
+			recordChatUsage(usageRecord, map[string]any{"usage": lastUsage})
+			return
+		}
+		// 缓冲模式：先读完再过坏 tool_call 闸，命中 502 让客户端重试。
 		body, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
 			writeUpstreamAPIError(w, zm.ID, readErr, http.StatusBadGateway)
@@ -2327,7 +2353,7 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		// 记账取末帧 usage，流完后记一次（逐帧记账会重复计入）。
 		var lastUsage map[string]any
 		handleAnthropicStreamWithUsage(w, sseBytesResponse(body), zm.ID, toolSchemas, stopSequencesFrom(openAIReq), func(u map[string]any) { lastUsage = u })
-		recordChatUsage(func(u map[string]any) { recordZenKeyTokens(usedKey, usageTokens(u, openAIReq)) }, map[string]any{"usage": lastUsage})
+		recordChatUsage(usageRecord, map[string]any{"usage": lastUsage})
 		return
 	}
 
@@ -3513,6 +3539,11 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 				body = b2
 			}
 		}
+		stream, _ := params["stream"].(bool)
+		if stream && StreamBuffered() {
+			serveWorkBuddyChatBuffered(w, r, params, body, (workbuddy.WorkbuddySub).ServeWorkBuddyChat)
+			return
+		}
 		(workbuddy.WorkbuddySub).ServeWorkBuddyChat(w, r, body)
 		return
 	}
@@ -3537,6 +3568,11 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		rewritten, err := json.Marshal(params)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
+			return
+		}
+		stream, _ := params["stream"].(bool)
+		if stream && StreamBuffered() {
+			serveWorkBuddyChatBuffered(w, r, params, rewritten, (workbuddy.WorkbuddySub).ServeWorkBuddyChat)
 			return
 		}
 		(workbuddy.WorkbuddySub).ServeWorkBuddyChat(w, r, rewritten)

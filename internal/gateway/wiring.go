@@ -26,6 +26,7 @@ func globalClientKeys() []string                 { return gwconfig.GlobalClientK
 func APIKeyEnv() string                          { return gwconfig.APIKeyEnv() }
 func AllowBanned() bool                          { return gwconfig.AllowBanned() }
 func StreamMaxAttempts() int                     { return gwconfig.StreamMaxAttempts() }
+func StreamBuffered() bool                       { return gwconfig.StreamBuffered() }
 func normalizeModelEntryFields(m map[string]any) { cline.NormalizeModelEntryFields(m) }
 func shouldServeWorkBuddy(m string) bool         { return workbuddy.ShouldServeWorkBuddy(m) }
 func syncZenModels() (int, error)                { return zen.SyncZenModels() }

@@ -121,6 +121,7 @@ func TestHandleClineStreamBufferedRetriesAndReplays(t *testing.T) {
 
 // 客户端在读流期间断开（ctx 取消）：不重试、不写响应，直接放弃。
 func TestHandleClineStreamBufferedClientGoneNoRetry(t *testing.T) {
+	t.Setenv("STREAM_ATTEMPT", "2")
 	orig := cline.CallFn
 	defer func() { cline.CallFn = orig }()
 

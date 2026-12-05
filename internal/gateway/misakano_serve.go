@@ -6,9 +6,11 @@ package gateway
 // 目录条目给 /v1/models。
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -57,7 +59,52 @@ func serveInprocessChat(w http.ResponseWriter, r *http.Request, params map[strin
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
 		return
 	}
+	stream, _ := params["stream"].(bool)
+	if stream && StreamBuffered() {
+		serveInprocessChatBuffered(w, r, params, body, sub)
+		return
+	}
 	sub.ServeChat(w, r, body)
+}
+
+// serveInprocessChatBuffered 缓冲模式下的进程内引擎 chat：把引擎 SSE 写进
+// 捕获 writer，完整拿到 finish/[DONE] 才过守卫回放；断流整单重试
+// （STREAM_ATTEMPT 次）。引擎内部记账与选号语义不变，重试即重新入引擎。
+func serveInprocessChatBuffered(w http.ResponseWriter, r *http.Request, params map[string]any, body []byte, sub inprocessChatter) {
+	model, _ := params["model"].(string)
+	attempts := StreamMaxAttempts()
+	for n := 1; n <= attempts; n++ {
+		if r.Context().Err() != nil {
+			return
+		}
+		cap := newCaptureResponse()
+		sub.ServeChat(cap, r, body)
+		if cap.status() != http.StatusOK {
+			cap.replayTo(w)
+			return
+		}
+		lines, _, complete, _ := bufferUpstreamSSE(bytes.NewReader(cap.bytes()))
+		if complete {
+			if bad := guardBadToolCalls(lines, params, nil); bad != "" {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"error": map[string]any{"message": bad, "type": "upstream_error"},
+				})
+				return
+			}
+			if bad := guardFreepiRejectionSSE(r.Context(), lines, params); bad != "" {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"error": map[string]any{"message": bad, "type": "upstream_error"},
+				})
+				return
+			}
+			cap.replayTo(w)
+			return
+		}
+		log.Printf("  inprocess chat attempt %d/%d stream broken (model=%s), retrying", n, attempts, model)
+	}
+	writeJSON(w, http.StatusBadGateway, map[string]any{
+		"error": map[string]any{"message": "upstream stream interrupted", "type": "upstream_error"},
+	})
 }
 
 func handleTraeworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
@@ -162,10 +209,11 @@ func loomyCaller(model string) (platformChatCall, bool) {
 	}), true
 }
 
-// misakanoStreamCaller 包一层缓冲语义说明：三引擎的 SSE 都从引擎 mux 原样
-// 返回（captureResponse 聚合后再整体吐出——进程内管道无真流，但外层
-// bufferedStreamCaller 按「一次性读全」的响应工作，语义与 wb 的 ServeChat
-// 一致），usageFn 恒 nil（记账由引擎 usage 台账自行落）。
+// misakanoStreamCaller 跨端点路径的调用器适配：traework/xhxwork/loomy 三引擎
+// 的 SSE 经 inprocessHTTP 的 captureResponse 聚合后整体返回（进程内管道无真流，
+// 外层 bufferedStreamCaller 按「一次性读全」的响应工作并负责断流重试）。
+// 注意 chat 主路径不经过这里：三平台 ServeChat 已直连引擎 mux，真流式。
+// usageFn 恒 nil（记账由引擎 usage 台账自行落）。
 func misakanoStreamCaller(model string, do func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error)) platformChatCall {
 	return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
 		return do(ctx, params, stream)
