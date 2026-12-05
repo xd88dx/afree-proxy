@@ -1126,6 +1126,7 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 	var (
 		model        string
 		content      strings.Builder
+		reasoning    strings.Builder
 		finishReason string
 		usage        map[string]any
 		// 并行工具调用按上游 index 分桶累积（与 chatStreamToResponses 一致），
@@ -1252,6 +1253,13 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 			if c, ok := delta["content"].(string); ok && c != "" {
 				content.WriteString(c)
 			}
+			// 推理内容一并聚合（reasoning_content / reasoning）：Anthropic
+			// 出口据此生成 thinking 块（2026-12-05）。
+			if r, ok := delta["reasoning_content"].(string); ok && r != "" {
+				reasoning.WriteString(r)
+			} else if r, ok := delta["reasoning"].(string); ok && r != "" {
+				reasoning.WriteString(r)
+			}
 			if tcRaw, ok := delta["tool_calls"].([]any); ok {
 				for _, tc := range tcRaw {
 					tcMap, _ := tc.(map[string]any)
@@ -1322,6 +1330,9 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 	message := map[string]any{
 		"role":    "assistant",
 		"content": content.String(),
+	}
+	if reasoning.Len() > 0 {
+		message["reasoning_content"] = reasoning.String()
 	}
 	if len(toolCalls) > 0 {
 		message["tool_calls"] = toolCalls
@@ -1908,12 +1919,32 @@ func openAIToAnthropic(openAI map[string]any) map[string]any {
 		}
 	}
 
-	contentBlocks := []any{map[string]any{"type": "text", "text": text}}
+	// 推理内容（reasoning_content / reasoning）映射为 Anthropic thinking 块，
+	// 与流式路径同口径（2026-12-05 用户定）。
+	reasoning := ""
+	if msg != nil {
+		if r, ok := msg["reasoning_content"].(string); ok {
+			reasoning = r
+		}
+		if reasoning == "" {
+			if r, ok := msg["reasoning"].(string); ok {
+				reasoning = r
+			}
+		}
+	}
+
+	contentBlocks := []any{}
+	if reasoning != "" {
+		contentBlocks = append(contentBlocks, map[string]any{
+			"type":      "thinking",
+			"thinking":  reasoning,
+			"signature": "",
+		})
+	}
 
 	// Convert tool_calls to Anthropic tool_use blocks
 	if msg != nil {
 		if tc, ok := msg["tool_calls"].([]any); ok && len(tc) > 0 {
-			contentBlocks = []any{}
 			if text != "" {
 				contentBlocks = append(contentBlocks, map[string]any{"type": "text", "text": text})
 			}
@@ -1951,7 +1982,11 @@ func openAIToAnthropic(openAI map[string]any) map[string]any {
 					contentBlocks = append(contentBlocks, block)
 				}
 			}
+		} else {
+			contentBlocks = append(contentBlocks, map[string]any{"type": "text", "text": text})
 		}
+	} else {
+		contentBlocks = append(contentBlocks, map[string]any{"type": "text", "text": text})
 	}
 
 	out["content"] = contentBlocks
@@ -2254,6 +2289,13 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		}
 		defer resp.Body.Close()
 		usedKey := takeUsedKey(resp)
+		// 真流式模式（STREAM_ATTEMPT 为空）：直接增量转换，不聚合、不前置
+		// 守卫——与其他平台的真流式模式同语义（2026-12-05 用户定 A 方案）。
+		// 缓冲模式仍走下方聚合 + guardBadToolCallsChat 路径。
+		if isStream && !StreamBuffered() {
+			streamAnthropicFromResponses(w, resp.Body, zm.ID, openAIReq, usedKey)
+			return
+		}
 		// 上游恒 stream=true：resp.Body 是原生 responses SSE，先聚合
 		var chat map[string]any
 		if chat, rerr = responsesSSEToChat(resp); rerr != nil {
@@ -2297,6 +2339,11 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		}
 		defer resp2.Body.Close()
 		usedKey := takeUsedKey(resp2)
+		// 同直连分支：真流式模式走增量转换，缓冲模式保留聚合+守卫。
+		if isStream && !StreamBuffered() {
+			streamAnthropicFromResponses(w, resp2.Body, zm.ID, openAIReq, usedKey)
+			return
+		}
 		chat, aerr := responsesSSEToChat(resp2)
 		if aerr != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -2457,15 +2504,65 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		},
 	})
 
-	textIndex := new(int)
-	*textIndex = -1
-	hasText := false
+	// 内容块状态机：推理（thinking）与正文（text）交替到达时按协议顺序
+	// 开/关块——Anthropic 客户端要求块索引连续、同块内不混类型。上游把
+	// reasoning_content 先于正文下发（zen deepseek 等），此前直接丢弃；
+	// 现在映射为 thinking 块（2026-12-05 用户定，参考 opencode2api 的
+	// reasoning→thinking 事件映射）。
+	textIndex := -1
+	thinkingIndex := -1
+	currentBlock := "" // "" | "text" | "thinking"
 	pendingTools := map[int]*toolAccumulator{}
 	emitIndex := 0
 	nextIndex := func() int {
 		i := emitIndex
 		emitIndex++
 		return i
+	}
+	closeCurrentBlock := func() {
+		if currentBlock == "" {
+			return
+		}
+		idx := textIndex
+		if currentBlock == "thinking" {
+			idx = thinkingIndex
+		}
+		emit("content_block_stop", map[string]any{
+			"type":  "content_block_stop",
+			"index": idx,
+		})
+		currentBlock = ""
+	}
+	openBlock := func(kind string) {
+		if currentBlock == kind {
+			return
+		}
+		closeCurrentBlock()
+		switch kind {
+		case "thinking":
+			thinkingIndex = nextIndex()
+			currentBlock = "thinking"
+			emit("content_block_start", map[string]any{
+				"type":  "content_block_start",
+				"index": thinkingIndex,
+				"content_block": map[string]any{
+					"type":      "thinking",
+					"thinking":  "",
+					"signature": "",
+				},
+			})
+		case "text":
+			textIndex = nextIndex()
+			currentBlock = "text"
+			emit("content_block_start", map[string]any{
+				"type":  "content_block_start",
+				"index": textIndex,
+				"content_block": map[string]any{
+					"type": "text",
+					"text": "",
+				},
+			})
+		}
 	}
 
 	emitToolBlock := func(acc *toolAccumulator) {
@@ -2562,22 +2659,34 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 			delta = choice
 		}
 
-		if c, ok := delta["content"].(string); ok && c != "" {
-			if !hasText {
-				hasText = true
-				*textIndex = nextIndex()
-				emit("content_block_start", map[string]any{
-					"type":  "content_block_start",
-					"index": *textIndex,
-					"content_block": map[string]any{
-						"type": "text",
-						"text": "",
-					},
-				})
+		// 推理内容先于正文（zen deepseek 等）：映射为 Anthropic thinking 块。
+		// reasoning_content 是 OpenAI 兼容层的常用键；部分上游用 reasoning。
+		reasoning := ""
+		if r, ok := delta["reasoning_content"].(string); ok {
+			reasoning = r
+		}
+		if reasoning == "" {
+			if r, ok := delta["reasoning"].(string); ok {
+				reasoning = r
 			}
+		}
+		if reasoning != "" {
+			openBlock("thinking")
 			emit("content_block_delta", map[string]any{
 				"type":  "content_block_delta",
-				"index": *textIndex,
+				"index": thinkingIndex,
+				"delta": map[string]any{
+					"type":     "thinking_delta",
+					"thinking": reasoning,
+				},
+			})
+		}
+
+		if c, ok := delta["content"].(string); ok && c != "" {
+			openBlock("text")
+			emit("content_block_delta", map[string]any{
+				"type":  "content_block_delta",
+				"index": textIndex,
 				"delta": map[string]any{
 					"type": "text_delta",
 					"text": c,
@@ -2648,13 +2757,8 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		}
 	}
 
-	// Stop text block if active
-	if hasText {
-		emit("content_block_stop", map[string]any{
-			"type":  "content_block_stop",
-			"index": *textIndex,
-		})
-	}
+	// 关闭仍在打开的内容块（thinking/text）
+	closeCurrentBlock()
 
 	// Emit any remaining un-emitted tool blocks（按 index 升序 —— map 遍历
 	// 顺序随机，会让相同请求每次得到不同的工具块顺序）
@@ -2709,7 +2813,7 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 	})
 
 	emit("message_stop", map[string]any{"type": "message_stop"})
-	log.Printf("  anthropic stream done: hasText=%v tools=%d reason=%s", hasText, len(pendingTools), stopReason)
+	log.Printf("  anthropic stream done: blocks=%d tools=%d reason=%s", emitIndex, len(pendingTools), stopReason)
 }
 
 // emitAnthropicSSEFromChat 把聚合好的 chat completions 应答按 Anthropic SSE
@@ -2760,12 +2864,43 @@ func emitAnthropicSSEFromChat(w http.ResponseWriter, chat map[string]any, usageF
 		},
 	})
 
+	// 推理内容先发 thinking 块（与流式/非流式转换同口径，2026-12-05）。
+	reasoning, _ := getNested(chat, "choices", 0, "message", "reasoning_content").(string)
+	if reasoning == "" {
+		reasoning, _ = getNested(chat, "choices", 0, "message", "reasoning").(string)
+	}
+	nextIdx := 0
+	if reasoning != "" {
+		emit("content_block_start", map[string]any{
+			"type":  "content_block_start",
+			"index": nextIdx,
+			"content_block": map[string]any{
+				"type":      "thinking",
+				"thinking":  "",
+				"signature": "",
+			},
+		})
+		emit("content_block_delta", map[string]any{
+			"type":  "content_block_delta",
+			"index": nextIdx,
+			"delta": map[string]any{
+				"type":     "thinking_delta",
+				"thinking": reasoning,
+			},
+		})
+		emit("content_block_stop", map[string]any{
+			"type":  "content_block_stop",
+			"index": nextIdx,
+		})
+		nextIdx++
+	}
+
 	// text 块：整段内容一次下发（上游已聚合，无逐 token 增量）
 	text, _ := getNested(chat, "choices", 0, "message", "content").(string)
 	if text != "" {
 		emit("content_block_start", map[string]any{
 			"type":  "content_block_start",
-			"index": 0,
+			"index": nextIdx,
 			"content_block": map[string]any{
 				"type": "text",
 				"text": "",
@@ -2773,7 +2908,7 @@ func emitAnthropicSSEFromChat(w http.ResponseWriter, chat map[string]any, usageF
 		})
 		emit("content_block_delta", map[string]any{
 			"type":  "content_block_delta",
-			"index": 0,
+			"index": nextIdx,
 			"delta": map[string]any{
 				"type": "text_delta",
 				"text": text,
@@ -2781,18 +2916,16 @@ func emitAnthropicSSEFromChat(w http.ResponseWriter, chat map[string]any, usageF
 		})
 		emit("content_block_stop", map[string]any{
 			"type":  "content_block_stop",
-			"index": 0,
+			"index": nextIdx,
 		})
+		nextIdx++
 	}
 
 	// tool_use 块（如有）。块索引必须连续：无文本块时必须从 0 起，
 	// 否则 index 跳号会被客户端当成非法流丢弃工具块。
 	toolUseEmitted := false
 	if tcs, ok := getNested(chat, "choices", 0, "message", "tool_calls").([]any); ok {
-		idx := 0
-		if text != "" {
-			idx = 1
-		}
+		idx := nextIdx
 		for _, tc := range tcs {
 			tcm, _ := tc.(map[string]any)
 			if tcm == nil {
