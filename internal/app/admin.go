@@ -37,6 +37,19 @@ import (
 //   - Origin 若存在，必须与 Host 同源。SameSite=Strict 只能挡跨站，挡不住
 //     同一 registrable domain 下的兄弟子域。
 //
+// bindingWriteOnly ONLY_ROUTER=true 时拒绝"凭据→出口"绑定写接口：该实例
+// 只负责会话路由，绑定以主实例的同步快照为准（2026-12-05 用户定）。
+// 读侧接口（绑定列表/配置）不受影响。ONLY_ROUTER 是启动时静态 env，
+// 这里在注册路由时就按值包好，不引入每请求判断。
+func bindingWriteOnly(h http.HandlerFunc) http.HandlerFunc {
+	if !kit.OnlyRouter() {
+		return h
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		WriteAPI(w, http.StatusConflict, apiResponse{Error: "ONLY_ROUTER=true: this instance only routes; credential→exit bindings are managed by the primary instance and are read-only here"})
+	}
+}
+
 // panel.AdminOriginAllowed Origin 存在时必须与 Host 同源；不存在则放行（同源
 // 浏览器导航、curl、脚本调用都不发 Origin）。
 func registerAdminRoutes(mux *http.ServeMux) {
@@ -60,8 +73,8 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/accounts/delete-all", panel.AdminCORS(auth(handleAdminDeleteAll)))
 	mux.HandleFunc("/admin/api/data/delete-all", panel.AdminCORS(auth(handleAdminDeleteAllData)))
 	mux.HandleFunc("/admin/api/accounts/reset", panel.AdminCORS(auth(handleAdminAccountReset)))
-	mux.HandleFunc("/admin/api/accounts/proxy", panel.AdminCORS(auth(handleAdminAccountSetProxy)))
-	mux.HandleFunc("/admin/api/accounts/proxy/clear", panel.AdminCORS(auth(handleAdminAccountClearProxies)))
+	mux.HandleFunc("/admin/api/accounts/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleAdminAccountSetProxy))))
+	mux.HandleFunc("/admin/api/accounts/proxy/clear", panel.AdminCORS(auth(bindingWriteOnly(handleAdminAccountClearProxies))))
 	mux.HandleFunc("/admin/api/accounts/pool/enabled", panel.AdminCORS(auth(handleAdminAccountSetPoolEnabled)))
 	mux.HandleFunc("/admin/api/accounts/pool/enabled/all", panel.AdminCORS(auth(handleAdminAccountSetPoolEnabledAll)))
 	mux.HandleFunc("/admin/api/accounts/reorder", panel.AdminCORS(auth(handleAdminAccountsReorder)))
@@ -115,9 +128,9 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/opencode/keys/routing/all", panel.AdminCORS(auth(handleZenKeySetRoutingAll)))
 	mux.HandleFunc("/admin/api/opencode/keys/reorder", panel.AdminCORS(auth(handleZenKeysReorder)))
 	mux.HandleFunc("/admin/api/opencode/keys/delete", panel.AdminCORS(auth(handleZenKeyDelete)))
-	mux.HandleFunc("/admin/api/opencode/keys/proxy/clear", panel.AdminCORS(auth(handleZenKeyClearProxies)))
-	mux.HandleFunc("/admin/api/zen/keys/proxy", panel.AdminCORS(auth(handleZenKeySetProxy)))
-	mux.HandleFunc("/admin/api/opencode/keys/proxy", panel.AdminCORS(auth(handleZenKeySetProxy)))
+	mux.HandleFunc("/admin/api/opencode/keys/proxy/clear", panel.AdminCORS(auth(bindingWriteOnly(handleZenKeyClearProxies))))
+	mux.HandleFunc("/admin/api/zen/keys/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleZenKeySetProxy))))
+	mux.HandleFunc("/admin/api/opencode/keys/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleZenKeySetProxy))))
 	// Other 平台（动态子平台 key 池，自定义前缀）：配置/平台 CRUD/模型/key 管理/测试/代理绑定
 	mux.HandleFunc("/admin/api/other/config", panel.AdminCORS(auth(handleOtherConfig)))
 	mux.HandleFunc("/admin/api/other/config/update", panel.AdminCORS(auth(handleOtherConfigUpdate)))
@@ -136,8 +149,8 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/other/keys/delete", panel.AdminCORS(auth(handleOtherKeyDelete)))
 	mux.HandleFunc("/admin/api/other/keys/test", panel.AdminCORS(auth(handleOtherKeyTest)))
 	mux.HandleFunc("/admin/api/other/chat", panel.AdminCORS(auth(handleOtherLiveRequest)))
-	mux.HandleFunc("/admin/api/other/keys/proxy", panel.AdminCORS(auth(handleOtherKeySetProxy)))
-	mux.HandleFunc("/admin/api/other/keys/proxy/clear", panel.AdminCORS(auth(handleOtherKeyClearProxies)))
+	mux.HandleFunc("/admin/api/other/keys/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleOtherKeySetProxy))))
+	mux.HandleFunc("/admin/api/other/keys/proxy/clear", panel.AdminCORS(auth(bindingWriteOnly(handleOtherKeyClearProxies))))
 
 	// FreePI 平台（freepi.ai 免费日额度 key 池，单一 /admin/api/freepi/ 前缀）：
 	// 配置/key 管理/测试（/me）/目录/额度刷新/代理绑定
@@ -152,8 +165,8 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/freepi/keys/reorder", panel.AdminCORS(auth(handleFreepiKeysReorder)))
 	mux.HandleFunc("/admin/api/freepi/keys/delete", panel.AdminCORS(auth(handleFreepiKeyDelete)))
 	mux.HandleFunc("/admin/api/freepi/keys/test", panel.AdminCORS(auth(handleFreepiKeyTest)))
-	mux.HandleFunc("/admin/api/freepi/keys/proxy", panel.AdminCORS(auth(handleFreepiKeySetProxy)))
-	mux.HandleFunc("/admin/api/freepi/keys/proxy/clear", panel.AdminCORS(auth(handleFreepiKeyClearProxies)))
+	mux.HandleFunc("/admin/api/freepi/keys/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleFreepiKeySetProxy))))
+	mux.HandleFunc("/admin/api/freepi/keys/proxy/clear", panel.AdminCORS(auth(bindingWriteOnly(handleFreepiKeyClearProxies))))
 	mux.HandleFunc("/admin/api/freepi/sticky/clear", panel.AdminCORS(auth(handleFreepiStickyClear)))
 	mux.HandleFunc("/admin/api/freepi/device/start", panel.AdminCORS(auth(handleFreepiDeviceStart)))
 	mux.HandleFunc("/admin/api/freepi/device/poll", panel.AdminCORS(auth(handleFreepiDevicePoll)))
@@ -165,7 +178,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/traework/accounts/enable", panel.AdminCORS(auth(handleTraeworkAccountEnable)))
 	mux.HandleFunc("/admin/api/traework/accounts/nickname", panel.AdminCORS(auth(handleTraeworkAccountNickname)))
 	mux.HandleFunc("/admin/api/traework/accounts/delete", panel.AdminCORS(auth(handleTraeworkDelete)))
-	mux.HandleFunc("/admin/api/traework/accounts/proxy", panel.AdminCORS(auth(handleTraeworkProxy)))
+	mux.HandleFunc("/admin/api/traework/accounts/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleTraeworkProxy))))
 	mux.HandleFunc("/admin/api/traework/models", panel.AdminCORS(auth(handleMisakanoModels("traework"))))
 	mux.HandleFunc("/admin/api/traework/models/refresh", panel.AdminCORS(auth(handleMisakanoModelsRefresh("traework"))))
 	mux.HandleFunc("/admin/api/traework/config", panel.AdminCORS(auth(handleTraeworkConfig)))
@@ -176,7 +189,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/xhxwork/accounts/enable", panel.AdminCORS(auth(handleXhxworkAccountEnable)))
 	mux.HandleFunc("/admin/api/xhxwork/accounts/nickname", panel.AdminCORS(auth(handleXhxworkAccountNickname)))
 	mux.HandleFunc("/admin/api/xhxwork/accounts/delete", panel.AdminCORS(auth(handleXhxworkDelete)))
-	mux.HandleFunc("/admin/api/xhxwork/accounts/proxy", panel.AdminCORS(auth(handleXhxworkProxy)))
+	mux.HandleFunc("/admin/api/xhxwork/accounts/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleXhxworkProxy))))
 	mux.HandleFunc("/admin/api/xhxwork/models", panel.AdminCORS(auth(handleMisakanoModels("xhxwork"))))
 	mux.HandleFunc("/admin/api/xhxwork/models/refresh", panel.AdminCORS(auth(handleMisakanoModelsRefresh("xhxwork"))))
 	mux.HandleFunc("/admin/api/xhxwork/config", panel.AdminCORS(auth(handleXhxworkConfig)))
@@ -187,7 +200,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/loomy/accounts/enable", panel.AdminCORS(auth(handleLoomyAccountEnable)))
 	mux.HandleFunc("/admin/api/loomy/accounts/nickname", panel.AdminCORS(auth(handleLoomyAccountNickname)))
 	mux.HandleFunc("/admin/api/loomy/accounts/delete", panel.AdminCORS(auth(handleLoomyDelete)))
-	mux.HandleFunc("/admin/api/loomy/accounts/proxy", panel.AdminCORS(auth(handleLoomyProxy)))
+	mux.HandleFunc("/admin/api/loomy/accounts/proxy", panel.AdminCORS(auth(bindingWriteOnly(handleLoomyProxy))))
 	mux.HandleFunc("/admin/api/loomy/models", panel.AdminCORS(auth(handleMisakanoModels("loomy"))))
 	mux.HandleFunc("/admin/api/loomy/models/refresh", panel.AdminCORS(auth(handleMisakanoModelsRefresh("loomy"))))
 	mux.HandleFunc("/admin/api/loomy/config", panel.AdminCORS(auth(handleLoomyConfig)))

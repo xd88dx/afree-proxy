@@ -36,6 +36,10 @@ func StartProxy(host string, port int) error {
 	// （http://127.0.0.1:<port>/auth/callback，2026-12-02）。
 	kit.SetProxyPort(port)
 	ApplyEnvConfig()
+	// 绑定写权限：ONLY_ROUTER=true 的实例只负责会话路由，维护性写操作
+	// （延迟重排、出口故障改绑/排除）一律关闭，绑定以主实例同步快照为准
+	// （2026-12-05 用户定，与 ONLY_ROUTER 既有语义一致）。
+	exitpool.SetBindingsWritable(!kit.OnlyRouter())
 
 	// 公网暴露 fail-closed 检查：非回环监听必须有 API_KEY 与 ADMIN_PASSWORD
 	if err := CheckPublicExposure(host); err != nil {
@@ -149,8 +153,8 @@ func StartProxy(host string, port int) error {
 		// 统一鉴权；面板自身 api_key 置空，避免出现第二套密钥门。
 		mux.Handle("/admin/workbuddy/", panel.AdminAuthMiddleware((*workbuddySub).AdminHandler()))
 		mux.HandleFunc("/admin/api/workbuddy/proxy", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyProxyList)))
-		mux.HandleFunc("/admin/api/workbuddy/proxy/set", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyProxySet)))
-		mux.HandleFunc("/admin/api/workbuddy/proxy/clear", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyProxyClear)))
+		mux.HandleFunc("/admin/api/workbuddy/proxy/set", panel.AdminCORS(panel.AdminAuthMiddleware(bindingWriteOnly(handleWorkbuddyProxySet))))
+		mux.HandleFunc("/admin/api/workbuddy/proxy/clear", panel.AdminCORS(panel.AdminAuthMiddleware(bindingWriteOnly(handleWorkbuddyProxyClear))))
 		mux.HandleFunc("/admin/api/workbuddy/enabled", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyPoolSetEnabled)))
 		mux.HandleFunc("/admin/api/workbuddy/account-enabled", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyAccountSetEnabled)))
 		mux.HandleFunc("/admin/api/workbuddy/reorder", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyPoolReorder)))

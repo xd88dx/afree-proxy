@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/kit"
 )
 
 const proxySubFetchTimeout = 30 * time.Second
@@ -295,6 +296,12 @@ func handleProxySubUpdate(w http.ResponseWriter, r *http.Request) {
 
 // StartProxySubscriptionWorker 启动订阅自动更新 worker（进程级单实例）。
 func StartProxySubscriptionWorker() {
+	// ONLY_ROUTER=true：代理池订阅也是维护性写操作（整池替换会改 proxy-config.json，
+	// 与主实例漂移）。只读副本跳过——池内容以主实例同步快照为准。
+	if kit.OnlyRouter() {
+		log.Printf("INFO: [proxy-sub] ONLY_ROUTER=true: subscription worker disabled (read-only binding replica)")
+		return
+	}
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -358,6 +365,13 @@ var proxyReorderLastFired = map[string]int{}
 var proxyReorderMu sync.Mutex
 
 func StartProxyReorderWorker() {
+	// ONLY_ROUTER=true：本实例只负责会话路由，不跑维护性的延迟重排——
+	// 否则每次重启的补跑都会把绑定改成本机延迟最优值，与主实例产生漂移
+	// （2026-12-05 用户定：绑定写权限并入 ONLY_ROUTER 语义）。
+	if kit.OnlyRouter() {
+		log.Printf("INFO: [proxy-reorder] ONLY_ROUTER=true: reorder worker disabled (read-only binding replica)")
+		return
+	}
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()

@@ -139,6 +139,28 @@ var (
 	failoverWriteMu sync.Mutex
 )
 
+// bindingsWritable 本实例是否有权改写"凭据→出口"绑定与排除表
+// （ONLY_ROUTER=true 时为 false，默认 true）。false 时出口故障仍照常冷却，
+// 但不改绑、不写排除表——绑定完全由主实例写，本实例只读（2026-12-05 用户定）。
+var bindingsWritable atomic.Bool
+
+func init() { bindingsWritable.Store(true) }
+
+// SetBindingsWritable 装配根在启动时按 ONLY_ROUTER 设置本实例的写权限。
+func SetBindingsWritable(v bool) { bindingsWritable.Store(v) }
+
+// BindingsWritable 当前实例是否有绑定写权限。
+func BindingsWritable() bool { return bindingsWritable.Load() }
+
+var readonlyBindLogged sync.Once
+
+// logReadonlyOnce 只读实例的提示只打一次，避免每次出口故障刷屏。
+func logReadonlyOnce() {
+	readonlyBindLogged.Do(func() {
+		log.Printf("[exit-failover] ONLY_ROUTER=true: read-only replica — exits are cooled but never rebound/excluded here")
+	})
+}
+
 // RegisterFailoverBindings 装配根注册平台适配器（键 = 排除规则 kind）。
 func RegisterFailoverBindings(ruleKind string, b FailoverBindings) {
 	failoverMu.Lock()
@@ -202,6 +224,10 @@ func AutoFailoverEnabled() bool {
 // 命中则异步执行，不阻塞请求路径。
 func OnExitFailure(cooldownKind, poolURL string, err error) {
 	if err == nil || poolURL == "" || !AutoFailoverEnabled() {
+		return
+	}
+	if !BindingsWritable() {
+		logReadonlyOnce()
 		return
 	}
 	ruleKinds, ok := ruleKindsFor(cooldownKind)
@@ -329,6 +355,10 @@ func alreadyExcludedTag(already bool) string {
 // 不排除——排除表是"被目标风控"的长期语义，节点死会自愈，恢复后人工绑回。
 // 无绑定槽/无候选仅日志。调用方持 failoverWriteMu。
 func rebindDeadExit(ruleKinds []string, failedURL, cooldownKind, masked string) {
+	if !BindingsWritable() {
+		logReadonlyOnce()
+		return
+	}
 	repl, ok := pickReplacement(cooldownKind, failedURL, ruleKinds)
 	if !ok {
 		log.Printf("[exit-failover] %s exit %s: dead, no replacement candidate — rebind skipped", cooldownKind, masked)
@@ -777,6 +807,12 @@ func StartFailoverReviewLoop() {
 
 // reviewExclusions 一轮复核：逐条探活台账条目，恢复达标自动解禁。
 func reviewExclusions() {
+	// 只读副本（ONLY_ROUTER=true）：排除表由主实例同步下来，本地复核只写不读，
+	// 跳过以免与主实例漂移。
+	if !BindingsWritable() {
+		logReadonlyOnce()
+		return
+	}
 	if !AutoFailoverEnabled() {
 		return
 	}
