@@ -106,6 +106,11 @@ var RoutingAllowed func(name string) bool
 // 入池回调宿主（新增身份默认禁用的初始落点）。SyncToDir 与 Add 共用。
 var AccountAddedHook func(name string)
 
+// UnableForce 全冷却兜底开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
+// kit.UnableForce；true 时全冷却选号回落到最早到期的软冷却/熔断账号。
+// nil/false = 拒绝（冷却账号不参与路由）。
+var UnableForce func() bool
+
 func (p *Pool) SetOptions(o Options) {
 	cur := p.Options()
 	if o.Strategy == "" {
@@ -310,7 +315,11 @@ func (p *Pool) Acquire(exclude []string, model string, sessionKey string) (*Acco
 		candidates = append(candidates, a)
 	}
 	if len(candidates) == 0 {
-		// 全冷却时从「非禁用、非暂停、非额度耗尽」的软冷却/熔断账号里选最早到期者顶班。
+		// UNABLE_FORCE=true 才允许全冷却兜底：从「非禁用、非暂停、非额度耗尽」
+		// 的软冷却/熔断账号里选最早到期者顶班（2026-12-05 全平台统一）。
+		if UnableForce == nil || !UnableForce() {
+			return nil, ErrNoAccount
+		}
 		fallback := make([]*Account, 0)
 		for _, a := range all {
 			if skip[a.Name] || !a.Enabled || a.Paused || !a.SessionValid() {

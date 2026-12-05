@@ -400,6 +400,8 @@ func Start() (*Subsystem, error) {
 	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
 	twbridge.SetAccountAddedHook(accountAdded)
 	twbridge.SetPoolRoutingAllowed(RoutingEnabled)
+	twbridge.SetPanelOnlyRouter(kit.OnlyRouter)
+	twbridge.SetPoolUnableForce(kit.UnableForce)
 
 	p := twbridge.PoolNew(stateFile)
 	applyLimits(p, cfg)
@@ -471,7 +473,11 @@ func Start() (*Subsystem, error) {
 	srv.MountPanel(pn)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	go sch.Run(ctx)
+	if kit.OnlyRouter() {
+		log.Printf("[only-router] ONLY_ROUTER=true: traework 签到/保活/余额刷新调度已禁用（仅会话路由）")
+	} else {
+		go sch.Run(ctx)
+	}
 
 	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Cancel: cancel}
 	sub = s

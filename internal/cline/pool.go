@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"sync"
 	"time"
 )
@@ -654,6 +655,48 @@ func ExpiryMs(expiresAt any) int64 {
 // 可能是离谱的大值，封顶 24h，防止把账号/key/代理冷却到事实上永久下线。
 const MaxCooldown = 24 * time.Hour
 
+// pickCooledLocked 全冷却兜底（UNABLE_FORCE=true）：从冷却中的账号里选最早到期者。
+// 只放行 cooldown 状态，banned/expired 等不可恢复状态绝不顶班；仍遵守池启用、
+// 凭证存在、隔离模式出口可路由与 exclude 约束。调用方持 PoolMu。
+func pickCooledLocked(accounts []*Account, exclude map[string]bool, isolation bool) *Account {
+	if !kit.UnableForce() {
+		return nil
+	}
+	cooled := make([]*Account, 0)
+	for _, a := range accounts {
+		if exclude != nil && exclude[a.AccountID] {
+			continue
+		}
+		if !AccountPoolEnabled(a) || AccountStatusLocked(a) != "cooldown" {
+			continue
+		}
+		if a.APIToken == "" && a.RefreshToken == "" {
+			continue
+		}
+		if isolation && !exitpool.BoundProxiesRoutableFor(KindCline, a.ProxyMain, a.ProxyBackup) {
+			continue
+		}
+		cooled = append(cooled, a)
+	}
+	if len(cooled) == 0 {
+		return nil
+	}
+	sort.SliceStable(cooled, func(i, j int) bool {
+		ui, uj := UsagePeekLocked(cooled[i]), UsagePeekLocked(cooled[j])
+		if ui == nil || uj == nil {
+			return cooled[i].AccountID < cooled[j].AccountID
+		}
+		if ui.CooldownUntil.IsZero() != uj.CooldownUntil.IsZero() {
+			return !ui.CooldownUntil.IsZero()
+		}
+		if !ui.CooldownUntil.Equal(uj.CooldownUntil) {
+			return ui.CooldownUntil.Before(uj.CooldownUntil)
+		}
+		return cooled[i].AccountID < cooled[j].AccountID
+	})
+	return cooled[0]
+}
+
 func PickAccount() *Account {
 	p := LoadPool()
 	PoolMu.Lock()
@@ -686,6 +729,10 @@ func PickAccount() *Account {
 	}
 
 	if len(active) == 0 {
+		if acc := pickCooledLocked(p.Accounts, nil, isolation); acc != nil {
+			PoolMu.Unlock()
+			return acc
+		}
 		PoolMu.Unlock()
 		return nil
 	}
@@ -764,6 +811,10 @@ func PickAccountExcluding(exclude map[string]bool) *Account {
 	}
 
 	if len(active) == 0 {
+		if acc := pickCooledLocked(p.Accounts, exclude, isolation); acc != nil {
+			PoolMu.Unlock()
+			return acc
+		}
 		PoolMu.Unlock()
 		return nil
 	}

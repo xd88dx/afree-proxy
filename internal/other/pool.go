@@ -85,11 +85,23 @@ func PickKey(p *Platform, strategy string, boundRoutable func(key string) bool) 
 		return out
 	}
 	candidates := buildCandidates(false)
+	fallback := false
 	if len(candidates) == 0 && kit.UnableForce() {
 		candidates = buildCandidates(true) // 全冷却兜底（UNABLE_FORCE=true：保持请求流动）
+		fallback = true
 	}
 	if len(candidates) == 0 {
 		return ""
+	}
+	if fallback {
+		// 全平台统一的顶班语义：选最早解冻的 key。
+		picked := candidates[0]
+		for _, k := range candidates[1:] {
+			if u.Cool[k].Before(u.Cool[picked]) {
+				picked = k
+			}
+		}
+		return picked
 	}
 	var picked string
 	switch strategy {

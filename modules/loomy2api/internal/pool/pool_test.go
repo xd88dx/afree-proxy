@@ -116,11 +116,16 @@ func TestAcquireSkipsCooling(t *testing.T) {
 	}
 }
 
-// TestAcquireAllCoolingFallsBack 全部冷却时仍挑一个顶班（不死锁 503）。
+// TestAcquireAllCoolingFallsBack 全冷却默认拒绝；UNABLE_FORCE=true 时才挑一个顶班。
 func TestAcquireAllCoolingFallsBack(t *testing.T) {
 	p := New("")
 	p.Add(newTestAccount("a", 100, true))
 	p.Get("a").Cool(300, CoolSoft, "test")
+	if _, err := p.Acquire(nil, "m", ""); err == nil {
+		t.Fatal("UNABLE_FORCE=false 时全冷却应拒绝")
+	}
+	UnableForce = func() bool { return true }
+	t.Cleanup(func() { UnableForce = nil })
 	acc, err := p.Acquire(nil, "m", "")
 	if err != nil {
 		t.Fatalf("全冷却时应能顶班选号：%v", err)

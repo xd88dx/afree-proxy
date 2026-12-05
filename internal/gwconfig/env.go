@@ -32,12 +32,12 @@ import (
 //	LOG_REQUESTS               请求日志开关，默认 true；"false" 完全关闭（含 body 探测）
 //	LOG_FILE_MAX_MB            requests.jsonl 大写上限 MB，默认 10，超出清空
 //	APPLY_SYSTEM_PROMPT_OVERRIDE  "true" 才启用 override.md 系统提示词替换，默认关闭
-//	FORCE_STREAM               "true" = 全部平台强制流式总闸（默认 false）。
-//	                           驱动 cline（唯一按模型判定的平台）；其余平台恒为
+//	CLINE_FORCE_STREAM        "true" = Cline 上游一律走流式（默认 false）。
+//	                           客户端要非流式也由网关把 SSE 聚合回普通 JSON；
+//	                           默认按模型元数据/自学习逐模型判定。其余平台恒为
 //	                           上游流式、客户端要非流式时由网关聚合，不受它影响。
-//	                           开之前必须确认没有"只支持非流式"的模型——那些模型
+//	                           开之前必须确认没有"只支持非流式"的 Cline 模型——那些
 //	                           会直接失败（没有反向学习机制）。
-//	                           （CLINE_FORCE_STREAM 已于 2026-10-30 删除，统一到本开关）
 //	STREAM_ATTEMPT             流式缓冲模式开关：非空 = 全平台全端点流式先完整
 //	                           缓冲、过守卫后回放，N>=1 为总尝试次数（含量首次，
 //	                           断流整单重试）；未设置 = 全部真流式。
@@ -281,17 +281,16 @@ func SystemPromptOverrideEnabled() bool {
 	return v
 }
 
-// ForceStream FORCE_STREAM=true 时"全部平台一律强制流式"的总闸。
+// ClineForceStream CLINE_FORCE_STREAM=true 时 Cline 上游一律强制流式。
 //
-// 现状（2026-10-30 核对）：除 cline 外所有平台的**非流式**入口早就在强制上游
-// 流式——other 的非流式处理传 Chat(..., true)，
-// zen 全部 callZenAPI(..., true)，trae/wb 在各自的 client 里硬编码
-// stream=true；客户端要非流式时由网关 collectStreamResponse 聚合回 JSON。
-// 所以这个总闸实际只驱动 cline（唯一按模型判定的平台），其余平台恒为流式、
-// 不受它影响（也不提供"关闭强制流式"的反向开关——上游非流式路径没有反向
-// 学习机制，关了只会把长期未走的路径暴露成故障）。
-func ForceStream() bool {
-	v, _ := kit.EnvBool("FORCE_STREAM")
+// 只有 cline 需要这个开关：其余平台的**非流式**入口早就在强制上游流式——
+// other 的非流式处理传 Chat(..., true)，zen 全部 callZenAPI(..., true)，
+// trae/wb 在各自的 client 里硬编码 stream=true；客户端要非流式时由网关
+// collectStreamResponse 聚合回 JSON。所以本开关只管 cline（唯一按模型判定的
+// 平台），其余平台恒为流式、不受它影响（也不提供"关闭强制流式"的反向开关——
+// 上游非流式路径没有反向学习机制，关了只会把长期未走的路径暴露成故障）。
+func ClineForceStream() bool {
+	v, _ := kit.EnvBool("CLINE_FORCE_STREAM")
 	return v
 }
 

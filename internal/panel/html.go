@@ -3860,8 +3860,7 @@ const maskProxyLabel = p => String(p || '').replace(/\/\/[^@/]*@/, '//***@');
 let ppZones = {};
 // zoneRealms 平台域声明集（2026-11-26 立，2026-12-05 改为每平台一个勾选）：
 // 勾选 = 该平台有国内。键为平台键（'acc'/'key'/'freepi'/'loomy'/'xhxwork'/
-// 'wb'/'traework'/'other:<slug>'）；旧子键（'wb:cn'/'wb:gb'/'traework:*'/
-// 'trae:*'）加载时经 normalizeZoneRealms 归一为平台键。
+// 'wb'/'traework'/'other:<slug>'）；旧子键（'wb:cn' 等）不再兼容。
 let zoneRealms = [];
 // zoneSplitPlatforms 声明后按凭据区域分 cn/gb 两侧的平台（与后端 zone.go
 // 同表）；其余平台只有国内一侧，声明后全部凭据算国内。
@@ -4337,7 +4336,7 @@ const cnRowFilter = rows => rows.filter(r => r.dataset.realm !== 'cn');
 // platformHasCN 平台是否声明了国内（占用保护生效判定，2026-11-26 用户定
 // 收窄：只在有国内凭据的平台上生效）。kind = 排除规则口径。
 function platformHasCN(kind) {
-  const has = k => zoneRealms.indexOf(zoneDeclKey(k)) >= 0;
+  const has = k => zoneRealms.indexOf(k) >= 0;
   if (kind === 'other') return !!currentOtherSlug && has('other:' + currentOtherSlug);
   return has(kind);
 }
@@ -7070,18 +7069,16 @@ let ppBulkQuery = '';
 // 声明后：WorkBuddy/TraeWork 按凭据区域自动分 cn/gb 两侧；其余平台只有
 // 国内一侧。点选/去选只改暂存集，「保存」整表下发落盘。
 let zoneRealmsStaged = new Set();
-// 旧子键 → 平台键（存量配置兼容；加载时归一，保存时只落平台键）。
-const zoneLegacyDeclKeys = {
-  'wb:cn': 'wb', 'wb:gb': 'wb',
-  'traework:cn': 'traework', 'traework:gb': 'traework',
-  'trae:cn': 'traework', 'trae:gb': 'traework', 'trae': 'traework'
-};
-function zoneDeclKey(k) { return zoneLegacyDeclKeys[k] || k; }
+// 合法声明键前缀（与后端 zone.go/AdminZen 校验同口径）；其余键（含旧子键
+// wb:cn 等）加载时直接丢弃，不做兼容映射。
+const zoneRealmKnownKeys = ['acc', 'key', 'freepi', 'loomy', 'xhxwork', 'wb', 'traework'];
+// 声明集过滤非法键、去重（空串丢弃，保序）。
 function normalizeZoneRealms(keys) {
   const out = [];
   (keys || []).forEach(k => {
-    k = zoneDeclKey(k);
-    if (k && out.indexOf(k) < 0) out.push(k);
+    if (!k || out.indexOf(k) >= 0) return;
+    if (zoneRealmKnownKeys.indexOf(k) < 0 && k.indexOf('other:') !== 0) return;
+    out.push(k);
   });
   return out;
 }
@@ -7102,7 +7099,6 @@ function zoneRealmGroups() {
 function zoneRealmChildKeys(it) { return (it.children || []).map(c => c.key); }
 // zoneRealmLabelOf chip 标签：Other 子级直接显示子平台名；其余平台显示平台名。
 function zoneRealmLabelOf(key) {
-  key = zoneDeclKey(key);
   for (const it of zoneRealmGroups()) {
     if (it.key === key) return it.label;
     for (const c of (it.children || [])) if (c.key === key) return c.chip || c.label;
@@ -7167,7 +7163,6 @@ function toggleZoneRealmMenu(ev) {
   pbMenuToggle(_('zoneRealmMenu'), _('zoneRealmBox'), renderZoneRealms);
 }
 function stageZoneRealm(key, on) {
-  key = zoneDeclKey(key);
   if (on) zoneRealmsStaged.add(key); else zoneRealmsStaged.delete(key);
   renderZoneRealms();
 }

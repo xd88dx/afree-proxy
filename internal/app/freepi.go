@@ -50,7 +50,12 @@ func initFreepi() {
 	freepi.SetAttemptObserver(freepiAttemptObserver)
 	// 目录同步已并入 startPlatformCatalogRefreshers（catalog_refreshers.go）；
 	// 这里只保留 credits 快照刷新（间隔面板可配，与目录节奏不同）。
-	go startFreepiCreditsRefresher()
+	// ONLY_ROUTER：credits 刷新属维护任务，与其余平台同口径停用（2026-12-05 统一）。
+	if kit.OnlyRouter() {
+		log.Printf("[only-router] ONLY_ROUTER=true: freepi credits 周期刷新已禁用（仅会话路由）")
+	} else {
+		go startFreepiCreditsRefresher()
+	}
 }
 
 // freepiClientFor FreePI 出站客户端工厂：Chrome 指纹（2026-11-19 用户定口径：
@@ -74,10 +79,9 @@ func freepiAttemptObserver(ctx context.Context, key, proxyURL string) {
 // startFreepiCreditsRefresher 周期刷新 credits 快照（间隔面板可配，默认 30
 // 分钟；启动抖动错峰；/me 免费只读、量极小）：额度加权调度的权重数据源
 // 保鲜——日常消耗不更新快照，陈旧权重会让差异化额度（邀请加成号）的趋平
-// 退化。间隔热改在当前周期结束后生效。与目录同步 refresher 同口径不判
-// ONLY_ROUTER（免费只读轻量，非营销类任务）。
+// 退化。间隔热改在当前周期结束后生效。ONLY_ROUTER=true 时不启动（维护
+// 流量与其余平台同口径停用）；手动刷新按钮也同口径拒绝。
 // 2026-11-25 用户定：未勾选「启用权重优化」时不再后台刷新（权重列表保持冻结）。
-// 手动刷新按钮走独立 handler，不受此开关约束。
 func startFreepiCreditsRefresher() {
 	time.Sleep(time.Duration(kit.RandIntn(freepi.Get().WeightInterval()*60)) * time.Second) // 启动抖动：错开其他周期任务节拍
 	for {
@@ -550,6 +554,10 @@ func freepiRefreshEnabledCredits() (int, int) {
 func handleFreepiCreditsRefresh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+		return
+	}
+	if kit.OnlyRouter() {
+		WriteAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "maintenance tasks are disabled by ONLY_ROUTER (session routing only)"})
 		return
 	}
 	refreshed, failed := freepiRefreshEnabledCredits()

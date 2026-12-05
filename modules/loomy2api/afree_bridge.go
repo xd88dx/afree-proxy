@@ -55,13 +55,13 @@ var (
 	// PoolFlush (*Pool).Flush：强制写 state.json 快照。额度刷新只改账号字段
 	// 不会让 pool 变脏，不显式 Flush 则 state.json 的 quotaAt 永远停在上一
 	// 次变脏时刻，重启时 ApplyState 会用旧额度覆盖 auths 里的新快照。
-	PoolFlush = (*pool.Pool).Flush
-	PoolOptions       = panel.PoolOptions
-	PanelNew          = panel.New
-	ServerNew         = server.New
-	UpstreamNew       = upstream.NewClient
-	AccountNew        = account.NewClient
-	UsageNew          = usage.New
+	PoolFlush   = (*pool.Pool).Flush
+	PoolOptions = panel.PoolOptions
+	PanelNew    = panel.New
+	ServerNew   = server.New
+	UpstreamNew = upstream.NewClient
+	AccountNew  = account.NewClient
+	UsageNew    = usage.New
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----
@@ -95,6 +95,16 @@ func SetPoolRoutingAllowed(f func(name string) bool) { pool.RoutingAllowed = f }
 // 入池回调宿主——新增身份默认禁用的初始落点。
 func SetAccountAddedHook(f func(name string)) { pool.AccountAddedHook = f }
 
+// SetPanelOnlyRouter 注入维护任务开关（panel.OnlyRouter）：ONLY_ROUTER=true
+// 时签到/额度刷新/领权益等面板维护端点统一拒绝（2026-12-05 全平台统一）。
+func SetPanelOnlyRouter(f func() bool) { panel.OnlyRouter = f }
+
+// SetPoolUnableForce 注入全冷却兜底开关（pool.UnableForce）：UNABLE_FORCE=true
+// 时全冷却选号回落到最早到期的冷却账号；nil/false = 拒绝（2026-12-05 统一）。
+func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
+
 // SetAfreeAccountObserver 注入选号观测钩子（server.AfreeAccountObserver）：
 // 每次选中账号后回调宿主，填统一请求日志的账号/出口列。nil = 上游原样。
-func SetAfreeAccountObserver(f func(ctx context.Context, name string)) { server.AfreeAccountObserver = f }
+func SetAfreeAccountObserver(f func(ctx context.Context, name string)) {
+	server.AfreeAccountObserver = f
+}

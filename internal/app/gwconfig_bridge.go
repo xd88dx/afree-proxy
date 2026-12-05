@@ -90,7 +90,7 @@ func ClineHeaderTimeout() time.Duration { return gwconfig.ClineHeaderTimeout() }
 
 func StreamLogEnabled() bool { return gwconfig.StreamLogEnabled() }
 
-func ForceStream() bool { return gwconfig.ForceStream() }
+func ClineForceStream() bool { return gwconfig.ClineForceStream() }
 
 func poolStrategyEnvLocked() bool { return gwconfig.PoolStrategyEnvLocked() }
 

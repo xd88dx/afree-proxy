@@ -27,6 +27,18 @@ import (
 	"traework2api/internal/usage"
 )
 
+// OnlyRouter 维护任务开关钩子（afree 本地补丁，上游原样 nil）：true 时签到/
+// 保活/余额刷新等维护端点统一拒绝，与宿主 ONLY_ROUTER 语义一致（2026-12-05）。
+var OnlyRouter func() bool
+
+func maintenanceBlocked(w http.ResponseWriter) bool {
+	if OnlyRouter != nil && OnlyRouter() {
+		writeErr(w, http.StatusServiceUnavailable, "maintenance tasks are disabled by ONLY_ROUTER (session routing only)")
+		return true
+	}
+	return false
+}
+
 // Config 面板依赖。AuthDir 用进程启动时的目录，改配置里的路径要重启才生效。
 type Config struct {
 	Pool      *pool.Pool
@@ -570,6 +582,9 @@ func (p *Panel) saveConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) checkinAll(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	if p.cfg.Scheduler == nil {
 		writeErr(w, http.StatusNotImplemented, "scheduler unavailable")
 		return
@@ -584,6 +599,9 @@ func (p *Panel) checkinAll(w http.ResponseWriter, r *http.Request) {
 
 // keepaliveAll 立即对全账号刷一遍 token（保活）。不花积分：只刷新凭证，不调对话。
 func (p *Panel) keepaliveAll(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	if p.cfg.Scheduler == nil {
 		writeErr(w, http.StatusNotImplemented, "scheduler unavailable")
 		return
@@ -593,6 +611,9 @@ func (p *Panel) keepaliveAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	failed := 0
 	for _, st := range p.cfg.Pool.List() {
 		if err := p.refreshBalance(st.UID); err != nil {
@@ -604,6 +625,9 @@ func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) accountCheckin(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	uid, ok := p.uidFrom(w, r)
 	if !ok {
 		return
@@ -632,6 +656,9 @@ func (p *Panel) accountCheckin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) accountBalance(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	uid, ok := p.uidFrom(w, r)
 	if !ok {
 		return

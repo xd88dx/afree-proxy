@@ -86,10 +86,20 @@ func SetPoolRoutingAllowed(f func(uid string) bool) { pool.RoutingAllowed = f }
 // 入池成功后回调宿主——新增身份默认禁用的初始落点。
 func SetAccountAddedHook(f func(uid string)) { pool.AccountAddedHook = f }
 
+// SetPanelOnlyRouter 注入维护任务开关（panel.OnlyRouter）：ONLY_ROUTER=true
+// 时签到/保活/余额刷新等面板维护端点统一拒绝（2026-12-05 全平台统一）。
+func SetPanelOnlyRouter(f func() bool) { panel.OnlyRouter = f }
+
+// SetPoolUnableForce 注入全冷却兜底开关（pool.UnableForce）：UNABLE_FORCE=true
+// 时全冷却选号回落到最早到期的冷却账号；nil/false = 拒绝（2026-12-05 统一）。
+func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
+
 // SetUpstreamDiscoveryHTTP 注入发现出站钩子（upstream.DiscoveryHTTPClient）：
 // host 发现请求经宿主解析的出口客户端发出。
 func SetUpstreamDiscoveryHTTP(f func() *http.Client) { upstream.DiscoveryHTTPClient = f }
 
 // SetAfreeAccountObserver 注入选号观测钩子（server.AfreeAccountObserver）：
 // 每次选中账号后回调宿主，填统一请求日志的账号/出口列。nil = 上游原样。
-func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) { server.AfreeAccountObserver = f }
+func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
+	server.AfreeAccountObserver = f
+}

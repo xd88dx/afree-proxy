@@ -616,11 +616,11 @@ func ModelNeedsStream(modelID string) bool {
 	return StreamRequired(modelID)
 }
 
-// UpstreamNeedsStream 上游是否该走流式：FORCE_STREAM 总闸优先，其次按模型判定。
+// UpstreamNeedsStream 上游是否该走流式：CLINE_FORCE_STREAM 开关优先，其次按模型判定。
 // 所有"客户端要非流式"的 cline 入口都必须问这个函数，别再直接调
 // ModelNeedsStream —— 否则总闸会漏掉部分 API 形态（chat/messages/responses）。
 func UpstreamNeedsStream(modelID string) bool {
-	if gwconfig.ForceStream() {
+	if gwconfig.ClineForceStream() {
 		return true
 	}
 	return ModelNeedsStream(modelID)

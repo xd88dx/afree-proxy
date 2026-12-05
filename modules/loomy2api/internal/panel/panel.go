@@ -27,6 +27,20 @@ import (
 	"github.com/misakano7545/loomy2api-panel/internal/usage"
 )
 
+// OnlyRouter 维护任务开关钩子（afree 本地补丁，上游原样 nil）：true 时签到/
+// 额度刷新/领权益等维护端点统一拒绝，与宿主 ONLY_ROUTER 语义一致（2026-12-05）。
+var OnlyRouter func() bool
+
+func maintenanceDisabled() bool { return OnlyRouter != nil && OnlyRouter() }
+
+func maintenanceBlocked(w http.ResponseWriter) bool {
+	if maintenanceDisabled() {
+		writeErr(w, http.StatusServiceUnavailable, "maintenance tasks are disabled by ONLY_ROUTER (session routing only)")
+		return true
+	}
+	return false
+}
+
 // Panel 管理面板。
 type Panel struct {
 	cfg      *config.Config
@@ -395,6 +409,9 @@ func (p *Panel) loginAccount(w http.ResponseWriter, r *http.Request) {
 
 // checkinAccount 单号签到/领取每日积分（官方客户端同款 first-login，幂等）。
 func (p *Panel) checkinAccount(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	name := r.PathValue("name")
 	acc := p.pool.Get(name)
 	if acc == nil {
@@ -426,6 +443,9 @@ func (p *Panel) checkinAccount(w http.ResponseWriter, r *http.Request) {
 
 // checkinAll 全池签到：对每个会话有效的账号调一次 first-login。
 func (p *Panel) checkinAll(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	accounts := p.pool.All()
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
@@ -504,6 +524,9 @@ func (p *Panel) doCheckinCtx(ctx context.Context, acc *pool.Account) (*upstream.
 
 // onboardingAccount POST /panel/api/accounts/{name}/onboarding：领该号的新手任务。
 func (p *Panel) onboardingAccount(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	name := r.PathValue("name")
 	acc := p.pool.Get(name)
 	if acc == nil {
@@ -528,6 +551,9 @@ func (p *Panel) onboardingAccount(w http.ResponseWriter, r *http.Request) {
 
 // onboardingAll POST /panel/api/onboarding_all：全池领新手任务。
 func (p *Panel) onboardingAll(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
 
@@ -616,6 +642,9 @@ func (p *Panel) clearDeadModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) refreshAccount(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	name := r.PathValue("name")
 	acc := p.pool.Get(name)
 	if acc == nil {
@@ -684,6 +713,9 @@ func (p *Panel) removeAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) refreshAll(w http.ResponseWriter, r *http.Request) {
+	if maintenanceBlocked(w) {
+		return
+	}
 	accounts := p.pool.All()
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
@@ -749,6 +781,9 @@ func (p *Panel) refreshQuota(acc *pool.Account) {
 // checkinAndRefresh 复刻真实客户端的登录后动作链：先调 first-login 领每日积分
 // （幂等，失败不阻断），再拉一次完整额度快照落盘。
 func (p *Panel) checkinAndRefresh(acc *pool.Account) {
+	if maintenanceDisabled() {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := p.doCheckinCtx(ctx, acc); err != nil {

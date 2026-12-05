@@ -332,6 +332,8 @@ func Start() (*Subsystem, error) {
 	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
 	lmbridge.SetAccountAddedHook(accountAdded)
 	lmbridge.SetPoolRoutingAllowed(RoutingEnabled)
+	lmbridge.SetPanelOnlyRouter(kit.OnlyRouter)
+	lmbridge.SetPoolUnableForce(kit.UnableForce)
 
 	p := lmbridge.PoolNew(stateFile)
 
@@ -347,6 +349,8 @@ func Start() (*Subsystem, error) {
 
 	akID, akSecret := cfg.AccessKey()
 	accClient := lmbridge.AccountNew(cfg.AccountBase, cfg.AccountAppID, akID, akSecret, cfg.Proxy)
+	// 账号服务出站同样受 DISABLE_DIRECT / 平台级走池约束（2026-12-05 全平台统一）。
+	accClient.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: loomyAccountRT{}}
 
 	ledger := lmbridge.UsageNew(filepath.Join(dir, "usage.jsonl"), cfg.UsageMaxEntries)
 	ledger.Prune(30)
@@ -368,7 +372,12 @@ func Start() (*Subsystem, error) {
 			cancel()
 		}
 	}
-	s.QuotaStop = startQuotaRefresher()
+	if kit.OnlyRouter() {
+		log.Printf("[only-router] ONLY_ROUTER=true: loomy 额度周期刷新已禁用（仅会话路由）")
+		s.QuotaStop = func() {}
+	} else {
+		s.QuotaStop = startQuotaRefresher()
+	}
 	sub = s
 	return s, nil
 }

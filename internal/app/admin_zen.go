@@ -296,20 +296,15 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.ZoneRealms != nil {
 		// 整表替换语义：键合法性校验（平台键 acc/key/wb/traework/freepi/
-		// loomy/xhxwork/other:<slug>），旧子键（wb:cn 等）归一为平台键后校验
-		// 并去重。不收 "zen"——DeclaredRealm 的整平台键是 "key"（排除规则
-		// 口径），接受 "zen" 只会静默无效成死配置（2026-11-27 审计 S10 移除）。
-		valid := func(k string) bool {
-			switch k {
-			case "acc", "key", "wb", "traework", "freepi", "loomy", "xhxwork":
-				return true
-			}
-			return proxyRuleKindValid(k) // other:<slug> 等
-		}
+		// loomy/xhxwork/other:<slug>）并去重。旧子键（wb:cn 等）不再兼容，
+		// 一律按非法键拒绝（2026-12-05 用户定）。不收 "zen"——DeclaredRealm
+		// 的整平台键是 "key"（排除规则口径），接受 "zen" 只会静默无效成死
+		// 配置（2026-11-27 审计 S10 移除）。
+		valid := exitpool.ZoneRealmKeyValid
 		clean := make([]string, 0, len(patch.ZoneRealms))
 		seen := map[string]bool{}
 		for _, raw := range patch.ZoneRealms {
-			k := exitpool.ZoneDeclKey(raw)
+			k := strings.TrimSpace(raw)
 			if k == "" || seen[k] {
 				continue
 			}

@@ -77,6 +77,23 @@ func LoomyGlobalExit() (string, bool) {
 	return url, true
 }
 
+// loomyAccountRT 账号服务（登录/短信/用户信息）的出站 Transport：与平台级
+// 出口同语义——走同一套池/直连决策，DISABLE_DIRECT 下拿不到出口就 fail-closed
+// 而不是静默直连。账号服务请求没有绑定账号，使用全局出口。
+type loomyAccountRT struct{}
+
+func (loomyAccountRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	url, ok := LoomyGlobalExit()
+	if !ok {
+		return nil, fmt.Errorf("loomy 账号服务：DISABLE_DIRECT 下无可用出口（账号/出口池均不可用）")
+	}
+	tr := http.DefaultTransport
+	if url != "" {
+		tr = exitpool.ClientForProfile(url, exitpool.ProfileChrome).Transport
+	}
+	return tr.RoundTrip(req)
+}
+
 // LoomyProxyFor 按账号名解析出口 URL(面板/排障复用)。
 func LoomyProxyFor(name string) (string, bool) {
 	name = strings.TrimSpace(name)

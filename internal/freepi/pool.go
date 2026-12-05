@@ -127,11 +127,23 @@ func PickKey(strategy string, boundRoutable func(key string) bool) string {
 		// 请求回 429，走既有限流路径（短冷却+换 key+退避），好过硬失败。
 		candidates = buildCandidates(false, true)
 	}
+	fallback := false
 	if len(candidates) == 0 && kit.UnableForce() {
 		candidates = buildCandidates(true, true) // 全冷却兜底（UNABLE_FORCE=true）
+		fallback = true
 	}
 	if len(candidates) == 0 {
 		return ""
+	}
+	if fallback {
+		// 全平台统一的顶班语义：选最早解冻的 key。
+		picked := candidates[0]
+		for _, k := range candidates[1:] {
+			if usage.Cool[k].Before(usage.Cool[picked]) {
+				picked = k
+			}
+		}
+		return picked
 	}
 	// 避让分层（2026-12-02）：先排除「在用」key（10min 内有活跃绑定指向），
 	// 让新会话/迁移会话摊到空闲 key 上；线程内部仍由 sticky 钉住自己的 key。

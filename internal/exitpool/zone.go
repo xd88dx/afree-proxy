@@ -62,8 +62,7 @@ func ZoneCompatible(exitZone, credRealm string) bool {
 //   "acc"/"key"/"freepi"/"loomy"/"xhxwork"  整平台（只有国内一侧）
 //   "wb"/"traework"                         有 cn/gb 两侧的平台（zoneSplitPlatforms）
 //   "other:<slug>"                          other 子平台（只有国内一侧）
-// 旧子键 "wb:cn"/"wb:gb"/"traework:cn"/"traework:gb"/"trae:cn"/"trae:gb"
-// 仅存量配置兼容（任一出现 = 该平台已声明），保存时归一为平台键。
+// 旧子键（wb:cn 等）不再兼容，配置里出现时按未声明处理（2026-12-05 用户定）。
 //
 // 未勾选的平台 = 没有国内 = 不区分出口属性，所有出口当普通出口用。
 // 手动绑定不受限。
@@ -76,29 +75,21 @@ var zoneSplitPlatforms = map[string]bool{
 	"traework": true,
 }
 
-// zoneLegacyDeclKeys 旧声明键 → 平台键（存量配置兼容；保存时归一）。
-var zoneLegacyDeclKeys = map[string]string{
-	"wb:cn": "wb", "wb:gb": "wb",
-	"traework:cn": "traework", "traework:gb": "traework",
-	"trae:cn": "traework", "trae:gb": "traework",
-	"trae": "traework", // 旧 TraeWork 引擎键
-}
-
-// ZoneDeclKey 声明键归一：旧子键/旧平台键映射为当前平台键，其余原样返回。
-func ZoneDeclKey(k string) string {
-	if p, ok := zoneLegacyDeclKeys[k]; ok {
-		return p
+// ZoneRealmKeyValid 声明键是否合法：平台键（含 cn/gb 两侧平台）或 other:<slug>。
+func ZoneRealmKeyValid(k string) bool {
+	switch k {
+	case "acc", "key", "wb", "traework", "freepi", "loomy", "xhxwork":
+		return true
 	}
-	return k
+	return OtherRuleKindRe.MatchString(k)
 }
 
-// NormalizeZoneRealms 归一化声明集：旧键 → 平台键，去重，保序。
+// NormalizeZoneRealms 声明集过滤非法键、去重（空串丢弃，保序）。
 func NormalizeZoneRealms(in []string) []string {
 	out := make([]string, 0, len(in))
 	seen := map[string]bool{}
 	for _, k := range in {
-		k = ZoneDeclKey(k)
-		if k == "" || seen[k] {
+		if !ZoneRealmKeyValid(k) || seen[k] {
 			continue
 		}
 		seen[k] = true
@@ -116,19 +107,18 @@ func NormalizeZoneRealms(in []string) []string {
 // 返回三种值：cn（国内）/ gb（有国内平台的国际凭据）/ ""（平台没有国内
 // 概念，不区分出口属性）。
 func DeclaredRealm(platformKey, credRealm string) string {
-	pk := ZoneDeclKey(platformKey)
 	has := func(k string) bool {
 		for _, d := range GetBinding().ZoneRealms {
-			if ZoneDeclKey(d) == k {
+			if d == k {
 				return true
 			}
 		}
 		return false
 	}
-	if !has(pk) {
+	if !has(platformKey) {
 		return "" // 平台没有国内：不区分出口属性
 	}
-	if zoneSplitPlatforms[pk] {
+	if zoneSplitPlatforms[platformKey] {
 		if credRealm == "cn" {
 			return ZoneCN
 		}

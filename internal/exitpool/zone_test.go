@@ -57,13 +57,13 @@ func TestDeclaredRealmPlatformSplit(t *testing.T) {
 		t.Fatalf("split wb empty realm: got %q, want %q", got, RealmGB)
 	}
 
-	// TraeWork 同样分两侧；旧 trae:cn 子键也算该平台已声明（存量兼容）。
-	SetBinding(&BindingConfig{ZoneRealms: []string{"trae:cn"}})
+	// TraeWork 同样分两侧。
+	SetBinding(&BindingConfig{ZoneRealms: []string{"traework"}})
 	if got := DeclaredRealm("traework", "cn"); got != "cn" {
-		t.Fatalf("legacy trae:cn -> traework cn: got %q, want cn", got)
+		t.Fatalf("declared traework cn: got %q, want cn", got)
 	}
 	if got := DeclaredRealm("traework", "intl"); got != RealmGB {
-		t.Fatalf("legacy trae:cn -> traework intl: got %q, want %q", got, RealmGB)
+		t.Fatalf("declared traework intl: got %q, want %q", got, RealmGB)
 	}
 
 	// 只有国内一侧的平台（loomy 无 realm）：勾选后全部凭据算国内。
@@ -81,10 +81,10 @@ func TestDeclaredRealmPlatformSplit(t *testing.T) {
 	}
 }
 
-// TestNormalizeZoneRealms 旧声明键归一为平台键并去重（2026-12-05 扁平化）。
+// TestNormalizeZoneRealms 声明集去重、丢空串、保序。
 func TestNormalizeZoneRealms(t *testing.T) {
-	got := NormalizeZoneRealms([]string{"wb:cn", "wb:gb", "trae:cn", "traework", "loomy", "loomy", ""})
-	want := []string{"wb", "traework", "loomy"}
+	got := NormalizeZoneRealms([]string{"wb", "traework", "traework", "loomy", "loomy", "", "other:demo"})
+	want := []string{"wb", "traework", "loomy", "other:demo"}
 	if len(got) != len(want) {
 		t.Fatalf("NormalizeZoneRealms = %v, want %v", got, want)
 	}

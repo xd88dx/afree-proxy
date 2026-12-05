@@ -142,6 +142,11 @@ var RoutingAllowed func(uid string) bool
 // 入池回调宿主（新增身份默认禁用的初始落点）。SyncToDir 与 Add 共用。
 var AccountAddedHook func(uid string)
 
+// UnableForce 全冷却兜底开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
+// kit.UnableForce；true 时 pickLocked 在无健康账号时改取最早到期的冷却账号。
+// nil/false = 拒绝（冷却账号不参与路由）。
+var UnableForce func() bool
+
 type Limits struct {
 	MaxInFlight        int
 	BreakerThreshold   int
@@ -447,7 +452,35 @@ func (p *Pool) pickLocked(tried map[string]bool, realm string) *entry {
 		cands = append(cands, e)
 	}
 	if len(cands) == 0 {
-		return nil
+		// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。禁用/暂停
+		// 账号绝不参与，realm/反代开关/在途上限照旧生效（2026-12-05 全平台统一）。
+		if UnableForce == nil || !UnableForce() {
+			return nil
+		}
+		var cooled []*entry
+		for uid, e := range p.byUID {
+			if tried != nil && tried[uid] {
+				continue
+			}
+			if realm != "" && e.a.Realm() != realm {
+				continue
+			}
+			if e.disabled || e.until.IsZero() || !now.Before(e.until) {
+				continue
+			}
+			if RoutingAllowed != nil && !RoutingAllowed(uid) {
+				continue
+			}
+			if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
+				continue
+			}
+			cooled = append(cooled, e)
+		}
+		if len(cooled) == 0 {
+			return nil
+		}
+		sort.SliceStable(cooled, func(i, j int) bool { return cooled[i].until.Before(cooled[j].until) })
+		return cooled[0]
 	}
 
 	// 快过期优先：窗口内到期的积分先花掉，避免过期作废。credits 为 0 的号没有可花的

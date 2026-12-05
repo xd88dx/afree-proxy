@@ -59,6 +59,23 @@ func TestPickNilWhenAllCooling(t *testing.T) {
 	}
 }
 
+func TestPickAllCoolingUnableForce(t *testing.T) {
+	p := New("")
+	p.Add(&auth.Auth{UID: "u1"})
+	p.Add(&auth.Auth{UID: "u2"})
+	p.Cooldown("u1", CoolPlan, 2*time.Hour, "a")
+	p.Cooldown("u2", CoolSoft, time.Hour, "b")
+	if got := p.Pick(); got != nil {
+		t.Fatalf("UNABLE_FORCE=false 时全冷却应返回 nil，got %+v", got)
+	}
+	UnableForce = func() bool { return true }
+	t.Cleanup(func() { UnableForce = nil })
+	got := p.Pick()
+	if got == nil || got.UID != "u2" {
+		t.Fatalf("顶班应选最早解冻的 u2，got %+v", got)
+	}
+}
+
 func TestPickExcluding(t *testing.T) {
 	p := New("")
 	fixedPick(t, p)
