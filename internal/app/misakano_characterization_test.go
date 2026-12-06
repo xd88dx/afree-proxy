@@ -1,0 +1,362 @@
+package app
+
+// misakano_characterization_test.go —— misakano 四平台家族（workbuddy 旧代 +
+// traework/xhxwork/loomy 新代）抽象重构（2026-12-06 方案批准）的行为特征化基座
+// （Phase 0）。先对当前实现写测试并跑绿，重构全程零修改通过 = 行为不变的实测
+// 依据。错误文案与状态码差异（uid vs name、"TraeWork" 大写 T、loomy enable/
+// nickname 无 503 闸走 404 兜底）是面板与排障的既成契约，逐条锁定，重构时
+// 禁止"顺手统一"。
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/traework"
+	"afree-proxy/internal/workbuddy"
+	"afree-proxy/internal/xhxwork"
+)
+
+// charPost 直接调 handler（不经 mux/鉴权层）：POST JSON body。
+func charPost(handler http.HandlerFunc, body any) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/probe", &buf)
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+	return rec
+}
+
+func charGet(handler http.HandlerFunc) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/probe", nil)
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+	return rec
+}
+
+type charEnvelope struct {
+	Success bool           `json:"success"`
+	Data    map[string]any `json:"data"`
+	Error   string         `json:"error"`
+}
+
+func charDecode(t *testing.T, rec *httptest.ResponseRecorder) charEnvelope {
+	t.Helper()
+	var env charEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("响应不是 apiResponse JSON: %v; body=%s", err, rec.Body.String())
+	}
+	return env
+}
+
+// charRequire 校验状态码与错误文案的原子断言。
+func charRequire(t *testing.T, rec *httptest.ResponseRecorder, wantCode int, wantErr string) {
+	t.Helper()
+	if rec.Code != wantCode {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, wantCode, rec.Body.String())
+	}
+	if wantErr == "" {
+		return
+	}
+	env := charDecode(t, rec)
+	if env.Error != wantErr {
+		t.Fatalf("error = %q, want %q（文案是消费方契约，重构禁止改动）", env.Error, wantErr)
+	}
+}
+
+// ── T3：路由清单护栏（缺一即 fail；此后永为回归护栏）──
+// registerAdminRoutes 是 testable 入口（admin.go:55）。已注册路由被 AdminCORS
+// 前置拦截 OPTIONS → 204；未注册路径走 mux 404。wb 的 10 条路由注册在
+// StartProxy 的 workbuddySub 条件块内（proxy.go:156-173），不在本护栏，由 B2
+// 统一注册形态后并入。
+func TestMisakanoRouteInventory(t *testing.T) {
+	mux := http.NewServeMux()
+	registerAdminRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	paths := []string{}
+	for _, p := range []string{"traework", "xhxwork", "loomy"} {
+		for _, suffix := range []string{
+			"/accounts", "/accounts/routing", "/accounts/routing/all", "/accounts/enable",
+			"/accounts/nickname", "/accounts/delete", "/accounts/proxy",
+			"/models", "/models/refresh", "/config", "/config/update",
+		} {
+			paths = append(paths, "/admin/api/"+p+suffix)
+		}
+	}
+	for _, path := range paths {
+		req, err := http.NewRequest(http.MethodOptions, ts.URL+path, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		res.Body.Close()
+		if res.StatusCode == http.StatusNotFound {
+			t.Fatalf("路由缺失: %s（平台家族注册完整性被破坏）", path)
+		}
+	}
+}
+
+// ── T2：per-账号出口绑定 store 特征化 ×4 ──
+// 四份 store 的值语义契约：Set 主备、ResolveBackupSlot 保留既有备槽、非法
+// URL 拒绝、空串对=清除、ClearAll 计数、Pairs/Entries 消费面。重构目标是
+// 四份合一，本测试锁定的语义合并后必须逐条成立。
+func TestMisakanoBindingStoreCharacterization(t *testing.T) {
+	t.Setenv("DATA_DIR", testDataDir(t))
+
+	// 绑定校验要求代理在当前池内（binding_core.go:259 池成员契约）：种一个
+	// 隔离的测试池，避免污染真实池状态。清理时必须把内存池也换回原值——
+	// ActivatePool 改的是全局单例，只还原 PathOverride 会让测试池泄漏进
+	// 同包后续测试（zen fanout 系列按池内出口拨号，实证被污染）。
+	savedPath := exitpool.PathOverride
+	savedPool := *exitpool.GetPool()
+	exitpool.PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
+	exitpool.ActivatePool(&exitpool.PoolConfig{Proxies: []string{
+		"socks5://10.0.0.1:1#p1", "socks5://10.0.0.1:2#p2", "socks5://10.0.0.1:3#p3",
+		"socks5://10.0.0.1:4#p4", "socks5://10.0.0.1:9#p9",
+	}})
+	t.Cleanup(func() {
+		poolCopy := savedPool
+		poolCopy.Proxies = append([]string(nil), savedPool.Proxies...)
+		exitpool.ActivatePool(&poolCopy) // PathOverride 仍指向临时文件，原文件不受影响
+		exitpool.PathOverride = savedPath
+	})
+
+	type storeCase struct {
+		name  string
+		set   func(id, main, backup string) error
+		snap  func(id string) (main, backup string, ok bool)
+		pair  func() int
+		clear func() int
+	}
+	cases := []storeCase{
+		{
+			name: "workbuddy",
+			set:  workbuddy.SetWorkbuddyProxyBinding,
+			snap: func(id string) (string, string, bool) {
+				_, m := workbuddy.WorkbuddyProxyBindingsSnapshot()
+				b, ok := m[id]
+				return b.Main, b.Backup, ok
+			},
+			pair:  func() int { return 0 }, // wb 无 Pairs 消费面（直连判定经 WorkbuddyProxyFor）
+			clear: workbuddy.ClearAllWorkbuddyProxyBindings,
+		},
+		{
+			name: "traework",
+			set:  traework.SetTraeworkProxyBinding,
+			snap: func(id string) (string, string, bool) {
+				m := traework.TraeworkProxyBindingsSnapshot()
+				b, ok := m[id]
+				return b.Main, b.Backup, ok
+			},
+			pair:  func() int { return len(traework.TraeworkProxyBindingPairs()) },
+			clear: traework.ClearAllTraeworkProxyBindings,
+		},
+		{
+			name: "xhxwork",
+			set:  xhxwork.SetXhxworkProxyBinding,
+			snap: func(id string) (string, string, bool) {
+				m := xhxwork.XhxworkProxyBindingsSnapshot()
+				b, ok := m[id]
+				return b.Main, b.Backup, ok
+			},
+			pair:  func() int { return len(xhxwork.XhxworkProxyBindingPairs()) },
+			clear: xhxwork.ClearAllXhxworkProxyBindings,
+		},
+		{
+			name: "loomy",
+			set:  loomy.SetLoomyProxyBinding,
+			snap: func(id string) (string, string, bool) {
+				m := loomy.LoomyProxyBindingsSnapshot()
+				b, ok := m[id]
+				return b.Main, b.Backup, ok
+			},
+			pair:  func() int { return len(loomy.LoomyProxyBindingPairs()) },
+			clear: loomy.ClearAllLoomyProxyBindings,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.clear() != 0 {
+				t.Fatal("precondition: 清空后应为 0 条")
+			}
+
+			// 备槽语义依赖备用代理开关（exitpool.ResolveBackupSlot）：开关关 =
+			// 提交值被忽略、保留已存值；开关开 = 提交值生效（含空串清除）。
+			// 本子测试显式切换开关覆盖两个分支，结束后还原绑定段。
+			savedBinding := *exitpool.GetBinding()
+			t.Cleanup(func() { cp := savedBinding; exitpool.SetBinding(&cp) })
+			setBackupProxy := func(on bool) {
+				cp := *exitpool.GetBinding()
+				cp.BackupProxyEnabled = &on
+				exitpool.SetBinding(&cp)
+			}
+
+			// ① 备用开关关（默认）：提交的备值被忽略，主代理落位。
+			setBackupProxy(false)
+			if err := tc.set("acc1", "socks5://10.0.0.1:1#p1", "socks5://10.0.0.1:2#p2"); err != nil {
+				t.Fatalf("set main: %v", err)
+			}
+			main, backup, ok := tc.snap("acc1")
+			if !ok || main != "socks5://10.0.0.1:1#p1" || backup != "" {
+				t.Fatalf("① 开关关时备值应被忽略: %q/%q/%v", main, backup, ok)
+			}
+
+			// ② 备用开关开：提交值生效。
+			setBackupProxy(true)
+			if err := tc.set("acc1", "socks5://10.0.0.1:3#p3", "socks5://10.0.0.1:4#p4"); err != nil {
+				t.Fatalf("set both: %v", err)
+			}
+			main, backup, _ = tc.snap("acc1")
+			if main != "socks5://10.0.0.1:3#p3" || backup != "socks5://10.0.0.1:4#p4" {
+				t.Fatalf("② 开关开时主备都应生效: %q/%q", main, backup)
+			}
+
+			// ③ 开关开 + 提交空备串 = 显式清除备槽。
+			if err := tc.set("acc1", "socks5://10.0.0.1:2#p2", ""); err != nil {
+				t.Fatalf("clear backup: %v", err)
+			}
+			main, backup, _ = tc.snap("acc1")
+			if main != "socks5://10.0.0.1:2#p2" || backup != "" {
+				t.Fatalf("③ 空备串应清除备槽: %q/%q", main, backup)
+			}
+
+			// ④ 非法 URL 拒绝（错误文案不锁定，仅要求拒绝）。
+			if err := tc.set("acc1", "http://not-a-socks", ""); err == nil {
+				t.Fatal("④ 非法 scheme 必须被拒")
+			}
+
+			// ⑤ 空串对 = 清除该条目。
+			if err := tc.set("acc1", "", ""); err != nil {
+				t.Fatalf("clear entry: %v", err)
+			}
+			if _, _, ok := tc.snap("acc1"); ok {
+				t.Fatal("⑤ 空串对后条目应不存在")
+			}
+
+			// ⑥ Pairs 消费面（wb 无该消费面，只种账号供 ⑦ 计数）。
+			_ = tc.set("acc2", "socks5://10.0.0.1:9#p9", "")
+			if tc.name != "workbuddy" && tc.pair() != 1 {
+				t.Fatalf("⑥ Pairs 应含 1 条非空绑定")
+			}
+
+			// ⑦ ClearAll 计数并清空。
+			if n := tc.clear(); n != 1 {
+				t.Fatalf("⑦ ClearAll = %d, want 1", n)
+			}
+			if tc.clear() != 0 {
+				t.Fatal("⑦ 二次 ClearAll 应为 0")
+			}
+		})
+	}
+}
+
+// ── T1：管理面 handler 行为特征化 ──
+func TestMisakanoHandlerCharacterization(t *testing.T) {
+	t.Setenv("DATA_DIR", testDataDir(t))
+
+	// 防御性归零：包内其他测试可能残留已启动子系统；nil 形态断言要求 Current()==nil。
+	// 三个 Stop 对未启动态均安全（old==nil 早退）。
+	traework.Stop()
+	xhxwork.Stop()
+	loomy.Stop()
+
+	// ── 阶段一：nil 子系统形态 ──
+	// Current-first 组（accounts/proxy/enable/nickname/delete/config）：503 + 平台文案。
+	charRequire(t, charGet(handleTraeworkAccounts), 503, "TraeWork subsystem unavailable")
+	charRequire(t, charGet(handleXhxworkAccounts), 503, "xhxwork subsystem unavailable")
+	charRequire(t, charGet(handleLoomyAccounts), 503, "loomy subsystem unavailable")
+	// loomy enable/nickname 无 503 闸（真差异）：validation 先行，nil 时 404 兜底。
+	charRequire(t, charPost(handleLoomyAccountEnable, map[string]any{"name": "ghost", "enabled": true}), 404, "account not found")
+	charRequire(t, charPost(handleLoomyAccountNickname, map[string]any{"name": "ghost", "nickname": "n"}), 404, "account not found")
+
+	// ── 阶段二：启动三子系统 ──
+	if _, err := traework.Start(); err != nil {
+		t.Fatalf("traework.Start: %v", err)
+	}
+	if _, err := xhxwork.Start(); err != nil {
+		t.Fatalf("xhxwork.Start: %v", err)
+	}
+	if _, err := loomy.Start(); err != nil {
+		t.Fatalf("loomy.Start: %v", err)
+	}
+	t.Cleanup(func() { traework.Stop(); xhxwork.Stop(); loomy.Stop() })
+
+	// ── 阶段三：validation 契约（字段名 uid vs name 是 API 契约）──
+	charRequire(t, charPost(handleTraeworkRouting, map[string]any{"uid": "", "enabled": true}), 400, "uid and enabled are required")
+	charRequire(t, charPost(handleXhxworkRouting, map[string]any{"uid": "", "enabled": true}), 400, "uid and enabled are required")
+	charRequire(t, charPost(handleLoomyRouting, map[string]any{"name": "", "enabled": true}), 400, "name and enabled are required")
+
+	charRequire(t, charPost(handleTraeworkAccountEnable, map[string]any{"uid": "ghost", "enabled": true}), 404, "account not found")
+	charRequire(t, charPost(handleXhxworkAccountEnable, map[string]any{"uid": "ghost", "enabled": true}), 404, "account not found")
+
+	long := strings.Repeat("昵", 100)
+	charRequire(t, charPost(handleTraeworkAccountNickname, map[string]any{"uid": "ghost", "nickname": long}), 400, "nickname too long (max 64)")
+	charRequire(t, charPost(handleLoomyAccountNickname, map[string]any{"name": "ghost", "nickname": long}), 400, "nickname too long (max 64)")
+
+	charRequire(t, charPost(handleTraeworkDelete, map[string]any{"uid": "ghost"}), 404, "account not found")
+	charRequire(t, charPost(handleXhxworkDelete, map[string]any{"uid": "ghost"}), 404, "account not found")
+	charRequire(t, charPost(handleLoomyDelete, map[string]any{"name": "ghost"}), 404, "account not found")
+
+	charRequire(t, charPost(handleTraeworkProxy, map[string]any{"uid": "ghost", "main": "socks5://10.0.0.1:1#p1"}), 404, "account not found")
+	charRequire(t, charPost(handleLoomyProxy, map[string]any{"name": "ghost", "main": "socks5://10.0.0.1:1#p1"}), 404, "account not found")
+
+	// routingAll 缺 enabled → 400（三平台同文案）。
+	charRequire(t, charPost(handleTraeworkRoutingAll, map[string]any{}), 400, "enabled is required")
+	charRequire(t, charPost(handleLoomyRoutingAll, map[string]any{}), 400, "enabled is required")
+
+	// ── 阶段四：空池账号列表与 config 形状 ──
+	env := charDecode(t, charGet(handleTraeworkAccounts))
+	if !env.Success {
+		t.Fatal("accounts success 应为 true")
+	}
+	accounts, _ := env.Data["accounts"].([]any)
+	if len(accounts) != 0 {
+		t.Fatalf("空池 accounts 应为空数组，得 %d 条", len(accounts))
+	}
+	if routable, _ := env.Data["routable"].(float64); routable != 0 {
+		t.Fatalf("空池 routable 应为 0，得 %v", env.Data["routable"])
+	}
+
+	env = charDecode(t, charGet(handleTraeworkConfig))
+	if _, has := env.Data["maxOnly"]; !has {
+		t.Fatal("traework config 必须含 maxOnly 键（真差异，并入适配器 extra 字段）")
+	}
+	env = charDecode(t, charGet(handleXhxworkConfig))
+	if _, has := env.Data["maxOnly"]; has {
+		t.Fatal("xhxwork config 不得含 maxOnly 键（真差异）")
+	}
+	env = charDecode(t, charGet(handleLoomyConfig))
+	if _, has := env.Data["maxOnly"]; has {
+		t.Fatal("loomy config 不得含 maxOnly 键（真差异）")
+	}
+	if _, has := env.Data["accounts"]; !has {
+		t.Fatal("loomy config 应含 accounts 计数键")
+	}
+
+	// ── 阶段五：快捷键 S11 契约（只发快捷键 → 200 ok，rest 为空不透传）──
+	charRequire(t, charPost(handleTraeworkConfigUpdate, map[string]any{"maxOnly": true}), 200, "")
+	env = charDecode(t, charPost(handleTraeworkConfigUpdate, map[string]any{"maxOnly": true}))
+	if !env.Success {
+		t.Fatal("traework maxOnly 快捷键应成功")
+	}
+	charRequire(t, charPost(handleXhxworkConfigUpdate, map[string]any{"useProxies": true}), 200, "")
+	charRequire(t, charPost(handleLoomyConfigUpdate, map[string]any{"useProxies": true}), 200, "")
+
+	// ── 阶段六：routing 写入路径（validation 过后无需池成员）──
+	charRequire(t, charPost(handleTraeworkRouting, map[string]any{"uid": "u-any", "enabled": false}), 200, "")
+	charRequire(t, charPost(handleLoomyRouting, map[string]any{"name": "n-any", "enabled": false}), 200, "")
+}
