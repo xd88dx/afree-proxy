@@ -150,5 +150,8 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 		})
 		return
 	}
+	// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。
+	wbModel, _ := chat["model"].(string)
+	repairAggregatedTextToolCalls(out, chat, nil, wbModel)
 	writeJSON(rw, http.StatusOK, chatToResponses(normalizeOpenAIResponse(out)))
 }

@@ -438,6 +438,11 @@ grep -o 'placeholder="[^"]\+"' internal/panel/html.go | sed 's/^placeholder="//;
 - **方案(候选,按需)**:A. 维持现状(重启生效,文档已写明)——零风险;B. egressRoundTripper 实现 SetResponseHeaderTimeout 接口,转发到「当前解析出的出口 client」——热改即时生效但仍落在共享 Transport(竞态未消,不推荐);C. 每平台克隆独立 Transport——内存与连接池开销换隔离,彻底解。
 - **判据(若做 B/C)**:改 header_timeout 保存后,在途新请求立即按新值执行。
 
+### S17 入站 IP 黑名单 XFF 信任面(厂商取舍,2026-12-06 审计注明)
+
+- **事实**:vendor `requestClientIP` 在 TCP 对端为环回/私网时采信 X-Forwarded-For 首段(防黑名单被一行 header 绕过)。局域网客户端直连网关(对端在私网)可伪造 XFF 绕过黑名单或向日志塞任意 IP——iStore 部署(局域网直连)正落在此信任窗口内。
+- **处置**(2026-12-06 用户定):仅文档注明(README「入站 IP 黑名单的信任边界」节),不改 vendor 行为;内网安全边界用网关层认证承担。
+
 ### L6 vendor NormalizeIPBlacklist CIDR 未 Unmap(厂商分歧)
 
 - **事实**:modules/workbuddy2api/internal/livecfg/livecfg.go NormalizeIPBlacklist 的 CIDR 分支 `p.Masked()` 未 `p.Unmap()`(裸 IP 分支有 Unmap);Blocks 对客户端地址已 Unmap。后果:写成 v4-mapped IPv6 CIDR(::ffff:1.2.3.0/120)永不命中;常规 v4 写法(1.2.3.0/24)不受影响。属 vendored 上游行为,afree 未改写。

@@ -768,7 +768,16 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 				writeUpstreamAPIError(w, chatModel, rerr, zenClientErrorStatus(rerr))
 				return
 			}
+			defer nresp.Body.Close()
 			nUsedKey := takeUsedKey(nresp)
+			if isStream && !StreamBuffered() {
+				// 真流式：原生 responses SSE 近直通（2026-12-06 审计 S3），
+				// 仅改写 model 与记账；不聚合、不前置守卫——与 /v1/messages
+				// 原生真流式同语义。假名还原由外层 toolrename.NewRestoreWriter
+				// 字节级完成。
+				relayResponsesNativeSSE(w, nresp, zm.ID, chat, nUsedKey)
+				return
+			}
 			agg, aerr := responsesSSEToChat(nresp)
 			if aerr != nil {
 				log.Printf("  responses zen native aggregate error: %v", aerr)
@@ -788,6 +797,9 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
+			// 文本工具调用还原（2026-12-06 审计 S1）：聚合点单点接入，覆盖
+			// 下方流式（聚合重放）与非流式两个分支。
+			repairAggregatedTextToolCalls(agg, chat, zenGuardMapping(chat), chatModel)
 			if isStream {
 				// 复用 chat SSE→responses 转换：把聚合结果包成一条 chat SSE 流喂进去。
 				// 原生流此前已完整读出，这里不再有增量；对客户端仍按 responses
@@ -866,6 +878,8 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。
+		repairAggregatedTextToolCalls(raw, chat, zenGuardMapping(chat), chatModel)
 		writeJSON(w, http.StatusOK, chatToResponses(normalizeOpenAIResponse(raw)))
 		return
 	}
@@ -945,6 +959,8 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。
+		repairAggregatedTextToolCalls(out, chat, nil, chatModel)
 		writeJSON(w, http.StatusOK, chatToResponses(out))
 		return
 	}
@@ -970,6 +986,8 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。
+	repairAggregatedTextToolCalls(out, chat, nil, chatModel)
 	// 与 zen 路径一致：先归一化再转换，剥掉上游私有字段并保证 choices 结构
 	writeJSON(w, http.StatusOK, chatToResponses(normalizeOpenAIResponse(out)))
 }

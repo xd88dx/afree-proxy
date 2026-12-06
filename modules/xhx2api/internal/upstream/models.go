@@ -90,7 +90,7 @@ func (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {
 	for key, value := range c.clientIDHeaders() {
 		req.Header.Set(key, value)
 	}
-	resp, err := c.do(req)
+	resp, err := c.doFor(a, req)
 	if err != nil {
 		return c.Catalog(), err
 	}

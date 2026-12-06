@@ -742,3 +742,75 @@ func TestTextCallGWRenamedDSMLStream(t *testing.T) {
 		t.Fatalf("未还原成结构化工具调用: %s", body)
 	}
 }
+
+// TestRepairAggregatedTextToolCalls 锁定 2026-12-06 审计 S1：聚合点还原入口
+// （/v1/messages、/v1/responses 写 200 前的 chat 形态 map）的行为——真名/假名
+// 可还原、无工具名单时零改动、已有结构化调用时跳过。
+func TestRepairAggregatedTextToolCalls(t *testing.T) {
+	agg := func(content string) map[string]any {
+		return map[string]any{"choices": []any{map[string]any{
+			"message":       map[string]any{"role": "assistant", "content": content},
+			"finish_reason": "stop",
+		}}}
+	}
+	firstMsg := func(chat map[string]any) map[string]any {
+		ch, _ := chat["choices"].([]any)
+		c, _ := ch[0].(map[string]any)
+		m, _ := c["message"].(map[string]any)
+		return m
+	}
+
+	// ① 真名 DSML 块 → 结构化 tool_calls，正文剥离标记。
+	chat := agg(dsmlTestBlock(dsmlTestBashInvoke()))
+	repairAggregatedTextToolCalls(chat, testBashTools(), nil, "m")
+	m := firstMsg(chat)
+	tcs, _ := m["tool_calls"].([]any)
+	if len(tcs) != 1 {
+		t.Fatalf("真名 DSML 块未还原: %v", m)
+	}
+	tc, _ := tcs[0].(map[string]any)
+	fn, _ := tc["function"].(map[string]any)
+	if name, _ := fn["name"].(string); name != "Bash" {
+		t.Fatalf("还原出的工具名错误: %v", fn)
+	}
+	if ct, _ := m["content"].(string); strings.Contains(ct, testDSMLPipe) {
+		t.Fatalf("正文仍残留 DSML 标记: %q", ct)
+	}
+
+	// ② zen 出站假名：名单收录假名形态后同样可还原（还原成假名，
+	//    真名还原由下游 toolrename.NewRestoreWriter 负责）。
+	withZenRenameConfig(t, "zkx")
+	params := testBashTools()
+	ren := zenGuardMapping(params)
+	fake := ren.Rename("Bash")
+	chat2 := agg(dsmlTestBlock(strings.ReplaceAll(dsmlTestBashInvoke(), `name="Bash"`, `name="`+fake+`"`)))
+	repairAggregatedTextToolCalls(chat2, params, ren, "m")
+	tcs2, _ := firstMsg(chat2)["tool_calls"].([]any)
+	if len(tcs2) != 1 {
+		t.Fatalf("假名 DSML 块未还原: %v", firstMsg(chat2))
+	}
+
+	// ③ 请求无 tools → 名单为空，零改动。
+	plain := agg(dsmlTestBlock(dsmlTestBashInvoke()))
+	repairAggregatedTextToolCalls(plain, map[string]any{}, nil, "m")
+	if ct, _ := firstMsg(plain)["content"].(string); !strings.Contains(ct, testDSMLPipe) {
+		t.Fatal("无 tools 时不应改动响应")
+	}
+
+	// ④ 已有结构化 tool_calls → 跳过，正文不动。
+	structured := map[string]any{"choices": []any{map[string]any{
+		"message": map[string]any{
+			"role":    "assistant",
+			"content": dsmlTestBlock(dsmlTestBashInvoke()),
+			"tool_calls": []any{map[string]any{
+				"id": "call_1", "type": "function",
+				"function": map[string]any{"name": "Bash", "arguments": `{"command":"ls"}`},
+			}},
+		},
+		"finish_reason": "tool_calls",
+	}}}
+	repairAggregatedTextToolCalls(structured, testBashTools(), nil, "m")
+	if ct, _ := firstMsg(structured)["content"].(string); !strings.Contains(ct, testDSMLPipe) {
+		t.Fatal("已有结构化调用时应保留正文原样")
+	}
+}

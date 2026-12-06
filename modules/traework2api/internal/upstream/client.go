@@ -315,10 +315,30 @@ func identFor(a *auth.Auth) (version, versionCode string) {
 const maxJSONBody = 8 << 20
 
 // doJSON 发请求并解 JSON；HTTP 非 2xx 时返回带 body 片段的 *Error。
+// 无账号语境的调用走平台级出口。
 func (c *Client) doJSON(req *http.Request) (json.RawMessage, error) {
+	return c.doJSONFor(nil, req)
+}
+
+// doJSONFor 与 doJSON 同形，但 a 非 nil 时经账号钉定出口（afree L2 绑定；
+// 2026-12-06 审计 S8：目录刷新/换票此前一律平台级出口，绑定账号的目录
+// 请求与 chat 从不同 IP 出站）。tr=nil=未绑定/隔离关 → 回落共享 client
+// （平台级走池）；ok=false → fail-closed（与 ChatStream 同语义）。
+func (c *Client) doJSONFor(a *auth.Auth, req *http.Request) (json.RawMessage, error) {
 	c.timeoutMu.RLock()
-	resp, err := c.HTTP.Do(req)
+	hc := c.HTTP
+	timeout := hc.Timeout
 	c.timeoutMu.RUnlock()
+	if a != nil && c.ProxyFor != nil {
+		tr, ok := c.ProxyFor(a)
+		if !ok {
+			return nil, fmt.Errorf("uid=%s: %w", a.UID, errNoUsableEgress)
+		}
+		if tr != nil {
+			hc = &http.Client{Transport: tr, Timeout: timeout}
+		}
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +428,7 @@ func (c *Client) refreshLocked(a *auth.Auth) error {
 		return err
 	}
 	OAuthHeaders(req)
-	data, err := c.doJSON(req)
+	data, err := c.doJSONFor(a, req)
 	if err != nil {
 		// 换票被拒：把 4xx 真因翻成人话。Classify 只给类别（400 → client），既不告诉运维
 		// 「这号该重登」，也不该拿它去降权——refreshToken 用不了是凭证级问题，归 SessionDead。
@@ -937,7 +957,7 @@ func (c *Client) fetchBatchCatalog(a *auth.Auth) (map[string]catalogMeta, error)
 		return nil, err
 	}
 	SOLOHeaders(req, a, false)
-	data, err := c.doJSON(req)
+	data, err := c.doJSONFor(a, req)
 	if err != nil {
 		return nil, err
 	}
@@ -1089,7 +1109,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 			continue
 		}
 		SOLOHeaders(req, a, false)
-		data, err := c.doJSON(req)
+		data, err := c.doJSONFor(a, req)
 		if err != nil {
 			lastErr = err
 			continue

@@ -510,52 +510,9 @@ process.stdout.write(JSON.stringify({
 	}
 }
 
-// 积分历史区块：变动列 +N / −N（U+2212）、余额千分位、空列表提示。
-func TestAppJSCreditHistoryFormatting(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; credit history formatting test skipped")
-	}
-	script := `const fs = require('fs');
-const vm = require('vm');
-const src = fs.readFileSync(process.argv[2], 'utf8');
-const start = src.indexOf('function creditNum');
-const end = src.indexOf('function renderCreditHistory');
-if (start < 0 || end < 0) throw new Error('credit history helpers not found');
-const ctx = { Date, Number, String, Math, RegExp, isNaN };
-vm.createContext(ctx);
-vm.runInContext("'use strict';\n" + 
-  src.slice(start, end) +
-  '\nthis.creditEntryText=creditEntryText;this.creditHistoryNote=creditHistoryNote;',
-  ctx
-);
-const time = new Date(2026, 8, 28, 14, 5, 6).toISOString();
-process.stdout.write(JSON.stringify({
-  gain: ctx.creditEntryText({ time, uid: '89374120', account: '小明', delta: 100, before: 1300, after: 1400 }),
-  loss: ctx.creditEntryText({ time, uid: '89374120', account: '', delta: -30, before: 1400, after: 1370 }),
-  note: ctx.creditHistoryNote([{ delta: 1300 }, { delta: -60 }]),
-  empty: ctx.creditHistoryNote([]),
-}));`
-	f, err := os.CreateTemp(t.TempDir(), "credit-history-format-*.cjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(script); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	out, err := exec.Command(node, f.Name(), "app.js").CombinedOutput()
-	if err != nil {
-		t.Fatalf("credit history formatting node test failed: %v\n%s", err, out)
-	}
-	gain := "14:05:06 | 小明 | +100 | 1,400 | 余额 1,300 → 1,400"
-	loss := "14:05:06 | 89374120 | −30 | 1,370 | 余额 1,400 → 1,370"
-	want := `{"gain":` + strconv.Quote(gain) + `,"loss":` + strconv.Quote(loss) +
-		`,"note":"2 条 · 净 +1,240","empty":"暂无积分变动记录"}`
-	if strings.TrimSpace(string(out)) != want {
-		t.Fatalf("credit history formatting=%s want %s", out, want)
-	}
-}
+// 积分历史区块测试已随面板移除（2026-12-06 用户决策）：credit helpers 从
+// app.js 删除，负向守卫见 credit_frontend_adversarial_test.go
+// TestBndCreditFrontendRemoved——helpers 回潮即红灯。
 
 // 请求记录筛选：IP / UA / 模型 / 账号 / 请求 ID 的包含匹配（空格分词 AND）+ 结果精确匹配。
 func TestAppJSRequestMatch(t *testing.T) {
@@ -814,80 +771,8 @@ process.stdout.write(JSON.stringify({
 	}
 }
 
-// 「每日变化」柱状图：每根柱子必须自带 <title> 子节点。
-// 挂在 <svg> 根下（兄弟节点）时浏览器把它当整图说明，所有柱子共用第一条 ——
-// 表现是「悬停任意柱子永远是同一行」（issue #289）。故断言标题数 == 柱子数、
-// 互不相同、且全部出现在 <rect> 开闭标签之间。
-func TestAppJSDailyBarsTitlePerBar(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; daily bars test skipped")
-	}
-	script := `const fs = require('fs');
-const vm = require('vm');
-const src = fs.readFileSync(process.argv[2], 'utf8');
-const escStart = src.indexOf('function esc(');
-const escEnd = src.indexOf('function ago(');
-const deadStart = src.indexOf('function bhIsDead(');
-const deadEnd = src.indexOf('function disabledAge(');
-const mwStart = src.indexOf('function measureWidth(');
-const mwEnd = src.indexOf('function lineWidthFor(');
-const numStart = src.indexOf('function fmtNum(');
-const numEnd = src.indexOf('function fmtTokens(');
-const start = src.indexOf('function renderDailyBars(');
-const end = src.indexOf('function dayChangeOf(');
-if ([escStart, escEnd, deadStart, deadEnd, mwStart, mwEnd, numStart, numEnd, start, end].some(v => v < 0)) {
-  throw new Error('daily bars helpers not found');
-}
-const host = { innerHTML: '', clientWidth: 760 };
-const legendHost = { innerHTML: '' };
-const ctx = {
-  Date, Number, String, Math, RegExp, isNaN, Set, Map, Array, Object, Infinity, JSON,
-  CHART_FALLBACK_W: 760,
-  BH_COLORS: ['#111', '#222', '#333'],
-  overviewData: { accounts: [] },
-  getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0' }),
-  document: { getElementById: id => (id === 'bhDailyLegend' ? legendHost : host) },
-  $: id => (id === 'bhDailyLegend' ? legendHost : host),
-};
-vm.createContext(ctx);
-vm.runInContext("'use strict';\n" + src.slice(escStart, escEnd) + src.slice(deadStart, deadEnd) +
-  src.slice(mwStart, mwEnd) + src.slice(numStart, numEnd) + src.slice(start, end) +
-  '\nthis.renderDailyBars=renderDailyBars;', ctx);
-ctx.renderDailyBars([
-  { uid: 'a', name: 'A', daily: [{ day: '2026-11-16', change: -455, full: false }, { day: '2026-11-17', change: 0, full: true }] },
-  { uid: 'b', name: 'B', daily: [{ day: '2026-11-16', change: 120, full: true }, { day: '2026-11-17', change: -30, full: true }] },
-]);
-const svg = host.innerHTML;
-const titles = [...svg.matchAll(/<title>([\s\S]*?)<\/title>/g)].map(m => m[1]);
-process.stdout.write(JSON.stringify({
-  barCount: (svg.match(/<rect/g) || []).length,
-  closedRects: (svg.match(/<\/rect>/g) || []).length,
-  titleCount: titles.length,
-  uniqueTitles: new Set(titles).size,
-  aTitles: titles.filter(x => x.startsWith('A ')).length,
-  bTitles: titles.filter(x => x.startsWith('B ')).length,
-  incompleteWarn: titles.filter(x => x.includes('采样不完整')).length,
-}));`
-	f, err := os.CreateTemp(t.TempDir(), "daily-bars-*.cjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(script); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	out, err := exec.Command(node, f.Name(), "app.js").CombinedOutput()
-	if err != nil {
-		t.Fatalf("daily bars node test failed: %v\n%s", err, out)
-	}
-	// 4 根柱（含 A 的零值底痕）各一条自己的标题；不完整日只有 A/11-16 那一条带警告。
-	const want = `{"barCount":4,"closedRects":4,"titleCount":4,"uniqueTitles":4,` +
-		`"aTitles":2,"bTitles":2,"incompleteWarn":1}`
-	if strings.TrimSpace(string(out)) != want {
-		t.Fatalf("daily bars=%s\nwant %s", out, want)
-	}
-}
+// TestAppJSDailyBarsTitlePerBar 已随余额趋势/每日变化区块移除（2026-12-06 用户决策），
+// 负向守卫见 credit_frontend_adversarial_test.go TestBndCreditFrontendRemoved。
 
 // 时间范围控件：预设 → 查询参数的映射。要点：
 //   - 「今天」必须发浏览器本地时区的 00:00（服务端时区未必一致），且不带 to；
@@ -2302,90 +2187,8 @@ func TestAppJSAllCalledFunctionsDefined(t *testing.T) {
 	}
 }
 
-// TestAppJSBalanceWindowFilterWired 钉住「余额趋势」的窗口选择器与刷新按钮**真的接了事件**。
-//
-// 为什么需要（issue #186）：这两个控件在 index.html 里一直都在，loadBalance 也会读
-// `#bhWindow.value`，但没人给它们绑事件——只有切视图才会重跑一次。用户改窗口、点刷新
-// 全都没反应，看起来就是「时间筛选器失效」。
-//
-// 判据是行为而非字面：在 node + DOM 桩里调用绑上去的处理函数，看它有没有按当前窗口值
-// 去取数据，而不是 grep 源码里有没有那两行。
-func TestAppJSBalanceWindowFilterWired(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; balance filter wiring test skipped")
-	}
-	harness := `const fs = require('fs');
-const vm = require('vm');
-const src = fs.readFileSync(process.argv[2], 'utf8');
-const inert = new Proxy(function () {}, {
-  get(t, k) { if (k === Symbol.toPrimitive) return () => ''; return inert; },
-  set() { return true; }, apply() { return inert; }, construct() { return inert; }, has() { return true; },
-});
-// 只有这两个控件给真对象：要读回 app.js 绑上去的 onchange/onclick 并调用它们。
-const els = {};
-function el(id) {
-  if (!els[id]) els[id] = { id, value: '', innerHTML: '', textContent: '', style: {}, className: '', setAttribute() {}, getAttribute() { return null; }, querySelectorAll() { return []; }, addEventListener() {}, appendChild() {} };
-  return els[id];
-}
-const fetched = [];
-// 先把两个控件建出来：撤掉接线时 getElementById 不会被子调用，桩里没有它们就会
-// 以「桩没拿到」这种看不清的错失败，而真正想说的是「没绑事件」。
-el('bhWindow'); el('btnBalHist');
-const sandbox = new Proxy({
-  location: { hash: '#accounts' },   // 不要在加载期就落到 balhist，否则请求数是脏的
-  history: { replaceState() {} },
-  localStorage: { getItem: () => null, setItem() {} },
-  navigator: { clipboard: { writeText: () => Promise.resolve() } },
-  document: { getElementById: id => (id === 'bhWindow' || id === 'btnBalHist') ? el(id) : inert,
-    querySelectorAll: () => [], querySelector: () => inert, addEventListener() {},
-    documentElement: inert, head: inert, body: inert, createElement: () => inert, cookie: '' },
-  fetch: u => { fetched.push(String(u)); return new Promise(() => {}); },  // 永不 resolve：只验「有请求发出」
-  addEventListener() {}, removeEventListener() {},
-  matchMedia: () => ({ matches: false, addEventListener() {} }),
-  setInterval, clearInterval, setTimeout, clearTimeout,
-  console, JSON, Math, Date, Number, String, Boolean, Object, Array, Promise, Map, Set, WeakMap, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, URL, Symbol, Proxy, Reflect,
-}, { get(t, k) { return t[k]; }, has() { return true; } });
-sandbox.window = sandbox; sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-try { vm.runInContext("'use strict';\n" + src, sandbox, { filename: 'app.js' }); }
-catch (e) { console.log('LOAD FAIL: ' + (e && e.stack ? e.stack : e)); process.exit(2); }
-
-function fail(m) { console.log('FAIL: ' + m); process.exit(1); }
-const w = els.bhWindow, b = els.btnBalHist;
-if (!w) fail('桩没拿到 #bhWindow');
-if (typeof w.onchange !== 'function') fail('#bhWindow 没有绑定 onchange —— 改了窗口不会重新取数（issue #186）');
-w.value = '1'; w.onchange();
-// afree 形态适配：vendor 改写剥掉了 app.js 的 /panel 前缀（挂载基址不同），
-// 断言放宽为不锚定前缀——上游形态（/panel/api/...）与本仓形态（api/...）都匹配。
-if (!fetched.some(u => u.indexOf('balance_history?days=1') >= 0))
-  fail('改窗口后没有按 days=1 取数，实际请求：' + JSON.stringify(fetched));
-if (!b) fail('桩没拿到 #btnBalHist');
-if (typeof b.onclick !== 'function') fail('#btnBalHist 没有绑定 onclick —— 刷新按钮是死的');
-const before = fetched.length;
-w.value = '7'; b.onclick();
-if (fetched.length <= before) fail('点刷新没有重新取数');
-const last = fetched[fetched.length - 1];
-if (last.indexOf('days=7') < 0) fail('刷新用的是过期的窗口值，实际请求：' + last);
-console.log('OK');
-process.exit(0);
-`
-	hf, err := os.CreateTemp(t.TempDir(), "balwire-*.cjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hf.WriteString(harness); err != nil {
-		t.Fatal(err)
-	}
-	hf.Close()
-	out, err := exec.Command(node, hf.Name(), "app.js").CombinedOutput()
-	if err != nil {
-		t.Fatalf("余额趋势控件接线测试失败: %v\n%s", err, out)
-	}
-	if !bytes.Contains(out, []byte("OK")) {
-		t.Fatalf("余额趋势控件接线测试未通过:\n%s", out)
-	}
-}
+// TestAppJSBalanceWindowFilterWired 已随余额趋势/每日变化区块移除（2026-12-06 用户决策），
+// 负向守卫见 credit_frontend_adversarial_test.go TestBndCreditFrontendRemoved。
 
 // stripJSCommentsAndStrings 单遍去掉 JS 注释与字符串字面量（保留换行，其余字符
 // 用空格占位，避免把相邻标识符粘成一个）。

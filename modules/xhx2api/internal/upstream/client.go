@@ -419,14 +419,39 @@ type apiResponse struct {
 	Body   []byte
 }
 
-// do 发一次请求并读回响应体（上限 4MiB）。
+// do 发一次请求并读回响应体（上限 4MiB）。平台级出口（无账号语境）。
 func (c *Client) do(req *http.Request) (*apiResponse, error) {
+	return c.doFor(nil, req)
+}
+
+// doFor 与 do 同形，但 a 非 nil 时经账号钉定出口（afree L2 绑定；2026-12-06
+// 审计 S8：目录刷新/换票此前一律平台级出口，绑定账号的目录请求与 chat 从
+// 不同 IP 出站）。tr=nil=未绑定/隔离关 → 回落共享 client（平台级走池）；
+// ok=false → fail-closed（与 ChatStream 同语义）。
+func (c *Client) doFor(a *auth.Auth, req *http.Request) (*apiResponse, error) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", c.currentUA())
 	}
 	c.timeoutMu.RLock()
-	resp, err := c.httpClient().Do(req)
+	hc := c.HTTP
+	var baseTimeout time.Duration
+	if hc != nil {
+		baseTimeout = hc.Timeout
+	}
 	c.timeoutMu.RUnlock()
+	if a != nil && c.ProxyFor != nil {
+		tr, ok := c.ProxyFor(a)
+		if !ok {
+			return nil, &Error{Kind: ErrServer, Status: 502, Msg: errNoUsableEgress.Error()}
+		}
+		if tr != nil {
+			hc = &http.Client{Transport: tr, Timeout: baseTimeout}
+		}
+	}
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		if req.Context().Err() != nil {
 			return nil, req.Context().Err()
@@ -442,7 +467,14 @@ func (c *Client) do(req *http.Request) (*apiResponse, error) {
 }
 
 // doJSON 发请求：body 非 nil 时按 JSON 序列化，headers 原样写入。
+// 无账号语境的调用走平台级出口。
 func (c *Client) doJSON(method, url string, body any, headers map[string]string) (*apiResponse, error) {
+	return c.doJSONFor(nil, method, url, body, headers)
+}
+
+// doJSONFor 与 doJSON 同形，但 a 非 nil 时经账号钉定出口（afree L2 绑定；
+// 2026-12-06 审计 S8：换票此前与 chat 从不同 IP 出站）。
+func (c *Client) doJSONFor(a *auth.Auth, method, url string, body any, headers map[string]string) (*apiResponse, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -461,7 +493,7 @@ func (c *Client) doJSON(method, url string, body any, headers map[string]string)
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	return c.do(req)
+	return c.doFor(a, req)
 }
 
 // payloadOf 校验 2xx 并拆掉 {code,message,data} 信封，返回 data 节点。
@@ -591,7 +623,7 @@ func applyRefreshedUID(a *auth.Auth, uid string) {
 
 // refreshOnce 真的打一次续期接口并返回新票（不写回账号）。
 func (c *Client) refreshOnce(a *auth.Auth) (token, refresh string, exp int64, uid string, err error) {
-	resp, err := c.doJSON(http.MethodPost, c.authBase()+RefreshPath,
+	resp, err := c.doJSONFor(a, http.MethodPost, c.authBase()+RefreshPath,
 		map[string]string{"refresh_token": a.RefreshTokenValue()}, c.clientIDHeaders())
 	if err != nil {
 		return "", "", 0, "", err
@@ -629,7 +661,7 @@ func (c *Client) refreshOnce(a *auth.Auth) (token, refresh string, exp int64, ui
 // 200 返回 {data:{id,name,...}}）；接口不可用时退回 JWT claims，保证不比以前差。
 func (c *Client) GetUserInfo(a *auth.Auth) (uid, nickname, enterpriseID string, err error) {
 	if token := a.JWT(); token != "" {
-		if resp, uerr := c.doJSON(http.MethodGet, c.authBase()+UserInfoPath, nil,
+		if resp, uerr := c.doJSONFor(a, http.MethodGet, c.authBase()+UserInfoPath, nil,
 			map[string]string{"Accept": "application/json", "Authorization": "Bearer " + token}); uerr == nil {
 			if data, perr := payloadOf(resp, "用户资料"); perr == nil {
 				uid = text(data, "id", "user_id", "uid")

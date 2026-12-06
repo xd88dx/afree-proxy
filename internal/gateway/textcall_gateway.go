@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/textcall"
+	"afree-proxy/internal/toolrename"
 )
 
 // textcallMaxPerResponse 读取单响应转换上限（环境变量可覆盖，默认 30）。
@@ -456,6 +457,40 @@ func (g *textCallGW) finalize() {
 	}
 }
 
+// repairTextToolCallsAllowed 聚合点还原核心：DSML 先、XML 族后；还原器对
+// 已有结构化 tool_calls 或 finish_reason=length 的响应自动跳过。
+func repairTextToolCallsAllowed(chat map[string]any, allowed map[string]bool, model string) {
+	if dr := dsmlRepairAggregated(chat, allowed, false); dr.convertedCalls() > 0 {
+		log.Printf("[dsml] 网关层还原 %d 个 DSML 工具调用（聚合点，model=%s）", dr.convertedCalls(), model)
+	}
+	if xr := xmlRepairAggregated(chat, allowed); xr.convertedCalls() > 0 {
+		log.Printf("[xmlcall] 网关层还原 %d 个 llama/nemotron XML 工具调用（聚合点，model=%s）", xr.convertedCalls(), model)
+	}
+}
+
+// repairAggregatedTextToolCalls /v1/messages 与 /v1/responses 聚合点（写 200
+// 前的完整 chat 形态 map）文本工具调用还原（2026-12-06 审计 S1）：此前还原层
+// 只接在 /v1/chat 出口（textCallGW），直连这两个端点的客户端只能拿到暗号文本。
+// params 为出站 chat 形态请求（tools 已定名），ren 收录出站假名形态（zen 在域
+// 包出站处改写、网关侧名单只有真名——与 guardBadToolCallsChat 同口径）；
+// 真流式/缓冲 SSE 分支逐帧转发、结构性无法聚合，不在还原范围。
+func repairAggregatedTextToolCalls(chat map[string]any, params map[string]any, ren *toolrename.Mapping, model string) {
+	allowed := dsmlToolNameAllowlist(params["tools"])
+	if len(allowed) == 0 {
+		return
+	}
+	if ren != nil {
+		reals := make([]string, 0, len(allowed))
+		for n := range allowed {
+			reals = append(reals, n)
+		}
+		for _, n := range reals {
+			allowed[ren.Rename(n)] = true
+		}
+	}
+	repairTextToolCallsAllowed(chat, allowed, model)
+}
+
 // handleJSONWrite 处理非流式 JSON 响应：聚合完整 JSON 后一次性转换。
 func (g *textCallGW) handleJSONWrite(p []byte) (int, error) {
 	if g.jsonDone {
@@ -474,20 +509,14 @@ func (g *textCallGW) handleJSONWrite(p []byte) (int, error) {
 	if chs, ok := obj["choices"].([]any); ok && len(chs) > 0 {
 		if ch, ok := chs[0].(map[string]any); ok {
 			if msg, ok := ch["message"].(map[string]any); ok {
-				// DSML 还原（非流式）：先于 textcall 处理，避免 DeepSeek 标记文本泄漏给客户端。
-				// 已有结构化 tool_calls 或 finish_reason=length 的响应由还原器自动跳过。
+				// DSML/XML 族还原（非流式）：先于 textcall 处理，避免标记文本
+				// 泄漏给客户端；已有结构化 tool_calls 或 finish_reason=length
+				// 的响应由还原器自动跳过。
 				allowed := make(map[string]bool, len(g.names))
 				for _, n := range g.names {
 					allowed[n] = true
 				}
-				if dr := dsmlRepairAggregated(obj, allowed, false); dr.convertedCalls() > 0 {
-					log.Printf("[dsml] 网关层还原 %d 个 DSML 工具调用（非流式，model=%s）", dr.convertedCalls(), g.model)
-				}
-				// XML 族还原（非流式）：DSML 之后、textcall 之前；DSML 一旦
-				// 改写，这里自动跳过（已有结构化 tool_calls 的条件）。
-				if xr := xmlRepairAggregated(obj, allowed); xr.convertedCalls() > 0 {
-					log.Printf("[xmlcall] 网关层还原 %d 个 llama/nemotron XML 工具调用（非流式，model=%s）", xr.convertedCalls(), g.model)
-				}
+				repairTextToolCallsAllowed(obj, allowed, g.model)
 				if content, _ := msg["content"].(string); content != "" {
 					prose, calls, changed, capped := textcall.ExtractTextToolCalls(
 						content, g.names, textcallMaxPerResponse())

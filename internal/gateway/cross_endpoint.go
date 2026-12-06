@@ -272,6 +272,9 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 		return
 	}
 	raw["model"] = model
+	// 文本工具调用还原（2026-12-06 审计 S1）：前缀平台 chat 已就地改名，
+	// 名单即出站形态；先于 responses 转换。
+	repairAggregatedTextToolCalls(raw, chat, nil, model)
 	recordChatUsage(usageFn, raw)
 	writeJSON(w, http.StatusOK, chatToResponses(normalizeOpenAIResponse(raw)))
 }
@@ -349,6 +352,9 @@ func recordChatUsage(usageFn func(map[string]any), chat map[string]any) {
 // finishAnthropicNonStreamFromChat 聚合 chat JSON → Anthropic 响应（与
 // finishZenAnthropicNonStream 同一套转换，模型 ID 由调用方给定）。
 func finishAnthropicNonStreamFromChat(w http.ResponseWriter, chat map[string]any, model string, openAIReq map[string]any) {
+	// 文本工具调用还原（2026-12-06 审计 S1）：前缀平台在入口就地改名，
+	// openAIReq 名单即出站形态，ren 传 nil。
+	repairAggregatedTextToolCalls(chat, openAIReq, nil, model)
 	chat["model"] = model
 	chat = normalizeOpenAIResponse(chat)
 	truncateAtStopSequences(chat, stopSequencesFrom(openAIReq))

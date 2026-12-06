@@ -258,26 +258,32 @@ func handleZenResponsesNative(w http.ResponseWriter, r *http.Request, params map
 	}
 
 	if clientStream {
-		// 原生 responses SSE 需要先转成 chat SSE 再下发：
-		// 先聚合（保持 tool_calls/reasoning/usage 完整），再以 chat
-		// chunk 形态逐块发出（长文本仍保持流式体感）
-		chat, aerr := responsesSSEToChat(resp)
-		if aerr != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]string{"message": aerr.Error(), "type": "api_error"},
-			})
-			return false
+		if StreamBuffered() {
+			// 缓冲模式：先聚合（保持 tool_calls/reasoning/usage 完整），写 200
+			// 前过坏 tool_call 闸，再以 chat chunk 形态逐块发出。
+			chat, aerr := responsesSSEToChat(resp)
+			if aerr != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"error": map[string]string{"message": aerr.Error(), "type": "api_error"},
+				})
+				return false
+			}
+			chat["model"] = zm.ID
+			// 坏 tool_call 闸（2026-11-27 审计 G3）：聚合完成后、SSE 下发前拦截。
+			if bad := guardBadToolCallsChat(chat, params, zenGuardMapping(params)); bad != "" {
+				log.Printf("  zen responses-native stream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
+				})
+				return false
+			}
+			emitChatAsSSE(w, chat, usageFn)
+			return true
 		}
-		chat["model"] = zm.ID
-		// 坏 tool_call 闸（2026-11-27 审计 G3）：聚合完成后、SSE 下发前拦截。
-		if bad := guardBadToolCallsChat(chat, params, zenGuardMapping(params)); bad != "" {
-			log.Printf("  zen responses-native stream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-			})
-			return false
-		}
-		emitChatAsSSE(w, chat, usageFn)
+		// 真流式：原生 responses SSE 增量转 chat SSE（2026-12-06 审计 S3），
+		// 不聚合、不前置守卫——与 /v1/messages 原生真流式同语义。还原出口
+		//（restoreWriter/textCallGW 包裹层）对增量 chunk 照常生效。
+		streamChatFromResponses(w, resp.Body, zm.ID, params, usedKey)
 		return true
 	}
 	// 非流式客户端：上游已强制 stream=true，resp.Body 是原生 responses SSE，
@@ -1460,6 +1466,10 @@ type anthropicReq struct {
 	Stop        json.RawMessage `json:"stop_sequences,omitempty"`
 	Tools       json.RawMessage `json:"tools,omitempty"`
 	ToolChoice  json.RawMessage `json:"tool_choice,omitempty"`
+	// Thinking extended thinking 请求（2026-12-06 审计 S2 落地，用户定）：
+	// {"type":"enabled","budget_tokens":N}——此前被静默丢弃，直连客户端开
+	// extended thinking 上游不进推理模式。映射为 reasoning_effort 档位透传。
+	Thinking json.RawMessage `json:"thinking,omitempty"`
 }
 
 func loadOverrideContent() string {
@@ -1526,6 +1536,32 @@ func anthropicToolsToOpenAI(tools []any) []any {
 	return out
 }
 
+// reasoningEffortFromThinking Anthropic thinking.budget_tokens → 网关 effort
+// 档位。档位界线取各推理系模型常见的预算分档（<2k 轻量 / <8k 标准 / <16k 深
+// 度 / ≥16k 极深）；disabled/空/非数字一律返回 ""（不透传，维持按模型默认）。
+func reasoningEffortFromThinking(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var t struct {
+		Type         string `json:"type"`
+		BudgetTokens int64  `json:"budget_tokens"`
+	}
+	if err := json.Unmarshal(raw, &t); err != nil || t.Type != "enabled" || t.BudgetTokens <= 0 {
+		return ""
+	}
+	switch {
+	case t.BudgetTokens < 2048:
+		return "low"
+	case t.BudgetTokens < 8192:
+		return "medium"
+	case t.BudgetTokens < 16384:
+		return "high"
+	default:
+		return "xhigh"
+	}
+}
+
 func anthropicToOpenAI(req anthropicReq) map[string]any {
 	openAI := map[string]any{
 		"model":      req.Model,
@@ -1544,6 +1580,12 @@ func anthropicToOpenAI(req anthropicReq) map[string]any {
 	// 依赖停止序列的 Agent 生成失控
 	if len(req.Stop) > 0 && string(req.Stop) != "null" {
 		openAI["stop"] = json.RawMessage(req.Stop)
+	}
+	// thinking → reasoning_effort（2026-12-06 审计 S2，用户定）：budget_tokens
+	// 分四档映射到网关 effort 词汇（与 CLINE_FORCE_STREAM 无关，纯请求语义）。
+	// 映射点只在这里一处——流式/非流式共用 anthropicToOpenAI。
+	if eff := reasoningEffortFromThinking(req.Thinking); eff != "" {
+		openAI["reasoning_effort"] = eff
 	}
 	// Convert Anthropic tools to OpenAI format
 	if req.Tools != nil {
@@ -2194,6 +2236,8 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// 文本工具调用还原（2026-12-06 审计 S1）：先于方言转换。
+		repairAggregatedTextToolCalls(out, openAIReq, nil, req.Model)
 		anthropicResp := openAIToAnthropic(out)
 		if tc, ok := getNested(out, "choices", 0, "message", "tool_calls").([]any); ok && len(tc) > 0 {
 			anthropicResp["stop_reason"] = "tool_use"
@@ -2228,6 +2272,8 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// 文本工具调用还原（2026-12-06 审计 S1）：先于方言转换。
+	repairAggregatedTextToolCalls(out, openAIReq, nil, req.Model)
 	anthropicResp := openAIToAnthropic(out)
 
 	if tc, ok := getNested(out, "choices", 0, "message", "tool_calls").([]any); ok && len(tc) > 0 {
@@ -2249,6 +2295,10 @@ func finishZenAnthropicNonStream(w http.ResponseWriter, chat map[string]any, ope
 		})
 		return
 	}
+	// 文本工具调用还原（2026-12-06 审计 S1）：zen DSML 块带出站假名，
+	// 名单同时收录假名形态（与 guard 同口径），还原出口再由
+	// toolrename.NewRestoreWriter 去假名。
+	repairAggregatedTextToolCalls(chat, openAIReq, zenGuardMapping(openAIReq), zm.ID)
 	chat["model"] = zm.ID
 	chat = normalizeOpenAIResponse(chat)
 	truncateAtStopSequences(chat, stopSequencesFrom(openAIReq))
@@ -2439,6 +2489,8 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		})
 		return
 	}
+	// 文本工具调用还原（2026-12-06 审计 S1）：先于方言转换。
+	repairAggregatedTextToolCalls(chatOut, openAIReq, zenGuardMapping(openAIReq), zm.ID)
 	anthropicResp := openAIToAnthropic(chatOut)
 	if tc, ok := getNested(chatOut, "choices", 0, "message", "tool_calls").([]any); ok && len(tc) > 0 {
 		anthropicResp["stop_reason"] = "tool_use"
@@ -2461,6 +2513,14 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		out = normalizeOpenAIResponse(out)
 		// 非流式回退仍需网关侧 stop 兜底（与其余非流式出口一致）
 		truncateAtStopSequences(out, stops)
+		// 文本工具调用还原（2026-12-06 审计 S1）：回退点没有出站请求，
+		// 名单取 toolSchemas 键（入站真名；改名平台的假名形态此处不覆盖，
+		// 与 guard 的 ren=nil 口径一致）。
+		allowed := make(map[string]bool, len(toolSchemas))
+		for n := range toolSchemas {
+			allowed[n] = true
+		}
+		repairTextToolCallsAllowed(out, allowed, modelName)
 		anthropicResp := openAIToAnthropic(out)
 		writeJSON(w, http.StatusOK, anthropicResp)
 		return
