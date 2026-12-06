@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/panel"
 	"afree-proxy/internal/traework"
@@ -121,727 +123,552 @@ type misakanoAccountRow struct {
 	CheckinOK    bool   `json:"checkin_ok,omitempty"`
 }
 
-// ---- traework ----
+// ---- 平台差异表（2026-12-06 抽象重构 B2 收敛）----
 
-func handleTraeworkAccounts(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
+// misakanoPlatform 九组管理面 handler 的平台差异表。tw/xh 引擎池逐字同构
+// （Pool.List/Status/Enable/Remove + AuthByUID 持锁改名）；loomy vendor
+// Account 模型不同（Pool.All/Get、Enabled/Remark 委托域包、delete 预校验+
+// 先清绑定、config 无 maxOnly）——真差异留在闭包里，合并的是 HTTP 模式。
+type misakanoPlatform struct {
+	display    string   // 503 文案平台名（"TraeWork" 大写 T 是排障契约）
+	idMissing  string   // id 缺失文案（"uid is required"/"name is required"）
+	idJSON     string   // JSON body id 字段名（"uid"/"name"——loomy 真差异）
+	idsMissing string   // id+enabled 缺失文案
+	quickKeys  []string // config-update 快捷键（stripMisakanoQuickKeys 参数）
+	hasMaxOnly bool     // traework 独有（config 响应多 maxOnly 键）
+
+	sub           func() bool                        // 子系统就绪检查
+	listRows      func() ([]misakanoAccountRow, int) // 前提：sub()==true
+	routable      func() int
+	setRouting    func(id string, enabled bool)
+	setRoutingAll func(enabled bool) int
+	exists        func(id string) bool
+	setEnabled    func(id string, enabled bool) bool
+	setNickname   func(id, nick string) bool
+	setProxy      func(id, main, backup string) error
+	deleteAcct    func(id string) bool
+	configData    func() map[string]any
+	savePatch     func(raw []byte) ([]string, error)
+	setUseProxies func(v *bool)
+	setMaxOnly    func(v bool) // nil = 无 maxOnly（xhx/loomy）
+	// enableNickNoSub loomy enable/nickname 无 503 闸（真差异）：域包
+	// SetAccountEnabled/SetAccountRemark 内部自查 Current()==nil→false→404。
+	// tw/xh 的 Pool.Enable/AuthByUID 会 panic on nil，必须先过 503 闸。
+	enableNickNoSub bool
+}
+
+var misakanoFamily = map[string]*misakanoPlatform{
+	"traework": misakanoTraeworkAdapter(),
+	"xhxwork":  misakanoXhxworkAdapter(),
+	"loomy":    misakanoLoomyAdapter(),
+}
+
+// misakanoFillRow 行公共后处理：今日/累计 token + 最近使用 + per-账号绑定。
+// bindings/usages 类型在 B1/B4 收敛后跨平台统一（exitpool.Binding / kit.UsageRow）。
+func misakanoFillRow(row *misakanoAccountRow, id string,
+	bindings map[string]exitpool.Binding, usages map[string]kit.UsageRow) {
+	if u, ok := usages[id]; ok {
+		row.TokensToday, row.TokensTotal = u.Today, u.Total
+		if !u.LastUsed.IsZero() {
+			row.LastUsed = u.LastUsed.Format(time.RFC3339)
+		}
 	}
-	bindings := traework.TraeworkProxyBindingsSnapshot()
-	usages := traework.AccountUsage()
-	rows := make([]misakanoAccountRow, 0, 16)
-	for _, st := range s.Pool.List() {
-		row := misakanoAccountRow{
-			ID:         st.UID,
-			Nickname:   st.Nickname,
-			Disabled:   st.Disabled,
-			Cooling:    st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
-			Routing:    traework.RoutingEnabled(st.UID),
-			Detail:     st,
-			CheckinDay: st.CheckinDay,
-			CheckinOK:  st.CheckinOK,
-		}
-		if st.Cooling && !st.Until.IsZero() {
-			row.CoolingUntil = st.Until.Format(time.RFC3339)
-		}
-		if u, ok := usages[st.UID]; ok {
-			row.TokensToday, row.TokensTotal = u.Today, u.Total
-			if !u.LastUsed.IsZero() {
-				row.LastUsed = u.LastUsed.Format(time.RFC3339)
+	if b, bound := bindings[id]; bound && (b.Main != "" || b.Backup != "") {
+		row.ProxyMain = b.Main
+		row.ProxyBackup = b.Backup
+	}
+}
+func misakanoTraeworkAdapter() *misakanoPlatform {
+	return &misakanoPlatform{
+		display: "TraeWork", idJSON: "uid", idMissing: "uid is required", idsMissing: "uid and enabled are required",
+		quickKeys: []string{"maxOnly", "useProxies"}, hasMaxOnly: true,
+		sub:           func() bool { return traework.Current() != nil },
+		routable:      traework.RoutableCount,
+		setRouting:    traework.SetRoutingEnabled,
+		setRoutingAll: traework.SetRoutingAll,
+		setUseProxies: traework.SetUseProxies,
+		setMaxOnly:    traework.SetMaxOnly,
+		listRows: func() ([]misakanoAccountRow, int) {
+			s := traework.Current()
+			bindings := traework.TraeworkProxyBindingsSnapshot()
+			usages := traework.AccountUsage()
+			rows := make([]misakanoAccountRow, 0, 16)
+			for _, st := range s.Pool.List() {
+				row := misakanoAccountRow{
+					ID: st.UID, Nickname: st.Nickname,
+					Disabled:   st.Disabled,
+					Cooling:    st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
+					Routing:    traework.RoutingEnabled(st.UID),
+					Detail:     st,
+					CheckinDay: st.CheckinDay, CheckinOK: st.CheckinOK,
+				}
+				if st.Cooling && !st.Until.IsZero() {
+					row.CoolingUntil = st.Until.Format(time.RFC3339)
+				}
+				misakanoFillRow(&row, st.UID, bindings, usages)
+				rows = append(rows, row)
 			}
-		}
-		if b, bound := bindings[st.UID]; bound && (b.Main != "" || b.Backup != "") {
-			row.ProxyMain = b.Main
-			row.ProxyBackup = b.Backup
-		}
-		rows = append(rows, row)
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
-		"accounts": rows,
-		"routable": traework.RoutableCount(),
-	}})
-}
-
-func handleTraeworkRouting(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		UID     string `json:"uid"`
-		Enabled *bool  `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
-		return
-	}
-	traework.SetRoutingEnabled(body.UID, *body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-// handleTraeworkAccountEnable 账号总开关（与反代开关分离：关 = 账号不存在，
-// 签到/保活等维护任务与选号一起停；开 = 恢复）。vendor 池状态机自带落盘。
-func handleTraeworkAccountEnable(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
-	}
-	var body struct {
-		UID     string `json:"uid"`
-		Enabled *bool  `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
-		return
-	}
-	if *body.Enabled {
-		if !s.Pool.Enable(body.UID) {
-			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-			return
-		}
-	} else {
-		if _, ok := s.Pool.Status(body.UID); !ok {
-			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-			return
-		}
-		s.Pool.Disable(body.UID, "disabled from afree panel")
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-// handleTraeworkAccountNickname 账号备注（存 auth 文件 account.nickname）：
-// 面板展示名，不参与选号/计费/鉴权。空串 = 清除，显示回落 uid。
-func handleTraeworkAccountNickname(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
-	}
-	var body struct {
-		UID      string `json:"uid"`
-		Nickname string `json:"nickname"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
-		return
-	}
-	nick := strings.TrimSpace(body.Nickname)
-	if len([]rune(nick)) > 64 {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
-		return
-	}
-	a := s.Pool.AuthByUID(body.UID)
-	if a == nil {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	a.Lock()
-	a.Nickname = nick
-	a.Unlock()
-	if err := a.SaveAtomic(); err != nil {
-		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "save credential: " + err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-// handleTraeworkProxy 保存/清除单账号出口绑定(2026-12-02 L2,wb 同款):
-// main/backup 空串对 = 清除绑定;direct = 显式直连哨兵;其余 = 池内备注名。
-func handleTraeworkProxy(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
-	}
-	var body struct {
-		UID    string `json:"uid"`
-		Main   string `json:"main"`
-		Backup string `json:"backup"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
-		return
-	}
-	if _, ok := s.Pool.Status(body.UID); !ok {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	if err := traework.SetTraeworkProxyBinding(body.UID, body.Main, body.Backup); err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-func handleTraeworkRoutingAll(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
-		return
-	}
-	n := traework.SetRoutingAll(*body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
-}
-
-func handleTraeworkDelete(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
-	}
-	var body struct {
-		UID string `json:"uid"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
-		return
-	}
-	if _, ok := s.Pool.Remove(body.UID); !ok {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	_ = traework.SetTraeworkProxyBinding(body.UID, "", "") // 删除账号同步清出口绑定(2026-12-02 L2)
-	// 凭据文件落盘（auths/ 里删文件；引擎 Save 由 flusher 兜底，这里显式触发）。
-	_ = os.Remove(traework.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
-		"config":     s.Cfg,
-		"routable":   traework.RoutableCount(),
-		"accounts":   len(s.Pool.List()),
-		"useProxies": traework.UseProxies(),
-		"maxOnly":    traework.MaxOnlyEnabled(),
-	}})
-}
-
-// stripMisakanoQuickKeys 从补丁体剔除平台快捷开关键（S11，2026-12-06）：
-// 快捷键（maxOnly/useProxies）应用后，剩余字段仍应透传引擎保存——此前含
-// 快捷键的 body 直接短路返回，其余字段静默丢弃（API 直调有坑；前端只发
-// 单键所以日常未触发）。
-func stripMisakanoQuickKeys(raw []byte, keys ...string) []byte {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
-		return nil
-	}
-	for _, k := range keys {
-		delete(m, k)
-	}
-	if len(m) == 0 {
-		return nil
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return nil
-	}
-	return out
-}
-
-func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
-	s := traework.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "TraeWork subsystem unavailable"})
-		return
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
-		return
-	}
-	// 两种形态：{"useProxies": bool} / {"maxOnly": bool}（平台开关快捷保存）
-	// 或整份引擎 config 补丁。
-	var probe struct {
-		UseProxies *bool `json:"useProxies"`
-		MaxOnly    *bool `json:"maxOnly"`
-	}
-	_ = json.Unmarshal(raw, &probe)
-	responded := false
-	if probe.MaxOnly != nil {
-		// 模型目录「筛选Max模型」（2026-12-03）：落平台意志文件 trae-config.json，
-		// 目录与请求闸由 gateway 侧同源过滤，无需重启。
-		traework.SetMaxOnly(*probe.MaxOnly)
-		responded = true
-	}
-	if probe.UseProxies != nil {
-		traework.SetUseProxies(probe.UseProxies)
-		responded = true
-	}
-	// S11：快捷键应用后剩余字段继续透传引擎（不再短路丢弃）。
-	if rest := stripMisakanoQuickKeys(raw, "maxOnly", "useProxies"); rest != nil {
-		raw = rest
-	} else {
-		if responded {
-			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-		}
-		return
-	}
-	restart, err := traework.SaveConfigPatch(raw)
-	if err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
-}
-
-// ---- xhxwork（与 traework 同构）----
-
-func handleXhxworkAccounts(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
-	}
-	bindings := xhxwork.XhxworkProxyBindingsSnapshot()
-	usages := xhxwork.AccountUsage()
-	rows := make([]misakanoAccountRow, 0, 16)
-	for _, st := range s.Pool.List() {
-		row := misakanoAccountRow{
-			ID:         st.UID,
-			Nickname:   st.Nickname,
-			Disabled:   st.Disabled,
-			Cooling:    st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
-			Routing:    xhxwork.RoutingEnabled(st.UID),
-			Detail:     st,
-			CheckinDay: st.CheckinDay,
-			CheckinOK:  st.CheckinOK,
-		}
-		if st.Cooling && !st.Until.IsZero() {
-			row.CoolingUntil = st.Until.Format(time.RFC3339)
-		}
-		if u, ok := usages[st.UID]; ok {
-			row.TokensToday, row.TokensTotal = u.Today, u.Total
-			if !u.LastUsed.IsZero() {
-				row.LastUsed = u.LastUsed.Format(time.RFC3339)
+			return rows, traework.RoutableCount()
+		},
+		exists: func(id string) bool {
+			_, ok := traework.Current().Pool.Status(id)
+			return ok
+		},
+		setEnabled: func(id string, enabled bool) bool {
+			s := traework.Current()
+			if enabled {
+				return s.Pool.Enable(id)
 			}
-		}
-		if b, bound := bindings[st.UID]; bound && (b.Main != "" || b.Backup != "") {
-			row.ProxyMain = b.Main
-			row.ProxyBackup = b.Backup
-		}
-		rows = append(rows, row)
+			if _, ok := s.Pool.Status(id); !ok {
+				return false
+			}
+			s.Pool.Disable(id, "disabled from afree panel")
+			return true
+		},
+		setNickname: func(id, nick string) bool {
+			a := traework.Current().Pool.AuthByUID(id)
+			if a == nil {
+				return false
+			}
+			a.Lock()
+			a.Nickname = nick
+			a.Unlock()
+			return a.SaveAtomic() == nil
+		},
+		setProxy: func(id, main, backup string) error {
+			return traework.SetTraeworkProxyBinding(id, main, backup)
+		},
+		deleteAcct: func(id string) bool {
+			s := traework.Current()
+			if _, ok := s.Pool.Remove(id); !ok {
+				return false
+			}
+			_ = traework.SetTraeworkProxyBinding(id, "", "")
+			_ = os.Remove(traework.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + id + ".json")
+			return true
+		},
+		configData: func() map[string]any {
+			s := traework.Current()
+			return map[string]any{
+				"config": s.Cfg, "routable": traework.RoutableCount(),
+				"accounts": len(s.Pool.List()), "useProxies": traework.UseProxies(),
+				"maxOnly": traework.MaxOnlyEnabled(),
+			}
+		},
+		savePatch: func(raw []byte) ([]string, error) {
+			return traework.SaveConfigPatch(raw)
+		},
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
-		"accounts": rows,
-		"routable": xhxwork.RoutableCount(),
-	}})
 }
 
-func handleXhxworkRouting(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		UID     string `json:"uid"`
-		Enabled *bool  `json:"enabled"`
+func misakanoXhxworkAdapter() *misakanoPlatform {
+	a := misakanoTraeworkAdapter()
+	// xhxwork 与 traework 引擎池逐字同构（Pool.List/Status/Enable/Remove +
+	// AuthByUID 持锁改名），仅域名与错误文案不同——直接替换标识符。
+	a.display = "xhxwork"
+	a.hasMaxOnly = false
+	a.setMaxOnly = nil
+	a.sub = func() bool { return xhxwork.Current() != nil }
+	a.routable = xhxwork.RoutableCount
+	a.setRouting = xhxwork.SetRoutingEnabled
+	a.setRoutingAll = xhxwork.SetRoutingAll
+	a.setUseProxies = xhxwork.SetUseProxies
+	a.listRows = func() ([]misakanoAccountRow, int) {
+		s := xhxwork.Current()
+		bindings := xhxwork.XhxworkProxyBindingsSnapshot()
+		usages := xhxwork.AccountUsage()
+		rows := make([]misakanoAccountRow, 0, 16)
+		for _, st := range s.Pool.List() {
+			row := misakanoAccountRow{
+				ID: st.UID, Nickname: st.Nickname,
+				Disabled:   st.Disabled,
+				Cooling:    st.Cooling || st.ErrCount >= 3 || st.Degraded > 0,
+				Routing:    xhxwork.RoutingEnabled(st.UID),
+				Detail:     st,
+				CheckinDay: st.CheckinDay, CheckinOK: st.CheckinOK,
+			}
+			if st.Cooling && !st.Until.IsZero() {
+				row.CoolingUntil = st.Until.Format(time.RFC3339)
+			}
+			misakanoFillRow(&row, st.UID, bindings, usages)
+			rows = append(rows, row)
+		}
+		return rows, xhxwork.RoutableCount()
 	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
-		return
+	a.exists = func(id string) bool {
+		_, ok := xhxwork.Current().Pool.Status(id)
+		return ok
 	}
-	xhxwork.SetRoutingEnabled(body.UID, *body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+	a.setEnabled = func(id string, enabled bool) bool {
+		s := xhxwork.Current()
+		if enabled {
+			return s.Pool.Enable(id)
+		}
+		if _, ok := s.Pool.Status(id); !ok {
+			return false
+		}
+		s.Pool.Disable(id, "disabled from afree panel")
+		return true
+	}
+	a.setNickname = func(id, nick string) bool {
+		a := xhxwork.Current().Pool.AuthByUID(id)
+		if a == nil {
+			return false
+		}
+		a.Lock()
+		a.Nickname = nick
+		a.Unlock()
+		return a.SaveAtomic() == nil
+	}
+	a.setProxy = func(id, main, backup string) error {
+		return xhxwork.SetXhxworkProxyBinding(id, main, backup)
+	}
+	a.deleteAcct = func(id string) bool {
+		s := xhxwork.Current()
+		if _, ok := s.Pool.Remove(id); !ok {
+			return false
+		}
+		_ = xhxwork.SetXhxworkProxyBinding(id, "", "")
+		_ = os.Remove(xhxwork.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + id + ".json")
+		return true
+	}
+	a.configData = func() map[string]any {
+		s := xhxwork.Current()
+		return map[string]any{
+			"config": s.Cfg, "routable": xhxwork.RoutableCount(),
+			"accounts": len(s.Pool.List()), "useProxies": xhxwork.UseProxies(),
+		}
+	}
+	a.savePatch = func(raw []byte) ([]string, error) {
+		return xhxwork.SaveConfigPatch(raw)
+	}
+	return a
 }
 
-// handleXhxworkAccountEnable 账号总开关（与 traework 同构）。
-func handleXhxworkAccountEnable(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
+func misakanoLoomyAdapter() *misakanoPlatform {
+	return &misakanoPlatform{
+		display: "loomy", idJSON: "name", idMissing: "name is required", idsMissing: "name and enabled are required",
+		quickKeys: []string{"useProxies"}, hasMaxOnly: false,
+		enableNickNoSub: true,
+		sub:             func() bool { return loomy.Current() != nil },
+		routable:        loomy.RoutableCount,
+		setRouting:      loomy.SetRoutingEnabled,
+		setRoutingAll:   loomy.SetRoutingAll,
+		setUseProxies:   loomy.SetUseProxies,
+		listRows: func() ([]misakanoAccountRow, int) {
+			s := loomy.Current()
+			bindings := loomy.LoomyProxyBindingsSnapshot()
+			usages := loomy.AccountUsage()
+			rows := make([]misakanoAccountRow, 0, 16)
+			for _, a := range s.Pool.All() {
+				// 积分口径与 vendor 面板一致：available = 当前可用总额（缺失回落
+				// balance）；realm 恒 cn（引擎只有国内站）。
+				detail := map[string]any{"realm": "cn", "credit_unit": "points"}
+				if a.Available != nil {
+					detail["credits"] = *a.Available
+				} else if a.Balance != nil {
+					detail["credits"] = *a.Balance
+				}
+				checkinDone := a.CheckinDone()
+				detail["checkin_done"] = checkinDone
+				row := misakanoAccountRow{
+					ID: a.Name, Nickname: a.Remark,
+					Disabled: !a.Enabled, Cooling: a.Paused,
+					Routing: loomy.RoutingEnabled(a.Name),
+					Detail:  detail,
+				}
+				if checkinDone {
+					row.CheckinDay = time.Now().Format("2006-01-02")
+					row.CheckinOK = true
+				}
+				misakanoFillRow(&row, a.Name, bindings, usages)
+				rows = append(rows, row)
+			}
+			return rows, loomy.RoutableCount()
+		},
+		exists: func(id string) bool {
+			return loomy.Current().Pool.Get(id) != nil
+		},
+		setEnabled:  loomy.SetAccountEnabled,
+		setNickname: loomy.SetAccountRemark,
+		setProxy: func(id, main, backup string) error {
+			return loomy.SetLoomyProxyBinding(id, main, backup)
+		},
+		deleteAcct: func(id string) bool {
+			s := loomy.Current()
+			// 先校验池成员再删：vendor Remove 无返回值，未命中也 200 会把任意
+			// 输入当成功；同时把凭据文件名约束到池内既有名（防路径段注入逃出
+			// auths 目录，2026-12-02 审计修复）。必须在 Pool.Remove 之前清绑定。
+			if s.Pool.Get(id) == nil {
+				return false
+			}
+			_ = loomy.SetLoomyProxyBinding(id, "", "")
+			s.Pool.Remove(id)
+			_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", id+".json"))
+			return true
+		},
+		configData: func() map[string]any {
+			s := loomy.Current()
+			return map[string]any{
+				"config": s.Cfg, "routable": loomy.RoutableCount(),
+				"accounts": s.Pool.Count(), "useProxies": loomy.UseProxies(),
+			}
+		},
+		savePatch: func(raw []byte) ([]string, error) {
+			return loomy.SaveConfigPatch(raw)
+		},
 	}
-	var body struct {
-		UID     string `json:"uid"`
-		Enabled *bool  `json:"enabled"`
+}
+
+// ---- 9 组泛型 handler（模式收敛，平台差异见 misakanoPlatform） ----
+
+// misakanoParseIDEnabled 解析 {idField: "...", enabled: bool} 请求体。
+// idField 由平台表给出（"uid"/"name"——loomy 真差异）。
+func misakanoParseIDEnabled(r *http.Request, idJSON string) (id string, enabled bool, ok bool) {
+	var body map[string]any
+	if err := readJSONBody(r, &body); err != nil {
+		return "", false, false
 	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid and enabled are required"})
-		return
+	id, _ = body[idJSON].(string)
+	ena, hasEna := body["enabled"].(bool)
+	if !hasEna || id == "" {
+		return "", false, false
 	}
-	if *body.Enabled {
-		if !s.Pool.Enable(body.UID) {
+	return id, ena, true
+}
+
+// misakanoParseIDNick 解析 {idField: "...", nickname: "..."} 请求体。
+func misakanoParseIDNick(r *http.Request, idJSON string) (id, nick string, ok bool) {
+	var body map[string]any
+	if err := readJSONBody(r, &body); err != nil {
+		return "", "", false
+	}
+	id, _ = body[idJSON].(string)
+	if id == "" {
+		return "", "", false
+	}
+	nick, _ = body["nickname"].(string)
+	return id, nick, true
+}
+
+func misakanoRequireSub(w http.ResponseWriter, p *misakanoPlatform) bool {
+	if p.sub() {
+		return true
+	}
+	writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: p.display + " subsystem unavailable"})
+	return false
+}
+
+func misakanoAccountsHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !misakanoRequireSub(w, p) {
+			return
+		}
+		rows, routable := p.listRows()
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"accounts": rows, "routable": routable}})
+	}
+}
+
+func misakanoRoutingHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, enabled, ok := misakanoParseIDEnabled(r, p.idJSON)
+		if !ok {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idsMissing})
+			return
+		}
+		p.setRouting(id, enabled)
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+	}
+}
+
+func misakanoEnableHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !p.enableNickNoSub && !misakanoRequireSub(w, p) {
+			return
+		}
+		id, enabled, ok := misakanoParseIDEnabled(r, p.idJSON)
+		if !ok {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idsMissing})
+			return
+		}
+		if !p.setEnabled(id, enabled) {
 			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 			return
 		}
-	} else {
-		if _, ok := s.Pool.Status(body.UID); !ok {
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+	}
+}
+
+func misakanoNicknameHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !p.enableNickNoSub && !misakanoRequireSub(w, p) {
+			return
+		}
+		id, nick, ok := misakanoParseIDNick(r, p.idJSON)
+		if !ok {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idMissing})
+			return
+		}
+		nick = strings.TrimSpace(nick)
+		if len([]rune(nick)) > 64 {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
+			return
+		}
+		if !p.setNickname(id, nick) {
 			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
 			return
 		}
-		s.Pool.Disable(body.UID, "disabled from afree panel")
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
-// handleXhxworkAccountNickname 账号备注（与 traework 同构）。
-func handleXhxworkAccountNickname(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
+func misakanoProxyHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !misakanoRequireSub(w, p) {
+			return
+		}
+		var bodyMap map[string]any
+		if err := readJSONBody(r, &bodyMap); err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idMissing})
+			return
+		}
+		id, _ := bodyMap[p.idJSON].(string)
+		if id == "" {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idMissing})
+			return
+		}
+		if !p.exists(id) {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+			return
+		}
+		main, _ := bodyMap["main"].(string)
+		backup, _ := bodyMap["backup"].(string)
+		if err := p.setProxy(id, main, backup); err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+			return
+		}
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 	}
-	var body struct {
-		UID      string `json:"uid"`
-		Nickname string `json:"nickname"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
-		return
-	}
-	nick := strings.TrimSpace(body.Nickname)
-	if len([]rune(nick)) > 64 {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
-		return
-	}
-	a := s.Pool.AuthByUID(body.UID)
-	if a == nil {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	a.Lock()
-	a.Nickname = nick
-	a.Unlock()
-	if err := a.SaveAtomic(); err != nil {
-		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "save credential: " + err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
-// handleXhxworkProxy 保存/清除单账号出口绑定(2026-12-02 L2b,traework 同构)。
-func handleXhxworkProxy(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
+func misakanoRoutingAllHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
+			return
+		}
+		n := p.setRoutingAll(*body.Enabled)
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
 	}
-	var body struct {
-		UID    string `json:"uid"`
-		Main   string `json:"main"`
-		Backup string `json:"backup"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
-		return
-	}
-	if _, ok := s.Pool.Status(body.UID); !ok {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	if err := xhxwork.SetXhxworkProxyBinding(body.UID, body.Main, body.Backup); err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
-func handleXhxworkRoutingAll(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Enabled *bool `json:"enabled"`
+func misakanoDeleteHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !misakanoRequireSub(w, p) {
+			return
+		}
+		var bodyMap map[string]any
+		if err := readJSONBody(r, &bodyMap); err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idMissing})
+			return
+		}
+		id, _ := bodyMap[p.idJSON].(string)
+		if id == "" {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idMissing})
+			return
+		}
+		if !p.deleteAcct(id) {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
+			return
+		}
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
-		return
-	}
-	n := xhxwork.SetRoutingAll(*body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
 }
 
-func handleXhxworkDelete(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
+func misakanoConfigHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !misakanoRequireSub(w, p) {
+			return
+		}
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: p.configData()})
 	}
-	var body struct {
-		UID string `json:"uid"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.UID == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "uid is required"})
-		return
-	}
-	if _, ok := s.Pool.Remove(body.UID); !ok {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	_ = xhxwork.SetXhxworkProxyBinding(body.UID, "", "") // 删除账号同步清出口绑定(2026-12-02 L2b)
-	_ = os.Remove(xhxwork.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + body.UID + ".json")
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 }
 
-func handleXhxworkConfig(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
-		"config":     s.Cfg,
-		"routable":   xhxwork.RoutableCount(),
-		"accounts":   len(s.Pool.List()),
-		"useProxies": xhxwork.UseProxies(),
-	}})
-}
-
-func handleXhxworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
-	s := xhxwork.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "xhxwork subsystem unavailable"})
-		return
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
-		return
-	}
-	var probe struct {
-		UseProxies *bool `json:"useProxies"`
-	}
-	_ = json.Unmarshal(raw, &probe)
-	if probe.UseProxies != nil {
-		xhxwork.SetUseProxies(probe.UseProxies)
-	}
-	if rest := stripMisakanoQuickKeys(raw, "useProxies"); rest != nil {
-		raw = rest
-	} else {
+func misakanoConfigUpdateHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !misakanoRequireSub(w, p) {
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
+			return
+		}
+		var probe struct {
+			UseProxies *bool `json:"useProxies"`
+			MaxOnly    *bool `json:"maxOnly"`
+		}
+		_ = json.Unmarshal(raw, &probe)
+		responded := false
 		if probe.UseProxies != nil {
-			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+			p.setUseProxies(probe.UseProxies)
+			responded = true
 		}
-		return
-	}
-	restart, err := xhxwork.SaveConfigPatch(raw)
-	if err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
-}
-
-// ---- loomy ----
-
-func handleLoomyAccounts(w http.ResponseWriter, r *http.Request) {
-	s := loomy.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
-		return
-	}
-	bindings := loomy.LoomyProxyBindingsSnapshot()
-	usages := loomy.AccountUsage()
-	rows := make([]misakanoAccountRow, 0, 16)
-	for _, a := range s.Pool.All() {
-		// 积分口径与 vendor 面板一致：available = 当前可用总额（缺失回落 balance）；
-		// realm 恒 cn（引擎只有国内站）。此前 loomy 行不带 detail/绑定，保存后
-		// 重拉账号表读回空值，界面表现为"改代理/昵称丢失"（2026-12-02）。
-		detail := map[string]any{"realm": "cn", "credit_unit": "points"}
-		if a.Available != nil {
-			detail["credits"] = *a.Available
-		} else if a.Balance != nil {
-			detail["credits"] = *a.Balance
+		if p.setMaxOnly != nil && probe.MaxOnly != nil {
+			p.setMaxOnly(*probe.MaxOnly)
+			responded = true
 		}
-		checkinDone := a.CheckinDone()
-		detail["checkin_done"] = checkinDone
-		row := misakanoAccountRow{
-			ID:       a.Name,
-			Nickname: a.Remark,
-			Disabled: !a.Enabled,
-			Cooling:  a.Paused,
-			Routing:  loomy.RoutingEnabled(a.Name),
-			Detail:   detail,
-		}
-		if checkinDone {
-			row.CheckinDay = time.Now().Format("2006-01-02")
-			row.CheckinOK = true
-		}
-		if u, ok := usages[a.Name]; ok {
-			row.TokensToday, row.TokensTotal = u.Today, u.Total
-			if !u.LastUsed.IsZero() {
-				row.LastUsed = u.LastUsed.Format(time.RFC3339)
+		if rest := stripMisakanoQuickKeys(raw, p.quickKeys...); rest != nil {
+			raw = rest
+		} else {
+			if responded {
+				writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 			}
+			return
 		}
-		if b, bound := bindings[a.Name]; bound && (b.Main != "" || b.Backup != "") {
-			row.ProxyMain = b.Main
-			row.ProxyBackup = b.Backup
+		restart, err := p.savePatch(raw)
+		if err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+			return
 		}
-		rows = append(rows, row)
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
 	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
-		"accounts": rows,
-		"routable": loomy.RoutableCount(),
-	}})
 }
 
-func handleLoomyRouting(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name    string `json:"name"`
-		Enabled *bool  `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.Name == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name and enabled are required"})
-		return
-	}
-	loomy.SetRoutingEnabled(body.Name, *body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
+// ---- 27 个命名 handler（audit 方向 A 兼容 + admin.go/测试引用点不变） ----
 
-// handleLoomyAccountEnable 账号总开关（vendor Account.Enabled；落 auths 文件）。
-func handleLoomyAccountEnable(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name    string `json:"name"`
-		Enabled *bool  `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil || body.Name == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name and enabled are required"})
-		return
-	}
-	if !loomy.SetAccountEnabled(body.Name, *body.Enabled) {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-// handleLoomyAccountNickname 账号备注（vendor Account.Remark，落 auths 文件）。
-func handleLoomyAccountNickname(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name     string `json:"name"`
-		Nickname string `json:"nickname"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Name == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
-		return
-	}
-	nick := strings.TrimSpace(body.Nickname)
-	if len([]rune(nick)) > 64 {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "nickname too long (max 64)"})
-		return
-	}
-	if !loomy.SetAccountRemark(body.Name, nick) {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-// handleLoomyProxy 保存/清除单账号出口绑定(2026-12-02 L2c,name 键)。
-func handleLoomyProxy(w http.ResponseWriter, r *http.Request) {
-	s := loomy.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
-		return
-	}
-	var body struct {
-		Name   string `json:"name"`
-		Main   string `json:"main"`
-		Backup string `json:"backup"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Name == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
-		return
-	}
-	if s.Pool.Get(body.Name) == nil {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	if err := loomy.SetLoomyProxyBinding(body.Name, body.Main, body.Backup); err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-func handleLoomyRoutingAll(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Enabled == nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "enabled is required"})
-		return
-	}
-	n := loomy.SetRoutingAll(*body.Enabled)
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"updated": n}})
-}
-
-func handleLoomyDelete(w http.ResponseWriter, r *http.Request) {
-	s := loomy.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
-		return
-	}
-	var body struct {
-		Name string `json:"name"`
-	}
-	if err := readJSONBody(r, &body); err != nil || body.Name == "" {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "name is required"})
-		return
-	}
-	// 先校验池成员再删：vendor Remove 无返回值，未命中也 200 会把任意输入当
-	// 成功；同时把凭据文件名约束到池内既有名（防路径段注入逃出 auths 目录，
-	// 2026-12-02 审计修复）。traework/xhxwork 版经 Pool.Remove 的 ok 判定同效。
-	if s.Pool.Get(body.Name) == nil {
-		writeAPI(w, http.StatusNotFound, apiResponse{Error: "account not found"})
-		return
-	}
-	// 删除账号同步清出口绑定（traework/xhxwork 已有；loomy 此前漏了，
-	// 绑定表按账号名残留）。必须在 Pool.Remove 之前清——清空绑定要过
-	// ValidateBinding 与 SaveLmProxyBindingsLocked，与池成员无关但语义上
-	// 先清更安全。
-	_ = loomy.SetLoomyProxyBinding(body.Name, "", "")
-	s.Pool.Remove(body.Name)
-	_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", body.Name+".json"))
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-}
-
-func handleLoomyConfig(w http.ResponseWriter, r *http.Request) {
-	s := loomy.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
-		return
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
-		"config":     s.Cfg,
-		"routable":   loomy.RoutableCount(),
-		"accounts":   s.Pool.Count(),
-		"useProxies": loomy.UseProxies(),
-	}})
-}
-
-func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
-	s := loomy.Current()
-	if s == nil {
-		writeAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "loomy subsystem unavailable"})
-		return
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
-		return
-	}
-	var probe struct {
-		UseProxies *bool `json:"useProxies"`
-	}
-	_ = json.Unmarshal(raw, &probe)
-	if probe.UseProxies != nil {
-		loomy.SetUseProxies(probe.UseProxies)
-	}
-	if rest := stripMisakanoQuickKeys(raw, "useProxies"); rest != nil {
-		raw = rest
-	} else {
-		if probe.UseProxies != nil {
-			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-		}
-		return
-	}
-	restart, err := loomy.SaveConfigPatch(raw)
-	if err != nil {
-		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-		return
-	}
-	// traework/xhxwork 同构：透传 vendor RestartFields 语义的重启提示。
-	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
-}
+var (
+	handleTraeworkAccounts        = misakanoAccountsHandler(misakanoFamily["traework"])
+	handleTraeworkRouting         = misakanoRoutingHandler(misakanoFamily["traework"])
+	handleTraeworkAccountEnable   = misakanoEnableHandler(misakanoFamily["traework"])
+	handleTraeworkAccountNickname = misakanoNicknameHandler(misakanoFamily["traework"])
+	handleTraeworkProxy           = misakanoProxyHandler(misakanoFamily["traework"])
+	handleTraeworkRoutingAll      = misakanoRoutingAllHandler(misakanoFamily["traework"])
+	handleTraeworkDelete          = misakanoDeleteHandler(misakanoFamily["traework"])
+	handleTraeworkConfig          = misakanoConfigHandler(misakanoFamily["traework"])
+	handleTraeworkConfigUpdate    = misakanoConfigUpdateHandler(misakanoFamily["traework"])
+	handleXhxworkAccounts         = misakanoAccountsHandler(misakanoFamily["xhxwork"])
+	handleXhxworkRouting          = misakanoRoutingHandler(misakanoFamily["xhxwork"])
+	handleXhxworkAccountEnable    = misakanoEnableHandler(misakanoFamily["xhxwork"])
+	handleXhxworkAccountNickname  = misakanoNicknameHandler(misakanoFamily["xhxwork"])
+	handleXhxworkProxy            = misakanoProxyHandler(misakanoFamily["xhxwork"])
+	handleXhxworkRoutingAll       = misakanoRoutingAllHandler(misakanoFamily["xhxwork"])
+	handleXhxworkDelete           = misakanoDeleteHandler(misakanoFamily["xhxwork"])
+	handleXhxworkConfig           = misakanoConfigHandler(misakanoFamily["xhxwork"])
+	handleXhxworkConfigUpdate     = misakanoConfigUpdateHandler(misakanoFamily["xhxwork"])
+	handleLoomyAccounts           = misakanoAccountsHandler(misakanoFamily["loomy"])
+	handleLoomyRouting            = misakanoRoutingHandler(misakanoFamily["loomy"])
+	handleLoomyAccountEnable      = misakanoEnableHandler(misakanoFamily["loomy"])
+	handleLoomyAccountNickname    = misakanoNicknameHandler(misakanoFamily["loomy"])
+	handleLoomyProxy              = misakanoProxyHandler(misakanoFamily["loomy"])
+	handleLoomyRoutingAll         = misakanoRoutingAllHandler(misakanoFamily["loomy"])
+	handleLoomyDelete             = misakanoDeleteHandler(misakanoFamily["loomy"])
+	handleLoomyConfig             = misakanoConfigHandler(misakanoFamily["loomy"])
+	handleLoomyConfigUpdate       = misakanoConfigUpdateHandler(misakanoFamily["loomy"])
+)
 
 // handleMisakanoModels 平台段模型目录：与 /v1/models 同口径（平台段 + 封禁/
 // 黑名单过滤），但只计算该平台——面板一次请求不该聚合全部平台目录
@@ -896,4 +723,26 @@ func readJSONBody(r *http.Request, v any) error {
 		return err
 	}
 	return json.Unmarshal(raw, v)
+}
+
+// stripMisakanoQuickKeys 从补丁体剔除平台快捷开关键（S11，2026-12-06）：
+// 快捷键（maxOnly/useProxies）应用后，剩余字段仍应透传引擎保存——此前含
+// 快捷键的 body 直接短路返回，其余字段静默丢弃（API 直调有坑；前端只发
+// 单键所以日常未触发）。
+func stripMisakanoQuickKeys(raw []byte, keys ...string) []byte {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	for _, k := range keys {
+		delete(m, k)
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return out
 }
