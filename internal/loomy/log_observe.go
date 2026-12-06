@@ -60,10 +60,7 @@ func LoomyUpstreamLabel(name string) string {
 func LoomyExitType(name string) string {
 	if exitpool.IsolationEnabled() {
 		if name = strings.TrimSpace(name); name != "" {
-			LmProxyMu.Lock()
-			LoadLmProxyBindingsLocked()
-			b, bound := LmProxyBindings[name]
-			LmProxyMu.Unlock()
+			b, bound := lmBindingStore.Snapshot()[name]
 			if bound && (b.Main != "" || b.Backup != "") {
 				url, _, ok := exitpool.PickBoundProxyFor(exitpool.KindLoomy, b.Main, b.Backup)
 				if !ok {

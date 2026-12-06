@@ -60,10 +60,7 @@ func XhxworkUpstreamLabel(uid string) string {
 func XhxworkExitType(a *xhbridge.Auth) string {
 	if a != nil && exitpool.IsolationEnabled() {
 		if uid := strings.TrimSpace(a.UID); uid != "" {
-			XhProxyMu.Lock()
-			LoadXhProxyBindingsLocked()
-			b, bound := XhProxyBindings[uid]
-			XhProxyMu.Unlock()
+			b, bound := xhBindingStore.Snapshot()[uid]
 			if bound && (b.Main != "" || b.Backup != "") {
 				url, _, ok := exitpool.PickBoundProxyFor(exitpool.KindXhxwork, b.Main, b.Backup)
 				if !ok {

@@ -4,66 +4,29 @@ import (
 	"afree-proxy/internal/exitpool"
 )
 
-// rebind 差分改绑核心(照 wb wbRebind 模板)。skipCN=true 时声明国内域的凭据
-// 槽位跳过(2026-11-26 用户定:cn 冻结行不参与差分,专属出口不得再分给他人)。
-// 调用方必须已持有 XhProxyMu。xhx 无 realm 维度(单站点恒 cn),skipCN 对全部
-// 绑定生效与否取决于声明(DeclaredRealm("xhxwork", ""))。
-func xhxworkRebindLocked(from, to string, skipCN bool) int {
-	n := 0
-	for name, b := range XhProxyBindings {
-		if skipCN && exitpool.DeclaredRealm("xhxwork", "") == "cn" {
-			continue
-		}
-		if b.Main != "" && exitpool.SameAlias(b.Main, from) {
-			b.Main = to
-			n++
-		}
-		if b.Backup != "" && exitpool.SameAlias(b.Backup, from) {
-			b.Backup = to
-			n++
-		}
-		XhProxyBindings[name] = b
-	}
-	if n > 0 {
-		SaveXhProxyBindingsLocked()
-	}
-	return n
-}
+// egress_binding_rebind.go —— 差分改绑消费面（2026-12-06 抽象重构 B1 收敛）：
+// 改绑核心在 exitpool.BindingStore 通用实现。xhx 无 per-凭据域维度（单站点
+// 恒 cn），skipCN 走 store 的平台声明判据（平台声明 cn 时全部绑定跳过）。
 
 // XhxworkRebind 差分改绑(出口死/目标风控时把绑定里的 from 换成 to)。
 func XhxworkRebind(from, to string, skipCN bool) int {
-	XhProxyMu.Lock()
-	defer XhProxyMu.Unlock()
-	LoadXhProxyBindingsLocked()
-	return xhxworkRebindLocked(from, to, skipCN)
+	return xhBindingStore.Rebind(from, to, skipCN)
 }
 
 // XhxworkRebindMain 只改 Main 槽(定时重排专用,2026-11-26),backup 原样。
 func XhxworkRebindMain(ruleKind, from, to string) int {
-	if exitpool.DeclaredRealm("xhxwork", "") == "cn" {
-		return 0
-	}
-	XhProxyMu.Lock()
-	defer XhProxyMu.Unlock()
-	LoadXhProxyBindingsLocked()
-	n := 0
-	for name, b := range XhProxyBindings {
-		if mainSlotMatchXhxwork(b.Main, b.Backup, from, to) {
-			b.Main = to
-			n++
-		}
-		XhProxyBindings[name] = b
-	}
-	if n > 0 {
-		SaveXhProxyBindingsLocked()
-	}
-	return n
+	return xhBindingStore.RebindMain(from, to)
 }
 
-// mainSlotMatchXhxwork RebindMain 的槽位匹配:主槽命中 from 才替换。与 app 包
-// mainSlotMatch 同判据(域包无法 import app,复制同语义)。
-func mainSlotMatchXhxwork(main, backup, from, to string) bool {
-	// 判据下沉 exitpool.MainSlotMatch（2026-12-06 审计 E2）：旧复制品缺
-	// 直连哨兵分支，"排除直连"的强制改绑对本平台静默 no-op。
-	return exitpool.MainSlotMatch(main, backup, from, to)
+// XhxworkProxyBindingPairs 适配器消费面:全部非空绑定对(去凭据标识)。
+func XhxworkProxyBindingPairs() []XhxworkProxyBinding {
+	return xhBindingStore.Pairs()
+}
+
+// XhxworkProxyBindingEntry 适配器消费面:带凭据标识与域。exitpool.BindingEntry
+// 别名（含 Kind：定时重排按排除规则 kind 过滤 other 子平台聚合）。
+type XhxworkProxyBindingEntry = exitpool.BindingEntry
+
+func XhxworkProxyBindingEntries() []XhxworkProxyBindingEntry {
+	return xhBindingStore.Entries()
 }

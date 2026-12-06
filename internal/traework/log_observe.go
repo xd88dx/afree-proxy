@@ -60,10 +60,7 @@ func TraeworkUpstreamLabel(uid string) string {
 func TraeworkExitType(a *twbridge.Auth) string {
 	if a != nil && exitpool.IsolationEnabled() {
 		if uid := strings.TrimSpace(a.UID); uid != "" {
-			TwProxyMu.Lock()
-			LoadTwProxyBindingsLocked()
-			b, bound := TwProxyBindings[uid]
-			TwProxyMu.Unlock()
+			b, bound := twBindingStore.Snapshot()[uid]
 			if bound && (b.Main != "" || b.Backup != "") {
 				url, _, ok := exitpool.PickBoundProxyFor(exitpool.KindTraework, b.Main, b.Backup)
 				if !ok {
