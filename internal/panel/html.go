@@ -4485,14 +4485,9 @@ async function loadModels() {
     const modelMetaTags = (m) => {
       const t = [];
       if (m.context_length) t.push(wbContextTagHTML(m.context_length, T('context')));
-      const outTok = m.max_output_tokens || m.max_completion_tokens;
-      if (outTok) t.push('<span class="model-tag" title="' + T('max_output_tokens') + '">' + Number(outTok).toLocaleString() + '</span>');
-      if (m.supports_reasoning) {
-        const eff = m.reasoning_efforts && m.reasoning_efforts.length ? ' (' + m.reasoning_efforts.join('/') + ')' : '';
-        t.push('<span class="model-tag">' + T('reasoning') + esc(eff) + '</span>');
-      }
-      if (m.supports_tools) t.push('<span class="model-tag">' + T('supports_tools') + '</span>');
-      if (m.supports_structured_output) t.push('<span class="model-tag">' + T('structured_output') + '</span>');
+      // 2026-12-06 用户定：目录元数据只保留上下文长度标签——max_output_tokens/
+      // reasoning/tools/structured_output 在 3bc513e 修复 snake_case 不匹配后
+      // 开始渲染，用户裁定这些标签在 Cline 目录里是噪声。
       return t.join('');
     };
     // Cline 免费模型（账号页底部目录区）
