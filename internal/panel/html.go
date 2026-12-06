@@ -641,7 +641,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h7"/></svg></span> Proxy exclusion rules</div>
   <div class="section-body">
     <div style="margin-bottom:12px">
-      <div style="font-size:12px;color:var(--text2);margin-bottom:6px" data-i18n="zone_realms_hint">Platform declaration: tick a platform to mark it as having a domestic side. WorkBuddy and TraeWork split by credential region automatically — domestic credentials use CN-only exits, international (gb) credentials use non-CN exits only. Every other platform is domestic-only. Unticked platforms have no domestic side and may use every exit.</div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:6px" data-i18n="zone_realms_hint">Platform declaration: tick a platform to mark it as having a domestic side. WorkBuddy and TraeWork split by credential region automatically — domestic credentials prefer CN exits, international (gb) credentials use non-CN exits only. Every other platform is domestic-only. Unticked platforms have no domestic side and may use every exit.</div>
       <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:10px">
         <div style="flex:1;position:relative">
           <div class="pr-tagbox pb-box" id="zoneRealmBox" style="margin-top:0;min-height:34px" onclick="toggleZoneRealmMenu(event)">
@@ -775,7 +775,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppHsSortToggle()" title="Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.">Avg handshake<span id="ppHsSortMark"></span></th>
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort." data-i18n="test_latency">Test latency<span id="ppTestSortMark"></span></th>
         <th style="text-align:center" data-i18n="Last OK">Last OK</th>
-        <th style="text-align:center" data-i18n="pp_zone_col">CN only</th>
+        <th style="text-align:center" data-i18n="pp_zone_col">CN prefer</th>
         <th style="text-align:center" data-i18n="cooldown_1">Cooldown</th>
         <th style="text-align:center" title="Manual unban while a cooldown is active (global or platform-scoped): clears the cooldown and the failure counters so the exit rejoins the rotation immediately." data-i18n="Actions">Actions</th>
       </tr></thead>
