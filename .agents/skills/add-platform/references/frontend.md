@@ -25,19 +25,22 @@
   ```
 ## 2. 导航菜单 + 标签页
 
-- 导航项：`<div class="nav-item" data-tab="xxx"><span class="nav-ico"><svg…/></svg></span> 英文名</div>`。现状十一个：dashboard/accounts/trae/opencode/workbuddy/other/freepi/proxypool/settings/combos/logs（amdcloud/tokenharbor 已于 2026-11-15、openrouter 已于 2026-11-16 删除）。svg 用 24×24 简笔几何图形，风格与现有一致。
+- 导航项：`<div class="nav-item" data-tab="xxx"><span class="nav-ico"><svg…/></svg></span> 英文名</div>`。现状十三个：dashboard/accounts/opencode/workbuddy/other/freepi/traework/xhxwork/loomy/proxypool/settings/combos/logs（amdcloud/tokenharbor 已于 2026-11-15、openrouter 已于 2026-11-16 删除）。svg 用 24×24 简笔几何图形，风格与现有一致。
 - 页面体：`<div id="tab-xxx" class="tab-panel" style="display:none">`；首个面板 dashboard 不带 display:none。
 - 切换：nav 点击委托 `switchTab`（惰性加载：首次进入时 loadXxx——**新平台的 load 调用要加进 switchTab 的 if 链**，如 `if (name === 'other') loadOtherConfig()`）；`restoreTab` 从 location.hash 恢复（`_('tab-'+h)` 元素存在即白名单，非法回落 dashboard）。**hash 恢复必须在所有 const 声明之后执行**（TDZ 坑：`WB_API_PREFIX` 这类平台 const 若未初始化会报错）。
-- 仪表盘八卡：`.dash-grid` + `.dash-card`（可点击跳转平台页，id 形如 `dashCline/dashOc/dashWb/dashTrae/dashOr/dashAmd/dashTh/dashOther`）+ 请求统计卡（`reqCline/reqZen/reqWb/reqTrae/reqOr/reqAmd/reqTh/reqOther`，数据来自 `/admin/api/request-stats`——后端 logs.go 的 per-route 计数要为新平台加分类桶）。`loadStats` 10s 轮询仅仪表盘可见时执行。
+- 仪表盘八卡：`.dash-grid` + `.dash-card`（可点击跳转平台页，id 形如 `dashCline/dashFreepi/dashOc/dashWb/dashLoomy/dashXhxwork/dashTraework/dashOther`）+ 请求统计卡（`reqCline/reqFreepi/reqZen/reqWb/reqLoomy/reqXhxwork/reqTraework/reqOther`，数据来自 `/admin/api/request-stats`——后端 logs.go 的 per-route 计数要为新平台加分类桶）。`loadStats` 10s 轮询仅仪表盘可见时执行。
 
 ## 3. 账号列表 + 暂存编辑体系
 
 - 表结构：手写 `<thead>`（列含 title 说明）+ `<tbody id="xxxBody">`；行由 `loadXxx()` 以 innerHTML 模板渲染，**所有插值过 `esc()`**；uid 展示 `id.slice(0,10)+'…'`，完整值进 title。
 - 凭据表包进折叠容器（2026-11-23 用户定，六平台统一）：`<details class="cred-fold" id="credFold<Xxx>" open><summary><span data-i18n="credential_list">Credential list</span></summary>` 紧跟 section-body 开标签包住 `.table-wrap`，`</details>` 落在表格与页脚按钮排之间（按钮排保持常显）；开合态由共享 JS 记忆到 localStorage（`credfold.<id>`），新平台照样包裹即可、无需另写 JS。
 - 暂存编辑三件套（新列/新交互必须接线）：
-  1. 快照变量：`accSnapshot` / `keySnapshot` / `wbSnapshot` / `traeAccSnapshot` / `orKeySnapshot` / `amdKeySnapshot` / `thKeySnapshot` / `otherKeySnapshot`（key 池平台另配 `<x>CfgCache` 缓存上次 GET 的 config，save 时回填不在表单里的字段）——loadXxx 时记录已保存态（代理绑定主/备 + 启用布尔）。
+  1. 快照变量：`accSnapshot` / `keySnapshot` / `wbSnapshot` / `mkSnapshot[<x>]` / `otherKeySnapshot`（key 池平台另配 `<x>CfgCache`，仅 zen 有 `ocCfgCache`——other/freepi 无）——loadXxx 时记录已保存态（代理绑定主/备 + 启用布尔）。
   2. 脏标记：`markRowDirty(row, kind)` 加 `.tr-dirty` 黄底 + 保存按钮 `.dirty-hint`；`clearDirtyMarks(tbodyId, btnId)` 复位。
-  3. 保存：`saveAccountEdits` / `saveKeyEdits` / `saveWorkbuddyEdits`（key 池族复用 saveKeyEdits 模式，逐平台一份）——逐行与快照 diff，只提交有变化的行，逐行 POST，汇总一条 toast（失败计数 + `T('Saved ')` 等词条），收尾 loadXxx + 清脏标记。
+  3. 保存：四张凭据表（wb/acc/misakano×3/KEY_TABLE×3）共用 `saveRowsSkeleton(spec)` 骨架（2026-12-06 A4 收敛）——各表保留行级 diff/POST 逻辑，骨架统一计数/清标/toast/重载。
+- **两张共享 JS 注册表**（新平台必改，漏一张即功能静默失效）：
+  - `KEY_TABLE`（html.go:1172-1176）：zen/other/freepi 三张 key 表的 stage/clear/save 差异声明——新 key 池平台加一行 spec。
+  - `PLATFORM_SPECS`（html.go:2996-3003）：6 张表的 keep/ban/tbody 平台键单一事实源（派生 EG_KIND_TO_PK/BIND_TBODY/REORDER/BLACKLIST/PLATFORM_BAN_BASE）——新平台加一行。
 - 启用（Pool/路由）列放表格**最后一列**（横向滚动区内；自动化测试对离屏元素要用 evaluate dispatchEvent）。
 - 空态统一词条：`'No accounts yet' → '暂无账号信息,请添加'`。
 
@@ -61,17 +64,17 @@
 
 ## 6. 网关设置页与自定义别名页里引入新平台
 
-- **走池下拉**（proxypool 页"全局策略"组）：现状八个 select——`ppCline/ppZen/ppWb/ppTrae/ppOr/ppAmd/ppTh/ppOther`，选项"代理/直连"，**缺省=代理**。后端字段 key 池型为 config 内 `UseProxies *bool`（nil→true，经 `/<x>/config/update` 提交）。新平台：加一个下拉 + config 字段（*bool，nil→true）+ 出站选择处消费。
+- **走池下拉**（proxypool 页"全局策略"组）：现状八个 select——`ppCline/ppFreepi/ppZen/ppWb/ppLoomy/ppXhxwork/ppTraework/ppOther`，选项"代理/直连"，**缺省=代理**。后端字段 key 池型为 config 内 `UseProxies *bool`（nil→true，经 `/<x>/config/update` 提交）。新平台：加一个下拉 + config 字段（*bool，nil→true）+ 出站选择处消费。
 - **默认模型下拉**（Gateway settings / 各平台配置区）：纯模型 ID 不带前缀后缀；`/admin/api/config/update {defaultModel}` 模式。
 - **自定义别名（combos）**：`combos.go` 是唯一事实源——`validateCombo` 的 platform 白名单加 "x"；target 校验 switch 里加 X 分支（**target 必须在 X 自己的模型列表内，跨平台选型直接报错**）；前端 Custom aliases 页平台下拉加选项 + 模型目标随平台联动加载。别名字段：`{id, platform, target, useProxies}`。
 
 ## 7. key 池平台页面版式约定（Other 页是现状实证；AMDCloud/TokenHarbor/OpenRouter 同版式已删）
 
-- **模型列表用"设置页样式行"**：等宽字体 ID + 标签 + 上下文徽章的 div 行（`.model-tag free` + `wbContextTagHTML`），不是表格；Name 进 title 悬浮。
+- **模型列表用多选下拉**（`multi-select` + 搜索 + 全选/清选，panel_tab.html:76-101）+ 手动添加 + 真实会话——`.model-tag free` 行样式如今用在 Cline/OpenCode 页目录（html.go:4519）。
 - **无描述框**：添加凭据弹窗与 key 表都没有"备注/描述"列——key 本身自解释。
 - **信号量语义**（后端 MaxConcurrency）在平台设置区暴露为"最大并发"数字框。
 - **页面全量 i18n**：接入验收 = 面板 EN 模式与 ZH 模式都无英文残留词条缺失。
-- key 表列序参照 otherKeysBody：`# / Key / Usage / Cooldown / Proxy binding / (操作) / Pool`，OpenCode 表另有 Session/Rotates 列（有会话态的平台才有）。
+- key 表列序参照 otherKeysBody：`# / Key(昵称+掩码双行) / Cooldown / Usage / LastUsed / Binding / 操作 / Pool`，OpenCode 表另有 Session/Rotates 列（有会话态的平台才有）。
 
 ## 8. misakano 家族前端接线（B2 收敛后：MK_PLATFORMS 是唯一前端注册点）
 
@@ -98,3 +101,14 @@ misakano 面板族（traework/xhxwork/loomy + 未来新平台）的前端接线�
 ** loomy 独有**：`enableNickNoSub=true`（域包 SetAccountEnabled/SetAccountRemark 内部自查 nil→404，泛型 handler 不加 503 闸）。
 
 ** idJSON 差异**：traework/xhxwork 用 `"uid"`，loomy 用 `"name"`——`MK_PLATFORMS.idField` 是前端请求体字段名的唯一事实源，与后端 `misakanoPlatform.idJSON` 对应。
+
+## 9. 形态 A（zen 形态）前端注册表——PLATFORM_SPECS 与 KEY_TABLE
+
+非 misakano 家族平台（zen/other/freepi/cline/wb）的前端接线不走 MK_PLATFORMS——注册点在两张共享 JS 表：
+
+- **`PLATFORM_SPECS`**（html.go:2996-3003）：6 张表的 keep/ban/tbody 平台键单一事实源，派生 `EG_KIND_TO_PK`/`BIND_TBODY`/`REORDER`/`BLACKLIST`/`PLATFORM_BAN_BASE` 五个运行时映射。新平台加一行 spec 即接入全部暂存编辑/批量操作/代理绑定/封禁/重排。
+- **`KEY_TABLE`**（html.go:1172-1176）：key 池平台（zen/other/freepi）批量路由/清代理/保存骨架的差异化声明——`{body, eg, attr, api, slug, snap}` 六字段。新 key 池平台加一行 spec 即接入 `saveKeyTableEdits`/`stageAllKeysRouting`/`stageClearKeysProxies` 共享实现。
+
+**misakano 家族不适用此表**——走 `MK_PLATFORMS` + `misakano*` 函数族（§8）。两套体系并行的原因：key 池平台的列结构/操作集/POST 路径与 misakano 账号表完全不同（key vs account、slug vs uid、keys/proxy vs accounts/proxy）。
+
+**zen 特有前端设施**（FakeZen 参照）：`zenKeyEditDialog` 行内编辑弹窗（panel_tab.html:107）、`ocProbeModel`/`ocOrgID`、压缩设置组、Rate-limit defense 组、`REORDER_LOADERS` 拖拽重排注册（html.go:3155）、`credFoldKey`。

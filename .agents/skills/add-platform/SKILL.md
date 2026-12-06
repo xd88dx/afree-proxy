@@ -77,6 +77,14 @@ description: 在 afree-proxy 中新增一个上游平台的完整迁移配方—
 go build $GOALL && go vet $GOALL && go test $GOALL（GOALL 见 PROJECT.md §4——workspace 下 ./... 不穿透 modules/，漏列即假绿）
 # -race 单独跑：go test -race ./internal/app/（Windows 需本机有 gcc/clang，缺则跳过 race）
 
+# 新平台完整性护栏（B6 机器护栏，缺一即 fail）：
+go test ./internal/app/ -run TestMisakanoPlatformCompleteness -count=1 -v
+# 端点闭合审计（死端点/前端调用无路由）：
+python scripts/endpoint_audit.py
+# i18n 审计（死键/漏 T/裸英文）：
+python scripts/i18n_audit.py
+python scripts/i18n_reverse_audit.py
+
 # 浏览器验证：改前端后必须重建镜像（docker restart 不更新文件系统）
 # 测试镜像用 PROJECT.md §6 的本机构建流程：docker build -t afree-proxy:test-$(date +%Y%m%d-%H%M) .
 # 更新本机测试容器走 compose（勿 docker run 手工重建——会脱离 compose 管理且 3457 已被 afree 占用，2026-11-27 对齐 PROJECT.md §6）：
