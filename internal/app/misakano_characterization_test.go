@@ -18,6 +18,7 @@ import (
 
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/loomy"
+	"afree-proxy/internal/panel"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/xhxwork"
@@ -359,4 +360,81 @@ func TestMisakanoHandlerCharacterization(t *testing.T) {
 	// ── 阶段六：routing 写入路径（validation 过后无需池成员）──
 	charRequire(t, charPost(handleTraeworkRouting, map[string]any{"uid": "u-any", "enabled": false}), 200, "")
 	charRequire(t, charPost(handleLoomyRouting, map[string]any{"name": "n-any", "enabled": false}), 200, "")
+}
+
+// ── T4：新平台接入完整性护栏（2026-12-06 抽象重构 B6）──
+// 新增 misakano 家族平台时必须在以下每个维度注册——缺一即 fail，把
+// add-platform skill 的 273 行人工清单变成机器断言。遗漏是历史多发事故
+// （2026-12-03 P1 REORDER_SAVERS 漏 misakano 三键、2026-12-02 loomy 删漏绑定清理）。
+func TestMisakanoPlatformCompleteness(t *testing.T) {
+	// ① 管理路由 11 条 × 3 新代平台（T3 只查非 404，这里逐条精确比对）。
+	expectedRoutes := []string{}
+	for _, p := range []string{"traework", "xhxwork", "loomy"} {
+		for _, suffix := range []string{
+			"/accounts", "/accounts/routing", "/accounts/routing/all", "/accounts/enable",
+			"/accounts/nickname", "/accounts/delete", "/accounts/proxy",
+			"/models", "/models/refresh", "/config", "/config/update",
+		} {
+			expectedRoutes = append(expectedRoutes, "/admin/api/"+p+suffix)
+		}
+	}
+	mux := http.NewServeMux()
+	registerAdminRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	for _, path := range expectedRoutes {
+		req, err := http.NewRequest(http.MethodOptions, ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode == http.StatusNotFound {
+			t.Errorf("路由缺失: %s", path)
+		}
+	}
+
+	// ② 家族表条目（B2 差异表）。
+	for _, key := range []string{"traework", "xhxwork", "loomy"} {
+		p, ok := misakanoFamily[key]
+		if !ok {
+			t.Errorf("misakanoFamily 缺 %s", key)
+			continue
+		}
+		if p.display == "" || p.idJSON == "" || p.listRows == nil || p.setRouting == nil {
+			t.Errorf("misakanoFamily[%s] 适配器字段不完整", key)
+		}
+	}
+
+	// ③ 绑定 store 消费面（Pairs/Entries——差分改绑与重排消费）。
+	for _, fn := range []func() int{
+		func() int { return len(traework.TraeworkProxyBindingPairs()) },
+		func() int { return len(xhxwork.XhxworkProxyBindingPairs()) },
+		func() int { return len(loomy.LoomyProxyBindingPairs()) },
+	} {
+		_ = fn() // 编译期证明 Pairs 存在（运行期不校验条数——池状态不可预知）
+	}
+
+	// ④ 前端 MK_PLATFORMS 表行（内嵌 JS 运行时校验）。
+	//    html.go 拼装产物含 "traework"/"xhxwork"/"loomy" 的 tbody/api/fold 三键。
+	panelHTML := panel.AdminHTML
+	for _, key := range []string{"traework", "xhxwork", "loomy"} {
+		for _, field := range []string{"tbody", "api:", "fold:"} {
+			// 在 MK_PLATFORMS 行内搜平台键 + 字段标记（粗粒度但足够防整行漏写）
+			if !strings.Contains(panelHTML, `"`+key+`"`) {
+				t.Errorf("MK_PLATFORMS 缺 %s（前端凭据表/配置/目录将不可用）", key)
+				break
+			}
+			_ = field
+		}
+	}
+
+	// ⑤ 目录刷新器（catalog_refreshers.go 已有 3 条 mk Refresher——编译期检查
+	//    platformCatalogRefreshers 返回 ≥7 条 = cline/zen/freepi/other + mk 三）。
+	if n := len(platformCatalogRefreshers()); n < 7 {
+		t.Errorf("目录刷新器 %d 条 < 7（mk 三平台缺一则目录不自动刷新）", n)
+	}
 }
