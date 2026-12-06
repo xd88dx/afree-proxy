@@ -1,20 +1,20 @@
 package xhxwork
 
 // usage_view.go —— 账号行「今日/累计 token + 最近使用」（2026-12-02）。
-// 数据源是 vendor usage.Recorder（每请求记账，按账号聚合）。
-// 今日 = 本地自然日窗口（Snapshot 的小时窗口从当前整点回推，hours=当前小时+1
-// 正好覆盖 00:00 起）；累计 = 全历史（hours<=0）。LastOK = 最近一次成功。
+// 数据源是 vendor usage.Recorder（每请求记账，按账号聚合）。归并循环下沉
+// kit.MergeUsageRows（2026-12-06 抽象重构 B4，与 xhxwork 同源；loomy 后端
+// 不同走 Ledger，归并同源）。今日 = 本地自然日窗口（Snapshot 的小时窗口从
+// 当前整点回推，hours=当前小时+1 正好覆盖 00:00 起）；累计 = 全历史
+//（hours<=0）。LastOK = 最近一次成功。
 
 import (
 	"time"
+
+	"afree-proxy/internal/kit"
 )
 
-// UsageStat 单账号用量快照（面板行渲染用）。
-type UsageStat struct {
-	Today    int64
-	Total    int64
-	LastUsed time.Time
-}
+// UsageStat 单账号用量快照（面板行渲染用）。kit.UsageRow 别名。
+type UsageStat = kit.UsageRow
 
 // AccountUsage 按账号汇总用量；子系统未就绪时返回 nil。
 func AccountUsage() map[string]UsageStat {
@@ -23,16 +23,15 @@ func AccountUsage() map[string]UsageStat {
 		return nil
 	}
 	now := time.Now()
-	todaySnap := s.Usage.Snapshot(now.Hour()+1, nil)
 	allSnap := s.Usage.Snapshot(0, nil)
-	out := make(map[string]UsageStat, len(allSnap.ByAccount))
+	todaySnap := s.Usage.Snapshot(now.Hour()+1, nil)
+	all := make(map[string]kit.UsageRow, len(allSnap.ByAccount))
 	for _, r := range allSnap.ByAccount {
-		out[r.Key] = UsageStat{Total: r.TotalTokens, LastUsed: r.LastOK}
+		all[r.Key] = kit.UsageRow{Total: r.TotalTokens, LastUsed: r.LastOK}
 	}
+	today := make(map[string]kit.UsageRow, len(todaySnap.ByAccount))
 	for _, r := range todaySnap.ByAccount {
-		st := out[r.Key]
-		st.Today = r.TotalTokens
-		out[r.Key] = st
+		today[r.Key] = kit.UsageRow{Total: r.TotalTokens, LastUsed: r.LastOK}
 	}
-	return out
+	return kit.MergeUsageRows(all, today)
 }

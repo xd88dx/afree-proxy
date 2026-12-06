@@ -5,6 +5,8 @@ package kit
 // 纯函数，无域依赖。
 
 import (
+	"time"
+
 	"encoding/json"
 )
 
@@ -45,4 +47,27 @@ func UsageTokens(u map[string]any, params map[string]any) int64 {
 		tokens = int64(EstimateJSON(params))
 	}
 	return tokens
+}
+
+// UsageRow 单账号用量快照（misakano 家族面板「今日/累计/最近使用」行渲染）。
+// B4 收敛：此前 traework/xhxwork/loomy 三份 usage_view.go 各写一遍归并循环。
+type UsageRow struct {
+	Today    int64
+	Total    int64
+	LastUsed time.Time
+}
+
+// MergeUsageRows 今日/累计双快照归并：all 提供累计与最近使用，today 提供
+// 今日值。两快照键集不必一致（账号中途增删时今日窗口可能少于全历史）。
+func MergeUsageRows(all, today map[string]UsageRow) map[string]UsageRow {
+	out := make(map[string]UsageRow, len(all))
+	for id, r := range all {
+		out[id] = UsageRow{Total: r.Total, LastUsed: r.LastUsed}
+	}
+	for id, r := range today {
+		st := out[id]
+		st.Today = r.Total
+		out[id] = st
+	}
+	return out
 }
