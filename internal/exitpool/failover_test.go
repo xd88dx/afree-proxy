@@ -454,6 +454,56 @@ func TestReviewExclusionsAutoUnban(t *testing.T) {
 	}
 }
 
+// TestReviewExclusionStampKeepsOriginalSince 锁定 2026-12-06 修复：复核失败
+// 刷新台账时必须保留原始排除时间 since——此前每次失败都回写当次时间，字段
+// 文档语义（"排除时"）被覆盖成"最近复核时间"，生产排障读台账被带偏。
+func TestReviewExclusionStampKeepsOriginalSince(t *testing.T) {
+	setupFailoverPool(t)
+	on := true
+	SetBinding(&BindingConfig{ProxyAutoFailover: &on})
+	t.Cleanup(func() { setProbeHook(nil) })
+
+	addExclusion("wb", "socks5://h:2#x-us", "https://www.workbuddy.ai/")
+	orig, target, okCount := parseStamp(GetBinding().ProxyExclusionStamps[stampKey(RuleKeyOf("socks5://h:2#x-us"), "wb")])
+	if orig.IsZero() || target == "" {
+		t.Fatalf("fresh stamp must carry since+target, got %v|%s|%d", orig, target, okCount)
+	}
+
+	// 连续两轮失败复核：条目保持、okCount 清零、since 不动。
+	setProbeHook(func(_ context.Context, proxy, target string) error {
+		return errFake("net/http: TLS handshake timeout")
+	})
+	reviewExclusions()
+	reviewExclusions()
+	got, gotTarget, okCount := parseStamp(GetBinding().ProxyExclusionStamps[stampKey(RuleKeyOf("socks5://h:2#x-us"), "wb")])
+	if !proxyExcludedFor("wb", "socks5://h:2#x-us") {
+		t.Fatal("entry must stay excluded while target unreachable")
+	}
+	if okCount != 0 {
+		t.Fatalf("failed probe must reset ok count, got %d", okCount)
+	}
+	if !got.Equal(orig) {
+		t.Fatalf("review must keep original since: got %v, want %v", got, orig)
+	}
+	if gotTarget != target {
+		t.Fatalf("review must keep recorded target: got %q, want %q", gotTarget, target)
+	}
+
+	// 旧格式/坏数据（since 解析为零值）：复核兜底为当前时间而不是落 0001-01-01。
+	SetBinding(func() *BindingConfig {
+		cp := *GetBinding()
+		cp.ProxyExclusionStamps = map[string]string{
+			stampKey(RuleKeyOf("socks5://h:2#x-us"), "wb"): "garbage|https://www.workbuddy.ai/|0",
+		}
+		return &cp
+	}())
+	reviewExclusions()
+	got, _, _ = parseStamp(GetBinding().ProxyExclusionStamps[stampKey(RuleKeyOf("socks5://h:2#x-us"), "wb")])
+	if got.IsZero() || got.Year() < 2000 {
+		t.Fatalf("corrupt stamp must fall back to now, got %v", got)
+	}
+}
+
 // reorderFake 定时重排的适配器替身：Entries 带 realm、RebindMain 记录移动。
 type reorderFake struct {
 	mu      sync.Mutex

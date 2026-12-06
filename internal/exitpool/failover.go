@@ -818,6 +818,7 @@ func reviewExclusions() {
 	cfg := GetBinding()
 	type item struct {
 		proxyURL, kind, target string
+		since                  time.Time
 		okCount                int
 	}
 	var items []item
@@ -830,9 +831,8 @@ func reviewExclusions() {
 		if target == "" {
 			// 旧格式/坏数据：按测速目标复核兜底。
 			target = EffectiveTestTarget()
-			_ = since
 		}
-		items = append(items, item{proxyURL, kind, target, okCount})
+		items = append(items, item{proxyURL, kind, target, since, okCount})
 	}
 	for _, it := range items {
 		idx := IdxInPool(it.proxyURL)
@@ -861,10 +861,18 @@ func reviewExclusions() {
 		if okCount >= failoverReviewOK {
 			removeExclusion(it.kind, it.proxyURL)
 		} else {
-			// 未达标：刷新台账（恢复计数或清零），排除条目保持。
+			// 未达标：刷新台账（恢复计数或清零），排除条目保持。since 保留
+			// 原始排除时间——此前每次复核失败都回写 time.Now()，把字段文档
+			// 声明的「排除时」覆盖成「最近一次复核失败时间」，排障读台账
+			// 会被带偏（2026-12-06 生产排查实证）。零值（旧格式/坏数据）
+			// 兜底为当前时间，避免落出 0001-01-01。
+			since := it.since
+			if since.IsZero() {
+				since = time.Now()
+			}
 			cp := *cfg
 			stamps := CloneStamps(cfg.ProxyExclusionStamps)
-			stamps[stampKey(it.proxyURL, it.kind)] = stampValue(time.Now(), it.target, okCount)
+			stamps[stampKey(it.proxyURL, it.kind)] = stampValue(since, it.target, okCount)
 			cp.ProxyExclusionStamps = stamps
 			SetBinding(&cp)
 			if perr == nil {

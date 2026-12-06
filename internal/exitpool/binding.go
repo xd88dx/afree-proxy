@@ -43,7 +43,9 @@ type BindingConfig struct {
 	ProxyAutoFailover *bool `json:"proxyAutoFailover,omitempty"`
 	// ProxyExclusionStamps 差分排除条目的 TTL 复核台账（2026-11-26 用户定）：
 	// 键 = proxyURL+"\x00"+kind，值 = "since|target|okCount"（RFC3339 时间、
-	// 排除时的目标 host、连续探活通过计数）。只有差分自动写入的条目有台账
+	// 排除时的目标 host、连续探活通过计数）。since = 原始排除时间，复核只
+	// 更新 okCount、不改写 since（2026-12-06 修：此前失败复核回写当次时间，
+	// 原始排除日期丢失）。只有差分自动写入的条目有台账
 	// ——手动条目不复核（永不自动移除）。每半小时探活一次（failoverReviewInterval），连续 1 次恢复可达
 	// 自动移除该 kind（exit-failover-ttl）。
 	ProxyExclusionStamps map[string]string `json:"proxyExclusionStamps,omitempty"`
