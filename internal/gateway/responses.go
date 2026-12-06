@@ -671,9 +671,7 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 
 func handleResponses(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
-			"error": map[string]string{"message": "method not allowed", "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
 	}
 	body, err := io.ReadAll(r.Body)
@@ -688,9 +686,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	model, _ := params["model"].(string)
 	if strings.TrimSpace(model) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": "model is required", "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, "model is required", "invalid_request_error")
 		return
 	}
 	isStream, _ := params["stream"].(bool)
@@ -733,9 +729,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	route := routeModel(chatModel)
 	if route == "reject" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is a paid zen model; only free zen models are proxied", chatModel), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is a paid zen model; only free zen models are proxied", chatModel), "invalid_request_error")
 		return
 	}
 	if route == "zen" {
@@ -746,9 +740,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		// 与管理面板的 zen 开关一致：关掉后 /v1/responses 也不得继续往 zen 打
 		zm, ok := resolveZenFreeModel(chatModel)
 		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error": map[string]string{"message": fmt.Sprintf("model %q is not a free zen model", chatModel), "type": "invalid_request_error"},
-			})
+			writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is not a free zen model", chatModel), "invalid_request_error")
 			return
 		}
 		sid := requestSessionID(chat, r.Header)
@@ -781,9 +773,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			agg, aerr := responsesSSEToChat(nresp)
 			if aerr != nil {
 				log.Printf("  responses zen native aggregate error: %v", aerr)
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]string{"message": aerr.Error(), "type": "api_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, aerr.Error(), "api_error")
 				return
 			}
 			agg["model"] = zm.ID
@@ -792,9 +782,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			// 单点拦截同时覆盖流式（聚合后重放）与非流式两个分支。
 			if bad := guardBadToolCallsChat(agg, chat, zenGuardMapping(chat)); bad != "" {
 				log.Printf("  responses zen native bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 				return
 			}
 			// 文本工具调用还原（2026-12-06 审计 S1）：聚合点单点接入，覆盖
@@ -804,11 +792,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 				// 复用 chat SSE→responses 转换：把聚合结果包成一条 chat SSE 流喂进去。
 				// 原生流此前已完整读出，这里不再有增量；对客户端仍按 responses
 				// 事件序列下发（文本/推理/工具调用/usage 均经既有转换路径）。
-				w.Header().Set("Content-Type", "text/event-stream")
-				w.Header().Set("Cache-Control", "no-cache")
-				w.Header().Set("Connection", "keep-alive")
-				w.Header().Set("Access-Control-Allow-Origin", "*")
-				w.WriteHeader(http.StatusOK)
+				beginSSE(w)
 				chatStreamToResponses(w, chatAsSSEResponse(agg), nil)
 				return
 			}
@@ -837,27 +821,17 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 				}
 				if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), chat, zenGuardMapping(chat)); bad != "" {
 					log.Printf("  responses zen chat buffered bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-					writeJSON(w, http.StatusBadGateway, map[string]any{
-						"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-					})
+					writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 					return
 				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				w.Header().Set("Cache-Control", "no-cache")
-				w.Header().Set("Connection", "keep-alive")
-				w.Header().Set("Access-Control-Allow-Origin", "*")
-				w.WriteHeader(http.StatusOK)
+				beginSSE(w)
 				var lastUsage map[string]any
 				chatStreamToResponses(w, sseBytesResponse(body), func(u map[string]any) { lastUsage = u })
 				recordChatUsage(recordUsage, map[string]any{"usage": lastUsage})
 				return
 			}
 			// 真流式：WriteHeader(200) 后逐帧转换。
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Cache-Control", "no-cache")
-			w.Header().Set("Connection", "keep-alive")
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.WriteHeader(http.StatusOK)
+			beginSSE(w)
 			// 记账取末帧 usage，流完后记一次（逐帧记账会重复计入）。
 			var lastUsage map[string]any
 			chatStreamToResponses(w, resp, func(u map[string]any) { lastUsage = u })
@@ -873,9 +847,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		// 坏 tool_call 闸（2026-11-27 审计 G3）：responses zen chat 非流式补接。
 		if bad := guardBadToolCallsChat(raw, chat, zenGuardMapping(chat)); bad != "" {
 			log.Printf("  responses zen nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 			return
 		}
 		// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。
@@ -887,9 +859,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	// cline 上游
 	// 未知模型名显式拒绝（与 chat 路径一致），不做静默替换
 	if msg := cline.StrictModelGate(chatModel); msg != "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": msg, "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, msg, "invalid_request_error")
 		return
 	}
 	stream := isStream
@@ -920,25 +890,15 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), chat, nil); bad != "" {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Cache-Control", "no-cache")
-			w.Header().Set("Connection", "keep-alive")
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.WriteHeader(http.StatusOK)
+			beginSSE(w)
 			chatStreamToResponses(w, sseBytesResponse(body), usageFn)
 			return
 		}
 		// 真流式：WriteHeader(200) 后逐帧转换。
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.WriteHeader(http.StatusOK)
+		beginSSE(w)
 		chatStreamToResponses(w, up, usageFn)
 		return
 	}
@@ -954,9 +914,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		// 坏 tool_call 闸（2026-11-27 审计 G3）：responses cline 聚合分支补接。
 		if bad := guardBadToolCallsChat(out, chat, nil); bad != "" {
 			log.Printf("  responses cline bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 			return
 		}
 		// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。
@@ -981,9 +939,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	// 坏 tool_call 闸（2026-11-27 审计 G3）：responses cline 直返 JSON 分支补接。
 	if bad := guardBadToolCallsChat(out, chat, nil); bad != "" {
 		log.Printf("  responses cline bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 		return
 	}
 	// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。

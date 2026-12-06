@@ -127,7 +127,5 @@ func writeUpstreamAPIError(w http.ResponseWriter, model string, err error, fallb
 		writeContextOverflowError(w, model, msg)
 		return
 	}
-	writeJSON(w, fallbackStatus, map[string]any{
-		"error": map[string]any{"message": msg, "type": "api_error"},
-	})
+	writeAPIError(w, fallbackStatus, msg, "api_error")
 }

@@ -46,12 +46,7 @@ func liveChatAttempt(w http.ResponseWriter, r *http.Request, plat, model string,
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 
 	var lastUsage map[string]any
 	var servedModel, frameErr string
@@ -140,12 +135,7 @@ func liveForwardSSE(w http.ResponseWriter, resp *http.Response) {
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -182,15 +172,11 @@ func serveWorkBuddyChatBuffered(w http.ResponseWriter, r *http.Request, params m
 		lines, _, complete, _ := bufferUpstreamSSE(bytes.NewReader(cap.bytes()))
 		if complete {
 			if bad := guardBadToolCalls(lines, params, nil); bad != "" {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
 			if bad := guardFreepiRejectionSSE(r.Context(), lines, params); bad != "" {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
 			cap.replayTo(w)
@@ -198,9 +184,7 @@ func serveWorkBuddyChatBuffered(w http.ResponseWriter, r *http.Request, params m
 		}
 		log.Printf("  workbuddy chat attempt %d/%d stream broken (model=%s), retrying", n, attempts, model)
 	}
-	writeJSON(w, http.StatusBadGateway, map[string]any{
-		"error": map[string]any{"message": "upstream stream interrupted", "type": "upstream_error"},
-	})
+	writeAPIError(w, http.StatusBadGateway, "upstream stream interrupted", "upstream_error")
 }
 
 // captureResponse 捕获 handler 写出的状态/头/体，不触碰真实客户端。

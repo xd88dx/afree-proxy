@@ -57,6 +57,15 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	json.NewEncoder(w).Encode(data)
 }
 
+// writeAPIError 统一错误信封 {"error":{"message":...,"type":...}}：此前
+// gateway 内 60+ 处字面量各写一遍（map[string]any/string 两种内层、单行/
+// 多行/字段序两种排布），收敛为一处。字段序与内层类型不影响 JSON 输出。
+func writeAPIError(w http.ResponseWriter, status int, message, typ string) {
+	writeJSON(w, status, map[string]any{
+		"error": map[string]any{"message": message, "type": typ},
+	})
+}
+
 // applyOverride 用 override.md 替换系统提示词。默认关闭：需设置
 // APPLY_SYSTEM_PROMPT_OVERRIDE=true 才启用（编码 IDE / Agent 保留自己的提示词）。
 func applyOverride(params map[string]any) {
@@ -104,9 +113,7 @@ func handleZenChat(w http.ResponseWriter, r *http.Request, params map[string]any
 	model, _ := params["model"].(string)
 	zm, ok := resolveZenFreeModel(model)
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is not a free zen model", model), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is not a free zen model", model), "invalid_request_error")
 		return
 	}
 	isStream, _ := params["stream"].(bool)
@@ -263,18 +270,14 @@ func handleZenResponsesNative(w http.ResponseWriter, r *http.Request, params map
 			// 前过坏 tool_call 闸，再以 chat chunk 形态逐块发出。
 			chat, aerr := responsesSSEToChat(resp)
 			if aerr != nil {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]string{"message": aerr.Error(), "type": "api_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, aerr.Error(), "api_error")
 				return false
 			}
 			chat["model"] = zm.ID
 			// 坏 tool_call 闸（2026-11-27 审计 G3）：聚合完成后、SSE 下发前拦截。
 			if bad := guardBadToolCallsChat(chat, params, zenGuardMapping(params)); bad != "" {
 				log.Printf("  zen responses-native stream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 				return false
 			}
 			emitChatAsSSE(w, chat, usageFn)
@@ -290,25 +293,19 @@ func handleZenResponsesNative(w http.ResponseWriter, r *http.Request, params map
 	// 先聚合成 chat 再按非流式呈现。
 	chat, aerr := responsesSSEToChat(resp)
 	if aerr != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]string{"message": aerr.Error(), "type": "api_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, aerr.Error(), "api_error")
 		return false
 	}
 	chat["model"] = zm.ID
 	// 坏 tool_call 闸（2026-11-27 审计 G3）：非流式呈现前拦截。
 	if bad := guardBadToolCallsChat(chat, params, zenGuardMapping(params)); bad != "" {
 		log.Printf("  zen responses-native nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 		return false
 	}
 	data, merr := json.Marshal(chat)
 	if merr != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]string{"message": merr.Error(), "type": "api_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, merr.Error(), "api_error")
 		return false
 	}
 	handleNonStreamResponseWithUsage(w, &http.Response{
@@ -322,12 +319,7 @@ func handleZenResponsesNative(w http.ResponseWriter, r *http.Request, params map
 // emitChatAsSSE 把聚合好的 chat completions 按标准 chat SSE chunk 下发：
 // role 首块 + 内容分片（每 ~2KB 一块）+ tool_calls（如有）+ usage 尾块 + [DONE]。
 func emitChatAsSSE(w http.ResponseWriter, chat map[string]any, usageFn func(map[string]any)) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 	flush := func() {
 		if flusher != nil {
 			flusher.Flush()
@@ -842,9 +834,7 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 			if frameErr != "" && !bufferedSSEHasContent(lines) {
 				log.Printf("  [%s] %s buffered stream error-only (no content), returning 502: %s",
 					rid, plat, kit.Truncate(frameErr, 200))
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": kit.Truncate(frameErr, 300), "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, kit.Truncate(frameErr, 300), "upstream_error")
 				return
 			}
 			// DSML / 空参数坏工具调用兜底（2026-11-25）：响应已完整缓冲、尚未向
@@ -860,9 +850,7 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 				log.Printf("  [%s] %s buffered stream bad tool call, returning 502: %s",
 					rid, plat, kit.Truncate(bad, 200))
 				reqlog.SetUpstreamNote(r.Context(), "工具调用参数破损")
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 				return
 			}
 			// freepi 账号共享/轮转拒绝以 200 正文返回，结构性 error 检测抓不到；
@@ -870,9 +858,7 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 			if bad := guardFreepiRejectionSSE(r.Context(), lines, params); bad != "" {
 				log.Printf("  [%s] %s buffered stream freepi rejection, returning 502: %s", rid, plat, bad)
 				reqlog.SetUpstreamNote(r.Context(), "freepi 账号共享拒绝")
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
 			replaySSE(w, lines, clientWantsStreamUsage(params))
@@ -898,9 +884,7 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 	if lastBrk != nil {
 		msg = kit.Truncate("upstream stream interrupted: "+lastBrk.Error(), 300)
 	}
-	writeJSON(w, http.StatusBadGateway, map[string]any{
-		"error": map[string]any{"message": msg, "type": "upstream_error"},
-	})
+	writeAPIError(w, http.StatusBadGateway, msg, "upstream_error")
 }
 
 // handleClineStreamBuffered cline 路由入口（账号 failover 在 callClineAPI 内，
@@ -950,11 +934,7 @@ func isUsageOnlyChunk(obj map[string]any) bool {
 // 要 stream_options.include_usage，上游因此在末尾补一帧 choices=[]；客户端自己
 // 没要 usage 时这帧是网关引入的额外数据，不下发。
 func replaySSE(w http.ResponseWriter, lines []string, keepUsageOnly bool) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
+	beginSSE(w)
 	var sb strings.Builder
 	for _, ln := range lines {
 		if !keepUsageOnly {
@@ -980,9 +960,7 @@ func replaySSE(w http.ResponseWriter, lines []string, keepUsageOnly bool) {
 func handleNonStreamResponseWithUsage(w http.ResponseWriter, upstream *http.Response, onUsage func(map[string]any), stops []string) {
 	var raw map[string]any
 	if err := json.NewDecoder(upstream.Body).Decode(&raw); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": map[string]string{"message": err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusInternalServerError, err.Error(), "parse_error")
 		return
 	}
 
@@ -1423,18 +1401,14 @@ func finishZenChatNonStream(ctx context.Context, w http.ResponseWriter, resp *ht
 	// 与流式路径共用判据，避免 new-api 把 200 + 空 tool_use 记为成功。
 	if bad := guardBadToolCallsChat(chat, params, ren); bad != "" {
 		log.Printf("  nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 		return
 	}
 	// freepi 账号共享/轮转拒绝是 200 + 正文，结构性检测抓不到；写 200 前按
 	// 文案判一次，命中 502 让 agent 停下而不是把拒绝当正常回答收尾。
 	if bad := guardFreepiRejectionChat(ctx, chat, params); bad != "" {
 		log.Printf("  nonstream freepi rejection, returning 502: %s", bad)
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": bad, "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return
 	}
 	writeJSON(w, http.StatusOK, chat)
@@ -2063,24 +2037,18 @@ func openAIToAnthropic(openAI map[string]any) map[string]any {
 func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
 		return
 	}
 
 	var req anthropicReq
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
 		return
 	}
 
 	if len(req.Messages) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": "messages is required", "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, "messages is required", "parse_error")
 		return
 	}
 
@@ -2091,9 +2059,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	// model 必填（Anthropic 协议本身必填；缺失时显式 400 而非静默兜底）
 	if strings.TrimSpace(req.Model) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": "model is required", "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, "model is required", "invalid_request_error")
 		return
 	}
 
@@ -2144,29 +2110,20 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		handleZenAnthropic(w, r, req, openAIReq, toolSchemas)
 		return
 	} else if route == "reject" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is a paid zen model; only free zen models are proxied", req.Model), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is a paid zen model; only free zen models are proxied", req.Model), "invalid_request_error")
 		return
 	}
 
 	// cline 路由：未知模型名显式拒绝（与 chat 路径一致）
 	if msg := cline.StrictModelGate(req.Model); msg != "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": msg, "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, msg, "invalid_request_error")
 		return
 	}
 
 	total, activeCount := cline.PoolStatusSnapshot()
 
 	if total == 0 && activeCount == 0 {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{
-			"error": map[string]string{
-				"message": "No accounts in pool",
-				"type":    "auth_error",
-			},
-		})
+		writeAPIError(w, http.StatusUnauthorized, "No accounts in pool", "auth_error")
 		return
 	}
 
@@ -2203,9 +2160,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			}
 			lines := strings.SplitAfter(string(buf), "\n")
 			if bad := guardBadToolCalls(lines, openAIReq, nil); bad != "" {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
 			handleAnthropicStreamWithUsage(w, sseBytesResponse(buf), cline.NormalizeRequestModel(req.Model), toolSchemas, stopSequencesFrom(openAIReq), usageFn)
@@ -2231,9 +2186,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		// 坏 tool_call 闸（2026-11-27 审计 G3）：messages cline 聚合分支补接。
 		if bad := guardBadToolCallsChat(out, openAIReq, nil); bad != "" {
 			log.Printf("  anthropic cline nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 			return
 		}
 		// 文本工具调用还原（2026-12-06 审计 S1）：先于方言转换。
@@ -2248,9 +2201,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	var raw map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": map[string]string{"message": err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusInternalServerError, err.Error(), "parse_error")
 		return
 	}
 	if u, ok := raw["usage"].(map[string]any); ok && len(u) > 0 {
@@ -2267,9 +2218,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// 坏 tool_call 闸（2026-11-27 审计 G3）：messages cline 直返 JSON 分支补接。
 	if bad := guardBadToolCallsChat(out, openAIReq, nil); bad != "" {
 		log.Printf("  anthropic cline nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 		return
 	}
 	// 文本工具调用还原（2026-12-06 审计 S1）：先于方言转换。
@@ -2290,9 +2239,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 // 与 auto-learn 重试分支共用，避免 copy-paste 漂移。
 func finishZenAnthropicNonStream(w http.ResponseWriter, chat map[string]any, openAIReq map[string]any, zm *ZenModel) {
 	if bad := guardBadToolCallsChat(chat, openAIReq, zenGuardMapping(openAIReq)); bad != "" {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": bad, "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return
 	}
 	// 文本工具调用还原（2026-12-06 审计 S1）：zen DSML 块带出站假名，
@@ -2312,9 +2259,7 @@ func finishZenAnthropicNonStream(w http.ResponseWriter, chat map[string]any, ope
 func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq, openAIReq map[string]any, toolSchemas map[string]map[string]bool) {
 	zm, ok := resolveZenFreeModel(req.Model)
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is not a free zen model", req.Model), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is not a free zen model", req.Model), "invalid_request_error")
 		return
 	}
 	isStream := req.Stream
@@ -2347,18 +2292,14 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		// 上游恒 stream=true：resp.Body 是原生 responses SSE，先聚合
 		var chat map[string]any
 		if chat, rerr = responsesSSEToChat(resp); rerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error": map[string]string{"message": rerr.Error(), "type": "parse_error"},
-			})
+			writeAPIError(w, http.StatusInternalServerError, rerr.Error(), "parse_error")
 			return
 		}
 		// 聚合结果不含上游 model（responsesSSEToChat 置空），两种客户端
 		// 形态都要回填网关模型 ID，避免 Anthropic 应答 model 为空。
 		chat["model"] = zm.ID
 		if bad := guardBadToolCallsChat(chat, openAIReq, zenGuardMapping(openAIReq)); bad != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": bad, "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 			return
 		}
 		// 记账：聚合已完成，两种客户端形态都在此记一次（chat 路径同口径）。
@@ -2409,16 +2350,12 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		}
 		chat, aerr := responsesSSEToChat(resp2)
 		if aerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error": map[string]string{"message": aerr.Error(), "type": "parse_error"},
-			})
+			writeAPIError(w, http.StatusInternalServerError, aerr.Error(), "parse_error")
 			return
 		}
 		chat["model"] = zm.ID
 		if bad := guardBadToolCallsChat(chat, openAIReq, zenGuardMapping(openAIReq)); bad != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": bad, "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 			return
 		}
 		recordChatUsage(func(u map[string]any) { recordZenKeyTokens(usedKey, usageTokens(u, openAIReq)) }, chat)
@@ -2455,9 +2392,7 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 			return
 		}
 		if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), openAIReq, zenGuardMapping(openAIReq)); bad != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": bad, "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 			return
 		}
 		// 记账取末帧 usage，流完后记一次（逐帧记账会重复计入）。
@@ -2484,9 +2419,7 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 	// 直收坏 tool_use（input={}）。
 	if bad := guardBadToolCallsChat(chatOut, openAIReq, zenGuardMapping(openAIReq)); bad != "" {
 		log.Printf("  anthropic zen nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 		return
 	}
 	// 文本工具调用还原（2026-12-06 审计 S1）：先于方言转换。
@@ -2527,11 +2460,7 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 	}
 
 	log.Printf("  anthropic stream: starting real-time forward")
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
+	beginSSE(w)
 
 	// 原始 SSE 落盘（完整对话内容，无上限）仅在 STREAM_LOG=true 时开启 ——
 	// 公网长跑部署默认关闭，避免磁盘无限增长与对话内容留存
@@ -2896,12 +2825,7 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 // 被聚合为 chat（handleZenAnthropic responses 分支），再以 Anthropic 形态
 // 逐事件下发，避免对 stream=true 客户端回非流式 JSON。
 func emitAnthropicSSEFromChat(w http.ResponseWriter, chat map[string]any, usageFn func(map[string]any)) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 
 	emit := func(event string, data any) {
 		d, _ := json.Marshal(data)
@@ -3611,12 +3535,7 @@ func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {
 		// API_KEY 环境变量优先：设置后它是 /v1 唯一有效凭证（无状态部署模式）
 		if envKey := APIKeyEnv(); envKey != "" {
 			if subtle.ConstantTimeCompare([]byte(key), []byte(envKey)) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{
-					"error": map[string]string{
-						"message": "invalid API key (server requires the API_KEY env value)",
-						"type":    "auth_error",
-					},
-				})
+				writeAPIError(w, http.StatusUnauthorized, "invalid API key (server requires the API_KEY env value)", "auth_error")
 				return
 			}
 			next(w, r)
@@ -3639,12 +3558,7 @@ func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		if !valid {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error": map[string]string{
-					"message": "invalid API key. Generate one at /admin/ or set x-api-key header",
-					"type":    "auth_error",
-				},
-			})
+			writeAPIError(w, http.StatusUnauthorized, "invalid API key. Generate one at /admin/ or set x-api-key header", "auth_error")
 			return
 		}
 		next(w, r)
@@ -3675,25 +3589,19 @@ func HandleModels(w http.ResponseWriter, r *http.Request) {
 // HandleChat /v1/chat/completions 分发链。
 func HandleChat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
-			"error": map[string]string{"message": "method not allowed", "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
 	}
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
 		return
 	}
 
 	var params map[string]any
 	if err := json.Unmarshal(body, &params); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
 		return
 	}
 
@@ -3717,9 +3625,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 	// 无 model 请求一律 400：现代客户端 model 必填，静默兜底只会掩盖
 	// 调用方配置错误（fail-closed）
 	if strings.TrimSpace(model) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": "model is required", "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, "model is required", "invalid_request_error")
 		return
 	}
 
@@ -3772,7 +3678,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		rewritten, err := json.Marshal(params)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
+			writeAPIError(w, http.StatusInternalServerError, err.Error(), "api_error")
 			return
 		}
 		stream, _ := params["stream"].(bool)
@@ -3808,17 +3714,13 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		handleZenChat(w, r, params)
 		return
 	} else if route == "reject" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is a paid zen model; only free zen models are proxied", model), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is a paid zen model; only free zen models are proxied", model), "invalid_request_error")
 		return
 	}
 
 	// 走到这说明是 cline 路由：未知模型名显式拒绝，而不是静默替换成默认模型
 	if msg := cline.StrictModelGate(model); msg != "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": msg, "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, msg, "invalid_request_error")
 		return
 	}
 
@@ -3826,12 +3728,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 	// 藏掉不够——IDE 把模型名钉在配置里从不看 /v1/models，继续路由会让
 	// 每次失败把冷却无限续期。宁弃请求不撞已知坏模型。
 	if clineModelCooling(model) {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"error": map[string]string{
-				"message": "model " + model + " is temporarily cooling down after repeated failures, retry later",
-				"type":    "temporarily_unavailable",
-			},
-		})
+		writeAPIError(w, http.StatusServiceUnavailable, "model "+model+" is temporarily cooling down after repeated failures, retry later", "temporarily_unavailable")
 		return
 	}
 
@@ -3853,12 +3750,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 	// cline 路由需要账号池；zen 免费模型不需要账号池，
 	// 因此该检查放在路由之后而不是函数开头
 	if poolAccountCount() == 0 {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{
-			"error": map[string]string{
-				"message": "No accounts in pool. Run with --add-account or add via /admin/.",
-				"type":    "auth_error",
-			},
-		})
+		writeAPIError(w, http.StatusUnauthorized, "No accounts in pool. Run with --add-account or add via /admin/.", "auth_error")
 		return
 	}
 
@@ -3912,9 +3804,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		// 坏 tool_call 闸（2026-11-27 审计 G3）：聚合分支此前无闸，写 200 前补上。
 		if bad := guardBadToolCallsChat(out, params, nil); bad != "" {
 			log.Printf("  nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -3944,9 +3834,7 @@ func finishClineChatNonStream(w http.ResponseWriter, resp *http.Response, params
 		}
 		if bad := guardBadToolCallsChat(out, params, nil); bad != "" {
 			log.Printf("  nonstream bad tool call, returning 502: %s", kit.Truncate(bad, 200))
-			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-			})
+			writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 			return
 		}
 	}
@@ -3960,9 +3848,7 @@ func finishClineChatNonStream(w http.ResponseWriter, resp *http.Response, params
 // HandleAnthropic /v1/messages。
 func HandleAnthropic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
-			"error": map[string]string{"message": "method not allowed", "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
 	}
 	handleAnthropicMessages(w, r)

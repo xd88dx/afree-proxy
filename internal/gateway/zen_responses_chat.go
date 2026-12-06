@@ -65,12 +65,7 @@ type zenChatStreamer struct {
 }
 
 func newZenChatStreamer(w http.ResponseWriter, modelName string, params map[string]any, usedKey string) *zenChatStreamer {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 	if flusher != nil {
 		defer flusher.Flush() // 200 头先落盘，首字节不依赖上游首事件
 	}
@@ -359,12 +354,7 @@ func streamChatFromResponses(w http.ResponseWriter, body io.Reader, modelName st
 // 协议），仅把 response.model 改写为网关模型名，并在 response.completed/incomplete
 // 记账；工具假名由外层 toolrename.NewRestoreWriter 字节级还原。
 func relayResponsesNativeSSE(w http.ResponseWriter, resp *http.Response, modelName string, params map[string]any, usedKey string) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 	flush := func() {
 		if flusher != nil {
 			flusher.Flush()

@@ -111,25 +111,15 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 				return
 			}
 			if bad := guardBadToolCalls(strings.SplitAfter(string(buf), "\n"), chat, nil); bad != "" {
-				writeJSON(rw, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(rw, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
-			rw.Header().Set("Content-Type", "text/event-stream")
-			rw.Header().Set("Cache-Control", "no-cache")
-			rw.Header().Set("Connection", "keep-alive")
-			rw.Header().Set("Access-Control-Allow-Origin", "*")
-			rw.WriteHeader(http.StatusOK)
+			beginSSE(rw)
 			chatStreamToResponses(rw, sseBytesResponse(buf), nil)
 			return
 		}
 		// 真流式：vendor SSE 逐帧转换。
-		rw.Header().Set("Content-Type", "text/event-stream")
-		rw.Header().Set("Cache-Control", "no-cache")
-		rw.Header().Set("Connection", "keep-alive")
-		rw.Header().Set("Access-Control-Allow-Origin", "*")
-		rw.WriteHeader(http.StatusOK)
+		beginSSE(rw)
 		chatStreamToResponses(rw, resp, nil)
 		return
 	}
@@ -145,9 +135,7 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 	// 坏 tool_call 闸（2026-11-27 审计 G3）：wb /v1/responses 非流式补接
 	//（chat 参数已在入口就地改名，传 nil）。
 	if bad := guardBadToolCallsChat(out, chat, nil); bad != "" {
-		writeJSON(rw, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": kit.Truncate(bad, 300), "type": "upstream_error"},
-		})
+		writeAPIError(rw, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 		return
 	}
 	// 文本工具调用还原（2026-12-06 审计 S1）：先于 responses 转换。

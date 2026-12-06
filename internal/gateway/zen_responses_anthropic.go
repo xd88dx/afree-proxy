@@ -66,12 +66,7 @@ type zenResponsesStreamer struct {
 }
 
 func newZenResponsesStreamer(w http.ResponseWriter, modelName string, openAIReq map[string]any, usedKey string) *zenResponsesStreamer {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	flusher := beginSSE(w)
 
 	s := &zenResponsesStreamer{
 		modelName:     modelName,

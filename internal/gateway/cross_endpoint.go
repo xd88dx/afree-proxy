@@ -177,9 +177,7 @@ func writePlatformCallError(w http.ResponseWriter, err error) {
 		if pme.authError {
 			status = http.StatusUnauthorized
 		}
-		writeJSON(w, status, map[string]any{
-			"error": map[string]string{"message": pme.msg, "type": "invalid_request_error"},
-		})
+		writeAPIError(w, status, pme.msg, "invalid_request_error")
 		return
 	}
 	log.Printf("  cross-endpoint chat error: %v", err)
@@ -214,9 +212,7 @@ func guardBufferedChatSSE(ctx context.Context, w http.ResponseWriter, resp *http
 		return false
 	}
 	log.Printf("  cross-endpoint rejected, returning 502: %s", bad)
-	writeJSON(w, http.StatusBadGateway, map[string]any{
-		"error": map[string]any{"message": bad, "type": "upstream_error"},
-	})
+	writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 	return true
 }
 
@@ -240,11 +236,7 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 				return
 			}
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.WriteHeader(http.StatusOK)
+		beginSSE(w)
 		// usageFn 在缓冲模式为 nil（bufferedStreamCaller 已记账）。真流式模式
 		// 下按末帧 usage 记一次：逐帧调用会重复计入，这里只收集、返回后记一次。
 		var lastUsage map[string]any
@@ -254,21 +246,15 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 	}
 	raw, cerr := collectStreamResponse(resp)
 	if cerr != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]string{"message": cerr.Error(), "type": "api_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, cerr.Error(), "api_error")
 		return
 	}
 	if bad := guardBadToolCallsChat(raw, chat, nil); bad != "" {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": bad, "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return
 	}
 	if bad := guardFreepiRejectionChat(r.Context(), raw, chat); bad != "" {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": bad, "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return
 	}
 	raw["model"] = model
@@ -312,21 +298,15 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 	defer resp.Body.Close()
 	var chat map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&chat); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]string{"message": "upstream returned invalid JSON: " + err.Error(), "type": "parse_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, "upstream returned invalid JSON: "+err.Error(), "parse_error")
 		return
 	}
 	if bad := guardBadToolCallsChat(chat, openAIReq, nil); bad != "" {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": bad, "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return
 	}
 	if bad := guardFreepiRejectionChat(r.Context(), chat, openAIReq); bad != "" {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]any{"message": bad, "type": "upstream_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return
 	}
 	recordChatUsage(usageFn, chat)

@@ -56,7 +56,7 @@ func serveInprocessChat(w http.ResponseWriter, r *http.Request, params map[strin
 	}
 	body, err := json.Marshal(params)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]string{"message": err.Error(), "type": "api_error"}})
+		writeAPIError(w, http.StatusInternalServerError, err.Error(), "api_error")
 		return
 	}
 	stream, _ := params["stream"].(bool)
@@ -86,15 +86,11 @@ func serveInprocessChatBuffered(w http.ResponseWriter, r *http.Request, params m
 		lines, _, complete, _ := bufferUpstreamSSE(bytes.NewReader(cap.bytes()))
 		if complete {
 			if bad := guardBadToolCalls(lines, params, nil); bad != "" {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
 			if bad := guardFreepiRejectionSSE(r.Context(), lines, params); bad != "" {
-				writeJSON(w, http.StatusBadGateway, map[string]any{
-					"error": map[string]any{"message": bad, "type": "upstream_error"},
-				})
+				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
 			cap.replayTo(w)
@@ -102,9 +98,7 @@ func serveInprocessChatBuffered(w http.ResponseWriter, r *http.Request, params m
 		}
 		log.Printf("  inprocess chat attempt %d/%d stream broken (model=%s), retrying", n, attempts, model)
 	}
-	writeJSON(w, http.StatusBadGateway, map[string]any{
-		"error": map[string]any{"message": "upstream stream interrupted", "type": "upstream_error"},
-	})
+	writeAPIError(w, http.StatusBadGateway, "upstream stream interrupted", "upstream_error")
 }
 
 func handleTraeworkChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
@@ -138,9 +132,7 @@ func handleLoomyChat(w http.ResponseWriter, r *http.Request, params map[string]a
 }
 
 func rejectPlatformChat(w http.ResponseWriter, msg string) {
-	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-		"error": map[string]string{"message": msg, "type": "api_error"},
-	})
+	writeAPIError(w, http.StatusServiceUnavailable, msg, "api_error")
 }
 
 // ============ 跨端点调用器（anthropic/responses 路径）============

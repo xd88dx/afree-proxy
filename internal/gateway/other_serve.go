@@ -108,28 +108,20 @@ func handleOtherChat(w http.ResponseWriter, r *http.Request, params map[string]a
 	model, _ := params["model"].(string)
 	p, bare, ok := other.ResolvePrefix(model)
 	if !ok || p == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is not an Other platform model", model), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is not an Other platform model", model), "invalid_request_error")
 		return
 	}
 	m, ok := other.ResolveSelected(p, bare)
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("model %q is not enabled on platform %q — tick it in the model selector on the Other page", bare, p.Name), "type": "invalid_request_error"},
-		})
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("model %q is not enabled on platform %q — tick it in the model selector on the Other page", bare, p.Name), "invalid_request_error")
 		return
 	}
 	if len(p.Keys) == 0 {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("No keys configured for platform %q. Add keys on the Other page.", p.Name), "type": "auth_error"},
-		})
+		writeAPIError(w, http.StatusUnauthorized, fmt.Sprintf("No keys configured for platform %q. Add keys on the Other page.", p.Name), "auth_error")
 		return
 	}
 	if strings.TrimSpace(p.BaseURL) == "" {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]string{"message": fmt.Sprintf("Base URL is not configured for platform %q. Set it in the settings area on the Other page.", p.Name), "type": "api_error"},
-		})
+		writeAPIError(w, http.StatusBadGateway, fmt.Sprintf("Base URL is not configured for platform %q. Set it in the settings area on the Other page.", p.Name), "api_error")
 		return
 	}
 	isStream, _ := params["stream"].(bool)
