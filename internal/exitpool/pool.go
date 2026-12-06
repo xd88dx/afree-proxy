@@ -145,6 +145,18 @@ func GetPool() *PoolConfig {
 	return pool
 }
 
+// SnapshotPool 池配置快照（锁内深拷贝，2026-12-06 审计 S16）：备份导出等
+// 长 Marshal 消费方用它替代 GetPool——活指针在 Marshal 期间与 SetTestTarget
+// 等写者存在 -race 意义上的窗口。
+func SnapshotPool() *PoolConfig {
+	poolLock.Lock()
+	defer poolLock.Unlock()
+	cp := *pool
+	cp.Proxies = append([]string(nil), pool.Proxies...)
+	cp.Zones = CloneZones(pool.Zones)
+	return &cp
+}
+
 // SavePool 只覆盖 proxy-config.json 的出口池段，不动隔离/绑定段。
 func SavePool(c *PoolConfig) {
 	MutateFile(func(f *FileData) {

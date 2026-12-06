@@ -39,6 +39,10 @@ type proxyBindingConfigData = exitpool.BindingConfig
 
 func getProxyPool() *proxyPoolConfigData { return exitpool.GetPool() }
 
+// snapshotProxyPool 备份导出用快照（2026-12-06 审计 S16）：Marshal 期间持活
+// 指针与 SetTestTarget 写者存在 race 窗口，导出走锁内深拷贝。
+func snapshotProxyPool() *proxyPoolConfigData { return exitpool.SnapshotPool() }
+
 // defaultProxyPoolConfig 缺省池配置（数据清空等场景重建用）。
 func defaultProxyPoolConfig() *proxyPoolConfigData {
 	return &proxyPoolConfigData{Strategy: "round_robin"}

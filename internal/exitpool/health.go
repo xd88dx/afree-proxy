@@ -526,6 +526,9 @@ func loadHealth() {
 			log.Printf("proxy health: read %s: %v (starting empty)", path, err)
 			return
 		}
+		// 首启无文件（审计记录项）：raw 为 nil，直接空表启动——不该走下面的
+		// Unmarshal(nil) 打 "parse failed" 噪声日志，也没有可改名留证的文件。
+		return
 	}
 	var f HealthFile
 	if err := json.Unmarshal(raw, &f); err != nil {

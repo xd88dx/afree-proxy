@@ -606,7 +606,11 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		// ads_required / concurrent_session：闸门预算在 attemptWithGates 内已
 		// 穷尽——短冷却（自愈窗口内）后换 key，不长冷却误伤可用凭据。
 		case (apiErr.Status == http.StatusForbidden && strings.Contains(text, "ads_required")) ||
-			strings.Contains(text, "concurrent_session"):
+			// concurrent_session 限定 409/429（2026-12-06 审计 S20，与
+			// isSessionGate 同口径）——5xx 形态带同文案不应进闸冷却，走普通
+			// 限流退避；上游当前实测只发 409/429。
+			((apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusTooManyRequests) &&
+				strings.Contains(text, "concurrent_session")):
 			if pin != "" {
 				return nil, rateLimited, apiErr
 			}

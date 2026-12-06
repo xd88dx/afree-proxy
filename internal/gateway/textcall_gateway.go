@@ -162,13 +162,27 @@ func (g *textCallGW) rawWrite(p []byte) {
 	}
 }
 
+// ssePayload 提取 SSE data 载荷：兼容 "data:" 与 "data: " 两种前缀（其余
+// 行返回 ok=false 交回调用方按非 data 行处理）。
+func ssePayload(evt []byte) (string, bool) {
+	for _, prefix := range []string{"data: ", "data:"} {
+		if bytes.HasPrefix(evt, []byte(prefix)) {
+			return strings.TrimSpace(string(bytes.TrimPrefix(evt, []byte(prefix)))), true
+		}
+	}
+	return "", false
+}
+
 // handleSSEEvent 处理一个完整的 SSE 事件（含结尾空行）。
 func (g *textCallGW) handleSSEEvent(evt []byte) {
-	if !bytes.HasPrefix(evt, []byte("data: ")) {
+	// "data:" 与 "data: " 都认（2026-12-06 审计记录项）：collectStreamResponse/
+	// isSSELine 等其余 SSE 解析器对无空格形态宽容，只认带空格会让该形态上游
+	// 的 DSML/textcall 转换静默空转（透传不转换）。
+	payload, ok := ssePayload(evt)
+	if !ok {
 		g.rawWrite(evt) // 注释行 / event: 行等
 		return
 	}
-	payload := strings.TrimSpace(string(bytes.TrimPrefix(evt, []byte("data: "))))
 	if payload == "[DONE]" {
 		g.finalize()
 		g.rawWrite(evt)

@@ -245,12 +245,13 @@ tr:hover .nick-pen{opacity:.85}
 .status-dot.active{background:var(--accent2)}
 .status-dot.cooldown{background:var(--amber)}
 .status-dot.expired{background:var(--danger)}
-/* 凭据表格全列居中（2026-10-29 用户定）：9 平台账号/key 表的表头与内容。
-   :has() 从 tbody 反选所在表的 thead；nick-wrap / wb-account 是 flex 容器，
-   text-align 管不到，单独补 justify-content。 */
-table:has(#accountTableBody) th, th,table:has(#ocKeysBody) th,table:has(#wbAccountsBody) th,table:has(#otherKeysBody) th,table:has(#wbShareBody) th,table:has(#freepiKeysBody) th,#accountTableBody td,#accountTableBody td,#ocKeysBody td,#wbAccountsBody td,#otherKeysBody td,#wbShareBody td,#freepiKeysBody td{text-align:center}
+/* 凭据表格全列居中（2026-10-29 用户定；2026-12-06 去冗余，视觉不变）：
+   裸 th 已覆盖全页所有表头（现状口径：所有表头居中，不止凭据表），td 仍按
+   各凭据表枚举；nick-wrap / wb-account 是 flex 容器，text-align 管不到，
+   单独补 justify-content。 */
+th,#accountTableBody td,#ocKeysBody td,#wbAccountsBody td,#otherKeysBody td,#wbShareBody td,#freepiKeysBody td{text-align:center}
 /* 账号/Key 列（各表第 2 列）：表头居中，内容左对齐（2026-10-29 用户定） */
-#accountTableBody td:nth-child(2),#accountTableBody td:nth-child(2),#ocKeysBody td:nth-child(2),#wbAccountsBody td:nth-child(2):nth-child(2),#otherKeysBody td:nth-child(2),#freepiKeysBody td:nth-child(2){text-align:left}
+#accountTableBody td:nth-child(2),#ocKeysBody td:nth-child(2),#wbAccountsBody td:nth-child(2),#otherKeysBody td:nth-child(2),#freepiKeysBody td:nth-child(2){text-align:left}
 /* 编辑账号弹窗（2026-11-20）：三平台共用；昵称上间距收紧 + key 眼睛/复制图标 */
 .cred-edit-dlg .wb-dialog-body{padding:12px 18px 18px}
 .cred-row{position:relative}
@@ -1245,6 +1246,8 @@ const I18N = {
   'Refresh all': { en: 'Refresh all', zh: '全部刷新' },
   'Refresh all account balances': { en: 'Refresh all account balances', zh: '刷新全部账号的余额' },
   'Refresh all account balances and pool status': { en: 'Refresh all account balances and pool status', zh: '刷新全部账号余额与池状态' },
+  'Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)': { en: 'Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)', zh: '按行序绑定主代理：第 1 行凭据绑直连，其后按代理池顺序依次绑定，手动禁用的代理跳过（仅暂存——点「保存」生效；启用/禁用与备份不受影响）' },
+  'Stage only — click Save to apply. Clears bindings and disables every row.': { en: 'Stage only — click Save to apply. Clears bindings and disables every row.', zh: '仅暂存——点「保存」生效。清空全部绑定并停用每一行的反代开关。' },
   'Opens the source panel, where batch check-in is run for every account whose account switch is on (the upstream scheduled job also applies)': { en: 'Opens the source panel, where batch check-in is run for every account whose account switch is on (the upstream scheduled job also applies)', zh: '打开源面板，在源面板对账号总闸开启的账号执行批量签到（上游定时任务同样生效）' },
   'Opens the source panel, where the 8 newbie tasks (10000 points total) can be claimed on every enabled account': { en: 'Opens the source panel, where the 8 newbie tasks (10000 points total) can be claimed on every enabled account', zh: '打开源面板，在源面板为每个启用账号领取 8 个新手任务（共 10000 积分）' },
   'Counted locally by this proxy': { en: 'Counted locally by this proxy', zh: '由本代理本地统计' },
@@ -9119,13 +9122,19 @@ function renderFreepiModels(list) {
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;margin:5px 0;background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:10px;transition:.15s">' +
         '<label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer" data-i18n-title="freepi_routing_toggle_title" title="Tick to route this model; unticked models are not served while any tick exists.">' +
           '<input type="checkbox" style="width:auto;padding:0;accent-color:var(--accent)"' + (on ? ' checked' : '') +
-          ' onchange="freepiRoutedToggle(\'' + esc(id) + '\',this.checked)"><span></span></label>' +
+          ' data-freepi-model="' + esc(id) + '"><span></span></label>' +
         '<span style="' + idStyle + '" title="' + esc(isStale ? id + ' — ' + T('stale_model_hint') : (name || id)) + '">' + esc(id) + '</span>' +
         (m ? '<span class="model-tag free">' + T('no_charge') + '</span>' : '') +
         (m && m.context ? wbContextTagHTML(m.context, T('context')) : '') +
         (m ? '<button class="btn btn-sm btn-danger" data-bl-ban="1" data-platform="freepi" data-model="' + esc('freepi:' + id) + '" data-refresh="freepi" style="white-space:nowrap">' + T('ban') + '</button>' : '') +
       '</div>';
     }).join('');
+    // S21（2026-12-06）：模型 id 改经 data-* + 事件委托——onclick 字符串拼接
+    // 在 id 含单引号时语法断裂（esc 的 &#39; 解码还原后提前终止 JS 字符串）。
+    box.onchange = ev => {
+      const cb = ev.target.closest('input[data-freepi-model]');
+      if (cb) freepiRoutedToggle(cb.dataset.freepiModel, cb.checked);
+    };
 }
 
 async function freepiRoutedToggle(id, on) {

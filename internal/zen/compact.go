@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // ============================================================================
@@ -101,7 +102,13 @@ func TruncateMsg(s string) string {
 	if len(s) <= toolOutputMaxChars {
 		return s
 	}
-	return s[:toolOutputMaxChars] + "\n[truncated]"
+	// rune 边界回退（2026-12-06 审计记录项）：字节截断会撕开多字节 UTF-8，
+	// 摘要 prompt 里出现坏 rune。向前回退到完整 rune 边界。
+	cut := toolOutputMaxChars
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n[truncated]"
 }
 
 // SerializeMsg 单条消息 -> 一行文本(官方 serialize 格式)

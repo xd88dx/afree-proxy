@@ -18,13 +18,13 @@
       <div style="display:flex;gap:8px">
         <button class="btn btn-sm" onclick="stageAllFreepiKeysRouting(true)" data-i18n="enable_all">Enable all</button>
         <button class="btn btn-sm" onclick="stageAllFreepiKeysRouting(false)" data-i18n="disable_all">Disable all</button>
-        <button class="btn btn-sm" onclick="refreshProxyHealthCache().then(() => stageProxiesByOrder('freepi'))" title="Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)">Bind proxies in order</button>
-        <button class="btn btn-sm" onclick="stageClearFreepiKeyProxies()" title="Stage only — click Save to apply. Clears bindings and disables every row." data-i18n="clear_bindings">Clear bindings</button>
+        <button class="btn btn-sm" onclick="refreshProxyHealthCache().then(() => stageProxiesByOrder('freepi'))" title="Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)" data-i18n-title="Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)">Bind proxies in order</button>
+        <button class="btn btn-sm" onclick="stageClearFreepiKeyProxies()" title="Stage only — click Save to apply. Clears bindings and disables every row." data-i18n-title="Stage only — click Save to apply. Clears bindings and disables every row." data-i18n="clear_bindings">Clear bindings</button>
         <button class="btn btn-sm" id="freepiTestBtn" onclick="batchTestFreepiKeys()" title="Run the Test probe on every row (queries /me — free, does not spend credits)." data-i18n="test_all">Test all</button>
         <button class="btn btn-sm" id="freepiCreditsBtn" onclick="batchFreepiCredits()" title="Refresh every account's daily credit balance from /me (free)." data-i18n="refresh_credits">Refresh credits</button>
       </div>
       <div style="display:flex;gap:8px">
-        <button class="btn btn-sm btn-warn" id="freepiResetBtn" onclick="resetFreepiKeyEdits()" title="Discard staged changes and reload the last saved state" data-i18n="discard">Discard</button>
+        <button class="btn btn-sm btn-warn" id="freepiResetBtn" onclick="resetFreepiKeyEdits()" title="Discard staged changes and reload the last saved state" data-i18n-title="Discard staged changes and reload the last saved state" data-i18n="discard">Discard</button>
         <button class="btn btn-primary btn-sm" id="freepiKeysSaveBtn" onclick="saveFreepiKeyEdits()" data-i18n="save">Save</button>
       </div>
     </div>

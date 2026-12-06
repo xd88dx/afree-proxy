@@ -322,6 +322,28 @@ func handleTraeworkConfig(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
+// stripMisakanoQuickKeys 从补丁体剔除平台快捷开关键（S11，2026-12-06）：
+// 快捷键（maxOnly/useProxies）应用后，剩余字段仍应透传引擎保存——此前含
+// 快捷键的 body 直接短路返回，其余字段静默丢弃（API 直调有坑；前端只发
+// 单键所以日常未触发）。
+func stripMisakanoQuickKeys(raw []byte, keys ...string) []byte {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	for _, k := range keys {
+		delete(m, k)
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	s := traework.Current()
 	if s == nil {
@@ -340,16 +362,24 @@ func handleTraeworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		MaxOnly    *bool `json:"maxOnly"`
 	}
 	_ = json.Unmarshal(raw, &probe)
+	responded := false
 	if probe.MaxOnly != nil {
 		// 模型目录「筛选Max模型」（2026-12-03）：落平台意志文件 trae-config.json，
 		// 目录与请求闸由 gateway 侧同源过滤，无需重启。
 		traework.SetMaxOnly(*probe.MaxOnly)
-		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
-		return
+		responded = true
 	}
 	if probe.UseProxies != nil {
 		traework.SetUseProxies(probe.UseProxies)
-		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+		responded = true
+	}
+	// S11：快捷键应用后剩余字段继续透传引擎（不再短路丢弃）。
+	if rest := stripMisakanoQuickKeys(raw, "maxOnly", "useProxies"); rest != nil {
+		raw = rest
+	} else {
+		if responded {
+			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+		}
 		return
 	}
 	restart, err := traework.SaveConfigPatch(raw)
@@ -573,7 +603,13 @@ func handleXhxworkConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &probe)
 	if probe.UseProxies != nil {
 		xhxwork.SetUseProxies(probe.UseProxies)
-		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+	}
+	if rest := stripMisakanoQuickKeys(raw, "useProxies"); rest != nil {
+		raw = rest
+	} else {
+		if probe.UseProxies != nil {
+			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+		}
 		return
 	}
 	restart, err := xhxwork.SaveConfigPatch(raw)
@@ -789,7 +825,13 @@ func handleLoomyConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &probe)
 	if probe.UseProxies != nil {
 		loomy.SetUseProxies(probe.UseProxies)
-		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+	}
+	if rest := stripMisakanoQuickKeys(raw, "useProxies"); rest != nil {
+		raw = rest
+	} else {
+		if probe.UseProxies != nil {
+			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+		}
 		return
 	}
 	restart, err := loomy.SaveConfigPatch(raw)

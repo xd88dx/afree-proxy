@@ -331,14 +331,19 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 }
 
 // recordChatUsage 非流式路径记账：usageFn 由平台调用器给出，usage 从聚合的
-// chat JSON 提取；两者任一缺失即跳过（trae 内部已记账，usageFn 恒 nil）。
+// chat JSON 提取；usageFn/nil chat 缺失即跳过（trae 内部已记账）。usage 缺帧
+// 时以空 usage 调 usageFn——kit.UsageTokens 对 0 值回落入站估算兜底
+// （2026-12-06 审计 S5：此前 5 处经本包装的路径缺帧即完全跳过估算，今日
+// token 统计偏低）。
 func recordChatUsage(usageFn func(map[string]any), chat map[string]any) {
 	if usageFn == nil || chat == nil {
 		return
 	}
-	if u, ok := chat["usage"].(map[string]any); ok {
-		usageFn(u)
+	u, ok := chat["usage"].(map[string]any)
+	if !ok {
+		u = map[string]any{}
 	}
+	usageFn(u)
 }
 
 // finishAnthropicNonStreamFromChat 聚合 chat JSON → Anthropic 响应（与

@@ -172,6 +172,7 @@ func loadTwConfigLocked() {
 		if _, err2 := os.Stat(legacySub); err2 == nil {
 			_ = os.Rename(newCfg, newCfg+".bak-traeline")
 			log.Printf("  archived legacy TraeWork-line %s (2026-11-30 offline; current bindings live in traework/tw-config.json)", newCfg)
+			log.Printf("  [warn] 子目录 tw-config.json 在迁移完成后重新出现——若非预期，检查是否有旧版本二进制仍在运行，现役配置已备份到 %s.bak-traeline", newCfg)
 		}
 	}
 	kit.MigrateDataFile(legacySub, newCfg)

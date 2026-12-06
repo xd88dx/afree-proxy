@@ -30,20 +30,25 @@ func RefreshQuotas() (ok, failed, skipped int) {
 	if s == nil || s.Pool == nil || s.Up == nil {
 		return 0, 0, 0
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
+	// per-账号预算（2026-12-06 审计 S10）：此前全账号共享 120s 总预算，一个
+	// 慢账号会吃掉后续账号的时间导致集体超时失败。单账号 30s 各自计时。
+	const perAccount = 30 * time.Second
 	for _, a := range s.Pool.All() {
 		if !a.Enabled || !a.SessionValid() {
 			skipped++
 			continue
 		}
-		actx, usable := withAccountEgress(ctx, a.Name)
+		actx, cancelOne := context.WithTimeout(context.Background(), perAccount)
+		actx, usable := withAccountEgress(actx, a.Name)
 		if !usable {
+			cancelOne()
 			failed++
 			log.Printf("[loomy] quota refresh %s: no usable egress (fail-closed)", a.Name)
 			continue
 		}
-		if err := refreshQuota(actx, a, s); err != nil {
+		err := refreshQuota(actx, a, s)
+		cancelOne()
+		if err != nil {
 			failed++
 			log.Printf("[loomy] quota refresh %s: %v", a.Name, err)
 			continue
@@ -74,7 +79,9 @@ func refreshQuota(ctx context.Context, a *lmbridge.Account, s *Subsystem) error 
 	return nil
 }
 
-// QuotaRefreshInterval 额度刷新间隔（读当前配置，热改即时生效）。
+// QuotaRefreshInterval 额度刷新间隔（读当前配置）。热改语义：已在途的
+// sleep 不可中断，新间隔自当前周期结束后生效（关闭态的 1 分钟轮询响应快）——
+// "即时生效"仅对从不 offen 到开启成立（2026-12-06 审计 S10 勘正口径）。
 // <=0 = 关闭（与面板 min=1 一致：没有显式值时按引擎默认 30 分钟）。
 func QuotaRefreshInterval() time.Duration {
 	s := Current()

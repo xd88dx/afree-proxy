@@ -469,9 +469,18 @@ func guardBadToolCallsChat(chat map[string]any, params map[string]any, ren *tool
 		if r.seenBlocks() > 0 && r.convertedCalls() == 0 {
 			return "上游 DSML 工具调用标记无法安全还原（块结构破损或工具名未声明）"
 		}
+		// 空参对齐判据 2 的 S1 口径（2026-12-06 审计 S4）：props-only 工具的
+		// 空 {} 是合法零参调用，不再一律 502——只有声明了 required 的工具才判。
+		dsmlSchemas := toolSchemas(params["tools"])
 		for _, c := range calls {
 			if c.Arguments == "" || c.Arguments == "{}" {
-				return "上游 DSML 工具调用参数为空: " + ren.Restore(c.Name)
+				name := c.Name
+				if ren != nil {
+					name = ren.Restore(c.Name)
+				}
+				if sch, has := dsmlSchemas[name]; has && len(sch.required) > 0 {
+					return "上游 DSML 工具调用参数为空（缺少必需字段 " + strings.Join(sch.required, ",") + "）: " + name
+				}
 			}
 		}
 	}

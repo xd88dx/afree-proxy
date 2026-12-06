@@ -136,7 +136,9 @@ func PickKey(strategy string, boundRoutable func(key string) bool) string {
 		return ""
 	}
 	if fallback {
-		// 全平台统一的顶班语义：选最早解冻的 key。
+		// 全平台统一的顶班语义：选最早解冻的 key。Cool 缺项返回零值 time 会
+		// 恒早于真实冷却——安全性依赖「能走到兜底 ⇒ 候选全为冷却 key」这一
+		// 上游推导；若未来在兜底前增加候选来源，须先对缺项 key 显式处理。
 		picked := candidates[0]
 		for _, k := range candidates[1:] {
 			if usage.Cool[k].Before(usage.Cool[picked]) {

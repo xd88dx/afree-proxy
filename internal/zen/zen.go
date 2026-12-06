@@ -1282,6 +1282,9 @@ func PickZenKey() string {
 	}
 	if fallback {
 		// 全平台统一的顶班语义：选最早解冻的 key，而不是继续按调度策略轮转。
+		// Cool 缺项返回零值 time 会恒早于真实冷却——安全性依赖「能走到兜底 ⇒
+		// 候选全为冷却 key」这一上游推导；若未来在兜底前增加候选来源，须先对
+		// 缺项 key 显式处理。
 		picked := candidates[0]
 		for _, k := range candidates[1:] {
 			if zenKeyCool[k].Before(zenKeyCool[picked]) {

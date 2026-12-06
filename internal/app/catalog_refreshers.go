@@ -11,6 +11,7 @@ package app
 // 都会实时探测（见 modules/workbuddy2api/internal/server/handler.go）。
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -100,7 +101,11 @@ func platformCatalogRefreshers() []*catalog.Refresher {
 			Interval: catalogRefreshInterval,
 			Initial:  1,
 			Refresh: func() error {
-				traework.RefreshModels()
+				// vendor RefreshModels 不带 error 返回（xhx/loomy 已上抛）：
+				// 0 条即视为失败上抛，保持三平台观测性一致（2026-12-06 审计 S9）。
+				if n := traework.RefreshModels(); n == 0 {
+					return fmt.Errorf("traework: 目录刷新返回 0 条（上游失败或空目录）")
+				}
 				return nil
 			},
 		}),

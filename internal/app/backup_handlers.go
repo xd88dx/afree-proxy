@@ -69,7 +69,7 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 		Strategy:               gwconfig.GlobalStrategy(),
 		Headers:                headers,
 		Zen:                    backup.ZenBackupSnapshot(),
-		ProxyPool:              getProxyPool(),
+		ProxyPool:              snapshotProxyPool(),
 		Proxy:                  getProxyBindingConfig(),
 		Sessions:               sessions,
 		Endpoints:              loadZenEndpointsFile(),

@@ -1460,8 +1460,6 @@ type anthropicReq struct {
 	Stop        json.RawMessage `json:"stop_sequences,omitempty"`
 	Tools       json.RawMessage `json:"tools,omitempty"`
 	ToolChoice  json.RawMessage `json:"tool_choice,omitempty"`
-	Metadata    json.RawMessage `json:"metadata,omitempty"`
-	Extra       map[string]any  `json:"-"`
 }
 
 func loadOverrideContent() string {

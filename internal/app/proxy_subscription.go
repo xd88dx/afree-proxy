@@ -237,29 +237,40 @@ var (
 	proxySubLastFired = map[string]int{} // "url\x00cron" -> 已触发的分钟时间戳（Unix 分钟）
 )
 
-// proxySubManualBusy 手动触发的防重入标志（手动与 cron 定时共用
-// refreshProxySubscription；双击按钮或恰逢定时触发时直接拒绝而非排队）。
+// proxySubManualBusy 手动/定时共用的互斥标志（2026-12-06 审计 S13：此前
+// cron 分支不查 busy，手动与定时并发各自 fetch→setProxyPool→RebindAllEverywhere，
+// changed 表可能基于已被对方替换的旧池计算——现统一为同一互斥体，busy 方
+// 直接跳过本轮）。
 var (
 	proxySubManualMu   sync.Mutex
 	proxySubManualBusy bool
 )
 
+// acquireProxySubSlot 尝试占用订阅刷新执行槽；busy 时返回 false。
+func acquireProxySubSlot() bool {
+	proxySubManualMu.Lock()
+	defer proxySubManualMu.Unlock()
+	if proxySubManualBusy {
+		return false
+	}
+	proxySubManualBusy = true
+	return true
+}
+
+func releaseProxySubSlot() {
+	proxySubManualMu.Lock()
+	proxySubManualBusy = false
+	proxySubManualMu.Unlock()
+}
+
 // triggerProxySubscription 面板"立即更新"按钮：不等 cron 立即执行一次订阅
 // 刷新。返回 (n, skipped, err)：n>0 = 整池替换为 n 条；skipped = 订阅内容与
 // 现池一致（现池未动）；err = 失败（拉取失败/未配置订阅链接，现池未动）。
 func triggerProxySubscription() (int, bool, error) {
-	proxySubManualMu.Lock()
-	if proxySubManualBusy {
-		proxySubManualMu.Unlock()
+	if !acquireProxySubSlot() {
 		return 0, false, fmt.Errorf("上一次订阅更新仍在进行中")
 	}
-	proxySubManualBusy = true
-	proxySubManualMu.Unlock()
-	defer func() {
-		proxySubManualMu.Lock()
-		proxySubManualBusy = false
-		proxySubManualMu.Unlock()
-	}()
+	defer releaseProxySubSlot()
 	n, err := refreshProxySubscription()
 	if err != nil {
 		log.Printf("WARN: [proxy-sub] 手动更新失败: %v（保留原池兜底）", err)
@@ -338,7 +349,14 @@ func StartProxySubscriptionWorker() {
 			proxySubMu.Lock()
 			proxySubLastFired[key] = nowMin
 			proxySubMu.Unlock()
-			n, err := refreshProxySubscription()
+			if !acquireProxySubSlot() {
+				log.Printf("INFO: [proxy-sub] 手动更新进行中，本轮定时刷新跳过 url=%s", maskProxyURL(url))
+				continue
+			}
+			n, err := func() (int, error) {
+				defer releaseProxySubSlot()
+				return refreshProxySubscription()
+			}()
 			if err != nil {
 				log.Printf("WARN: [proxy-sub] 订阅更新失败 url=%s: %v（保留原池兜底）", maskProxyURL(url), err)
 				continue
