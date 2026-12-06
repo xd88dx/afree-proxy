@@ -17,7 +17,7 @@ WB 特例：`/admin/api/workbuddy/enabled` 注册在 app/proxy.go（workbuddy �
 ## 2. 凭据启停（PoolEnabled 口径）
 
 - 字段：`*bool`（三态：nil=启用、true/false=显式）或 key 池的 `KeyRoutingEnabled map[string]bool`（缺项=参与）。**读侧兼容**：`accountPoolEnabled(a)`（pool.go）/ 各包 `RoutingEnabled(key)`——缺字段视为启用，存量旧数据不受影响；**写侧默认禁**：新增路径落盘前置 false。
-- 六平台新增默认禁用的代码点（新增平台 X 照抄位置）：
+- 8 平台新增默认禁用的代码点（misakano 三平台经 accountAdded 走 xconfig.Store）（新增平台 X 照抄位置）：
   - Cline：`pool.go addAccount`
   - OpenCode：`zen.go` `reconcileZenKeyRouting`（新 key routingEnabled=false）
   - WorkBuddy：vendor `panel/login.go` + `panel/import.go` 落盘前 `a.SetPoolEnabled(false)`
@@ -59,7 +59,7 @@ WB 特例：`/admin/api/workbuddy/enabled` 注册在 app/proxy.go（workbuddy �
 
 - **配置归属（2026-11-17 配置重组后）**：代理池（`proxies` / `proxyStrategy` / `proxySubURL` / `proxySubCron`）存在 `data/proxy-config.json`，入口 `getProxyPool()` / `setProxyPool()`（`proxy_pool_config.go`）——它是全局能力（6 平台共用 `pickUpstreamProxy`），**不寄居任何平台配置**；面板 JSON 键名沿用旧契约，`admin_zen.go` 的 `zenConfigPayload()` 把平台配置与代理数据合并成一个响应。代理隔离段（`proxyIsolation` / `backupProxyEnabled` / `proxyExclusions` / `proxyBindCaps`）同样在 `proxy-config.json`，走 `getProxyBindingConfig()` / `setProxyBindingConfig()`（`proxy_binding_config.go`）。**各平台走池开关已迁各自平台配置文件**（2026-11-17；`proxy-config.json` 不再有平台键）：读写走 `platformUseProxies(kind)` / `setPlatformUseProxies(kind, v)`（`platform_proxies.go` 分发），落点=该平台自己的 `<平台>-config.json`。
 - **绑定表（`keyBindings`）与走池开关都跟平台走**：绑定表键是凭据明文，跟凭据池留在各自的 `<平台>-config.json`（zen 见 `zenConfigData.KeyBindings`）。搬进代理文件会让同一批明文在两处各存一份，容易写不一致。走池开关也是平台配置的一部分（2026-11-17 起，`proxy-config.json` 只剩代理域本体）。
-- **新增平台的走池开关**：在 `platform_proxies.go` 的 `platformUseProxies` / `setPlatformUseProxies` 加分支——分支内直接读写该平台自己的配置文件（参照 zen 走 `mutateZenConfigFile`、wb 走 `mutateWkbdConfig`、trae 走 `mutateTraeConfig` 的现成分发），update handler 写开关时调 `setPlatformUseProxies`。
+- **新增平台的走池开关**：非 misakano 家族平台在 `platform_proxies.go` 的 `platformUseProxies` / `setPlatformUseProxies` 加分支（参照 zen/wb/trae 分发）；**misakano 家族平台走 xconfig.Store 的 UseProxies/SetUseProxies 类型化包装**（B3 收敛后不走 platform_proxies.go switch），update handler 直接调域包函数。
 - **持久化文件命名**：每个平台一个 `<平台>-config.json`（`cline` / `zen` / `trae` / `other`），全局 `afree-config.json`（`global_config.go`），代理 `proxy-config.json`（`proxy_config.go`）。新平台照此加一个文件，**不要再引入点前缀文件名或把平台数据塞进别人的文件**。
 - 绑定模型：per-identity 主/备双槽（前端 `egComboHTML` 渲染 `.eg-input`，`data-eg`/`data-egid`/`data-slot`），提交走 `egCommit`（暂存语义，随平台保存按钮生效）。存储与解析参照 `proxy_binding.go`。
 - 出站消费：平台出站 client 按 identity 取绑定出口（参照 `workbuddyProxyFor` / zen 对应物），无绑定 → 平台默认（走池下拉决定代理/直连）。
@@ -110,3 +110,58 @@ WB 特例：`/admin/api/workbuddy/enabled` 注册在 app/proxy.go（workbuddy �
 - 接线清单：admin.go 路由段、gateway/proxy.go 分发链 `HasPrefix` 分支、reqlog 统计桶（classifyReqRoute）、gateway/combos.go 白名单+target 分支、panel/html.go 全套（见 frontend.md）、admin_data.go delete-all 清单、gateway servedModelEntries 合并。
 
 **克隆时容易漏的**：config_test.go（随四件套一起改名）；`orBoundRoutable` 式"绑定出口可用性"过滤；面板 Test 探测的 PinKey 路径；仪表盘卡 + request-stats 桶；`/<x>/keys/reorder`（拖拽排序协议用 index 置换，见 reorderZenKeys）。
+
+## 10. misakano 家族克隆配方（形态 C 变体：vendor 树 + 共享设施，traework/xhxwork/loomy 实证）
+
+misakano 面板族（2026-11-30 起）与 workbuddy 形态 C 的区别在于：**家族共享设施已在 2026-12-06 抽象重构（B1/B2/B3/B4）中收敛到共享包**——新增平台不需要复制绑定存取/意志机/用量归并/handler 模式，只需要提供平台胶水与差异表条目。
+
+**需要手写的**（按顺序）：
+
+1. **vendored 树**：`modules/<x>2api/` 独立 module（`scripts/vendor_misakano_panels.py` 整树拷贝 + 幂等注入）+ 根门面 `afree_bridge.go`（vendor 类型别名 + 钩子注入函数）。
+2. **域包 `internal/<x>/`**（唯一需要实质编码的文件是 `<x>.go`，其余是薄胶水）：
+   - `<x>.go`：Start/Current/前缀翻译/SaveConfigPatch/AdminHandler/ServeChat 等装配根——意志机用 `xconfig.New[T](pathFn, legacyFn, preMigrate)`（不要手写 latch/migrate/save）；`AccountAddedHook` 落 routing=false；`ReloadXConfig` = `store.Reload()`。
+   - `egress_binding.go`：构造 `exitpool.NewBindingStore(kind, reloadPerOp=true, loadFn, saveFn, globalFn)` + vendored ProxyFor/EgressRT 的 `*Auth`→id 适配（~80 行，**不要手写** map+mutex+ResolveBackupSlot+ValidateBinding——B1 后全部在 store）。loomy 形态额外有 `loomyAccountRT` 账号服务兜底（真差异保留）。
+   - `egress_binding_rebind.go`：`store.Rebind/RebindMain/Pairs/Entries` 的导出包装 + `SetRealmFn` 注入（traework 有 per-凭据域，xhx/loomy nil）。(~40 行)
+   - `log_observe.go`：vendored 观测钩子接线；绑定查找走 `store.Snapshot()`（不要手写 mutex+load）。(~85 行)
+   - `usage_view.go`：vendor usage 后端转换 + `kit.MergeUsageRows(all, today)` 归并（~35 行；tw/xh 用 Recorder.Snapshot，loomy 用 Ledger.Range）。
+   - `panel_embed.go`：go:embed panel_tab.html（13 行，每包必须持有）。
+3. **app 层**：
+   - `misakano_panels.go`：加一个 `misakano<X>Adapter() *misakanoPlatform` 闭包表（差异=display/idJSON/quickKeys/hasMaxOnly/listRows/exists/setEnabled/setNickname/setProxy/deleteAcct/configData/savePatch），加入 `misakanoFamily` map。27 个命名 handler 变量手动加 9 行（`var handle<X>Accounts = misakanoAccountsHandler(misakanoFamily["<x>"])` 等）。
+   - `admin.go` registerAdminRoutes：11 条显式路由（audit 方向 A 需要 mux.HandleFunc 字面量；B6 护栏逐条比对）。
+   - `catalog_refreshers.go`：加 Refresher 条目（`Initial:1, Interval:5min, Refresh: func() error`）。
+   - `misakano_backup.go`：加 plat 描述符到 plats 切片。
+   - `admin_data.go`：加到 delete-all 清单。
+   - `traework_egress.go`（或同等装配文件）：`apply<X>Egress` 接管出站 + `SetRecordProxy` 注入观测钩子。
+4. **gateway 层**：
+   - `misakano_serve.go`：chat 分发 caller + ModelEntries（含 maxOnly 过滤如果是 traework 形态）+ MisakanoProbeModel。
+   - `dispatch_table.go`：平台注册。
+5. **前端**：
+   - `internal/<x>/panel_nav.html` + `panel_tab.html`（凭据表骨架 + 批量按钮行 + 配置表单 data-<x>-path + 添加弹窗）。
+   - `internal/panel/html.go`：拼装序加 PanelNavItem + PanelTabHTML + `MK_PLATFORMS` 表行（tbody/api/idField/summary/models/fold/proxy/showRate 八键——**这是前端唯一注册点**，渲染/启停/绑定/删除/备注/批量测试/配置读写全由 `misakano*` 函数族自动接线）。
+   - `internal/panel/i18n.go`：新平台专属词条。
+
+**共享设施自动覆盖的**（不需要写）：
+
+| 设施 | 共享位置 | 新平台获得的能力 |
+|---|---|---|
+| exitpool.BindingStore | internal/exitpool/binding_store.go | 绑定存取/校验/差分改绑/ProxyForURL/EgressRT(直连哨兵+观测) |
+| xconfig.Store[T] | internal/xconfig/xconfig.go | 意志文件 latch/迁移/归档钩子/落盘格式 |
+| kit.MergeUsageRows | internal/kit/usage.go | 今日/累计双快照归并 |
+| misakanoPlatform handler 族 | internal/app/misakano_panels.go | 11 条管理路由的 HTTP 模式（503/validation/404/200） |
+| misakanoFillRow | internal/app/misakano_panels.go | 账号行用量/绑定/签到列填充 |
+| saveRowsSkeleton | internal/panel/html.go | 暂存行保存骨架（计数/toast/清标/重载） |
+| TestMisakanoPlatformCompleteness | internal/app/misakano_characterization_test.go | 五维度完整性护栏（路由/家族表/绑定 store/前端表行/目录刷新器） |
+
+**容易漏的**（B6 护栏会抓）：
+- admin.go 11 条路由漏一条 → TestMisakanoPlatformCompleteness fail
+- misakanoFamily 表漏 entry → 编译不过（27 个 handler var 引用）
+- MK_PLATFORMS 漏表行 → 前端凭据表空白（无编译错误，须浏览器验证）
+- catalog_refreshers 漏条目 → 目录不自动刷新（B6 护栏 fail）
+- misakano_backup 漏段 → 备份导入导出静默丢该平台
+
+**TraeTest 模拟走查发现的 Skill 缺陷**（2026-12-06 修正）：
+- backend.md 原来没有 misakano 家族克隆配方段（本节即修正）
+- frontend.md 没提 MK_PLATFORMS 是前端唯一注册点（修正）
+- 验证清单没提 TestMisakanoPlatformCompleteness 与 endpoint_audit.py（SKILL.md §5 修正）
+- backend.md §2 "六平台" 过时（实为 8 平台）
+- backend.md §6 说"在 platform_proxies.go 加分支"——B3 后 misakano 走 xconfig.Store 的 UseProxies，不走 platform_proxies.go 的 switch

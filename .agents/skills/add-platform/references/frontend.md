@@ -72,3 +72,29 @@
 - **信号量语义**（后端 MaxConcurrency）在平台设置区暴露为"最大并发"数字框。
 - **页面全量 i18n**：接入验收 = 面板 EN 模式与 ZH 模式都无英文残留词条缺失。
 - key 表列序参照 otherKeysBody：`# / Key / Usage / Cooldown / Proxy binding / (操作) / Pool`，OpenCode 表另有 Session/Rotates 列（有会话态的平台才有）。
+
+## 8. misakano 家族前端接线（B2 收敛后：MK_PLATFORMS 是唯一前端注册点）
+
+misakano 面板族（traework/xhxwork/loomy + 未来新平台）的前端接线在 2026-12-06 抽象重构后高度表驱动——新增家族平台的全部前端工作收敛为：
+
+1. **`MK_PLATFORMS` 表行**（internal/panel/html.go ~L8240）：八键 `{tbody, api, idField, summary, models, fold, proxy, showRate}`——凭据表渲染（`renderMisakanoKeys`）/启停/绑定/删除/备注/批量测试/配置读写全由此自动接线。
+2. **`panel_tab.html` 片段**（平台包 go:embed）：凭据表区块（批量按钮行 + cred-fold + table.cred-grid + 下方按钮三区）+ 配置表单（`data-<x>-path` 声明式字段）+ 添加弹窗（mk-tabs 切换协议面板）+ 模型目录区块。
+3. **`i18n.go` 词条**：新平台专属文案。
+
+**已共享的**（不需要写）：
+- `renderMisakanoKeys(p, accs)` — 凭据行渲染（8 列：# / 昵称 / 状态+签到 / 积分 / 用量 / 最近使用 / 绑定列 / 操作列 Test+Delete / 反代勾选 / 总闸勾选）
+- `misakanoHeads(cfg)` — 表头从 columns 派生
+- `saveMisakanoEdits(p)` / `saveRowsSkeleton(spec)` — 暂存 diff 保存骨架
+- `misakanoBatch(p, action)` — 批量动作（checkin/balance/keepalive/onboarding）
+- `batchTestMisakanoAccounts(p)` — 批量真探活
+- `misakanoRoutingAll(p, enabled)` — 批量启停（stageAllDualSwitches 共用）
+- `loadMisakanoConfig(p)` / `saveMisakanoConfig(p)` — 配置表单读写（data-<x>-path 收集/回填）
+- `renderMisakanoModels(p)` / `refreshMisakanoModels(p)` — 模型目录渲染/刷新
+- `misakanoSwitchTab(name)` — tab 切换
+- `stageClearMisakanoBindings(p)` — 清绑定（纯暂存）
+- `stageProxiesByOrder(p)` — 按序绑定
+
+** traework 独有**：`setTraeworkMaxOnly` / maxOnly 回填 / 目录 Max 过滤（`hasMaxOnly` 位控制）。
+** loomy 独有**：`enableNickNoSub=true`（域包 SetAccountEnabled/SetAccountRemark 内部自查 nil→404，泛型 handler 不加 503 闸）。
+
+** idJSON 差异**：traework/xhxwork 用 `"uid"`，loomy 用 `"name"`——`MK_PLATFORMS.idField` 是前端请求体字段名的唯一事实源，与后端 `misakanoPlatform.idJSON` 对应。
