@@ -12,8 +12,7 @@ func TestLoadTwConfigMigratesLegacyPath(t *testing.T) {
 	// 顶层 trae-config.json(用户定命名口径 cline/zen/freepi/wkbd/trae/xhx/loomy)。
 	dir := t.TempDir()
 	t.Setenv("DATA_DIR", dir)
-	twCfg = twConfigData{}
-	twCfgLoaded = false
+	twStore.Reload()
 
 	legacyDir := filepath.Join(dir, "traework")
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
@@ -24,17 +23,20 @@ func TestLoadTwConfigMigratesLegacyPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	twCfgMu.Lock()
-	loadTwConfigLocked()
-	twCfgMu.Unlock()
+	var routing map[string]bool
+	var useProxies *bool
+	twStore.Use(func(c *twConfigData) {
+		routing = c.Routing
+		useProxies = c.UseProxies
+	})
 
-	if v, ok := twCfg.Routing["u1"]; !ok || !v {
-		t.Fatalf("routing not loaded from migrated file: %+v", twCfg.Routing)
+	if v, ok := routing["u1"]; !ok || !v {
+		t.Fatalf("routing not loaded from migrated file: %+v", routing)
 	}
-	if twCfg.UseProxies == nil || *twCfg.UseProxies {
-		t.Fatalf("useProxies not loaded from migrated file: %+v", twCfg.UseProxies)
+	if useProxies == nil || *useProxies {
+		t.Fatalf("useProxies not loaded from migrated file: %+v", useProxies)
 	}
-	if _, err := os.Stat(twConfigPath()); err != nil {
+	if _, err := os.Stat(twStore.Path()); err != nil {
 		t.Fatalf("top-level trae-config.json missing after migrate: %v", err)
 	}
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
@@ -42,14 +44,12 @@ func TestLoadTwConfigMigratesLegacyPath(t *testing.T) {
 	}
 
 	// 幂等：重置缓存重跑，迁移 no-op，数据仍可读。
-	twCfg = twConfigData{}
-	twCfgLoaded = false
-	twCfgMu.Lock()
-	loadTwConfigLocked()
-	twCfgMu.Unlock()
-	if _, ok := twCfg.Routing["u1"]; !ok {
-		t.Fatalf("reload after migration lost routing table")
-	}
+	twStore.Reload()
+	twStore.Use(func(c *twConfigData) {
+		if _, ok := c.Routing["u1"]; !ok {
+			t.Fatalf("reload after migration lost routing table")
+		}
+	})
 }
 
 // L1 命名口径(trae-config.json):顶层残留旧 TraeWork 线文件且子目录仍有现役
@@ -71,29 +71,25 @@ func TestLoadTwConfigArchivesLegacyLineFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	twCfg = twConfigData{}
-	twCfgLoaded = false
-	twCfgMu.Lock()
-	loadTwConfigLocked()
-	twCfgMu.Unlock()
+	twStore.Reload()
+	var routing map[string]bool
+	twStore.Use(func(c *twConfigData) { routing = c.Routing })
 
-	if v, ok := twCfg.Routing["u2"]; !ok || !v {
-		t.Fatalf("current sub-dir data must win after archive+migrate: %+v", twCfg.Routing)
+	if v, ok := routing["u2"]; !ok || !v {
+		t.Fatalf("current sub-dir data must win after archive+migrate: %+v", routing)
 	}
 	if _, err := os.Stat(top + ".bak-traeline"); err != nil {
 		t.Fatalf("legacy line file not archived: %v", err)
 	}
 
 	// 重跑(已迁移):顶层现役文件不得被二次归档。
-	twCfg = twConfigData{}
-	twCfgLoaded = false
-	twCfgMu.Lock()
-	loadTwConfigLocked()
-	twCfgMu.Unlock()
+	twStore.Reload()
+	twStore.Use(func(c *twConfigData) {
+		if _, ok := c.Routing["u2"]; !ok {
+			t.Fatalf("reload lost routing after archive run")
+		}
+	})
 	if _, err := os.Stat(top); err != nil {
 		t.Fatalf("current file must stay in place on reload: %v", err)
-	}
-	if v, ok := twCfg.Routing["u2"]; !ok || !v {
-		t.Fatalf("reload lost routing after archive run")
 	}
 }

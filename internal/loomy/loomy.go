@@ -25,6 +25,7 @@ import (
 
 	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/xconfig"
 
 	lmbridge "github.com/misakano7545/loomy2api-panel"
 )
@@ -121,156 +122,129 @@ func IsPlatformModel(id string) bool { return strings.HasPrefix(id, Prefix+":") 
 type lmConfigData struct {
 	UseProxies *bool           `json:"useProxies,omitempty"`
 	Routing    map[string]bool `json:"routing,omitempty"`
-	// Bindings per-账号出口绑定(2026-12-02 L2c,wb wkbd-config.json bindings 同款)。
-	// 键 = 账号名;读写经 egress_binding.go 的绑定层(LmProxyMu)。
+	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
+	// 键 = 账号名;读写经 egress_binding.go 的绑定层(exitpool.BindingStore)。
 	Bindings map[string]LoomyProxyBinding `json:"bindings,omitempty"`
 }
 
-var (
-	lmCfgMu     sync.Mutex
-	lmCfgLoaded bool
-	lmCfg       lmConfigData
-)
-
-// lmConfigPath 平台意志文件落**顶层** loomy-config.json（2026-12-02 L1 布局统一，
-// 与 wb 顶层 wkbd-config.json 同款）。旧子目录落点由 MigrateDataFile 一次性搬迁。
-func lmConfigPath() string { return kit.ResolveDataPath("loomy-config.json") }
+// lmStore 平台意志文件机（2026-12-06 抽象重构 B3 收敛，traework/
+// xhxwork/loomy 同源）：latch/旧子目录落点迁移/落盘格式单点化。routing/
+// useProxies/bindings 的类型化存取是本包包装；map 引用不逃逸出 Use 回调
+// （并发 Mutate 原位改写 bindings/routing 表，逃逸引用有数据竞态）。
+var lmStore = xconfig.New[lmConfigData](
+	func() string { return kit.ResolveDataPath("loomy-config.json") },
+	func() string { return filepath.Join(DataDir(), "loomy-config.json") },
+	nil)
 
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
-func XConfigPath() string { return lmConfigPath() }
+func XConfigPath() string { return lmStore.Path() }
 
 // ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
 // useProxies 等平台行为设置，并同步落盘（避免下一次 SetRouting* 把内存零值
 // 写成 useProxies=nil）。
 func ResetRoutingForDataDelete() {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	lmCfg.Routing = map[string]bool{}
-	lmCfg.Bindings = nil
-	saveLmConfigLocked()
+	lmStore.Mutate(func(c *lmConfigData) {
+		c.Routing = map[string]bool{}
+		c.Bindings = nil
+	})
 }
 
-func loadLmConfigLocked() {
-	if lmCfgLoaded {
-		return
-	}
-	// 旧子目录落点 → 顶层（2026-12-02 L1，一次性搬迁）。
-	kit.MigrateDataFile(filepath.Join(DataDir(), "loomy-config.json"), lmConfigPath())
-	lmCfgLoaded = true
-	raw, err := os.ReadFile(lmConfigPath())
-	if err != nil {
-		return
-	}
-	_ = json.Unmarshal(raw, &lmCfg)
-}
-
-func saveLmConfigLocked() {
-	raw, _ := json.MarshalIndent(&lmCfg, "", "  ")
-	_ = os.MkdirAll(DataDir(), 0o700)
-	_ = os.WriteFile(lmConfigPath(), raw, 0o600)
-}
+// ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。备份导入直接写
+// xconfig 后必须调用：latch 不重置会让内存保留导入前的 routing（表现为
+// routable=0、目录被隐藏）。
+func ReloadXConfig() { lmStore.Reload() }
 
 // RoutingEnabled 报告账号名是否参与路由（查表缺失 = 启用兼容）。
-func RoutingEnabled(name string) bool {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	if v, ok := lmCfg.Routing[name]; ok {
-		return v
-	}
-	return true
-}
-
-// ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。
-// 备份导入直接写 xconfig 后必须调用：lmCfgLoaded 是一次性 latch，
-// 不重置会让内存保留导入前的 routing（表现为 routable=0、目录被隐藏）。
-func ReloadXConfig() {
-	lmCfgMu.Lock()
-	lmCfgLoaded = false
-	lmCfg = lmConfigData{}
-	lmCfgMu.Unlock()
+func RoutingEnabled(id string) bool {
+	var out bool
+	lmStore.Use(func(c *lmConfigData) {
+		if v, ok := c.Routing[id]; ok {
+			out = v
+		} else {
+			out = true
+		}
+	})
+	return out
 }
 
 // SetRoutingEnabled 改写单个账号的反代开关并落盘。
-func SetRoutingEnabled(name string, enabled bool) {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	if lmCfg.Routing == nil {
-		lmCfg.Routing = map[string]bool{}
-	}
-	lmCfg.Routing[name] = enabled
-	saveLmConfigLocked()
+func SetRoutingEnabled(id string, enabled bool) {
+	lmStore.Mutate(func(c *lmConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		c.Routing[id] = enabled
+	})
 }
 
 // SetRoutingAll 批量设置并落盘，返回受影响账号数。
-// 锁序铁律：先取池快照、再锁配置锁——vendor 池 Add/SyncToDir 持池锁回调
-// AccountAddedHook（抢 lmCfgMu），反向持配置锁再走池遍历（抢池锁）构成
-// ABBA 环（2026-12-02 审计修复）。
+// 锁序铁律：先取池快照、再进意志机——vendor 池 Add/SyncToDir/选号路径持池锁
+// 回调 AccountAddedHook/RoutingAllowed（抢机锁），反向持机锁再走池遍历（抢池
+// 锁）构成 ABBA 环（2026-12-02 审计修复）。
 func SetRoutingAll(enabled bool) int {
 	s := Current()
 	if s == nil {
 		return 0
 	}
-	names := make([]string, 0)
+	ids := make([]string, 0)
 	for _, a := range s.Pool.All() {
-		names = append(names, a.Name)
+		ids = append(ids, a.Name)
 	}
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
 	n := 0
-	for _, name := range names {
-		if lmCfg.Routing[name] != enabled {
-			n++
+	lmStore.Mutate(func(c *lmConfigData) {
+		for _, id := range ids {
+			if c.Routing[id] != enabled {
+				n++
+			}
+			c.Routing[id] = enabled
 		}
-		lmCfg.Routing[name] = enabled
-	}
-	saveLmConfigLocked()
+	})
 	return n
 }
 
 // UseProxies 走池开关（nil = 缺省走池）。
 func UseProxies() *bool {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	if lmCfg.UseProxies == nil {
-		v := true
-		return &v
-	}
-	copied := *lmCfg.UseProxies
-	return &copied
+	var out *bool
+	lmStore.Use(func(c *lmConfigData) {
+		if c.UseProxies == nil {
+			v := true
+			out = &v
+		} else {
+			copied := *c.UseProxies
+			out = &copied
+		}
+	})
+	return out
 }
 
 // SetUseProxies 改走池开关并落盘。
 func SetUseProxies(v *bool) {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	lmCfg.UseProxies = v
-	saveLmConfigLocked()
+	lmStore.Mutate(func(c *lmConfigData) { c.UseProxies = v })
 }
 
 // accountAdded 新增身份钩子：显式落 false（新增身份默认禁用铁律）。
-func accountAdded(name string) {
-	// 仅当 routing 表无既有记录时落 false（新增身份默认禁用铁律）；loomy 池
-	// 每次启动从 auths 目录重新 Add，钩子会重放——无记录才设默认，重启不
-	// 覆盖用户既有设置（2026-12-01 修）。
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	if lmCfg.Routing == nil {
-		lmCfg.Routing = map[string]bool{}
+// 仅当 routing 表无既有记录时落 false；重启重放（池从 auths 目录重新 Add）
+// 时保留用户既有设置（2026-12-01 修）。
+func accountAdded(id string) {
+	exists := false
+	lmStore.Use(func(c *lmConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		_, exists = c.Routing[id]
+	})
+	if !exists {
+		lmStore.Mutate(func(c *lmConfigData) {
+			if c.Routing == nil {
+				c.Routing = map[string]bool{}
+			}
+			c.Routing[id] = false
+		})
+		log.Printf("[loomy] account added (routing disabled by default): %s", id)
 	}
-	if _, exists := lmCfg.Routing[name]; !exists {
-		lmCfg.Routing[name] = false
-		saveLmConfigLocked()
-	}
-	log.Printf("[loomy] account added (routing disabled by default): %s", name)
 }
 
+// RoutableCount 参与路由的账号数（registry Routable / 请求闸共用）。
 // RoutableCount 参与路由的账号数（registry Routable / 请求闸共用）。
 func RoutableCount() int {
 	s := Current()

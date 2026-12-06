@@ -15,17 +15,21 @@ import (
 
 func TestXhxworkObserveAccountFillsLogColumns(t *testing.T) {
 	t.Setenv("PROXY_ISOLATION", "true")
-	xhCfgMu.Lock()
-	prevLoaded, prevCfg := xhCfgLoaded, xhCfg
-	xhCfgLoaded = true
-	xhCfg = xhxConfigData{Bindings: map[string]XhxworkProxyBinding{
-		"uid-direct": {Main: "direct"},
-	}}
-	xhCfgMu.Unlock()
+	var prevBindings map[string]XhxworkProxyBinding
+	xhStore.Use(func(c *xhxConfigData) { prevBindings = c.Bindings })
+	xhStore.Mutate(func(c *xhxConfigData) {
+		c.Bindings = map[string]XhxworkProxyBinding{
+			"uid-direct": {Main: "direct"},
+		}
+	})
 	t.Cleanup(func() {
-		xhCfgMu.Lock()
-		xhCfgLoaded, xhCfg = prevLoaded, prevCfg
-		xhCfgMu.Unlock()
+		xhStore.Mutate(func(c *xhxConfigData) {
+			cp := make(map[string]XhxworkProxyBinding, len(prevBindings))
+			for uid, b := range prevBindings {
+				cp[uid] = XhxworkProxyBinding{Main: b.Main, Backup: b.Backup}
+			}
+			c.Bindings = cp
+		})
 	})
 
 	// Auth 内嵌 Data，go1.26 语言版本不允许在复合字面量里用提升字段。

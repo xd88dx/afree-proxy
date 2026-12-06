@@ -25,6 +25,7 @@ import (
 
 	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/xconfig"
 
 	xhbridge "github.com/misakano7545/xiaohuanxiong2api-panel"
 )
@@ -98,154 +99,128 @@ type xhxConfigData struct {
 	UseProxies *bool           `json:"useProxies,omitempty"`
 	Routing    map[string]bool `json:"routing,omitempty"`
 	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
-	// 键 = uid;读写经 egress_binding.go 的绑定层(XhProxyMu)。
+	// 键 = uid;读写经 egress_binding.go 的绑定层(exitpool.BindingStore)。
 	Bindings map[string]XhxworkProxyBinding `json:"bindings,omitempty"`
 }
 
-var (
-	xhCfgMu     sync.Mutex
-	xhCfgLoaded bool
-	xhCfg       xhxConfigData
-)
-
-// xhConfigPath 平台意志文件落**顶层** xhxwork-config.json（2026-12-02 L1 布局统一，
-// 与 wb 顶层 wkbd-config.json 同款）。旧子目录落点由 MigrateDataFile 一次性搬迁。
-func xhConfigPath() string { return kit.ResolveDataPath("xhx-config.json") }
+// xhStore 平台意志文件机（2026-12-06 抽象重构 B3 收敛，traework/
+// xhxwork/loomy 同源）：latch/旧子目录落点迁移/落盘格式单点化。routing/
+// useProxies/bindings 的类型化存取是本包包装；map 引用不逃逸出 Use 回调
+// （并发 Mutate 原位改写 bindings/routing 表，逃逸引用有数据竞态）。
+var xhStore = xconfig.New[xhxConfigData](
+	func() string { return kit.ResolveDataPath("xhx-config.json") },
+	func() string { return filepath.Join(DataDir(), "xhx-config.json") },
+	nil)
 
 // XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
-func XConfigPath() string { return xhConfigPath() }
+func XConfigPath() string { return xhStore.Path() }
 
 // ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
 // useProxies 等平台行为设置，并同步落盘（避免下一次 SetRouting* 把内存零值
 // 写成 useProxies=nil）。
 func ResetRoutingForDataDelete() {
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
-	xhCfg.Routing = map[string]bool{}
-	xhCfg.Bindings = nil
-	saveXhConfigLocked()
+	xhStore.Mutate(func(c *xhxConfigData) {
+		c.Routing = map[string]bool{}
+		c.Bindings = nil
+	})
 }
 
-func loadXhConfigLocked() {
-	if xhCfgLoaded {
-		return
-	}
-	// 旧子目录落点 → 顶层（2026-12-02 L1，一次性搬迁）。
-	kit.MigrateDataFile(filepath.Join(DataDir(), "xhx-config.json"), xhConfigPath())
-	xhCfgLoaded = true
-	raw, err := os.ReadFile(xhConfigPath())
-	if err != nil {
-		return
-	}
-	_ = json.Unmarshal(raw, &xhCfg)
+// ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。备份导入直接写
+// xconfig 后必须调用：latch 不重置会让内存保留导入前的 routing（表现为
+// routable=0、目录被隐藏）。
+func ReloadXConfig() { xhStore.Reload() }
+
+// RoutingEnabled 报告账号是否参与路由（查表缺失 = 启用兼容）。
+func RoutingEnabled(id string) bool {
+	var out bool
+	xhStore.Use(func(c *xhxConfigData) {
+		if v, ok := c.Routing[id]; ok {
+			out = v
+		} else {
+			out = true
+		}
+	})
+	return out
 }
 
-func saveXhConfigLocked() {
-	raw, _ := json.MarshalIndent(&xhCfg, "", "  ")
-	_ = os.MkdirAll(DataDir(), 0o700)
-	_ = os.WriteFile(xhConfigPath(), raw, 0o600)
+// SetRoutingEnabled 改写单个账号的反代开关并落盘。
+func SetRoutingEnabled(id string, enabled bool) {
+	xhStore.Mutate(func(c *xhxConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		c.Routing[id] = enabled
+	})
 }
 
-// RoutingEnabled 报告 uid 是否参与路由（查表缺失 = 启用兼容）。
-func RoutingEnabled(uid string) bool {
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
-	if v, ok := xhCfg.Routing[uid]; ok {
-		return v
-	}
-	return true
-}
-
-// ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。
-// 备份导入直接写 xconfig 后必须调用：xhCfgLoaded 是一次性 latch，
-// 不重置会让内存保留导入前的 routing（表现为 routable=0、目录被隐藏）。
-func ReloadXConfig() {
-	xhCfgMu.Lock()
-	xhCfgLoaded = false
-	xhCfg = xhxConfigData{}
-	xhCfgMu.Unlock()
-}
-
-// SetRoutingEnabled 改写单个 uid 的反代开关并落盘。
-func SetRoutingEnabled(uid string, enabled bool) {
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
-	if xhCfg.Routing == nil {
-		xhCfg.Routing = map[string]bool{}
-	}
-	xhCfg.Routing[uid] = enabled
-	saveXhConfigLocked()
-}
-
-// SetRoutingAll 批量设置并落盘，返回受影响 uid 数。
-// 锁序铁律：先取池快照、再锁配置锁——vendor 选号路径持池锁回调 RoutingAllowed
-// （抢 xhCfgMu），反向持配置锁再走池遍历（抢池锁）构成 ABBA 环，chat 在途 +
-// 管理端点并发即死锁（2026-12-02 审计修复）。
+// SetRoutingAll 批量设置并落盘，返回受影响账号数。
+// 锁序铁律：先取池快照、再进意志机——vendor 池 Add/SyncToDir/选号路径持池锁
+// 回调 AccountAddedHook/RoutingAllowed（抢机锁），反向持机锁再走池遍历（抢池
+// 锁）构成 ABBA 环（2026-12-02 审计修复）。
 func SetRoutingAll(enabled bool) int {
 	s := Current()
 	if s == nil {
 		return 0
 	}
-	uids := make([]string, 0)
+	ids := make([]string, 0)
 	for _, st := range s.Pool.List() {
-		uids = append(uids, st.UID)
+		ids = append(ids, st.UID)
 	}
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
 	n := 0
-	for _, uid := range uids {
-		if xhCfg.Routing[uid] != enabled {
-			n++
+	xhStore.Mutate(func(c *xhxConfigData) {
+		for _, id := range ids {
+			if c.Routing[id] != enabled {
+				n++
+			}
+			c.Routing[id] = enabled
 		}
-		xhCfg.Routing[uid] = enabled
-	}
-	saveXhConfigLocked()
+	})
 	return n
 }
 
 // UseProxies 走池开关（nil = 缺省走池）。
 func UseProxies() *bool {
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
-	if xhCfg.UseProxies == nil {
-		v := true
-		return &v
-	}
-	copied := *xhCfg.UseProxies
-	return &copied
+	var out *bool
+	xhStore.Use(func(c *xhxConfigData) {
+		if c.UseProxies == nil {
+			v := true
+			out = &v
+		} else {
+			copied := *c.UseProxies
+			out = &copied
+		}
+	})
+	return out
 }
 
 // SetUseProxies 改走池开关并落盘。
 func SetUseProxies(v *bool) {
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
-	xhCfg.UseProxies = v
-	saveXhConfigLocked()
+	xhStore.Mutate(func(c *xhxConfigData) { c.UseProxies = v })
 }
 
 // accountAdded 新增身份钩子：显式落 false（新增身份默认禁用铁律）。
-func accountAdded(uid string) {
-	// 仅当 routing 表无既有记录时落 false（新增身份默认禁用铁律）；重启重放
-	// （池从 auths 目录重新 Add）时保留用户既有设置（2026-12-01 修）。
-	xhCfgMu.Lock()
-	defer xhCfgMu.Unlock()
-	loadXhConfigLocked()
-	if xhCfg.Routing == nil {
-		xhCfg.Routing = map[string]bool{}
+// 仅当 routing 表无既有记录时落 false；重启重放（池从 auths 目录重新 Add）
+// 时保留用户既有设置（2026-12-01 修）。
+func accountAdded(id string) {
+	exists := false
+	xhStore.Use(func(c *xhxConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		_, exists = c.Routing[id]
+	})
+	if !exists {
+		xhStore.Mutate(func(c *xhxConfigData) {
+			if c.Routing == nil {
+				c.Routing = map[string]bool{}
+			}
+			c.Routing[id] = false
+		})
+		log.Printf("[xhxwork] account added (routing disabled by default): %s", id)
 	}
-	if _, exists := xhCfg.Routing[uid]; !exists {
-		xhCfg.Routing[uid] = false
-		saveXhConfigLocked()
-	}
-	log.Printf("[xhxwork] account added (routing disabled by default): %s", uid)
 }
 
+// RoutableCount 参与路由的账号数（registry Routable / 请求闸共用）。
 // RoutableCount 参与路由的账号数（registry Routable / 请求闸共用）。
 func RoutableCount() int {
 	s := Current()

@@ -15,17 +15,22 @@ import (
 
 func TestTraeworkObserveAccountFillsLogColumns(t *testing.T) {
 	t.Setenv("PROXY_ISOLATION", "true")
-	twCfgMu.Lock()
-	prevLoaded, prevCfg := twCfgLoaded, twCfg
-	twCfgLoaded = true
-	twCfg = twConfigData{Bindings: map[string]TraeworkProxyBinding{
-		"uid-direct": {Main: "direct"},
-	}}
-	twCfgMu.Unlock()
+	var prevBindings map[string]TraeworkProxyBinding
+	twStore.Use(func(c *twConfigData) { prevBindings = c.Bindings })
+	twStore.Mutate(func(c *twConfigData) {
+		c.Bindings = map[string]TraeworkProxyBinding{
+			"uid-direct": {Main: "direct"},
+		}
+	})
 	t.Cleanup(func() {
-		twCfgMu.Lock()
-		twCfgLoaded, twCfg = prevLoaded, prevCfg
-		twCfgMu.Unlock()
+		// 恢复导入前的绑定表（reloadPerOp=true：Save 即落盘，须回写原值）。
+		twStore.Mutate(func(c *twConfigData) {
+			cp := make(map[string]TraeworkProxyBinding, len(prevBindings))
+			for uid, b := range prevBindings {
+				cp[uid] = TraeworkProxyBinding{Main: b.Main, Backup: b.Backup}
+			}
+			c.Bindings = cp
+		})
 	})
 
 	// 绑定直连哨兵：出口列记 direct；测试环境 Current() 为 nil，序号恒 #0。

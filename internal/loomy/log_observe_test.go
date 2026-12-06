@@ -13,17 +13,21 @@ import (
 
 func TestLoomyObserveAccountFillsLogColumns(t *testing.T) {
 	t.Setenv("PROXY_ISOLATION", "true")
-	lmCfgMu.Lock()
-	prevLoaded, prevCfg := lmCfgLoaded, lmCfg
-	lmCfgLoaded = true
-	lmCfg = lmConfigData{Bindings: map[string]LoomyProxyBinding{
-		"name-direct": {Main: "direct"},
-	}}
-	lmCfgMu.Unlock()
+	var prevBindings map[string]LoomyProxyBinding
+	lmStore.Use(func(c *lmConfigData) { prevBindings = c.Bindings })
+	lmStore.Mutate(func(c *lmConfigData) {
+		c.Bindings = map[string]LoomyProxyBinding{
+			"name-direct": {Main: "direct"},
+		}
+	})
 	t.Cleanup(func() {
-		lmCfgMu.Lock()
-		lmCfgLoaded, lmCfg = prevLoaded, prevCfg
-		lmCfgMu.Unlock()
+		lmStore.Mutate(func(c *lmConfigData) {
+			cp := make(map[string]LoomyProxyBinding, len(prevBindings))
+			for name, b := range prevBindings {
+				cp[name] = LoomyProxyBinding{Main: b.Main, Backup: b.Backup}
+			}
+			c.Bindings = cp
+		})
 	})
 
 	ctx, ui := reqlog.WithUpstreamInfo(context.Background())

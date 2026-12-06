@@ -23,29 +23,25 @@ type LoomyProxyBinding = exitpool.Binding
 // lmBindingStore per-账号绑定表容器（reloadPerOp=true：文件=事实源）。
 var lmBindingStore = exitpool.NewBindingStore(exitpool.KindLoomy, true, loadLmBindings, saveLmBindings, LoomyGlobalExit)
 
-// loadLmBindings 意志文件 bindings 段 → 副本（store 回调；自带 cfg 锁）。
 func loadLmBindings() map[string]exitpool.Binding {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	out := make(map[string]exitpool.Binding, len(lmCfg.Bindings))
-	for name, b := range lmCfg.Bindings {
-		out[name] = exitpool.Binding{Main: b.Main, Backup: b.Backup}
-	}
+	out := make(map[string]exitpool.Binding, 8)
+	lmStore.Use(func(c *lmConfigData) {
+		for id, b := range c.Bindings {
+			out[id] = exitpool.Binding{Main: b.Main, Backup: b.Backup}
+		}
+	})
 	return out
 }
 
 // saveLmBindings 绑定表 → 意志文件 bindings 段（store 回调）。
 func saveLmBindings(m map[string]exitpool.Binding) {
-	lmCfgMu.Lock()
-	defer lmCfgMu.Unlock()
-	loadLmConfigLocked()
-	cp := make(map[string]LoomyProxyBinding, len(m))
-	for name, b := range m {
-		cp[name] = LoomyProxyBinding{Main: b.Main, Backup: b.Backup}
-	}
-	lmCfg.Bindings = cp
-	saveLmConfigLocked()
+	lmStore.Mutate(func(c *lmConfigData) {
+		cp := make(map[string]LoomyProxyBinding, len(m))
+		for id, b := range m {
+			cp[id] = LoomyProxyBinding{Main: b.Main, Backup: b.Backup}
+		}
+		c.Bindings = cp
+	})
 }
 
 // LoomyGlobalExit 未绑定身份的平台级出口(与共享动态出口同语义)。

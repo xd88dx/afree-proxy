@@ -12,8 +12,7 @@ import (
 func TestAccountAddedDefaultsRoutingOff(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DATA_DIR", dir)
-	twCfg = twConfigData{}
-	twCfgLoaded = false
+	twStore.Reload()
 
 	twbridge.SetAccountAddedHook(accountAdded)
 	p := twbridge.PoolNew(filepath.Join(dir, "data", "state.json"))

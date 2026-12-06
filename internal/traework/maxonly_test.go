@@ -13,8 +13,7 @@ import (
 func TestMaxOnlyPersistAndSuffix(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DATA_DIR", dir)
-	twCfg = twConfigData{}
-	twCfgLoaded = false
+	twStore.Reload()
 
 	if MaxOnlyEnabled() {
 		t.Fatal("maxOnly must default to false")
@@ -32,8 +31,7 @@ func TestMaxOnlyPersistAndSuffix(t *testing.T) {
 	}
 
 	// 模拟重启：清缓存重读，值仍在。
-	twCfg = twConfigData{}
-	twCfgLoaded = false
+	twStore.Reload()
 	if !MaxOnlyEnabled() {
 		t.Fatal("maxOnly lost after reload")
 	}

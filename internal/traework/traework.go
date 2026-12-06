@@ -23,6 +23,7 @@ import (
 
 	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/xconfig"
 
 	twbridge "traework2api"
 )
@@ -126,48 +127,25 @@ type twConfigData struct {
 	// /v1/models、面板目录与请求闸同源；关 = 全部模型。
 	MaxOnly bool `json:"maxOnly,omitempty"`
 	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
-	// 键 = uid;读写经 egress_binding.go 的绑定层(twProxyMu)。
+	// 键 = uid;读写经 egress_binding.go 的绑定层(exitpool.BindingStore)。
 	Bindings map[string]TraeworkProxyBinding `json:"bindings,omitempty"`
 }
 
-var (
-	twCfgMu     sync.Mutex
-	twCfgLoaded bool
-	twCfg       twConfigData
-)
+// twStore 平台意志文件机（2026-12-06 抽象重构 B3 收敛，xhx/loomy 同源）：
+// latch/旧子目录落点迁移/顶层旧 TraeWork 线归档(.bak-traeline)/落盘格式
+// 单点化。routing/useProxies/maxOnly/bindings 的类型化存取是本包包装；
+// map 引用不逃逸出 Use 回调（并发 Mutate 原位改写，逃逸引用有数据竞态）。
+var twStore = xconfig.New[twConfigData](
+	func() string { return kit.ResolveDataPath("trae-config.json") },
+	func() string { return filepath.Join(DataDir(), "tw-config.json") },
+	archiveLegacyTraeline)
 
-// twConfigPath 平台意志文件落**顶层** trae-config.json(2026-12-02 用户定命名口径:
-// cline/zen/freepi/wkbd/trae/xhx/loomy 接 -config.json;与 wb 顶层 wkbd-config.json
-// 同款——顶层 glob 自动进 config-manifest)。旧子目录落点 tw-config.json 由
-// MigrateDataFile 搬迁;顶层若存在旧 TraeWork 线(2026-11-30 下线)残留的同名
-// 旧文件,先归档为 .bak-traeline 再搬迁(现役子目录数据优先)。
-func twConfigPath() string { return kit.ResolveDataPath("trae-config.json") }
-
-// XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
-func XConfigPath() string { return twConfigPath() }
-
-// ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
-// useProxies/maxOnly 等平台行为设置，并同步落盘——此前把整份内存结构清零
-// 但不写盘，下一次 SetRouting* 可能把 useProxies 写成 nil（行为设置被误复位）。
-func ResetRoutingForDataDelete() {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	twCfg.Routing = map[string]bool{}
-	twCfg.Bindings = nil
-	saveTwConfigLocked()
-}
-
-func loadTwConfigLocked() {
-	if twCfgLoaded {
-		return
-	}
-	// 旧子目录落点 → 顶层 trae-config.json(2026-12-02 L1+命名统一)。
-	// 顶层若残留旧 TraeWork 线(2026-11-30 下线)的同名文件且子目录仍有现役数据,
-	// 先归档为 .bak-traeline(残留是换线遗漏,现役数据优先);子目录已迁完时顶层
-	// 就是现役文件,绝不能再归档。
+// archiveLegacyTraeline 旧 TraeWork 线(2026-11-30 下线)顶层残留归档钩子：
+// 顶层已有现役文件且子目录仍残留旧文件时先备份再迁（残留是换线遗漏，现役
+// 数据优先）；子目录已迁完时顶层就是现役文件，绝不能归档。测试锁定
+// config_migrate_test.go。
+func archiveLegacyTraeline(newCfg string) {
 	legacySub := filepath.Join(DataDir(), "tw-config.json")
-	newCfg := twConfigPath()
 	if _, err := os.Stat(newCfg); err == nil {
 		if _, err2 := os.Stat(legacySub); err2 == nil {
 			_ = os.Rename(newCfg, newCfg+".bak-traeline")
@@ -175,58 +153,53 @@ func loadTwConfigLocked() {
 			log.Printf("  [warn] 子目录 tw-config.json 在迁移完成后重新出现——若非预期，检查是否有旧版本二进制仍在运行，现役配置已备份到 %s.bak-traeline", newCfg)
 		}
 	}
-	kit.MigrateDataFile(legacySub, newCfg)
-	twCfgLoaded = true
-	raw, err := os.ReadFile(twConfigPath())
-	if err != nil {
-		return
-	}
-	_ = json.Unmarshal(raw, &twCfg)
 }
 
-func saveTwConfigLocked() {
-	raw, _ := json.MarshalIndent(&twCfg, "", "  ")
-	_ = os.MkdirAll(DataDir(), 0o700)
-	_ = os.WriteFile(twConfigPath(), raw, 0o600)
+// XConfigPath 平台意志文件路径（afree 备份/数据清理共用，单一事实源）。
+func XConfigPath() string { return twStore.Path() }
+
+// ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
+// useProxies/maxOnly 等平台行为设置，并同步落盘——此前把整份内存结构清零
+// 但不写盘，下一次 SetRouting* 可能把 useProxies 写成 nil（行为设置被误复位）。
+func ResetRoutingForDataDelete() {
+	twStore.Mutate(func(c *twConfigData) {
+		c.Routing = map[string]bool{}
+		c.Bindings = nil
+	})
 }
 
 // RoutingEnabled 报告 uid 是否参与路由（查表缺失 = 启用兼容）。
 func RoutingEnabled(uid string) bool {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	if v, ok := twCfg.Routing[uid]; ok {
-		return v
-	}
-	return true
+	var out bool
+	twStore.Use(func(c *twConfigData) {
+		if v, ok := c.Routing[uid]; ok {
+			out = v
+		} else {
+			out = true
+		}
+	})
+	return out
 }
 
 // ReloadXConfig 丢弃内存缓存，下次读取从落盘的意志文件重建。
-// 备份导入直接写 xconfig 后必须调用：twCfgLoaded 是一次性 latch，
-// 不重置会让内存保留导入前的 routing（表现为 routable=0、目录被隐藏）。
-func ReloadXConfig() {
-	twCfgMu.Lock()
-	twCfgLoaded = false
-	twCfg = twConfigData{}
-	twCfgMu.Unlock()
-}
+// 备份导入直接写 xconfig 后必须调用：latch 不重置会让内存保留导入前的
+// routing（表现为 routable=0、目录被隐藏）。
+func ReloadXConfig() { twStore.Reload() }
 
 // SetRoutingEnabled 改写单个 uid 的反代开关并落盘。
 func SetRoutingEnabled(uid string, enabled bool) {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	if twCfg.Routing == nil {
-		twCfg.Routing = map[string]bool{}
-	}
-	twCfg.Routing[uid] = enabled
-	saveTwConfigLocked()
+	twStore.Mutate(func(c *twConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		c.Routing[uid] = enabled
+	})
 }
 
 // SetRoutingAll 批量设置并落盘，返回受影响 uid 数。
-// 锁序铁律：先取池快照、再锁配置锁——vendor 选号路径持 p.mu 回调 RoutingAllowed
-// （抢 twCfgMu），若这里先持 twCfgMu 再走 Pool.List()（抢 p.mu）会构成 ABBA
-// 环，chat 在途 + 管理端点并发即死锁（2026-12-02 审计修复）。
+// 锁序铁律：先取池快照、再进意志机——vendor 选号路径持 p.mu 回调
+// RoutingAllowed（抢机锁），反向会构成 ABBA 环，chat 在途 + 管理端点并发即
+// 死锁（2026-12-02 审计修复）。
 func SetRoutingAll(enabled bool) int {
 	s := Current()
 	if s == nil {
@@ -236,57 +209,48 @@ func SetRoutingAll(enabled bool) int {
 	for _, st := range s.Pool.List() {
 		uids = append(uids, st.UID)
 	}
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
 	n := 0
-	for _, uid := range uids {
-		if twCfg.Routing[uid] != enabled {
-			n++
+	twStore.Mutate(func(c *twConfigData) {
+		for _, uid := range uids {
+			if c.Routing[uid] != enabled {
+				n++
+			}
+			c.Routing[uid] = enabled
 		}
-		twCfg.Routing[uid] = enabled
-	}
-	saveTwConfigLocked()
+	})
 	return n
 }
 
 // UseProxies 走池开关（nil = 缺省走池）。
 func UseProxies() *bool {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	if twCfg.UseProxies == nil {
-		v := true
-		return &v
-	}
-	copied := *twCfg.UseProxies
-	return &copied
+	var out *bool
+	twStore.Use(func(c *twConfigData) {
+		if c.UseProxies == nil {
+			v := true
+			out = &v
+		} else {
+			copied := *c.UseProxies
+			out = &copied
+		}
+	})
+	return out
 }
 
 // SetUseProxies 改走池开关并落盘。
 func SetUseProxies(v *bool) {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	twCfg.UseProxies = v
-	saveTwConfigLocked()
+	twStore.Mutate(func(c *twConfigData) { c.UseProxies = v })
 }
 
 // MaxOnlyEnabled 报告「筛选Max模型」开关（缺省 false = 全量模型）。
 func MaxOnlyEnabled() bool {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	return twCfg.MaxOnly
+	var out bool
+	twStore.Use(func(c *twConfigData) { out = c.MaxOnly })
+	return out
 }
 
 // SetMaxOnly 改「筛选Max模型」开关并落盘。
 func SetMaxOnly(v bool) {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	twCfg.MaxOnly = v
-	saveTwConfigLocked()
+	twStore.Mutate(func(c *twConfigData) { c.MaxOnly = v })
 }
 
 // IsMaxModel 模型 id 是否以 max 结尾（「筛选Max模型」唯一口径：网关目录、
@@ -299,15 +263,20 @@ func IsMaxModel(id string) bool {
 func accountAdded(uid string) {
 	// 仅当 routing 表无既有记录时落 false（新增身份默认禁用铁律）；重启重放
 	// （池从 auths 目录重新 Add）时保留用户既有设置（2026-12-01 修）。
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	if twCfg.Routing == nil {
-		twCfg.Routing = map[string]bool{}
-	}
-	if _, exists := twCfg.Routing[uid]; !exists {
-		twCfg.Routing[uid] = false
-		saveTwConfigLocked()
+	exists := false
+	twStore.Use(func(c *twConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		_, exists = c.Routing[uid]
+	})
+	if !exists {
+		twStore.Mutate(func(c *twConfigData) {
+			if c.Routing == nil {
+				c.Routing = map[string]bool{}
+			}
+			c.Routing[uid] = false
+		})
 	}
 	log.Printf("[traework] account added (routing disabled by default): %s", uid)
 }

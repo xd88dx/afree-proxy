@@ -97,25 +97,29 @@ func TestServerWithEgressRTAndUpstreamShareKey(t *testing.T) {
 // 而不是静默回落平台级走池。
 func TestWithAccountEgressFailClosed(t *testing.T) {
 	t.Setenv("PROXY_ISOLATION", "true")
-	lmCfgMu.Lock()
-	prevLoaded, prevCfg := lmCfgLoaded, lmCfg
-	lmCfgLoaded = true
-	// 绑定一个语法非法的出口 → 解析失败 → fail-closed。
-	lmCfg = lmConfigData{Bindings: map[string]LoomyProxyBinding{"bad": {Main: "socks5://"}}}
-	lmCfgMu.Unlock()
+	var prevBindings map[string]LoomyProxyBinding
+	lmStore.Use(func(c *lmConfigData) { prevBindings = c.Bindings })
+	lmStore.Mutate(func(c *lmConfigData) {
+		// 绑定一个语法非法的出口 → 解析失败 → fail-closed。
+		c.Bindings = map[string]LoomyProxyBinding{"bad": {Main: "socks5://"}}
+	})
 	t.Cleanup(func() {
-		lmCfgMu.Lock()
-		lmCfgLoaded, lmCfg = prevLoaded, prevCfg
-		lmCfgMu.Unlock()
+		lmStore.Mutate(func(c *lmConfigData) {
+			cp := make(map[string]LoomyProxyBinding, len(prevBindings))
+			for name, b := range prevBindings {
+				cp[name] = LoomyProxyBinding{Main: b.Main, Backup: b.Backup}
+			}
+			c.Bindings = cp
+		})
 	})
 
 	if _, ok := withAccountEgress(context.Background(), "bad"); ok {
 		t.Fatal("非法绑定出口未 fail-closed")
 	}
 	// 绑定 direct → 必须可用。
-	lmCfgMu.Lock()
-	lmCfg = lmConfigData{Bindings: map[string]LoomyProxyBinding{"ok": {Main: "direct"}}}
-	lmCfgMu.Unlock()
+	lmStore.Mutate(func(c *lmConfigData) {
+		c.Bindings = map[string]LoomyProxyBinding{"ok": {Main: "direct"}}
+	})
 	if ctx, ok := withAccountEgress(context.Background(), "ok"); !ok || ctx == nil {
 		t.Fatal("direct 绑定被判不可用")
 	}
