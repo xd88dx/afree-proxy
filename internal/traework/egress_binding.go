@@ -29,29 +29,27 @@ var twBindingStore = exitpool.NewBindingStore(exitpool.KindTraework, true, loadT
 
 func init() { twBindingStore.SetRealmFn(twRealmOf) }
 
-// loadTwBindings 意志文件 bindings 段 → 副本（store 回调；自带 cfg 锁）。
+// loadTwBindings 意志文件 bindings 段 → 副本（store 回调；map 引用不逃逸出
+// Use 回调——并发 Mutate 原位改写 bindings 表）。
 func loadTwBindings() map[string]exitpool.Binding {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	out := make(map[string]exitpool.Binding, len(twCfg.Bindings))
-	for uid, b := range twCfg.Bindings {
-		out[uid] = exitpool.Binding{Main: b.Main, Backup: b.Backup}
-	}
+	out := make(map[string]exitpool.Binding, 8)
+	twStore.Use(func(c *twConfigData) {
+		for uid, b := range c.Bindings {
+			out[uid] = exitpool.Binding{Main: b.Main, Backup: b.Backup}
+		}
+	})
 	return out
 }
 
 // saveTwBindings 绑定表 → 意志文件 bindings 段（store 回调）。
 func saveTwBindings(m map[string]exitpool.Binding) {
-	twCfgMu.Lock()
-	defer twCfgMu.Unlock()
-	loadTwConfigLocked()
-	cp := make(map[string]TraeworkProxyBinding, len(m))
-	for uid, b := range m {
-		cp[uid] = TraeworkProxyBinding{Main: b.Main, Backup: b.Backup}
-	}
-	twCfg.Bindings = cp
-	saveTwConfigLocked()
+	twStore.Mutate(func(c *twConfigData) {
+		cp := make(map[string]TraeworkProxyBinding, len(m))
+		for uid, b := range m {
+			cp[uid] = TraeworkProxyBinding{Main: b.Main, Backup: b.Backup}
+		}
+		c.Bindings = cp
+	})
 }
 
 // TraeworkGlobalExit 未绑定身份的平台级出口(与未绑定路径的共享动态出口同语义):
