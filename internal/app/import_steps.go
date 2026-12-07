@@ -25,6 +25,7 @@ import (
 	"afree-proxy/internal/backup"
 	"afree-proxy/internal/blacklist"
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
@@ -467,6 +468,13 @@ func stepBlacklists(ic *importCtx) {
 	if cb.PlatformBlacklist != nil {
 		blacklist.ImportPlatformBlacklist(cb.PlatformBlacklist)
 		ic.imported["platformBlacklist"] = len(cb.PlatformBlacklist)
+	}
+	if cb.ExclusivePlatforms != nil {
+		if err := exclusive.Set(cb.ExclusivePlatforms); err != nil {
+			log.Printf("import exclusive platforms: %v", err)
+		} else {
+			ic.imported["exclusivePlatforms"] = len(cb.ExclusivePlatforms)
+		}
 	}
 	if cb.ZenDepAliases != nil {
 		backup.ImportZenDepAliases(cb.ZenDepAliases)

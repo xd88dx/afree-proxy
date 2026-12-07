@@ -26,6 +26,11 @@ type (
 	BanKeyProvider interface {
 		BanKeyAllowed() bool
 	}
+	// AdminPathProvider 平台管理 API 路径前缀（/admin/api/...），供实例角色
+	// 闸按请求路径反查平台；新增平台在描述符里声明一次即可。
+	AdminPathProvider interface {
+		AdminPathList() []string
+	}
 )
 
 // Descriptor 平台描述符：把「共享层需要向平台问的所有问题」收口成一张表。
@@ -52,6 +57,9 @@ type Descriptor struct {
 	ComboTarget bool
 	// BanKeyValid 是否可作为整平台封禁键（other 只允许 other:<slug>）。
 	BanKeyValid bool
+	// AdminPaths 本平台管理 API 的路径前缀（可多个，如 zen 的 /opencode 与
+	// /zen）；装配根按此反查请求归属平台，避免另维护一张路径表。
+	AdminPaths []string
 
 	RoutableFn      func() bool
 	EntriesFn       func() []map[string]any
@@ -113,6 +121,7 @@ func (d *Descriptor) RuleKindList() []string   { return d.RuleKinds }
 func (d *Descriptor) PrefixList() []string     { return d.Prefixes }
 func (d *Descriptor) ComboTargetAllowed() bool { return d.ComboTarget }
 func (d *Descriptor) BanKeyAllowed() bool      { return d.BanKeyValid }
+func (d *Descriptor) AdminPathList() []string  { return d.AdminPaths }
 
 // RuleKindsFor 出口池/延迟重排使用的规则 kind（规则键 ↔ 平台键的历史别名）。
 //

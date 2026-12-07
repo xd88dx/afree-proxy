@@ -78,7 +78,7 @@ type KeyTokenStats struct {
 
 // ModelState 模型目录：Fetched 为上游 /models 拉取结果（会随同步整体替换），
 // Manual 为手动添加的模型 ID（常驻），Known = Fetched ∪ Manual；Selected 为
-// 勾选表（对外暴露的模型，按模型 ID 记录，上游模型上下线不清勾选）。
+// 勾选表（对外暴露的模型，按模型 ID 记录；目录同步时清理已下线项）。
 type ModelState struct {
 	Fetched  []Model         `json:"fetched,omitempty"`
 	Manual   []string        `json:"manual,omitempty"`

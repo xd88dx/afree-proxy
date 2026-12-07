@@ -177,6 +177,9 @@ type ConfigBackup struct {
 	// PlatformBlacklist 平台封禁表（afree-config.json 的 platformBlacklist 段）：
 	// 整平台退出会话路由的管理操作，与模型封禁同性质，随配置迁移。
 	PlatformBlacklist map[string]*gwconfig.PlatformBanEntry `json:"platformBlacklist,omitempty"`
+	// ExclusivePlatforms 独享平台键列表（afree-config.json 的 exclusivePlatforms
+	// 段）：随配置迁移，恢复「备用实例上隐藏」的部署语义。
+	ExclusivePlatforms []string `json:"exclusivePlatforms,omitempty"`
 	// ZenDepAliases zen 死模型别名表（zen-config.json 的 modelAliases 段）：弃用 ID ->
 	// 继任模型映射，与 sessions/endpoints 同性质的学习结果持久化。
 	ZenDepAliases map[string]*zen.ZenDepEntry `json:"zen.DepAliasesExport,omitempty"`

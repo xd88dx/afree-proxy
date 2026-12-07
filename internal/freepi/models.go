@@ -219,6 +219,24 @@ func SetFetched(fetched []Model) int {
 	}
 	next := *cfg
 	next.Models.Fetched = fetched
+	// 过期即弃（2026-12-07 用户定）：目录更新后清掉已不在 Known（Fetched ∪
+	// staticModels）的路由白名单项，面板不再展示过期勾选。
+	known := make(map[string]bool, len(fetched)+len(staticModels))
+	for _, m := range fetched {
+		known[m.ID] = true
+	}
+	for _, m := range staticModels {
+		known[m.ID] = true
+	}
+	if len(next.RoutedModels) > 0 {
+		kept := make([]string, 0, len(next.RoutedModels))
+		for _, id := range next.RoutedModels {
+			if known[id] {
+				kept = append(kept, id)
+			}
+		}
+		next.RoutedModels = kept
+	}
 	cfg = &next
 	catalogSyncedAt = time.Now()
 	return changed

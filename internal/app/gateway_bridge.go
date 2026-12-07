@@ -25,6 +25,8 @@ func ModelRoutePlatformKey(model string) string { return gateway.ModelRoutePlatf
 
 func BannedPlatformOf(model string) string { return gateway.BannedPlatformOf(model) }
 
+func HiddenPlatformOf(model string) string { return gateway.HiddenPlatformOf(model) }
+
 func writeJSON(w http.ResponseWriter, status int, data any) { gateway.WriteJSON(w, status, data) }
 
 func corsHandler(h http.HandlerFunc) http.HandlerFunc { return gateway.CORSHandler(h) }

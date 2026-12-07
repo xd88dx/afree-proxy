@@ -42,6 +42,9 @@ func OtherModelEntriesFor(slug string) []map[string]any {
 // otherModelEntriesFor 单子平台条目：展示门控与请求入口的可路由性闸同判定，
 // 否则客户端选中后必然 401/403。
 func otherModelEntriesFor(p *other.Platform) []map[string]any {
+	if p == nil || isPlatformHidden("other:"+p.Slug) {
+		return nil
+	}
 	if !otherPlatformHasRoutableKey(p) {
 		return nil
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/blacklist"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/platform"
 )
@@ -58,6 +59,25 @@ func BannedPlatformOf(model string) string {
 		plat = RoutePlatformKeyOf(model)
 	}
 	if plat == "" || !blacklist.IsPlatformBanned(plat) {
+		return ""
+	}
+	return plat
+}
+
+// HiddenPlatformOf 返回模型将被路由到的「独享且当前隐藏」平台键：仅当本实例
+// 是备用实例（BACKUP_NODE=true）且平台在独享列表内。隐藏优先于封禁——备用
+// 实例上这些平台按「从未接入」返回 404，而不是封禁的 503。
+func HiddenPlatformOf(model string) string {
+	if model == "" {
+		return ""
+	}
+	plat := ""
+	if c := resolveCombo(model); c != nil {
+		plat = c.Platform
+	} else {
+		plat = RoutePlatformKeyOf(model)
+	}
+	if plat == "" || !exclusive.IsHidden(plat) {
 		return ""
 	}
 	return plat

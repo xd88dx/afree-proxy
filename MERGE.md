@@ -1445,3 +1445,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 修复：把 hold 的 429 响应抽成 `hold := func(d ratelimit.Decision)` 闭包（初判 hold 与循环后复查共用同一输出，Retry-After/文案不变）；ActionDegrade 分支在 for 循环后追加 `if d.Action != "" { hold(d); return }`——任何非空残留动作（hold 或仍 degrade）一律按 hold 拒绝。`curModel` 由 `applyFallback` 在循环内更新，闭包按引用捕获，拒绝时命中的是最后一个超额模型。
 - 文件：`internal/server/handler.go`（PRESERVE_RELATIVE 登记项，re-vendor 按活树字节保留）。`afree_bridge.go`（EXTRA_ROOT_PRESERVE）新增 `RatelimitPolicy = ratelimit.Policy` 类型别名，供主 module 备份段（`internal/backup/backup.go`）反序列化 `model_limits.json` 原文后经 `Tracker.Save` 校验落盘。
 - 无新增配置键、无上游 API 变化。验证：`modules/workbuddy2api` `go build ./...`/`go vet ./...` 全绿（详见本节所属审计报告）。
+
+### 2026-12-07 — 独享平台（BACKUP_NODE）：多实例按角色隔离平台接入
+
+本节不属于上游同步，记录 afree 本地部署能力（多实例只允许一个实例碰某些平台）。
+
+- 需求：平台只允许单实例在线（多实例登录/签到会互踢）。新增实例角色开关 `BACKUP_NODE`（默认 false=独享实例）+ 面板「独享平台」列表（`afree-config.json` `exclusivePlatforms`）。
+- 语义：备用实例（true）上列表内平台**完全不存在**——目录逐段跳过（含 loomy 冷缓存拉取这类会打上游的段）、请求 404、面板页签/仪表盘卡片隐藏、管理 API 404、catalog refresher/freepi credits/四 vendor 平台维护调度零上游调用。判定包 `internal/exclusive`（`IsHidden`），`adminHiddenGuard`/`HiddenPlatformOf`/`servedModelEntries`/各 Start 条件共用。
+- 实时性：保存列表立即生效（catalog/credits 每轮判定）；运行期新隐藏的 workbuddy/traework/xhxwork/loomy 子系统由 `exclusive.SetChangedHook` → `Stop()` 立即停后台。重新启用需重启进程（面板文案已注明）。
+- 备份：导出/导入新增 `exclusivePlatforms` 段。
+- 测试：`internal/exclusive`（判定/持久化/校验）、`internal/app`（入口 404 不进 handler、管理 API 闸、GET/POST 往返）；`go test ./...` 全绿。

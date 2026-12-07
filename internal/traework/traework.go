@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/xconfig"
@@ -370,7 +371,7 @@ func Start() (*Subsystem, error) {
 	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
 	twbridge.SetAccountAddedHook(accountAdded)
 	twbridge.SetPoolRoutingAllowed(RoutingEnabled)
-	twbridge.SetPanelOnlyRouter(kit.OnlyRouter)
+	twbridge.SetPanelOnlyRouter(func() bool { return kit.OnlyRouter() || exclusive.IsHidden("traework") })
 	twbridge.SetPoolUnableForce(kit.UnableForce)
 
 	p := twbridge.PoolNew(stateFile)
@@ -446,10 +447,18 @@ func Start() (*Subsystem, error) {
 	// host 发现装配（2026-12-07 审计：StartHostDiscovery 此前仅上游 cmd/server
 	// 调用，afree 无入口——面板 host_discovery 旋钮是死配置、SetDiscoveryHTTP
 	// 注入链悬空。真装配：引擎 Client 上启动周期发现，ctx 随子系统生命周期）。
-	up.StartHostDiscovery(ctx, cfg.Upstream.HostDiscovery,
-		time.Duration(cfg.Upstream.HostDiscoveryHours)*time.Hour)
-	if kit.OnlyRouter() {
-		log.Printf("[only-router] ONLY_ROUTER=true: traework 签到/保活/余额刷新调度已禁用（仅会话路由）")
+	// 备用实例隐藏平台时不启动（零上游调用）。
+	hidden := exclusive.IsHidden("traework")
+	if !hidden {
+		up.StartHostDiscovery(ctx, cfg.Upstream.HostDiscovery,
+			time.Duration(cfg.Upstream.HostDiscoveryHours)*time.Hour)
+	}
+	if kit.OnlyRouter() || hidden {
+		if hidden {
+			log.Printf("[backup-node] traework hidden on backup node: maintenance/upstream discovery disabled")
+		} else {
+			log.Printf("[only-router] ONLY_ROUTER=true: traework 签到/保活/余额刷新调度已禁用（仅会话路由）")
+		}
 	} else {
 		go sch.Run(ctx)
 	}

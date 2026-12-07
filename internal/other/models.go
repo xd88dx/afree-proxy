@@ -15,8 +15,8 @@ import (
 // 事实源：上游 GET {baseURL}/models（OpenAI 兼容，需要 key —— 用池内第一个
 // key 认证）。拉取结果整体替换 Fetched；Manual 为手动添加的模型（常驻，
 // 供上游不规范或无 models 端点的小平台使用）。Known = Fetched ∪ Manual。
-// Selected 勾选表按模型 ID 记录，上游模型上下线不清勾选 —— 只勾选的
-// 模型对外暴露（/v1/models 列出、网关放行），未勾选显式 400。
+// Selected 勾选表按模型 ID 记录，只勾选的模型对外暴露（/v1/models 列出、
+// 网关放行），未勾选显式 400；目录同步后不在 Known 的勾选按过期清掉。
 
 // CatalogClient 覆盖 HTTP client（测试注入）；nil = 按 catalogExit 解析出口。
 var CatalogClient *http.Client
@@ -213,8 +213,9 @@ func ResolveSelected(p *Platform, id string) (Model, bool) {
 			return m, true
 		}
 	}
-	// 勾选表与目录短暂不一致（理论不应发生）：以勾选为准合成条目
-	return Model{ID: id, Name: id}, true
+	// 勾选表里的 ID 已不在 Known（上游下线/手动模型被删）：按过期处理，
+	// 不再合成条目放行——过期即弃（2026-12-07 用户定）。
+	return Model{}, false
 }
 
 // ProbeModel 探测用模型：面板 Probe 优先（须已勾选），否则勾选列表中
@@ -248,6 +249,23 @@ func SetFetched(p *Platform, fetched []Model) int {
 		}
 	}
 	p.Models.Fetched = fetched
+	// 过期即弃（2026-12-07 用户定）：目录更新后把不在 Known（Fetched ∪
+	// Manual）的勾选与探测模型一并清掉，配置里不留永远不可路由的残项。
+	known := make(map[string]bool, len(fetched)+len(p.Models.Manual))
+	for _, m := range fetched {
+		known[m.ID] = true
+	}
+	for _, id := range p.Models.Manual {
+		known[id] = true
+	}
+	for id := range p.Models.Selected {
+		if !known[id] {
+			delete(p.Models.Selected, id)
+		}
+	}
+	if p.Models.Probe != "" && !known[p.Models.Probe] {
+		p.Models.Probe = ""
+	}
 	return changed
 }
 
@@ -276,6 +294,11 @@ func RemoveManual(p *Platform, id string) bool {
 	for i, m := range p.Models.Manual {
 		if m == id {
 			p.Models.Manual = append(p.Models.Manual[:i], p.Models.Manual[i+1:]...)
+			// 手动模型删除同样视为过期：勾选与探测一并清掉。
+			delete(p.Models.Selected, id)
+			if p.Models.Probe == id {
+				p.Models.Probe = ""
+			}
 			return true
 		}
 	}

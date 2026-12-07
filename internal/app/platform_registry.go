@@ -53,6 +53,7 @@ func clineDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindCline,
 		LabelTxt:    "Cline",
+		AdminPaths:  []string{"/admin/api/accounts"},
 		Prefixes:    platform.PrefixesOf(platform.KindCline),
 		RuleKinds:   []string{"acc"},
 		ClearKey:    "clineAccounts",
@@ -110,6 +111,7 @@ func workbuddyDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindWorkBuddy,
 		LabelTxt:    "WorkBuddy",
+		AdminPaths:  []string{"/admin/api/workbuddy"},
 		Prefixes:    platform.PrefixesOf(platform.KindWorkBuddy),
 		RuleKinds:   []string{"wb"},
 		ClearKey:    "workbuddyAccounts",
@@ -144,6 +146,7 @@ func zenDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindZen,
 		LabelTxt:    "OpenCode",
+		AdminPaths:  []string{"/admin/api/opencode", "/admin/api/zen"},
 		Prefixes:    platform.PrefixesOf(platform.KindZen),
 		RuleKinds:   []string{"key"},
 		ClearKey:    "opencodeKeys",
@@ -189,6 +192,7 @@ func freepiDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindFreepi,
 		LabelTxt:    "FreePI",
+		AdminPaths:  []string{"/admin/api/freepi"},
 		Prefixes:    platform.PrefixesOf(platform.KindFreepi),
 		RuleKinds:   []string{"freepi"},
 		ClearKey:    "freepiKeys",
@@ -219,6 +223,7 @@ func traeworkDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindTraework,
 		LabelTxt:    "TraeWork",
+		AdminPaths:  []string{"/admin/api/traework"},
 		Prefixes:    platform.PrefixesOf(platform.KindTraework),
 		RuleKinds:   []string{"traework"},
 		ClearKey:    "traeworkAccounts",
@@ -241,6 +246,7 @@ func xhxworkDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindXhxwork,
 		LabelTxt:    "XhxWork",
+		AdminPaths:  []string{"/admin/api/xhxwork"},
 		Prefixes:    platform.PrefixesOf(platform.KindXhxwork),
 		RuleKinds:   []string{"xhxwork"},
 		ClearKey:    "xhxworkAccounts",
@@ -263,6 +269,7 @@ func loomyDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindLoomy,
 		LabelTxt:    "Loomy",
+		AdminPaths:  []string{"/admin/api/loomy"},
 		Prefixes:    platform.PrefixesOf(platform.KindLoomy),
 		RuleKinds:   []string{"loomy"},
 		ClearKey:    "loomyAccounts",
@@ -287,6 +294,7 @@ func otherParentDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindOther,
 		LabelTxt:    "Other",
+		AdminPaths:  []string{"/admin/api/other"},
 		RuleKinds:   nil, // 子平台规则 kind 由 exitpool 的 otherRuleKindsFn 动态提供
 		ClearKey:    "otherKeys",
 		ClearFn:     clearOtherKeysForDataDelete,

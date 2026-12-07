@@ -331,6 +331,16 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 3. `cd /d/DockerApp && docker compose up -d afree`（不要用 `docker run` 手工重建，会让容器脱离 compose 管理）；
 4. 验证：`docker compose ps` + 容器 healthy + `/v1/models` 或面板探活。
 
+## 6b. 独享平台（BACKUP_NODE，2026-12-07 用户定）
+
+多实例部署时，某些平台只允许一个实例在线（多实例登录/保活会互踢）。用实例角色隔离接入：
+
+- `BACKUP_NODE` 默认 **false** = 独享实例：所有平台正常接入；
+- `BACKUP_NODE=true` = 备用实例：**「独享平台」列表内的平台完全不存在**——`/v1/models` 不列、请求 404（不是封禁 503）、面板无页签/仪表盘卡片、管理 API 404、目录刷新/freepi credits/各平台维护任务零上游调用；数据保留但完全不碰。
+- 列表存 `afree-config.json` 的 `exclusivePlatforms` 段（键空间同封禁平台：`cline/zen/workbuddy/traework/xhxwork/loomy/freepi/other:<slug>`），面板「网关设置 → 封禁平台」下方「独享平台」维护，保存实时生效。
+- 运行期把已在跑的平台加入列表：vendor 四平台（workbuddy/traework/xhxwork/loomy）子系统会被 `Stop` 掉（停止调度/发现/刷新）；重新启用需重启进程（面板文案已注明）。目录刷新器与 freepi credits 每轮实时判定，无需重启。
+- 判定包 `internal/exclusive`（`IsHidden = BackupNode && 列表内`）；网关入口 `HiddenPlatformOf`、目录聚合逐段跳过、管理路由 `adminHiddenGuard`、维护启动条件与 catalog refresher 均消费同一判定。备份导出/导入含该列表。
+
 ## 7. 死配置判据（本仓）
 
 不要把本仓没有路由入口的上游端点暴露成面板开关。判据：`grep -rn '"/v1' internal/app/*.go | grep -v _test` —— 主 mux 只注册 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/models`、`/v1/health`（另有不带 `/v1` 前缀的同名别名路由与 `/health`；旧 trae 授权端点 `/api/web-auth`、`/trae/oauth/helper` 已随 2026-11-30 平台换线移除）；workbuddy 的 `/v1/embeddings`、`/v1/search`、`/v1/fetch`、`/v1/images/*` 从未挂到主 mux（生产一律 404）。

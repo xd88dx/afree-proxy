@@ -51,6 +51,16 @@ func DisableDirect() bool { return envBool("DISABLE_DIRECT") }
 //   - false（默认）：维护任务按各自配置照常运行。
 func OnlyRouter() bool { return envBool("ONLY_ROUTER") }
 
+// BackupNode 备用实例开关（环境变量 BACKUP_NODE，默认 false）。
+//
+//   - false（默认）：本实例是独享实例——「独享平台」列表里的平台正常接入。
+//   - true：本实例是备用实例——「独享平台」列表里的平台完全不存在（不列目录、
+//     请求 404、面板无页签、后台不签到/不保活/不刷新，零上游调用），用于
+//     平台只允许单实例在线、避免多实例互踢。
+//
+// 实时读取，不缓存；列表本体在 afree-config.json 的 exclusivePlatforms 段。
+func BackupNode() bool { return envBool("BACKUP_NODE") }
+
 func EnvInt(key string) (int, bool) {
 	v := EnvStr(key)
 	if v == "" {

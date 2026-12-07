@@ -305,7 +305,6 @@ const i18nJS = `const I18N = {
   'credential_list': { en: 'Credential list', zh: '凭据列表' },
   'clear_selection': { en: 'Clear selection', zh: '清空选中' },
   'add_account_keys_hint': { en: 'One per line: key-----nickname (nickname optional; sk-xxx-----test = key sk-xxx, nickname test)', zh: '每行一个：key-----昵称（昵称可省；例 sk-xxx-----test = key 为 sk-xxx、昵称为 test）' },
-  'stale_model_hint': { en: 'Not in the current upstream catalog (selection kept) — untick to remove.', zh: '上游目录已无此模型（勾选保留）——取消勾选即移除。' },
   'cline_add_type_hint': { en: 'Type is auto-detected: sk_... = static API key, anything else = OAuth refreshToken.', zh: '类型自动识别：sk_... = 静态 API key，其余 = OAuth refreshToken。' },
   'edit_key_hint': { en: 'Leave empty to keep the current key.', zh: '留空 = 保持当前 key 不变。' },
   'nickname_saved': { en: 'Nickname saved', zh: '昵称已保存' },
@@ -331,6 +330,10 @@ const i18nJS = `const I18N = {
   // 封禁平台（网关设置页，封禁模型区上方；整平台退出会话路由）
   'Banned platforms': { en: 'Banned platforms', zh: '封禁平台' },
   'Banned platforms stop participating in session routing — models leave /v1/models and requests fail immediately; maintenance tasks (check-in etc.) are unaffected. Other sub-platforms can be banned individually. Changes are staged — click Save to save.': { en: 'Banned platforms stop participating in session routing — models leave /v1/models and requests fail immediately; maintenance tasks (check-in etc.) are unaffected. Other sub-platforms can be banned individually. Changes are staged — click Save to save.', zh: '封禁后整平台退出会话路由——模型从 /v1/models 移除、调用立即失败；签到等维护任务不受影响。Other 的子平台可单独封禁。改动先暂存，点「保存」后统一落盘。' },
+  // 独享平台（封禁平台下方）：仅独享实例接入，备用实例上完全不存在
+  'Exclusive platforms': { en: 'Exclusive platforms', zh: '独享平台' },
+  'exclusive_primary_state': { en: 'This instance is the exclusive node: exclusive platforms are served.', zh: '本实例为独享实例：独享平台正常接入。' },
+  'exclusive_backup_state': { en: 'This instance is a BACKUP node: exclusive platforms are hidden.', zh: '本实例为备用实例：独享平台已隐藏。' },
   'Banned automatically (upstream refuses them for this account type, e.g. code 11158) or manually — hidden from /v1/models. Test sends a real request with the first enabled credential; Unblock only removes the entry, the same upstream error bans it again.': { en: 'Banned automatically (upstream refuses them for this account type, e.g. code 11158) or manually — hidden from /v1/models. Test sends a real request with the first enabled credential; Unblock only removes the entry, the same upstream error bans it again.', zh: '自动封禁（上游按账号类型拒绝，如 code 11158）或手动封禁；已从 /v1/models 移除。Test 用该平台第一个启用的凭据发真实请求验证；「解禁」只移出名单，同样的上游错误会再次封禁。' },
   // 封禁平台暂存 + 确认按钮（勾选/去选只改暂存，「确认」差集统一下发落盘）
   'staged_click_save_to_save': { en: 'Staged — click Save to save', zh: '已暂存，点「保存」后落盘' },

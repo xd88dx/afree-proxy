@@ -35,6 +35,11 @@ type GlobalConfigData struct {
 	Combos            []*Combo                        `json:"combos,omitempty"`
 	ModelBlacklist    map[string]*ModelBlacklistEntry `json:"modelBlacklist,omitempty"`
 	PlatformBlacklist map[string]*PlatformBanEntry    `json:"platformBlacklist,omitempty"`
+	// ExclusivePlatforms 独享平台键列表（2026-12-07 用户定）：只有
+	// BACKUP_NODE=false 的独享实例接入；BACKUP_NODE=true 的备用实例上这些
+	// 平台完全不存在（不列目录/404/无页签/零后台调用）。键空间与封禁平台
+	// 相同：cline/zen/workbuddy/traework/xhxwork/loomy/freepi/other:<slug>。
+	ExclusivePlatforms []string `json:"exclusivePlatforms,omitempty"`
 	// ToolRename 出站工具改名（2026-11-21，免费层身份指纹闸对策的名称面）：
 	// 请求侧把客户端工具名改写为 Prefix+SHA256 前 12 位，响应侧还原真名。
 	// 无独立开关：platforms 有勾选即开启（2026-11-21 用户定）。

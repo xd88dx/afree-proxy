@@ -578,14 +578,14 @@ const head1bHTML = `<div class="nav-group">Services</div>
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 20v-8m5 8V8m5 12v-5m5 5V4"/><path d="M3 21h18"/></svg></span> Request statistics</div>
   <div class="section-body">
     <div class="stat-grid">
-      <div class="stat-card"><div class="stat-name">Cline</div><div class="stat-line" id="reqCline">-</div></div>
-      <div class="stat-card"><div class="stat-name">FreePI</div><div class="stat-line" id="reqFreepi">-</div></div>
-      <div class="stat-card"><div class="stat-name">OpenCode</div><div class="stat-line" id="reqZen">-</div></div>
-      <div class="stat-card"><div class="stat-name">WorkBuddy</div><div class="stat-line" id="reqWb">-</div></div>
-      <div class="stat-card"><div class="stat-name">Loomy</div><div class="stat-line" id="reqLoomy">-</div></div>
-      <div class="stat-card"><div class="stat-name">XhxWork</div><div class="stat-line" id="reqXhxwork">-</div></div>
-      <div class="stat-card"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTraework">-</div></div>
-      <div class="stat-card"><div class="stat-name">Other</div><div class="stat-line" id="reqOther">-</div></div>
+      <div class="stat-card" data-plat="cline"><div class="stat-name">Cline</div><div class="stat-line" id="reqCline">-</div></div>
+      <div class="stat-card" data-plat="freepi"><div class="stat-name">FreePI</div><div class="stat-line" id="reqFreepi">-</div></div>
+      <div class="stat-card" data-plat="zen"><div class="stat-name">OpenCode</div><div class="stat-line" id="reqZen">-</div></div>
+      <div class="stat-card" data-plat="workbuddy"><div class="stat-name">WorkBuddy</div><div class="stat-line" id="reqWb">-</div></div>
+      <div class="stat-card" data-plat="loomy"><div class="stat-name">Loomy</div><div class="stat-line" id="reqLoomy">-</div></div>
+      <div class="stat-card" data-plat="xhxwork"><div class="stat-name">XhxWork</div><div class="stat-line" id="reqXhxwork">-</div></div>
+      <div class="stat-card" data-plat="traework"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTraework">-</div></div>
+      <div class="stat-card" data-plat="other"><div class="stat-name">Other</div><div class="stat-line" id="reqOther">-</div></div>
     </div>
     <div class="hint" style="margin:10px 0 0" id="reqStatsHint">Counted since process start.</div>
   </div>
@@ -695,42 +695,42 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span> Global policy</div>
   <div class="section-body">
     <div class="pp-grid">
-      <div class="pp-card">
+      <div class="pp-card" data-plat="cline">
         <label>Cline</label>
         <select id="ppCline"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">Cline accounts without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="freepi">
         <label>FreePI</label>
         <select id="ppFreepi"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">FreePI keys without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="zen">
         <label>OpenCode</label>
         <select id="ppZen"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">OpenCode keys without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="workbuddy">
         <label>WorkBuddy</label>
         <select id="ppWb"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">WorkBuddy accounts without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="loomy">
         <label>Loomy</label>
         <select id="ppLoomy"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">Loomy accounts without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="xhxwork">
         <label>XhxWork</label>
         <select id="ppXhxwork"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">XhxWork accounts without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="traework">
         <label>TraeWork</label>
         <select id="ppTraework"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">TraeWork accounts without proxy bindings follow this switch.</div>
       </div>
-      <div class="pp-card">
+      <div class="pp-card" data-plat="other">
         <label>Other</label>
         <select id="ppOther"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">Other sub-platform keys without proxy bindings follow this switch.</div>
@@ -876,6 +876,26 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
       <div style="display:flex;gap:8px;margin-top:6px">
         <button class="btn btn-sm btn-warn btn-static" id="platformBanResetBtn" style="white-space:nowrap" onclick="resetPlatformBans()" title="Discard staged selections and reload the saved ban state" data-i18n="discard">Discard</button>
         <button class="btn btn-sm btn-primary btn-static" id="platformBanApplyBtn" style="white-space:nowrap" onclick="applyPlatformBans()" data-i18n="save">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span> Exclusive platforms <span id="exclusiveCount" class="probe-pill" style="font-weight:normal"></span></div>
+  <div class="section-body">
+    <div class="hint" style="margin-top:0">Exclusive platforms are served only by the exclusive instance (BACKUP_NODE unset/false). On a backup instance (BACKUP_NODE=true) they are treated as never integrated — no models, 404, no platform tab, no maintenance. Re-enabling a platform whose background was stopped requires a process restart. <span id="exclusiveNodeState" style="font-weight:600"></span> Changes are staged — click Save to save.</div>
+    <div style="display:flex;gap:10px;align-items:flex-start;margin-top:10px">
+      <div style="flex:1;position:relative">
+        <div class="pr-tagbox pb-box" id="exclusiveBox" style="margin-top:0;min-height:38px" onclick="toggleExclusiveMenu(event)">
+          <span id="exclusiveChips" style="display:contents"></span>
+          <input class="pr-tagin" readonly placeholder="Click to pick exclusive platforms…">
+        </div>
+        <div id="exclusiveMenu" class="pb-menu" style="display:none"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="btn btn-sm btn-warn btn-static" id="exclusiveResetBtn" style="white-space:nowrap" onclick="resetExclusivePlatforms()" title="Discard staged selections and reload the saved list" data-i18n="discard">Discard</button>
+        <button class="btn btn-sm btn-primary btn-static" id="exclusiveApplyBtn" style="white-space:nowrap" onclick="applyExclusivePlatforms()" data-i18n="save">Save</button>
       </div>
     </div>
   </div>
@@ -1430,7 +1450,7 @@ function switchTab(name) {
   if (name === 'dashboard') { loadStats(); loadAccounts(); }
   if (name === 'accounts') { loadAccounts(); loadModels(); }
   if (name === 'traework' || name === 'xhxwork' || name === 'loomy') misakanoSwitchTab(name);
-  if (name === 'settings') { loadKeys(); loadConfig(); loadPlatformBans(); loadAccountStrategy(); loadToolRename(); }
+  if (name === 'settings') { loadKeys(); loadConfig(); loadPlatformBans(); loadExclusivePlatforms(); loadAccountStrategy(); loadToolRename(); }
   if (name === 'logs') loadLogs();
   if (name === 'proxypool') loadProxyPool();
   if (name === 'opencode') { loadOcConfig(); loadOcModels(); loadModels(); }
@@ -2985,18 +3005,29 @@ function proxyRateSet(match, rate) {
 //   keep   KeepEnabled 备份键（与后端 "wb" 等保持一致）
 //   ban    整平台封禁键（workbuddy 与面板键不同名）
 //   tbody  该平台账号/凭据表 id
+//   tab    面板页签 id（导航/仪表盘卡片/独享可见性共用）
 const PLATFORM_SPECS = [
-  { key: 'acc',      kind: 'cline',     label: 'Cline',     keep: 'cline',     ban: 'cline',     tbody: '#accountTableBody' },
-  { key: 'freepi',   kind: 'freepi',    label: 'FreePI',    keep: 'freepi',    ban: 'freepi',    tbody: '#freepiKeysBody' },
-  { key: 'key',      kind: 'zen',       label: 'OpenCode',  keep: 'zen',       ban: 'zen',       tbody: '#ocKeysBody' },
-  { key: 'wb',       kind: 'wb',        label: 'WorkBuddy', keep: 'wb',        ban: 'workbuddy', tbody: '#wbAccountsBody' },
-  { key: 'loomy',    kind: 'loomy',     label: 'Loomy',     keep: 'loomy',     ban: 'loomy',     tbody: '#loomyAccountsBody' },
-  { key: 'xhxwork',  kind: 'xhxwork',   label: 'XhxWork',   keep: 'xhxwork',   ban: 'xhxwork',   tbody: '#xhxworkAccountsBody' },
-  { key: 'traework', kind: 'traework',  label: 'TraeWork',  keep: 'traework',  ban: 'traework',  tbody: '#traeworkAccountsBody' },
-  { key: 'other',    kind: 'other',     label: 'Other',     keep: 'other',     ban: null,        tbody: '#otherKeysBody' }
+  { key: 'acc',      kind: 'cline',     label: 'Cline',     keep: 'cline',     ban: 'cline',     tbody: '#accountTableBody',        tab: 'accounts' },
+  { key: 'freepi',   kind: 'freepi',    label: 'FreePI',    keep: 'freepi',    ban: 'freepi',    tbody: '#freepiKeysBody',          tab: 'freepi' },
+  { key: 'key',      kind: 'zen',       label: 'OpenCode',  keep: 'zen',       ban: 'zen',       tbody: '#ocKeysBody',              tab: 'opencode' },
+  { key: 'wb',       kind: 'wb',        label: 'WorkBuddy', keep: 'wb',        ban: 'workbuddy', tbody: '#wbAccountsBody',          tab: 'workbuddy' },
+  { key: 'loomy',    kind: 'loomy',     label: 'Loomy',     keep: 'loomy',     ban: 'loomy',     tbody: '#loomyAccountsBody',       tab: 'loomy' },
+  { key: 'xhxwork',  kind: 'xhxwork',   label: 'XhxWork',   keep: 'xhxwork',   ban: 'xhxwork',   tbody: '#xhxworkAccountsBody',     tab: 'xhxwork' },
+  { key: 'traework', kind: 'traework',  label: 'TraeWork',  keep: 'traework',  ban: 'traework',  tbody: '#traeworkAccountsBody',    tab: 'traework' },
+  { key: 'other',    kind: 'other',     label: 'Other',     keep: 'other',     ban: null,        tbody: '#otherKeysBody',           tab: 'other' }
 ];
 const PLATFORM_BY_KEY = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s]));
 const EG_KIND_TO_PK = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s.kind]));
+// 备用实例（BACKUP_NODE=true）上「独享且当前隐藏」的平台键：由 loadExclusivePlatforms
+// 填充。所有平台选择控件共用 platformKeyHidden 判定，与页签/服务端闸同口径。
+let hiddenPlatforms = new Set();
+// 平台规范键（ban 优先，Other 用 kind）→ 标签；内部键（acc/key/wb）→ 规范键。
+const PLATFORM_SPEC_KEYS = PLATFORM_SPECS.map(s => ({ key: s.ban || s.kind, label: s.label }));
+const PLATFORM_HIDDEN_ALIAS = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s.ban || s.kind]));
+function platformKeyHidden(key) {
+  if (!key) return false;
+  return hiddenPlatforms.has(PLATFORM_HIDDEN_ALIAS[key] || key);
+}
 // proxyRecentRate 出口的最近在线率徽章。kind = 调用方所在平台（eg 的 data-eg
 // 值，可空）：平台级冷却**只影响对应平台**的徽章——wb 被冷却时，wb 页显示 ∞，
 // cline 页照常显示真实在线率（cline 用它是正常的）；无平台上下文（代理池
@@ -3171,10 +3202,11 @@ function openReorderDlg() {
   const grid = _('impReorderRows');
   grid.style.display = 'grid';
   grid.style.gridTemplateColumns = 'repeat(2, minmax(0,1fr))';
-  grid.style.gridTemplateRows = 'repeat(' + Math.ceil(REORDER_PLATFORMS.length / 2) + ', auto)';
+  const rows = REORDER_PLATFORMS.filter(r => !platformKeyHidden(r.key));
+  grid.style.gridTemplateRows = 'repeat(' + Math.ceil(rows.length / 2) + ', auto)';
   grid.style.gridAutoFlow = 'column';
   grid.style.gap = '10px 18px';
-  grid.innerHTML = REORDER_PLATFORMS.map(r =>
+  grid.innerHTML = rows.map(r =>
     '<label class="imp-keep-row"><span>' + esc(r.label) + '</span><span class="imp-tgl"><input type="checkbox" data-keep="' + r.key + '" checked><i></i></span></label>'
   ).join('');
   _('impReorderDialog').showModal();
@@ -4597,7 +4629,7 @@ async function loadModelBlacklist() {
   const tb = _('blacklistBody');
   if (!tb) return;
   try {
-    const items = await syncModelBlacklist();
+    const items = (await syncModelBlacklist()).filter(it => !platformKeyHidden(it.platform));
     if (_('blacklistCount')) _('blacklistCount').textContent = items.length ? '· ' + items.length : '';
     if (!items.length) {
       tb.innerHTML = '<tr><td colspan="6" class="empty">' + T('no_blocked_models') + '</td></tr>';
@@ -4628,12 +4660,14 @@ async function loadModelBlacklist() {
 // 平台选项复用封禁表的平台标签表；关键字为空时后端也拒绝（空关键字=全量，危险）。
 function fillBatchBanPlatforms() {
   const sel = _('batchBanPlatform');
-  if (!sel || sel.options.length) return;
+  if (!sel) return;
+  sel.innerHTML = '';
   const opt = document.createElement('option');
   opt.value = ''; opt.textContent = T('select_platform');
   sel.appendChild(opt);
   Object.entries(BLACKLIST_PLATFORM_LABEL).forEach(([k, label]) => {
     if (k === 'other') return; // Other 子平台模型名自定义，关键字批量封禁不适用
+    if (platformKeyHidden(k)) return; // 备用实例上隐藏平台不出现在下拉
     const o = document.createElement('option');
     o.value = k; o.textContent = label;
     sel.appendChild(o);
@@ -4877,14 +4911,18 @@ async function loadPlatformBans() {
   }
   renderPlatformBan();
 }
-function platformBanOptions() {
-  const out = PLATFORM_BAN_BASE.slice();
-  // Other 父级行（2026-11-26 用户定改勾选框）：勾 = 全选 Other 子平台、
-  // 取消 = 全不选，部分选中半选态；样式与 Cline 等基础平台行一致。
-  out.push({ group: 'Other' });
-  ((otherConfig && otherConfig.platforms) || []).forEach(p => {
-    out.push({ key: 'other:' + p.slug, label: p.name || p.slug, sub: true });
-  });
+function platformBanOptions(includeHidden) {
+  // 默认按「备用实例上不接入」隐藏平台；独享平台选择器传 true 才能配置隐藏项。
+  const out = PLATFORM_BAN_BASE.filter(o => includeHidden || !platformKeyHidden(o.key));
+  if (includeHidden || !platformKeyHidden('other')) {
+    // Other 父级行（2026-11-26 用户定改勾选框）：勾 = 全选 Other 子平台、
+    // 取消 = 全不选，部分选中半选态；样式与 Cline 等基础平台行一致。
+    out.push({ group: 'Other' });
+    ((otherConfig && otherConfig.platforms) || []).forEach(p => {
+      if (!includeHidden && platformKeyHidden('other:' + p.slug)) return;
+      out.push({ key: 'other:' + p.slug, label: p.name || p.slug, sub: true });
+    });
+  }
   return out;
 }
 function renderPlatformBan() {
@@ -4992,11 +5030,13 @@ window.addEventListener('scroll', ev => {
   const t = ev.target;
   if (t instanceof Element && t.closest('.pb-menu')) return; // 菜单自身滚动不关
   pbMenuHide(_('platformBanMenu'));
+  pbMenuHide(_('exclusiveMenu'));
   pbMenuHide(_('ppBulkMenu'));
   pbMenuHide(_('trPlatMenu'));
 }, true);
 window.addEventListener('resize', () => {
   pbMenuHide(_('platformBanMenu'));
+  pbMenuHide(_('exclusiveMenu'));
   pbMenuHide(_('ppBulkMenu'));
   pbMenuHide(_('trPlatMenu'));
 });
@@ -5039,6 +5079,128 @@ async function applyPlatformBans() {
   platformBans = new Set(platformBansStaged);
   renderPlatformBan();
   toast(T('saved'), 'success');
+}
+
+// ========== Exclusive platforms（独享平台） ==========
+// 只有 BACKUP_NODE=false 的独享实例接入；BACKUP_NODE=true 的备用实例上完全
+// 不存在（不列目录/404/无页签/零后台调用）。列表实时生效，无需重启。
+const EXCLUSIVE_TAB = Object.fromEntries(PLATFORM_SPECS.map(s => [s.ban || s.kind, s.tab]));
+let exclusivePlatforms = new Set();
+let exclusiveStaged = new Set();
+let backupNode = false;
+async function loadExclusivePlatforms() {
+  try {
+    const d = await api('GET', '/platforms/exclusive');
+    const data = d.data || {};
+    exclusivePlatforms = new Set(data.items || []);
+    backupNode = !!data.backupNode;
+  } catch (e) {
+    exclusivePlatforms = new Set();
+    backupNode = false;
+  }
+  exclusiveStaged = new Set(exclusivePlatforms);
+  if (!otherConfig) {
+    try { await loadOtherConfig(); } catch (e) { otherConfig = { platforms: [] }; }
+  }
+  applyPlatformVisibility();
+  renderExclusivePlatforms();
+}
+function exclusiveOptions() { return platformBanOptions(true); }
+function renderExclusivePlatforms() {
+  const chips = _('exclusiveChips'), menu = _('exclusiveMenu');
+  if (!chips || !menu) return;
+  const opts = exclusiveOptions();
+  chips.innerHTML = opts.filter(o => exclusiveStaged.has(o.key)).map(o =>
+    '<span class="pr-chip" title="' + esc(T('staged_click_save_to_save')) + '"><span title="' + esc(o.key) + '">' + esc(o.label) + '</span>' +
+    '<button type="button" data-ek="' + esc(encodeURIComponent(o.key)) + '" onclick="event.stopPropagation();stageExclusivePlatform(decodeURIComponent(this.dataset.ek),false)" title="' + esc(T('remove')) + '">×</button></span>'
+  ).join('');
+  const cnt = _('exclusiveCount');
+  if (cnt) cnt.textContent = exclusiveStaged.size ? '· ' + exclusiveStaged.size : '';
+  menu.innerHTML = opts.map(o => {
+    if (o.group) {
+      return '<label class="pb-row"><input type="checkbox" data-ex-parent="1" onchange="toggleExclusiveGroup(this.checked)"><span>' + esc(o.group) + '</span></label>';
+    }
+    return '<label class="pb-row' + (o.sub ? ' pb-row-sub' : '') + '"><input type="checkbox"' + (exclusiveStaged.has(o.key) ? ' checked' : '') +
+      ' data-ex="' + esc(o.key) + '" onchange="stageExclusivePlatform(this.dataset.ex, this.checked)"><span>' + esc(o.label) + '</span></label>';
+  }).join('');
+  const pInput = menu.querySelector('input[data-ex-parent]');
+  if (pInput) {
+    const kids = opts.filter(x => x.sub).map(x => x.key);
+    const on = kids.filter(k => exclusiveStaged.has(k)).length;
+    pInput.checked = kids.length > 0 && on === kids.length;
+    pInput.indeterminate = on > 0 && on < kids.length;
+  }
+  const st = _('exclusiveNodeState');
+  if (st) st.textContent = backupNode ? T('exclusive_backup_state') : T('exclusive_primary_state');
+}
+function toggleExclusiveGroup(on) {
+  exclusiveOptions().forEach(o => {
+    if (!o.sub) return;
+    if (on) exclusiveStaged.add(o.key); else exclusiveStaged.delete(o.key);
+  });
+  renderExclusivePlatforms();
+}
+function toggleExclusiveMenu(ev) {
+  ev.stopPropagation();
+  pbMenuToggle(_('exclusiveMenu'), _('exclusiveBox'), renderExclusivePlatforms);
+}
+function stageExclusivePlatform(key, on) {
+  if (on) exclusiveStaged.add(key); else exclusiveStaged.delete(key);
+  renderExclusivePlatforms();
+}
+function resetExclusivePlatforms() {
+  exclusiveStaged = new Set(exclusivePlatforms);
+  renderExclusivePlatforms();
+  toast(T('staged_selections_reset'), 'info');
+}
+async function applyExclusivePlatforms() {
+  try {
+    await api('POST', '/platforms/exclusive/set', { platforms: [...exclusiveStaged] });
+  } catch (e) {
+    toast(T('save_failed') + e.message, 'error');
+    return;
+  }
+  await loadExclusivePlatforms();
+  toast(T('saved'), 'success');
+}
+// applyPlatformVisibility 按「备用实例 + 独享列表」隐藏平台导航与页签；
+// 当前页被隐藏时退回 Dashboard。独享选择器本身不受影响。
+function applyPlatformVisibility() {
+  hiddenPlatforms = new Set();
+  if (backupNode) exclusivePlatforms.forEach(k => hiddenPlatforms.add(k));
+  Object.entries(EXCLUSIVE_TAB).forEach(([kind, tab]) => {
+    const hidden = hiddenPlatforms.has(kind);
+    document.querySelectorAll('.nav-item[data-tab="' + tab + '"]').forEach(el => { el.style.display = hidden ? 'none' : ''; });
+    const panel = _('tab-' + tab);
+    if (panel && hidden) panel.style.display = 'none';
+    // 仪表盘平台卡片同样视为「未接入」（卡片 onclick 固定指向该 tab）。
+    document.querySelectorAll('.dash-card').forEach(el => {
+      if ((el.getAttribute('onclick') || '').indexOf("switchTab('" + tab + "')") >= 0) {
+        el.style.display = hidden ? 'none' : '';
+      }
+    });
+  });
+  // 仪表盘统计卡 / 代理池全局策略卡等带 data-plat 的平台块一并隐藏。
+  document.querySelectorAll('[data-plat]').forEach(el => {
+    el.style.display = hiddenPlatforms.has(el.getAttribute('data-plat')) ? 'none' : '';
+  });
+  // 自定义别名的平台下拉：直接移除隐藏平台选项，选中项失效时回落到第一个可见平台。
+  const csel = _('comboPlatform');
+  if (csel) {
+    const curVal = csel.value;
+    const kept = [...csel.options].filter(o => !platformKeyHidden(o.value));
+    csel.innerHTML = kept.map(o => '<option value="' + esc(o.value) + '">' + esc(o.textContent) + '</option>').join('');
+    const next = kept.some(o => o.value === curVal) ? curVal : (kept[0] ? kept[0].value : '');
+    csel.value = next;
+    if (next !== curVal || !comboModels[next] || !comboModels[next].length) fillComboModels();
+  }
+  // 批量封禁/封禁/国内域/工具改名下拉按新列表重渲染。
+  fillBatchBanPlatforms();
+  renderPlatformBan();
+  renderZoneRealms();
+  renderToolRename();
+  const active = document.querySelector('.nav-item.active');
+  if (active && active.style.display === 'none') switchTab('dashboard');
 }
 
 // ========== Config load ==========
@@ -5742,8 +5904,10 @@ let prQuery = '';
 // ruleLeaves 真正承载规则的行：6 个基础平台 + Other 各子平台。
 // Other 在面板上只是归类行 —— 它本身不写规则，子平台按 "other:<slug>" 独立配置。
 function ruleLeaves() {
-  const out = REORDER_PLATFORMS.filter(r => r.key !== 'other').map(r => ({ key: r.key, label: r.label }));
+  const out = REORDER_PLATFORMS.filter(r => r.key !== 'other' && !platformKeyHidden(r.key)).map(r => ({ key: r.key, label: r.label }));
+  if (platformKeyHidden('other')) return out;
   ((otherConfig && otherConfig.platforms) || []).forEach(p => {
+    if (platformKeyHidden('other:' + p.slug)) return;
     out.push({ key: 'other:' + p.slug, label: p.name || p.slug, sub: true, prefix: p.prefix });
   });
   return out;
@@ -6044,16 +6208,16 @@ function normalizeZoneRealms(keys) {
 // 组序 = 平台展示顺序单一口径（2026-12-01 用户定）：Cline → FreePI → OpenCode
 // → WorkBuddy → Loomy → XhxWork → TraeWork → Other。
 function zoneRealmGroups() {
-  return [
-    { key: 'acc', label: 'Cline' },
-    { key: 'freepi', label: 'FreePI' },
-    { key: 'key', label: 'OpenCode' },
-    { key: 'wb', label: 'WorkBuddy' },
-    { key: 'loomy', label: 'Loomy' },
-    { key: 'xhxwork', label: 'XhxWork' },
-    { key: 'traework', label: 'TraeWork' },
-    { group: 'Other', children: ((otherConfig && otherConfig.platforms) || []).map(p => ({ key: 'other:' + p.slug, label: p.name || p.slug })) }
-  ];
+  const groups = PLATFORM_SPECS.filter(s => s.key !== 'other')
+    .map(s => ({ key: s.key, label: s.label }));
+  groups.push({ group: 'Other', children: ((otherConfig && otherConfig.platforms) || []).map(p => ({ key: 'other:' + p.slug, label: p.name || p.slug })) });
+  return groups.map(it => {
+    if (it.children) {
+      it.children = it.children.filter(c => !platformKeyHidden(c.key));
+      return it.children.length ? it : null;
+    }
+    return platformKeyHidden(it.key) ? null : it;
+  }).filter(Boolean);
 }
 function zoneRealmChildKeys(it) { return (it.children || []).map(c => c.key); }
 // zoneRealmLabelOf chip 标签：Other 子级直接显示子平台名；其余平台显示平台名。
@@ -6079,7 +6243,7 @@ function renderZoneRealms() {
       if (zoneRealmsStaged.has(k)) ordered.push(k);
     });
   });
-  [...zoneRealmsStaged].forEach(k => { if (ordered.indexOf(k) < 0) ordered.push(k); });
+  [...zoneRealmsStaged].forEach(k => { if (!platformKeyHidden(k) && ordered.indexOf(k) < 0) ordered.push(k); });
   chips.innerHTML = ordered.map(chipHtml).join('');
   // 菜单：父级 + 子级统一勾选框样式，子级缩进。
   let html = '';
@@ -6362,17 +6526,8 @@ async function saveAccountStrategy() {
 // trStaged 暂存勾选集。
 let trStaged = new Set();
 function trPlatOptions() {
-  // 与平台展示顺序单一口径一致。
-  return [
-    { key: 'cline', label: 'Cline' },
-    { key: 'freepi', label: 'FreePI' },
-    { key: 'zen', label: 'OpenCode' },
-    { key: 'workbuddy', label: 'WorkBuddy' },
-    { key: 'loomy', label: 'Loomy' },
-    { key: 'xhxwork', label: 'XhxWork' },
-    { key: 'traework', label: 'TraeWork' },
-    { key: 'other', label: 'Other' },
-  ];
+  // 与平台展示顺序单一口径一致（PLATFORM_SPEC_KEYS 派生，含 Other）。
+  return PLATFORM_SPEC_KEYS.filter(o => !platformKeyHidden(o.key));
 }
 function renderToolRename() {
   const chips = _('trPlatChips'), menu = _('trPlatMenu');
@@ -6405,7 +6560,8 @@ async function loadToolRename() {
     const tr = (d.data || {}).toolRename || {};
     const p = tr.platforms || {};
     _('trPrefix').value = tr.prefix || '';
-    trStaged = new Set(trPlatOptions().filter(o => p[o.key]).map(o => o.key));
+    // 用全量规范键装载：隐藏平台的状态保留在 staged 里，保存时不丢配置。
+    trStaged = new Set(PLATFORM_SPEC_KEYS.filter(o => p[o.key]).map(o => o.key));
     renderToolRename();
   } catch (e) { /* 面板首屏容错:读不到就保持默认 */ }
 }
@@ -6413,18 +6569,11 @@ async function loadToolRename() {
 // saveToolRename 保存工具改名全局配置（POST /admin/api/config/update）。
 // 前缀非法时后端 400，api() 会把 error 透传到 toast。
 async function saveToolRename() {
+  const platforms = {};
+  PLATFORM_SPEC_KEYS.forEach(o => { platforms[o.key] = trStaged.has(o.key); });
   const body = { toolRename: {
     prefix: (_('trPrefix').value || '').trim(),
-    platforms: {
-      cline: trStaged.has('cline'),
-      freepi: trStaged.has('freepi'),
-      zen: trStaged.has('zen'),
-      traework: trStaged.has('traework'),
-      xhxwork: trStaged.has('xhxwork'),
-      workbuddy: trStaged.has('workbuddy'),
-      loomy: trStaged.has('loomy'),
-      other: trStaged.has('other'),
-    },
+    platforms,
   } };
   try {
     await api('POST', '/config/update', body);
@@ -6553,35 +6702,29 @@ function applyOtherSnapshot(np) {
 function renderOtherModelSelect(models, selected, manual) {
   const list = _('otherModelSelectList');
   const manualIds = manual || [];
-  // 过期模型（2026-11-20 用户定淡黄标识）：勾选存在但当前目录（上游+手动）
-  // 里没有——上游下线不清勾选，这类项补进列表尾部可见、可取消勾选。
-  const stale = (selected || []).filter(id => models.indexOf(id) < 0).sort();
-  if ((!models || !models.length) && !stale.length) {
+  if (!models || !models.length) {
     list.innerHTML = '<div class="ms-empty">' + T('no_models_yet_add_manually_or_add_a_key_and_clic') + '</div>';
   } else {
-  // 排序（2026-11-20 用户定）：三组——已勾选普通模型最顶；手动添加/过期模型
-  // 置顶但位于已勾选模型下方（不管勾选与否，过期项同样参与本组排序）；
-  // 未勾选普通模型垫底；组内按目录原序（过期项按字母序在组尾）
-  const all = models.concat(stale);
+  // 排序（2026-11-20 用户定）：两组——已勾选普通模型最顶；手动添加置顶但
+  // 位于已勾选模型下方；未勾选普通模型垫底；组内按目录原序。
+  // 过期勾选不再展示（2026-12-07 用户定：过期即弃，目录同步时后端清理）。
   const rank = m => {
-    if (manualIds.indexOf(m) >= 0 || stale.indexOf(m) >= 0) return 1;
+    if (manualIds.indexOf(m) >= 0) return 1;
     return selected.indexOf(m) >= 0 ? 0 : 2;
   };
-  const ordered = all.sort((a, b) => rank(a) - rank(b) || all.indexOf(a) - all.indexOf(b));
+  const ordered = models.slice().sort((a, b) => rank(a) - rank(b) || models.indexOf(a) - models.indexOf(b));
     list.innerHTML = ordered.map(m => {
       // 只有手动添加的模型可删；上游同步来的删了会被下次刷新再拉回来。
       const isManual = manualIds.indexOf(m) >= 0;
-      const isStale = stale.indexOf(m) >= 0;
-      // 手动添加与过期模型都用淡黄字体（2026-11-20 用户定）：一眼区分特殊状态
-      const colorStyle = (isManual || isStale) ? 'color:var(--amber,#d9b04a)' : '';
+      // 手动添加模型用淡黄字体（2026-11-20 用户定）：一眼区分特殊状态
+      const colorStyle = isManual ? 'color:var(--amber,#d9b04a)' : '';
       const del = isManual
         ? '<button class="ms-del" title="' + esc(T('remove_this_manually_added_model')) +
           '" data-mm="' + esc(encodeURIComponent(m)) + '" onclick="removeOtherManualModel(decodeURIComponent(this.dataset.mm), event)">\u00d7</button>'
         : '';
-      const title = isStale ? esc(m) + ' — ' + esc(T('stale_model_hint')) : esc(m);
       return '<label class="ms-item" data-id="' + esc(m) + '">' +
         '<input type="checkbox" value="' + esc(m) + '"' + (selected.indexOf(m) >= 0 ? ' checked' : '') +
-        ' onchange="onOtherModelToggle(this)"> <span title="' + title + '" style="' + colorStyle + '">' + esc(m) + '</span>' + del + '</label>';
+        ' onchange="onOtherModelToggle(this)"> <span title="' + esc(m) + '" style="' + colorStyle + '">' + esc(m) + '</span>' + del + '</label>';
     }).join('');
   }
   _('otherModelSelectToggle').textContent = otherModelSelectSummary();
@@ -8043,14 +8186,11 @@ function renderFreepiModels(list) {
   list = list.filter(m => !modelBlacklistIds.has('freepi:' + m.id) && !modelBlacklistIds.has(m.id));
   if (!list.length) { box.innerHTML = '<div class="empty">' + T('no_models_refresh_to_sync') + '</div>'; return; }
   // 路由白名单（2026-11-24 用户定）：每行一个勾选框，即点即存；未勾选任何
-  // 模型 = 目录全部对外路由（默认）。排序对齐 other 模型目录三组口径
-  // （2026-11-20 用户定）：已勾选置顶（目录原序）→ 过期项（白名单有、目录无，
-  // 淡黄字色 + stale hint，字母序）→ 未勾选垫底（目录原序）。上游下线不清
-  // 勾选；freepi 无手动添加模型，中间组只有过期项。提示条 + 全选/清空。
-  const stale = freepiRoutedModels.filter(id => list.findIndex(m => m.id === id) < 0).sort();
-  const all = list.map(m => m.id).concat(stale);
-  const rank = id => stale.indexOf(id) >= 0 ? 1 : (freepiRoutedModels.indexOf(id) >= 0 ? 0 : 2);
-  const ordered = all.sort((a, b) => rank(a) - rank(b) || all.indexOf(a) - all.indexOf(b));
+  // 模型 = 目录全部对外路由（默认）。排序：已勾选置顶（目录原序）→ 未勾选
+  // 垫底（目录原序）。过期勾选不再展示（2026-12-07 用户定：过期即弃，目录
+  // 同步时后端清理）。提示条 + 全选/清空。
+  const rank = id => freepiRoutedModels.indexOf(id) >= 0 ? 0 : 1;
+  const ordered = list.map(m => m.id).sort((a, b) => rank(a) - rank(b) || list.findIndex(m => m.id === a) - list.findIndex(m => m.id === b));
   const byId = {};
   list.forEach(m => { byId[m.id] = m; });
   const any = freepiRoutedModels.length > 0;
@@ -8062,15 +8202,14 @@ function renderFreepiModels(list) {
     '</div>' +
     ordered.map(id => {
       const m = byId[id];
-      const isStale = stale.indexOf(id) >= 0;
       const on = freepiRoutedModels.indexOf(id) >= 0;
       const name = m ? m.name : '';
-      const idStyle = 'font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1' + (isStale ? ';color:var(--amber,#d9b04a)' : '');
+      const idStyle = 'font-family:\'JetBrains Mono\',monospace;font-size:13px;flex:1';
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;margin:5px 0;background:rgba(148,163,184,.06);border:1px solid var(--border);border-radius:10px;transition:.15s">' +
         '<label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer" data-i18n-title="freepi_routing_toggle_title" title="Tick to route this model; unticked models are not served while any tick exists.">' +
           '<input type="checkbox" style="width:auto;padding:0;accent-color:var(--accent)"' + (on ? ' checked' : '') +
           ' data-freepi-model="' + esc(id) + '"><span></span></label>' +
-        '<span style="' + idStyle + '" title="' + esc(isStale ? id + ' — ' + T('stale_model_hint') : (name || id)) + '">' + esc(id) + '</span>' +
+        '<span style="' + idStyle + '" title="' + esc(name || id) + '">' + esc(id) + '</span>' +
         (m ? '<span class="model-tag free">' + T('no_charge') + '</span>' : '') +
         (m && m.context ? wbContextTagHTML(m.context, T('context')) : '') +
         (m ? '<button class="btn btn-sm btn-danger" data-bl-ban="1" data-platform="freepi" data-model="' + esc('freepi:' + id) + '" data-refresh="freepi" style="white-space:nowrap">' + T('ban') + '</button>' : '') +
@@ -8090,11 +8229,9 @@ async function freepiRoutedToggle(id, on) {
   await freepiRoutedSave([...set]);
 }
 async function freepiRoutedAll(all) {
-  // 全选 = 目录模型 ∪ 现有白名单（保留已过期的勾选项，与 other 同语义）；
+  // 全选 = 当前目录全部模型（过期项已由后端在目录同步时清理）；
   // 清空 = 白名单清空回到全量路由。
-  await freepiRoutedSave(all
-    ? [...new Set(freepiKnownModels.map(m => m.id).concat(freepiRoutedModels))]
-    : []);
+  await freepiRoutedSave(all ? freepiKnownModels.map(m => m.id) : []);
 }
 async function freepiRoutedSave(ids) {
   try {
@@ -8484,6 +8621,10 @@ const comboModels = { cline: [], zen: [], workbuddy: [] };
 async function fillComboModels() {
   const platform = _('comboPlatform').value;
   const sel = _('comboTarget');
+  if (!platform || platformKeyHidden(platform)) {
+    sel.innerHTML = '<option value="">' + T('no_models_on_this_platform') + '</option>';
+    return;
+  }
   try {
     if (!comboModels[platform].length) {
       if (platform === 'cline') {
@@ -8514,7 +8655,7 @@ async function fillComboModels() {
 async function loadCombos() {
   try {
     const d = await api('GET', '/combos');
-    const combos = d.data.combos || [];
+    const combos = (d.data.combos || []).filter(c => !platformKeyHidden(c.platform));
     if (!combos.length) { _('combosList').innerHTML = '<div class="hint">No combos yet — create one with the form above.</div>'; return; }
     _('combosList').innerHTML = '<div class="table-wrap"><table class="combo-grid"><thead><tr><th data-i18n="Alias ID">Alias ID</th><th data-i18n="Platform">Platform</th><th data-i18n="Target model">Target model</th><th data-i18n="Proxy">Proxy</th><th data-i18n="Created">Created</th><th data-i18n="Actions">Actions</th></tr></thead><tbody>' +
       combos.map(c => '<tr>' +
@@ -8564,6 +8705,7 @@ loadKeys();
 loadModels();
 loadConfig();
 loadRuntimeFlags();
+loadExclusivePlatforms();
 restoreTab();
 // 凭据列表折叠（六平台 details.cred-fold）：初始态取 localStorage（缺省展开）。
 // toggle 事件不冒泡，用 capture 委托统一收口；写 localStorage 失败（隐私模式）静默降级为不记忆。

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/xconfig"
@@ -338,7 +339,7 @@ func Start() (*Subsystem, error) {
 	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
 	xhbridge.SetAccountAddedHook(accountAdded)
 	xhbridge.SetPoolRoutingAllowed(RoutingEnabled)
-	xhbridge.SetPanelOnlyRouter(kit.OnlyRouter)
+	xhbridge.SetPanelOnlyRouter(func() bool { return kit.OnlyRouter() || exclusive.IsHidden("xhxwork") })
 	xhbridge.SetPoolUnableForce(kit.UnableForce)
 
 	p := xhbridge.PoolNew(stateFile)
@@ -418,7 +419,7 @@ func Start() (*Subsystem, error) {
 	srv.MountPanel(pn)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	if kit.OnlyRouter() {
+	if kit.OnlyRouter() || exclusive.IsHidden("xhxwork") {
 		log.Printf("[only-router] ONLY_ROUTER=true: xhxwork 签到/保活/余额刷新调度已禁用（仅会话路由）")
 	} else {
 		go sch.Run(ctx)

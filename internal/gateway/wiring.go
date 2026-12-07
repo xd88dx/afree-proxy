@@ -10,6 +10,7 @@ import (
 
 	"afree-proxy/internal/blacklist"
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
@@ -88,6 +89,8 @@ func BlacklistModel(platform, model, code, reason, detail string) {
 }
 func IsModelBlacklisted(model string) bool { return blacklist.IsModelBlacklisted(model) }
 
+func isPlatformHidden(kind string) bool { return exclusive.IsHidden(kind) }
+
 const (
 	platZen              = blacklist.PlatZen
 	BanReasonFeedRemoved = blacklist.BanReasonFeedRemoved
@@ -118,6 +121,10 @@ func StreamLogEnabled() bool         { return gwconfig.StreamLogEnabled() }
 func apiModelList() []map[string]any { return cline.APIModelList() }
 func ensureModelsFresh()             { cline.EnsureModelsFresh() }
 func platformHasRoutableCredential(p string) bool {
+	// 备用实例上独享平台按「未接入」处理：没有可路由凭据。
+	if isPlatformHidden(p) {
+		return false
+	}
 	if PlatformRoutable == nil {
 		panic("gateway: PlatformRoutable not injected (assembly root contract)")
 	}

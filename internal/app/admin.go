@@ -5,9 +5,11 @@ import (
 	"afree-proxy/internal/reqlog"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/platform"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -52,11 +54,45 @@ func bindingWriteOnly(h http.HandlerFunc) http.HandlerFunc {
 
 // panel.AdminOriginAllowed Origin 存在时必须与 Host 同源；不存在则放行（同源
 // 浏览器导航、curl、脚本调用都不发 Origin）。
+// adminHiddenGuard 备用实例上独享平台的管理 API 闸：按路径前缀判平台，
+// 命中隐藏平台统一 404（与「从未接入」一致）。认证先于本闸执行，避免匿名
+// 探测暴露平台存在性。
+func adminHiddenGuard(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if kind := adminPathPlatform(r.URL.Path); kind != "" && exclusive.IsHidden(kind) {
+			WriteAPI(w, http.StatusNotFound, apiResponse{Error: "not found"})
+			return
+		}
+		h(w, r)
+	}
+}
+
+// adminPathPlatform 管理 API 路径 → 平台 kind（无平台归属返回 ""）。
+// 路径前缀由各平台描述符的 AdminPaths 声明，新增平台只改描述符。
+func adminPathPlatform(p string) string {
+	for _, d := range platform.Default.Slice() {
+		ap, ok := d.(platform.AdminPathProvider)
+		if !ok {
+			continue
+		}
+		for _, prefix := range ap.AdminPathList() {
+			if strings.HasPrefix(p, prefix) {
+				return d.Kind()
+			}
+		}
+	}
+	return ""
+}
+
 func registerAdminRoutes(mux *http.ServeMux) {
 	// 管理面板认证：ADMIN_PASSWORD 设置后所有 /admin/*（含静态页与全部 API）
 	// 需要会话凭证；登录/登出端点本身豁免。panel.AdminCORS 在外层保证 OPTIONS
 	// 预检在认证前短路。
-	auth := panel.AdminAuthMiddleware
+	// 认证通过后再过独享平台闸：备用实例上被隐藏平台的任何管理 API 一律 404，
+	// 防止绕过前端页签直接触发 Test/签到/刷新等上游调用。
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return panel.AdminAuthMiddleware(adminHiddenGuard(h))
+	}
 	mux.HandleFunc("/admin/api/login", panel.AdminCORS(panel.HandleAdminLogin))
 	mux.HandleFunc("/admin/api/logout", panel.AdminCORS(panel.HandleAdminLogout))
 	// 静态页自行区分认证状态：未认证返回独立登录页，认证后返回完整面板
@@ -111,6 +147,9 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/api/platforms/blacklist", panel.AdminCORS(auth(handlePlatformBlacklist)))
 	mux.HandleFunc("/admin/api/platforms/blacklist/ban", panel.AdminCORS(auth(handlePlatformBlacklistBan)))
 	mux.HandleFunc("/admin/api/platforms/blacklist/unban", panel.AdminCORS(auth(handlePlatformBlacklistUnban)))
+	// 独享平台（封禁平台下方）：仅 BACKUP_NODE=false 的独享实例接入
+	mux.HandleFunc("/admin/api/platforms/exclusive", panel.AdminCORS(auth(handlePlatformExclusive)))
+	mux.HandleFunc("/admin/api/platforms/exclusive/set", panel.AdminCORS(auth(handlePlatformExclusiveSet)))
 	mux.HandleFunc("/admin/api/config", panel.AdminCORS(auth(handleAdminConfig)))
 	mux.HandleFunc("/admin/api/config/update", panel.AdminCORS(auth(handleAdminUpdateConfig)))
 	mux.HandleFunc("/admin/api/combos", panel.AdminCORS(auth(handleCombosList)))
@@ -1553,6 +1592,10 @@ func handleAdminModels(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
+	if exclusive.IsHidden(platCline) {
+		panel.WriteAPI(w, http.StatusNotFound, panel.ApiResponse{Error: "not found"})
+		return
+	}
 	ensureModelsFresh()
 	// 展示门控（2026-10-27 与各平台统一）：没有任何启用账号时不
 	// 对外提供模型目录——列出来也调不通。credentialsEnabled 供前端区分
@@ -1582,6 +1625,10 @@ func handleAdminModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	// 与 zen 同口径：无启用账号时拒绝同步并给出提示（目录此时也不展示，
 	// 同步无意义）。
+	if exclusive.IsHidden(platCline) {
+		panel.WriteAPI(w, http.StatusNotFound, panel.ApiResponse{Error: "not found"})
+		return
+	}
 	if !platformHasRoutableCredential(platCline) {
 		panel.WriteCatalogNoCredential(w, platCline)
 		return

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/exitpool"
 
 	"afree-proxy/internal/kit"
@@ -250,7 +251,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 独立 module 化前置）：UNABLE_FORCE 全冷却兜底放行 / ONLY_ROUTER 维护
 	// 任务禁用。nil = 上游语义（默认拒绝兜底 / 允许补跑）。
 	wbbridge.SetPoolUnableForce(kit.UnableForce)
-	wbbridge.SetServerOnlyRouter(kit.OnlyRouter)
+	wbbridge.SetServerOnlyRouter(func() bool { return kit.OnlyRouter() || exclusive.IsHidden("workbuddy") })
 	// 请求日志的「账号/Key」「代理」两列：vendor 选号后把命中的账号与
 	// 实际出口回报，网关侧据此填日志槽位（workerbuddyObserveAccount）。
 	up.ObserveAccount = WorkbuddyObserveAccount
@@ -489,8 +490,14 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// ONLY_ROUTER=true（2026-10-28 用户定）：仅会话路由——签到/保活/余额巡检/
 	// 补领清扫等维护任务一律不启动，面板调度开关被强制覆盖；token 续期、
 	// 积分倍率预热等请求路径支撑保留。
-	if kit.OnlyRouter() {
-		log.Printf("[only-router] ONLY_ROUTER=true: workbuddy 签到/保活/余额巡检等维护任务已禁用（仅会话路由）")
+	// BACKUP_NODE=true 且本平台在独享列表：备用实例上完全不存在，零上游调用。
+	hidden := exclusive.IsHidden("workbuddy")
+	if kit.OnlyRouter() || hidden {
+		if hidden {
+			log.Printf("[backup-node] workbuddy hidden on backup node: maintenance/upstream warmup disabled")
+		} else {
+			log.Printf("[only-router] ONLY_ROUTER=true: workbuddy 签到/保活/余额巡检等维护任务已禁用（仅会话路由）")
+		}
 	} else {
 		go sch.Run(ctx)
 		sch.StartBalanceRefresh(ctx, cfg.BalanceRefreshInterval)
@@ -500,8 +507,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 启动即预热模型积分倍率表（供积分保底的目录兜底判定）：倍率只在
 	// FetchModels/FetchGlobalModelInfos 成功时填充且均为懒触发，重启后的空窗期
 	// 里 ModelRate 恒为空串，触底号会被当成「收费未知」放行并打穿。异步执行，
-	// 失败仅记日志。
-	go WarmModelRates(ctx, up, p)
+	// 失败仅记日志。备用实例隐藏平台时不预热（零上游调用）。
+	if !hidden {
+		go WarmModelRates(ctx, up, p)
+	}
 	Host.AttachLogSink(pn.Logs())
 
 	sub := &WorkbuddySubsystem{
@@ -534,7 +543,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	if so := WkbdConfigShareOptimize(); so != nil {
 		sub.ShareOptimizeSched.Store(&WbShareSched{Enabled: so.Enabled, Cron: so.Cron})
 	}
-	Host.StartShareOptimizeLoop(ctx)
+	if !hidden {
+		Host.StartShareOptimizeLoop(ctx)
+	}
 	log.Printf("WorkBuddy subsystem ready: accounts=%d auth_dir=%s", len(auths), cfg.AuthDir)
 	return sub, nil
 }

@@ -14,6 +14,7 @@ import (
 	"afree-proxy/internal/backup"
 	"afree-proxy/internal/blacklist"
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/workbuddy"
@@ -80,6 +81,7 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 		WorkBuddyProxies:       backup.ExportWorkbuddyProxyBindings(),
 		ModelBlacklist:         backup.ExportModelBlacklist(),
 		PlatformBlacklist:      blacklist.ExportPlatformBlacklist(),
+		ExclusivePlatforms:     exclusive.Snapshot(),
 		ZenDepAliases:          backup.ExportZenDepAliases(),
 		ClineStreamRequired:    backup.ExportClineStreamRequired(),
 		ToolRename:             gwconfig.GetToolRename(),

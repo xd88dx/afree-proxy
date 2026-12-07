@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/inprocpipe"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/xconfig"
@@ -306,7 +307,7 @@ func Start() (*Subsystem, error) {
 	// 钩子注入（须在 SyncToDir 之前：新增身份默认禁用）。
 	lmbridge.SetAccountAddedHook(accountAdded)
 	lmbridge.SetPoolRoutingAllowed(RoutingEnabled)
-	lmbridge.SetPanelOnlyRouter(kit.OnlyRouter)
+	lmbridge.SetPanelOnlyRouter(func() bool { return kit.OnlyRouter() || exclusive.IsHidden("loomy") })
 	lmbridge.SetPoolUnableForce(kit.UnableForce)
 
 	p := lmbridge.PoolNew(stateFile)
@@ -336,18 +337,26 @@ func Start() (*Subsystem, error) {
 	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Acc: accClient, Srv: h, Pnl: pn, Ledger: ledger}
 	// 启动预热目录：冷缓存下严格模型校验会拿 7 条兜底表判“模型不存在”，
 	// 真实模型被 404。拿到 session 就同步拉一次（失败仍回退兜底表）。
-	if a := anyAccount(s); a != nil {
-		cctx, ok := withAccountEgress(context.Background(), a.Name)
-		if !ok {
-			log.Printf("loomy: startup model catalog refresh skipped, no usable egress for %s", a.Name)
-		} else {
-			ctx, cancel := context.WithTimeout(cctx, 15*time.Second)
-			_ = h.Models.Get(ctx, a.Session)
-			cancel()
+	// 备用实例隐藏平台时不预热（零上游调用）。
+	hidden := exclusive.IsHidden("loomy")
+	if !hidden {
+		if a := anyAccount(s); a != nil {
+			cctx, ok := withAccountEgress(context.Background(), a.Name)
+			if !ok {
+				log.Printf("loomy: startup model catalog refresh skipped, no usable egress for %s", a.Name)
+			} else {
+				ctx, cancel := context.WithTimeout(cctx, 15*time.Second)
+				_ = h.Models.Get(ctx, a.Session)
+				cancel()
+			}
 		}
 	}
-	if kit.OnlyRouter() {
-		log.Printf("[only-router] ONLY_ROUTER=true: loomy 额度周期刷新已禁用（仅会话路由）")
+	if kit.OnlyRouter() || hidden {
+		if hidden {
+			log.Printf("[backup-node] loomy hidden on backup node: maintenance/upstream refresh disabled")
+		} else {
+			log.Printf("[only-router] ONLY_ROUTER=true: loomy 额度周期刷新已禁用（仅会话路由）")
+		}
 		s.QuotaStop = func() {}
 	} else {
 		s.QuotaStop = startQuotaRefresher()

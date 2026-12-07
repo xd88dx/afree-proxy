@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gateway"
@@ -86,6 +87,10 @@ func startFreepiCreditsRefresher() {
 	time.Sleep(time.Duration(kit.RandIntn(freepi.Get().WeightInterval()*60)) * time.Second) // 启动抖动：错开其他周期任务节拍
 	for {
 		time.Sleep(time.Duration(freepi.Get().WeightInterval()) * time.Minute)
+		// 备用实例上独享平台零上游调用：每轮实时判定（列表变更无需重启）。
+		if exclusive.IsHidden("freepi") {
+			continue
+		}
 		if !freepi.Get().WeightOptimizeEnabled() {
 			continue
 		}
@@ -558,6 +563,10 @@ func handleFreepiCreditsRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	if kit.OnlyRouter() {
 		WriteAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "maintenance tasks are disabled by ONLY_ROUTER (session routing only)"})
+		return
+	}
+	if exclusive.IsHidden("freepi") {
+		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found"})
 		return
 	}
 	refreshed, failed := freepiRefreshEnabledCredits()

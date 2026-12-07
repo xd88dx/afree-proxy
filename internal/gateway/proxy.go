@@ -3236,32 +3236,52 @@ func wbEntryRate(m map[string]any) (float64, bool) {
 // 出口再补 context_length/max_output_tokens 兼容别名）。/v1/models
 // 输出与请求路径的服务闸共用，保证「目录里能看到的才能请求到」严格一致。
 func servedModelEntries() []map[string]any {
-	ensureModelsFresh()
-	data := apiModelList()
+	// 备用实例上独享平台按「未接入」处理：整段跳过，且不触发该平台的目录
+	// 拉取/缓存预热（零上游调用）。逐段判定而不是最后统一过滤——部分平台
+	// 的 ModelEntries 在冷缓存时会真的打上游。
+	var data []map[string]any
+	if !isPlatformHidden("cline") {
+		ensureModelsFresh()
+		data = apiModelList()
+	}
 	// 平台段展示顺序单一口径（2026-11-21 用户定）：Cline → FreePI → OpenCode
 	// → TraeWork → WorkBuddy → Other（与面板侧栏/仪表盘一致）。
 	// 合并 FreePI 目录（freepi: 前缀；无参与路由凭据时整段摘除）。
-	data = append(data, freepiModelList()...)
+	if !isPlatformHidden("freepi") {
+		data = append(data, freepiModelList()...)
+	}
 	// 合并 zen 免费模型（OpenCode 上游常开，无独立启停开关）
-	for _, zm := range zenModelList() {
-		data = append(data, map[string]any{
-			"id":      zm["id"],
-			"object":  "model",
-			"created": time.Now().UnixMilli(),
-			"status":  "active",
-			"cost":    "free",
-			"context": zm["context"],
-			"output":  zm["output"],
-		})
+	if !isPlatformHidden("zen") {
+		for _, zm := range zenModelList() {
+			data = append(data, map[string]any{
+				"id":      zm["id"],
+				"object":  "model",
+				"created": time.Now().UnixMilli(),
+				"status":  "active",
+				"cost":    "free",
+				"context": zm["context"],
+				"output":  zm["output"],
+			})
+		}
 	}
 	// 合并 WorkBuddy 模型（wbcn:/wbgb: 前缀，vendor 层翻译源项目 realm）。
-	data = append(data, workbuddyModelEntries()...)
+	if !isPlatformHidden("workbuddy") {
+		data = append(data, workbuddyModelEntries()...)
+	}
 	// 合并 misakano 面板族三平台模型（2026-11-30）。
-	data = append(data, traeworkModelEntries()...)
-	data = append(data, xhxworkModelEntries()...)
-	data = append(data, loomyModelEntries()...)
+	if !isPlatformHidden("traework") {
+		data = append(data, traeworkModelEntries()...)
+	}
+	if !isPlatformHidden("xhxwork") {
+		data = append(data, xhxworkModelEntries()...)
+	}
+	if !isPlatformHidden("loomy") {
+		data = append(data, loomyModelEntries()...)
+	}
 	// 合并 Other 子平台勾选模型（各子平台自定义前缀）。
-	data = append(data, otherModelList()...)
+	if !isPlatformHidden("other") {
+		data = append(data, otherModelList()...)
+	}
 	// combo 别名模型（仪表盘自定义的虚拟模型 ID）。展示门控同平台段：
 	// 声明平台没有可路由凭据时别名也不出目录（否则用户选中后必然失败）。
 	for _, c := range listCombos() {
@@ -3288,6 +3308,9 @@ func visibleModelEntries(data []map[string]any) []map[string]any {
 	kept := data[:0]
 	for _, m := range data {
 		if id, _ := m["id"].(string); id != "" {
+			if HiddenPlatformOf(id) != "" {
+				continue
+			}
 			if BannedPlatformOf(id) != "" {
 				continue
 			}
@@ -3315,6 +3338,10 @@ func filterServedEntries(data []map[string]any) []map[string]any {
 // /v1/models 一致，但**不做 7 字段归一化**——面板要展示倍率/上下文/思考档，
 // 与 WorkBuddy 目录同信息密度（2026-12-02）。
 func PlatformModelEntries(kind string) []map[string]any {
+	// 备用实例上独享平台按「未接入」处理：面板单平台目录也不返回。
+	if isPlatformHidden(kind) {
+		return nil
+	}
 	var data []map[string]any
 	switch kind {
 	case "traework":

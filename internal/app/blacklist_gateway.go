@@ -2,7 +2,9 @@ package app
 
 import (
 	"afree-proxy/internal/blacklist"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gwconfig"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/platform"
 	"bytes"
 	"context"
@@ -55,6 +57,18 @@ func WithModelBlacklistScan(h http.HandlerFunc) http.HandlerFunc {
 			Model string `json:"model"`
 		}
 		_ = json.Unmarshal(raw, &probe)
+		// 独享平台闸（2026-12-07）：备用实例（BACKUP_NODE=true）上独享列表
+		// 内的平台完全不存在——按未知模型 404，优先于封禁（503）。
+		if plat := HiddenPlatformOf(probe.Model); plat != "" {
+			log.Printf("  platform hidden (backup node): %q routed to %s (not integrated)", probe.Model, plat)
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error": map[string]string{
+					"message": "model " + probe.Model + " not found",
+					"type":    "invalid_request_error",
+				},
+			})
+			return
+		}
 		// 封禁平台闸：模型封禁逐个摘、平台封禁整平台拒（错误信封与网关其余
 		// 错误同形；type=api_error 便于客户端与 402/429 等业务错误区分）。
 		// ALLOW_BANNED=true 时本闸退化为仅目录摘除：请求照常路由（调试/灰度）。
@@ -286,6 +300,10 @@ func handleModelBlacklistTest(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
 		return
 	}
+	if exclusive.IsHidden(strings.TrimSpace(req.Platform)) {
+		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "not found"})
+		return
+	}
 	result, status := testBlacklistModel(r.Context(), req.Platform, req.Model)
 	result["status"] = status
 	log.Printf("Test blacklisted model %s %s: status=%s reason=%v", req.Platform, req.Model, status, result["error"])
@@ -317,6 +335,42 @@ func handlePlatformBlacklist(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
 		"items": platformBanSnapshot(),
+	}})
+}
+
+// GET /admin/api/platforms/exclusive
+func handlePlatformExclusive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+		return
+	}
+	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
+		"items":      exclusive.Snapshot(),
+		"backupNode": kit.BackupNode(),
+	}})
+}
+
+// POST /admin/api/platforms/exclusive/set  body: { platforms: []string }
+// 整表替换（面板暂存后一次保存）；校验失败 400，未知平台键拒绝。
+func handlePlatformExclusiveSet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+		return
+	}
+	var req struct {
+		Platforms []string `json:"platforms"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
+		return
+	}
+	if err := exclusive.Set(req.Platforms); err != nil {
+		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
+	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{
+		"items":      exclusive.Snapshot(),
+		"backupNode": kit.BackupNode(),
 	}})
 }
 
