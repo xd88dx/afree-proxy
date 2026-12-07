@@ -509,8 +509,17 @@ func CloneStamps(stamps map[string]string) map[string]string {
 // kind = 触发平台的冷却 kind，平台级冷却的出口同样不当旁证（2026-11-25 R1）。
 func witnessExists(ctx context.Context, kind, failedURL, targetURL string, verifyBody bool) bool {
 	cfg := GetPool()
+	// 旁证采样必须**跨池分散**而不是只取池尾：出口池按新增序追加，池尾往往
+	// 是最新一批节点——它们同时因同一上游服务器故障而死时，"尾 3 个旁证全挂"
+	// 会被误判成"目标站挂了"从而永久跳过改绑（2026-12-07 生产实证：mihomo
+	// zz-altare 段 11141+ 全死、池头 101xx 全活，wb 账号绑定悬在死段上持续
+	// 503）。跨池等距采样保证任一健康区段都有机会成为旁证。
 	tried := 0
-	for i := len(cfg.Proxies) - 1; i >= 0 && tried < failoverWitnessMax; i-- {
+	step := len(cfg.Proxies) / failoverWitnessMax
+	if step < 1 {
+		step = 1
+	}
+	for i := len(cfg.Proxies) - 1; i >= 0 && tried < failoverWitnessMax; i -= step {
 		p := cfg.Proxies[i]
 		if SameAlias(p, failedURL) {
 			continue

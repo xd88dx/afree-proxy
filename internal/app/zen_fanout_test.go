@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,16 @@ import (
 // 判断，而循环头无上界。现在换 key 有独立预算 max429KeySwitches。
 //
 // 断言：一次请求最多冷却 1 + max429KeySwitches 个 key，即使池里远不止这么多。
+// zenDailyExhaustedRetryAfter 返回恰好指向下一个 00:00 UTC 的 Retry-After
+// 秒数（ZenDailyExhausted 判定 RA 须落在日切 ±30min 容差内——硬编码秒数会
+// 随 UTC 时段漂移进/出窗口，2026-12-07 CI 实证）。用于构造日额度耗尽形态
+// 的 429 夹具。
+func zenDailyExhaustedRetryAfter() string {
+	now := time.Now().UTC()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Add(24 * time.Hour)
+	return fmt.Sprintf("%d", int(midnight.Sub(now).Seconds()))
+}
+
 func TestZen429KeySwitchIsBounded(t *testing.T) {
 	// 12 个 key：远超预算，用来证明"不是被池大小限制"而是被预算限制。
 	keys := make([]string, 12)
@@ -36,7 +47,7 @@ func TestZen429KeySwitchIsBounded(t *testing.T) {
 		seen[k]++
 		mu.Unlock()
 		// 恒定 429，Retry-After 给最大值（模拟 FreeUsageLimitError 打到日窗口边界）
-		w.Header().Set("Retry-After", "78410")
+		w.Header().Set("Retry-After", zenDailyExhaustedRetryAfter())
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}`))
 	}))
@@ -122,7 +133,7 @@ func TestZenResponses429KeySwitchIsBounded(t *testing.T) {
 		mu.Lock()
 		seen[k]++
 		mu.Unlock()
-		w.Header().Set("Retry-After", "78410")
+		w.Header().Set("Retry-After", zenDailyExhaustedRetryAfter())
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"FreeUsageLimitError","message":"limit"}}`))
 	}))
@@ -361,7 +372,12 @@ func TestZen429FailsFastWhenNoRotatableKey(t *testing.T) {
 	var hits int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
-		w.Header().Set("Retry-After", "78410")
+		// 用普通限流形态（短 Retry-After），不进日额度耗尽分支——本测试的
+		// 语义是「无可轮转 key 时立即失败」，与指纹闸自愈（日额度形态）
+		// 是两条独立机制，夹具必须与 UTC 时段无关（2026-12-07 CI 实证：
+		// 硬编码 78410 仅在 UTC 01:43-02:43 命中日切窗口，窗内会先走自愈
+		// 重试一次导致 2 hits 假红）。
+		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}`))
 	}))
@@ -408,7 +424,7 @@ func TestZen429FailsFastWhenNoRotatableKey(t *testing.T) {
 func TestZen429StillRotatesToHealthyKey(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.Header.Get("Authorization"), "bad") {
-			w.Header().Set("Retry-After", "78410")
+			w.Header().Set("Retry-After", zenDailyExhaustedRetryAfter())
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}`))
 			return
