@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-07T07:13:44Z",
+  "updated_at": "2026-12-07T08:19:43Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "624ff631c0b27e0b7ee3fcc01c717120a60e399cdda65d57c6606be37b6a2a7b",
-      "size": 381181,
-      "normalized_sha256": "624ff631c0b27e0b7ee3fcc01c717120a60e399cdda65d57c6606be37b6a2a7b"
+      "sha256": "ce5d5d6369df6c11e354128faefb170fa64cc842f579f92ea169277c6112a019",
+      "size": 381251,
+      "normalized_sha256": "ce5d5d6369df6c11e354128faefb170fa64cc842f579f92ea169277c6112a019"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -5217,10 +5217,10 @@
     },
     "internal/zen/zen.go": {
       "role": "index",
-      "sha256": "e27be0ebea0aa6507ca0e069fa07496c808c1912daa047138c3673eb40726ada",
-      "size": 172790,
-      "normalized_sha256": "e27be0ebea0aa6507ca0e069fa07496c808c1912daa047138c3673eb40726ada",
-      "format_sha256": "e27be0ebea0aa6507ca0e069fa07496c808c1912daa047138c3673eb40726ada",
+      "sha256": "ec33ee336d83393ad43d59b2292cfc9252bee87c4ff946fa6b20ca41e87fd091",
+      "size": 172891,
+      "normalized_sha256": "ec33ee336d83393ad43d59b2292cfc9252bee87c4ff946fa6b20ca41e87fd091",
+      "format_sha256": "ec33ee336d83393ad43d59b2292cfc9252bee87c4ff946fa6b20ca41e87fd091",
       "format_kind": "gofmt"
     },
     "internal/zen/zen_baseurl_test.go": {
