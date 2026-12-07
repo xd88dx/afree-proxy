@@ -885,13 +885,13 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span> Exclusive platforms <span id="exclusiveCount" class="probe-pill" style="font-weight:normal"></span></div>
   <div class="section-body">
     <div class="hint" style="margin-top:0" data-i18n="exclusive_platforms_hint">Exclusive platforms are served only by the exclusive instance. On a backup instance they are treated as never integrated: no models, 404, no tab, no maintenance. A stopped platform needs a process restart to re-enable. Changes are staged — click Save.</div>
-    <div class="hint" style="margin-top:4px"><span id="exclusiveNodeState" style="font-weight:600"></span></div>
     <div style="display:flex;gap:10px;align-items:flex-start;margin-top:10px">
       <div style="flex:1;position:relative">
         <div class="pr-tagbox pb-box" id="exclusiveBox" style="margin-top:0;min-height:38px" onclick="toggleExclusiveMenu(event)">
           <span id="exclusiveChips" style="display:contents"></span>
           <input class="pr-tagin" readonly placeholder="Click to pick exclusive platforms…" data-i18n-placeholder="pick_exclusive_platforms">
         </div>
+        <div class="hint" style="margin-top:4px"><span id="exclusiveNodeState" style="font-weight:600"></span></div>
         <div id="exclusiveMenu" class="pb-menu" style="display:none"></div>
       </div>
       <div style="display:flex;gap:8px;margin-top:6px">
