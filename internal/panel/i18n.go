@@ -1,7 +1,7 @@
 package panel
 
-// i18nJS 管理面板 I18N 词典（1016 词条），从 html.go 的 tailHTML raw string
-// 中切出（2026-12-06 抽象重构 A3）：纯字节搬移，拼装产物 byte-equal
+// i18nJS 管理面板 I18N 词典，从 html.go 的 tailHTML raw string 中切出
+// （2026-12-06 抽象重构 A3）：纯字节搬移，拼装产物 byte-equal
 // （TestAdminHTMLByteStable 锁定）。词条增删只改本文件。
 const i18nJS = `const I18N = {
   // WorkBuddy native admin console
@@ -329,9 +329,11 @@ const i18nJS = `const I18N = {
   'gateway_switch_line': { en: 'Gateway switch: unchecked = model sessions never route to this account; check-in and all other maintenance tasks are unaffected', zh: '反代开关：不勾选 = 模型会话不路由到该账号；签到等其余维护任务不受影响' },
   // 封禁平台（网关设置页，封禁模型区上方；整平台退出会话路由）
   'Banned platforms': { en: 'Banned platforms', zh: '封禁平台' },
-  'Banned platforms stop participating in session routing — models leave /v1/models and requests fail immediately; maintenance tasks (check-in etc.) are unaffected. Other sub-platforms can be banned individually. Changes are staged — click Save to save.': { en: 'Banned platforms stop participating in session routing — models leave /v1/models and requests fail immediately; maintenance tasks (check-in etc.) are unaffected. Other sub-platforms can be banned individually. Changes are staged — click Save to save.', zh: '封禁后整平台退出会话路由——模型从 /v1/models 移除、调用立即失败；签到等维护任务不受影响。Other 的子平台可单独封禁。改动先暂存，点「保存」后统一落盘。' },
+  'banned_platforms_hint': { en: 'Banned platforms leave session routing: models disappear from /v1/models and calls fail immediately; maintenance tasks still run. Other sub-platforms can be banned separately. Changes are staged — click Save.', zh: '封禁平台退出会话路由：模型从 /v1/models 移除、调用立即失败；签到等维护任务照常。Other 子平台可单独封禁。改动先暂存，点「保存」落盘。' },
   // 独享平台（封禁平台下方）：仅独享实例接入，备用实例上完全不存在
   'Exclusive platforms': { en: 'Exclusive platforms', zh: '独享平台' },
+  'exclusive_platforms_hint': { en: 'Exclusive platforms are served only by the exclusive instance. On a backup instance they are treated as never integrated: no models, 404, no tab, no maintenance. A stopped platform needs a process restart to re-enable. Changes are staged — click Save.', zh: '独享平台仅由独享实例接入。备用实例上按未接入处理：不列模型、请求 404、无页签、无维护。运行期停掉的平台需重启进程才能恢复。改动先暂存，点「保存」落盘。' },
+  'pick_exclusive_platforms': { en: 'Click to pick exclusive platforms…', zh: '点击选择独享平台…' },
   'exclusive_primary_state': { en: 'This instance is the exclusive node: exclusive platforms are served.', zh: '本实例为独享实例：独享平台正常接入。' },
   'exclusive_backup_state': { en: 'This instance is a BACKUP node: exclusive platforms are hidden.', zh: '本实例为备用实例：独享平台已隐藏。' },
   'Banned automatically (upstream refuses them for this account type, e.g. code 11158) or manually — hidden from /v1/models. Test sends a real request with the first enabled credential; Unblock only removes the entry, the same upstream error bans it again.': { en: 'Banned automatically (upstream refuses them for this account type, e.g. code 11158) or manually — hidden from /v1/models. Test sends a real request with the first enabled credential; Unblock only removes the entry, the same upstream error bans it again.', zh: '自动封禁（上游按账号类型拒绝，如 code 11158）或手动封禁；已从 /v1/models 移除。Test 用该平台第一个启用的凭据发真实请求验证；「解禁」只移出名单，同样的上游错误会再次封禁。' },
@@ -919,6 +921,7 @@ const i18nJS = `const I18N = {
   'Web authorization': { en: 'Web authorization', zh: '网页授权' },
   'Manual paste': { en: 'Manual paste', zh: '手动填写' },
   'Discard staged selections and reload the saved ban state': { en: 'Discard staged selections and reload the saved ban state', zh: '放弃暂存的勾选，恢复为已保存的封禁状态' },
+  'Discard staged selections and reload the saved list': { en: 'Discard staged selections and reload the saved list', zh: '放弃暂存的勾选，恢复为已保存的独享平台列表' },
   'staged_selections_reset': { en: 'Staged selections reset', zh: '已复位暂存的勾选' },
   'Refresh balances': { en: 'Refresh balances', zh: '刷新余额' },
   'Auto check-in': { en: 'Auto check-in', zh: '自动签到' },

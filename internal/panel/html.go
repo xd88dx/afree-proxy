@@ -864,7 +864,7 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
 <div class="section">
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></span> Banned platforms <span id="platformBanCount" class="probe-pill" style="font-weight:normal"></span></div>
   <div class="section-body">
-    <div class="hint" style="margin-top:0">Banned platforms stop participating in session routing — models leave /v1/models and requests fail immediately; maintenance tasks (check-in etc.) are unaffected. Other sub-platforms can be banned individually. Changes are staged — click Save to save.</div>
+    <div class="hint" style="margin-top:0" data-i18n="banned_platforms_hint">Banned platforms leave session routing: models disappear from /v1/models and calls fail immediately; maintenance tasks still run. Other sub-platforms can be banned separately. Changes are staged — click Save.</div>
     <div style="display:flex;gap:10px;align-items:flex-start;margin-top:10px">
       <div style="flex:1;position:relative">
         <div class="pr-tagbox pb-box" id="platformBanBox" style="margin-top:0;min-height:38px" onclick="togglePlatformBanMenu(event)">
@@ -884,12 +884,13 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
 <div class="section">
   <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span> Exclusive platforms <span id="exclusiveCount" class="probe-pill" style="font-weight:normal"></span></div>
   <div class="section-body">
-    <div class="hint" style="margin-top:0">Exclusive platforms are served only by the exclusive instance (BACKUP_NODE unset/false). On a backup instance (BACKUP_NODE=true) they are treated as never integrated — no models, 404, no platform tab, no maintenance. Re-enabling a platform whose background was stopped requires a process restart. <span id="exclusiveNodeState" style="font-weight:600"></span> Changes are staged — click Save to save.</div>
+    <div class="hint" style="margin-top:0" data-i18n="exclusive_platforms_hint">Exclusive platforms are served only by the exclusive instance. On a backup instance they are treated as never integrated: no models, 404, no tab, no maintenance. A stopped platform needs a process restart to re-enable. Changes are staged — click Save.</div>
+    <div class="hint" style="margin-top:4px"><span id="exclusiveNodeState" style="font-weight:600"></span></div>
     <div style="display:flex;gap:10px;align-items:flex-start;margin-top:10px">
       <div style="flex:1;position:relative">
         <div class="pr-tagbox pb-box" id="exclusiveBox" style="margin-top:0;min-height:38px" onclick="toggleExclusiveMenu(event)">
           <span id="exclusiveChips" style="display:contents"></span>
-          <input class="pr-tagin" readonly placeholder="Click to pick exclusive platforms…">
+          <input class="pr-tagin" readonly placeholder="Click to pick exclusive platforms…" data-i18n-placeholder="pick_exclusive_platforms">
         </div>
         <div id="exclusiveMenu" class="pb-menu" style="display:none"></div>
       </div>
@@ -4995,6 +4996,13 @@ document.addEventListener('click', ev => {
     if (!detachedIn(zrMenu, ev.target)) {
       const zrBox = _('zoneRealmBox');
       if (!(zrBox && zrBox.contains(ev.target))) pbMenuHide(zrMenu);
+    }
+  }
+  const exMenu = _('exclusiveMenu');
+  if (pbMenuIsOpen(exMenu)) {
+    if (!detachedIn(exMenu, ev.target)) {
+      const exBox = _('exclusiveBox');
+      if (!(exBox && exBox.contains(ev.target))) pbMenuHide(exMenu);
     }
   }
 });
