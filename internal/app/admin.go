@@ -95,6 +95,9 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("/admin/api/login", panel.AdminCORS(panel.HandleAdminLogin))
 	mux.HandleFunc("/admin/api/logout", panel.AdminCORS(panel.HandleAdminLogout))
+	// 跨实例额度快照同步：独立 token 鉴权，不经过管理员会话；GET 导出、
+	// POST 仅 ONLY_ROUTER 副本接受导入。
+	mux.HandleFunc("/admin/api/sync/quota", panel.AdminCORS(handleQuotaSync))
 	// 静态页自行区分认证状态：未认证返回独立登录页，认证后返回完整面板
 	//（数据全部由下方带 auth 的 API 提供，面板 HTML 本身不含敏感信息）
 	mux.HandleFunc("/admin/", adminStaticHandler)

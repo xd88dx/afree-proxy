@@ -51,6 +51,8 @@ type (
 	Pool             = pool.Pool
 	PoolStatus       = pool.Status
 	PoolExpiryBucket = pool.ExpiryBucket
+	// PoolCreditsSnapshot 余额查询完整快照（额度同步导入用；2026-12-07）。
+	PoolCreditsSnapshot = pool.CreditsSnapshot
 	// session 域
 	SessionRouter = session.Router
 	SessionConfig = session.Config

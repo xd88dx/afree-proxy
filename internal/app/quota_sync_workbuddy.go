@@ -1,0 +1,125 @@
+package app
+
+// quota_sync_workbuddy.go —— WorkBuddy 额度快照导出/导入（app 层持有
+// workbuddySub，域包不感知跨实例同步）。
+//
+// 只写池内 credits/到期批次，不碰 token/会话/冷却；导入后 Flush 落 state。
+
+import (
+	"time"
+
+	"afree-proxy/internal/quotasync"
+
+	wbbridge "github.com/misakano7545/workbuddy2api-panel"
+)
+
+func workbuddyQuotaSnapshots() []quotasync.Snapshot {
+	sub := *workbuddySub
+	if sub == nil || sub.Pool == nil {
+		return nil
+	}
+	list := sub.Pool.List()
+	out := make([]quotasync.Snapshot, 0, len(list))
+	now := time.Now().UnixMilli()
+	for _, st := range list {
+		snap := quotasync.Snapshot{
+			Platform:          quotasync.PlatformWorkBuddy,
+			Identity:          quotasync.Identity(quotasync.PlatformWorkBuddy, st.UID),
+			UpdatedAt:         now,
+			Remaining:         int64Ptr(st.Credits),
+			Allowance:         int64Ptr(st.CreditsTotal),
+			Expiring:          int64Ptr(st.CreditsExpiring),
+			EarliestRemaining: int64Ptr(st.CreditsEarliestRemaining),
+		}
+		if !st.CreditsEarliestExpiry.IsZero() {
+			snap.EarliestAt = st.CreditsEarliestExpiry.Format(time.RFC3339)
+		}
+		for _, b := range st.CreditsExpiryBuckets {
+			snap.ExpiryBuckets = append(snap.ExpiryBuckets, quotasync.ExpiryBucket{
+				Date:      b.Date,
+				ExpireAt:  formatUnixTime(b.ExpireAt),
+				Remain:    b.Remain,
+				Estimated: b.Estimated,
+			})
+		}
+		out = append(out, snap)
+	}
+	return out
+}
+
+func applyWorkbuddyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped int, appliedIDs []string) {
+	sub := *workbuddySub
+	if sub == nil || sub.Pool == nil {
+		return 0, len(items), nil
+	}
+	byID := make(map[string]string, len(items))
+	for _, st := range sub.Pool.List() {
+		byID[quotasync.Identity(quotasync.PlatformWorkBuddy, st.UID)] = st.UID
+	}
+	for _, it := range items {
+		uid, ok := byID[it.Identity]
+		if !ok {
+			skipped++
+			continue
+		}
+		if _, ok := sub.Pool.Status(uid); !ok {
+			skipped++
+			continue
+		}
+		cs := wbbridge.PoolCreditsSnapshot{
+			Remain:            int64Or(it.Remaining, 0),
+			Total:             int64Or(it.Allowance, 0),
+			Expiring:          int64Or(it.Expiring, 0),
+			EarliestAt:        parseUnixOrTime(it.EarliestAt, time.Time{}),
+			EarliestRemaining: int64Or(it.EarliestRemaining, 0),
+			ExpiryBuckets:     toWorkbuddyBuckets(it.ExpiryBuckets),
+		}
+		sub.Pool.SetCreditsSnapshot(uid, cs)
+		appliedIDs = append(appliedIDs, it.Identity)
+		applied++
+	}
+	if applied > 0 {
+		sub.Pool.Flush()
+	}
+	return applied, skipped, appliedIDs
+}
+
+func toWorkbuddyBuckets(in []quotasync.ExpiryBucket) []wbbridge.PoolExpiryBucket {
+	out := make([]wbbridge.PoolExpiryBucket, 0, len(in))
+	for _, b := range in {
+		out = append(out, wbbridge.PoolExpiryBucket{
+			Date:      b.Date,
+			ExpireAt:  parseUnixOrTime(b.ExpireAt, time.Time{}),
+			Remain:    b.Remain,
+			Estimated: b.Estimated,
+		})
+	}
+	return out
+}
+
+func formatUnixTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.RFC3339)
+}
+
+func parseUnixOrTime(s string, fallback time.Time) time.Time {
+	if s == "" {
+		return fallback
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return fallback
+	}
+	return t
+}
+
+func int64Ptr(v int64) *int64 { return &v }
+
+func int64Or(in *int64, fallback int64) int64 {
+	if in != nil {
+		return *in
+	}
+	return fallback
+}

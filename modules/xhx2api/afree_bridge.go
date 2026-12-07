@@ -50,6 +50,7 @@ type (
 	PanelRing   = panel.Ring
 	XHXRuntime  = server.Runtime
 	XHXLimit    = pool.Limits
+	XHXBalance  = pool.Balance
 )
 
 // ---- 函数（var 别名保持签名逐字节精确）----

@@ -72,6 +72,8 @@ func refreshQuota(ctx context.Context, a *lmbridge.Account, s *Subsystem) error 
 	if err != nil {
 		return err
 	}
+	quotaApplyMu.Lock()
+	defer quotaApplyMu.Unlock()
 	a.SetQuota(q)
 	if err := lmbridge.PoolSaveAccount(authsDir(), a); err != nil {
 		return err

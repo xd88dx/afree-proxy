@@ -50,6 +50,7 @@ type (
 	PanelRing     = panel.Ring
 	TWRuntime     = server.Runtime
 	TWLimit       = pool.Limits
+	TWBalance     = pool.Balance
 )
 
 // ---- 函数（var 别名保持签名逐字节精确）----

@@ -36,6 +36,7 @@ type (
 	Handler     = server.Handler
 	UpClient    = upstream.Client
 	UpResponse  = upstream.Response
+	UpQuota     = upstream.Quota
 	AccClient   = account.Client
 	UsageLedger = usage.Ledger
 )
