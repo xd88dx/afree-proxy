@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-07T04:09:28Z",
+  "updated_at": "2026-12-07T07:13:44Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -101,15 +101,15 @@
     },
     "MERGE.md": {
       "role": "index",
-      "sha256": "3bc6140a2303a2ccef27b0b73deb0daa62cafcd688b8712bb695037bc7a15fa9",
-      "size": 252824,
-      "normalized_sha256": "3bc6140a2303a2ccef27b0b73deb0daa62cafcd688b8712bb695037bc7a15fa9"
+      "sha256": "fa29863702235643eaaee0881e2bcd211931397802903213406f050472d7d85c",
+      "size": 255694,
+      "normalized_sha256": "fa29863702235643eaaee0881e2bcd211931397802903213406f050472d7d85c"
     },
     "PROJECT.md": {
       "role": "index",
-      "sha256": "5e045a746b52d3a0d88bd413a5c35a0557b1ff4920361b28e26a9c726bf661bd",
-      "size": 83599,
-      "normalized_sha256": "5e045a746b52d3a0d88bd413a5c35a0557b1ff4920361b28e26a9c726bf661bd"
+      "sha256": "79ad39cd3133e2abd46ee796bcfc8273d4f48209debbc46cb6ea87388201f49e",
+      "size": 83981,
+      "normalized_sha256": "79ad39cd3133e2abd46ee796bcfc8273d4f48209debbc46cb6ea87388201f49e"
     },
     "README.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "8696e6a9930f5ea36885b3fc5e21d04ab4ef212616d90c9861349674c50119d3",
-      "size": 379646,
-      "normalized_sha256": "8696e6a9930f5ea36885b3fc5e21d04ab4ef212616d90c9861349674c50119d3"
+      "sha256": "624ff631c0b27e0b7ee3fcc01c717120a60e399cdda65d57c6606be37b6a2a7b",
+      "size": 381181,
+      "normalized_sha256": "624ff631c0b27e0b7ee3fcc01c717120a60e399cdda65d57c6606be37b6a2a7b"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -5217,10 +5217,10 @@
     },
     "internal/zen/zen.go": {
       "role": "index",
-      "sha256": "a406971a940553a1a740e02d948922309cca33784c9b3d6791b9b22516c88d95",
-      "size": 170634,
-      "normalized_sha256": "a406971a940553a1a740e02d948922309cca33784c9b3d6791b9b22516c88d95",
-      "format_sha256": "a406971a940553a1a740e02d948922309cca33784c9b3d6791b9b22516c88d95",
+      "sha256": "e27be0ebea0aa6507ca0e069fa07496c808c1912daa047138c3673eb40726ada",
+      "size": 172790,
+      "normalized_sha256": "e27be0ebea0aa6507ca0e069fa07496c808c1912daa047138c3673eb40726ada",
+      "format_sha256": "e27be0ebea0aa6507ca0e069fa07496c808c1912daa047138c3673eb40726ada",
       "format_kind": "gofmt"
     },
     "internal/zen/zen_baseurl_test.go": {
@@ -5289,10 +5289,10 @@
     },
     "internal/zen/zen_deprecated.go": {
       "role": "index",
-      "sha256": "b04fe2810eeeee6b63fbfd73145e0d6a1bb49b5c9b3a5a953a109e0b259732fd",
-      "size": 10343,
-      "normalized_sha256": "b04fe2810eeeee6b63fbfd73145e0d6a1bb49b5c9b3a5a953a109e0b259732fd",
-      "format_sha256": "b04fe2810eeeee6b63fbfd73145e0d6a1bb49b5c9b3a5a953a109e0b259732fd",
+      "sha256": "830d3df921640cf560297b60fab4195ec0fe6e8562170b76a8d343d5956f9ef9",
+      "size": 10262,
+      "normalized_sha256": "830d3df921640cf560297b60fab4195ec0fe6e8562170b76a8d343d5956f9ef9",
+      "format_sha256": "830d3df921640cf560297b60fab4195ec0fe6e8562170b76a8d343d5956f9ef9",
       "format_kind": "gofmt"
     },
     "internal/zen/zen_endpoint.go": {
@@ -5405,12 +5405,20 @@
       "format_sha256": "e6e1aa792afae90e3fd0c3fdef478940e8d01170d59f585fe18834224bdf6890",
       "format_kind": "gofmt"
     },
+    "internal/zen/zen_region.go": {
+      "role": "index",
+      "sha256": "d0a3807ca40febbfeb95d5f6dedae447191982067d0a8fa322c91536f9827dc0",
+      "size": 4780,
+      "normalized_sha256": "d0a3807ca40febbfeb95d5f6dedae447191982067d0a8fa322c91536f9827dc0",
+      "format_sha256": "d0a3807ca40febbfeb95d5f6dedae447191982067d0a8fa322c91536f9827dc0",
+      "format_kind": "gofmt"
+    },
     "internal/zen/zen_region_gate_test.go": {
       "role": "observe",
-      "sha256": "cb7b99c8eb12c2a6f6082ec28a0c196ee0abd95dbc771f3b7e7d5e96002ac4da",
-      "size": 1543,
-      "normalized_sha256": "cb7b99c8eb12c2a6f6082ec28a0c196ee0abd95dbc771f3b7e7d5e96002ac4da",
-      "format_sha256": "cb7b99c8eb12c2a6f6082ec28a0c196ee0abd95dbc771f3b7e7d5e96002ac4da",
+      "sha256": "9646cfce3218b39d899d3be13849e2e8b592dc22120bdede996cba5e88f9e77a",
+      "size": 6643,
+      "normalized_sha256": "9646cfce3218b39d899d3be13849e2e8b592dc22120bdede996cba5e88f9e77a",
+      "format_sha256": "9646cfce3218b39d899d3be13849e2e8b592dc22120bdede996cba5e88f9e77a",
       "format_kind": "gofmt"
     },
     "internal/zen/zen_session.go": {
