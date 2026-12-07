@@ -1489,7 +1489,7 @@ func ZenKeyStatus() []map[string]any {
 		st := map[string]any{
 			"index":   i,
 			"keyMask": MaskZenKey(k),
-			"current": i == ZenKeyIdx%MaxInt(len(keys), 1),
+			"current": i == ZenKeyIdx%max(len(keys), 1),
 			// 路由参与状态（面板"启用"列勾选，勾掉 = 不进入请求轮转）。
 			"routingEnabled": ZenKeyRoutingEnabled(k),
 			// 昵称（账号列堆叠展示，2026-11-19）：空 = 显示掩码 key。
@@ -1548,13 +1548,6 @@ func ZenKeyStatus() []map[string]any {
 		out = append(out, st)
 	}
 	return out
-}
-
-func MaxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // PinnedZenKey 取 ZEN_PIN_KEY 指定的固定 key（1-based 序号，如 "2"）。
@@ -2767,7 +2760,15 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 	case <-ctx.Done():
 		return nil, 0, fmt.Errorf("client aborted: %w", ctx.Err())
 	}
-	defer func() { <-sem }()
+	// 信号量改为可管理持有：网络错误退避睡眠（最长 30s×N）期间必须释放槽位，
+	// 否则 MaxConcurrency 满时 8 个遇故障请求能把整条链路挂住一分多钟
+	//（2026-12-07 审计 #13；响应头看门狗注释已把「占着信号量」列为同类痛点）。
+	semHeld := true
+	defer func() {
+		if semHeld {
+			<-sem
+		}
+	}()
 
 	retries := cfg.Retries
 	if retries <= 0 {
@@ -2929,9 +2930,18 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 				exitpool.RecordProxyOutcome(exitpool.KindZen, proxyURL, false, err, 0)
 			}
 			if sleeps < retries {
+				// 睡眠期间释放槽位（同 chat 路径，见 defer 注释）。
 				log.Printf("  zen responses network error (%v), retry %d/%d after %v", err, sleeps+1, retries, delay)
+				<-sem
+				semHeld = false
 				if !SleepCtx(ctx, kit.WithRetryJitter(delay)) {
 					return nil, rateLimited, fmt.Errorf("client aborted during retry wait")
+				}
+				select {
+				case sem <- struct{}{}:
+					semHeld = true
+				case <-ctx.Done():
+					return nil, rateLimited, fmt.Errorf("client aborted: %w", ctx.Err())
 				}
 				delay = ZenRetryDelay(delay)
 				sleeps++
@@ -3093,7 +3103,8 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 		}
 		// 弃用迁移（410 + replacement / 400 unavailable）：非 pin 探测才迁移——
 		// 探测的结论只属于这次点击，不得改写共享状态。
-		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest {
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest ||
+			(resp.StatusCode == http.StatusForbidden && IsRegionErrorBody(bodyBytes)) {
 			if migrated := ZenHandleDeprecatedModel(resp.StatusCode, bodyBytes, zm.ID, params, o.PinKey != "", remapped); migrated {
 				remapped = true
 				// params["model"] 已改写为继任模型；重建 body 后就地重试。
@@ -3166,7 +3177,15 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 	case <-ctx.Done():
 		return nil, 0, fmt.Errorf("client aborted: %w", ctx.Err())
 	}
-	defer func() { <-sem }()
+	// 信号量改为可管理持有：网络错误退避睡眠（最长 30s×N）期间必须释放槽位，
+	// 否则 MaxConcurrency 满时 8 个遇故障请求能把整条链路挂住一分多钟
+	//（2026-12-07 审计 #13；响应头看门狗注释已把「占着信号量」列为同类痛点）。
+	semHeld := true
+	defer func() {
+		if semHeld {
+			<-sem
+		}
+	}()
 
 	retries := cfg.Retries
 	if retries <= 0 {
@@ -3345,8 +3364,16 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 			// 网络错误:退避重试(不计入故障转移,瞬时可恢复);ctx 取消时中断等待
 			if sleeps < retries {
 				log.Printf("  zen network error (%v), retry %d/%d after %v", err, sleeps+1, retries, delay)
+				<-sem
+				semHeld = false
 				if !SleepCtx(ctx, kit.WithRetryJitter(delay)) {
 					return nil, rateLimited, fmt.Errorf("client aborted during retry wait")
+				}
+				select {
+				case sem <- struct{}{}:
+					semHeld = true
+				case <-ctx.Done():
+					return nil, rateLimited, fmt.Errorf("client aborted: %w", ctx.Err())
 				}
 				delay = ZenRetryDelay(delay)
 				sleeps++
@@ -3516,7 +3543,8 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 		}
 		// 弃用迁移（410 + replacement / 400 unavailable）：非 pin 探测才迁移；
 		// 迁移成功则重建 body 就地重试（至多一次）。
-		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest {
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest ||
+			(resp.StatusCode == http.StatusForbidden && IsRegionErrorBody(bodyBytes)) {
 			if migrated := ZenHandleDeprecatedModel(resp.StatusCode, bodyBytes, body["model"].(string), params, o.PinKey != "", remapped); migrated {
 				remapped = true
 				body = BuildZenBody(params, stream)
@@ -3590,17 +3618,26 @@ func ZenModelList() []map[string]any {
 	if !Host.ZenRoutable() {
 		return nil
 	}
-	// 别名表先快照（DepMu 不与 zenModelsMu 嵌套）。
+	// 别名表与死标记先快照（DepMu 不与 zenModelsMu 嵌套）。死标记来自上游
+	// 400 unavailable / 403 RegionError 的实测结论（目录同步成功或 1h TTL 后
+	// 自动解除）——列出来的必须调得通，标记期内不进目录。
 	depAliases := map[string]string{}
+	deadIDs := map[string]bool{}
+	now := time.Now().Unix()
 	DepMu.Lock()
 	for dead, e := range DepAliasesVar {
 		depAliases[dead] = e.Replacement
+	}
+	for id, since := range ZenDeadModels {
+		if now-since <= int64(ZenDeadTTL/time.Second) {
+			deadIDs[id] = true
+		}
 	}
 	DepMu.Unlock()
 	zenModelsMu.RLock()
 	out := make([]map[string]any, 0, len(zenModels))
 	for _, m := range zenModels {
-		if !IsZenFreeModel(m) {
+		if !IsZenFreeModel(m) || deadIDs[m.ID] {
 			continue
 		}
 		cp := *m

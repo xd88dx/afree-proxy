@@ -20,7 +20,7 @@
 | WorkBuddy      | `modules/workbuddy2api/`（vendor 独立 module）+ 其根门面 `afree_bridge.go`；域 `internal/workbuddy/`，桥接 `internal/app/wb_bridge.go`、面板 `internal/app/wb_handlers.go` | `wb*`               |
 | FreePI         | `internal/freepi/`（key 池四件套，单平台形态）；桥接 `internal/app/freepi.go`、网关 `internal/gateway/freepi_serve.go` | `freepi*`           |
 
-**vendor 独立 module 化（2026-11-17）**：两树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，trae=`trae2api`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-06 核对为 24 个，随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
+**vendor 独立 module 化（2026-11-17）**：两树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，trae=`trae2api`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-07 核对为 25 个（B3 新增 internal/xconfig），随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
 
 管理面板前端 **P5 拆分**：共享骨架（head/CSS/导航骨架/共享 tab/JS）在 `internal/panel/html.go`；**平台导航项与 tab 片段在 `internal/<x>/panel_nav.html` / `panel_tab.html`**（各平台包 embed，panel 按拆分前顺序拼装，产物与拆分前字节一致——切分时机器验证）。`oc*` 属于 OpenCode 而不是 Cline。改平台 UI 片段去平台包，改共享 UI 去panel/html.go。
 
@@ -43,7 +43,7 @@
 ## 4. 构建与验证
 
 ```bash
-# workspace 模式下 ./... 只匹配主 module 包——vendor 两树必须显式列出（漏了就是假绿）
+# workspace 模式下 ./... 只匹配主 module 包——四个 vendor module 必须显式列出（漏了就是假绿）
 GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...'
 go build $GOALL && go vet $GOALL   # 必须全绿
 go test $GOALL -count=1            # 除下述既有失败外应全绿
@@ -285,7 +285,7 @@ print("extra_in_live:", [str(p.relative_to(live)) for p in live.rglob("*")
 
 ### 本机:测试容器(改完代码在这里验证)
 
-compose project `tokenapp`,文件 `D:/DockerApp/docker-compose.yml`(同一文件还管 `newapi`、`mihomo`),数据卷 `D:/DockerApp/afree`,端口 3457。
+compose project `tokenapp`,文件 `D:/DockerApp/tokenapp/docker-compose.yml`(同一文件还管 `newapi`、`mihomo`),数据卷 `D:/DockerApp/tokenapp/afree`,端口 3457。
 
 ```bash
 docker build -t afree-proxy:test-$(date +%Y%m%d-%H%M) .    # 本地构建,约 20 秒
@@ -313,7 +313,7 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 
 ### 本机配置同步脚本
 
-`D:/DockerApp/afree/` 下的 `*.json` 由 `C:/AppSelf/!Apps/AutoTool/rsync/task/sync-istore-docker.ps1` 从 iStore 拉(定时任务 `sync-istore-docker`,每 10 分钟):
+`D:/DockerApp/tokenapp/afree/` 下的 `*.json` 由 `C:/AppSelf/!Apps/AutoTool/rsync/task/sync-istore-docker.ps1` 从 iStore 拉(定时任务 `sync-istore-docker`,每 10 分钟):
 
 - 默认、也就是定时任务实际执行的方式:只把 iStore 的 `/docker/app/*` rsync 到 `D:/dockerapp/iStore/` 做备份,**不部署、不重启**。
 - 加 `-Deploy` 才把 `afree/*.json` 变换内网 IP 后写进 `D:/DockerApp/afree/` 并 `docker restart afree`(mihomo 配置变了也会一并 `docker restart mihomo`)。
@@ -327,7 +327,7 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 **本机部署流程（2026-10-30 用户定，维持 test-* 命名 + 每次部署更新 compose）**：
 
 1. 构建：`docker build -t afree-proxy:test-YYYYMMDD-HHMM .`（在仓库根，时间取当前时刻）；
-2. 更新 `D:/DockerApp/docker-compose.yml`（tokenapp 项目）里 `afree` 服务的 `image:` 行为该 tag。**该行是多 agent 共写点**：改前先 `grep -n "image: afree-proxy" docker-compose.yml` 看当前值——若与上次部署不同，说明有并行部署，先确认那个镜像的来历再覆盖；
+2. 更新 `D:/DockerApp/tokenapp/docker-compose.yml`（tokenapp 项目）里 `afree` 服务的 `image:` 行为该 tag。**该行是多 agent 共写点**：改前先 `grep -n "image: afree-proxy" /d/DockerApp/tokenapp/docker-compose.yml` 看当前值——若与上次部署不同，说明有并行部署，先确认那个镜像的来历再覆盖；
 3. `cd /d/DockerApp && docker compose up -d afree`（不要用 `docker run` 手工重建，会让容器脱离 compose 管理）；
 4. 验证：`docker compose ps` + 容器 healthy + `/v1/models` 或面板探活。
 
@@ -337,7 +337,7 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 
 ## 8. 面板文案与中文翻译（每次改面板 / 同步上游必查）
 
-`internal/panel/html.go` 的界面是**英文原文 + `I18N` 对照词典**（2026-11-08 起 key→{en,zh} 结构，88f341e）+ `T()`/`data-i18n`（title/placeholder 走 `data-i18n-title`/`data-i18n-placeholder` 专属 key，伏笔 dbc476c/46d03e4）**双层结构。`LANG === 'zh'` 时由三条路径替换：
+`internal/panel/html.go` 的界面是**英文原文 + `I18N` 对照词典**（2026-11-08 起 key→{en,zh} 结构，88f341e；词典自 e5b5add 起在 `internal/panel/i18n.go`，由 html.go 尾部拼回页面）+ `T()`/`data-i18n`（title/placeholder 走 `data-i18n-title`/`data-i18n-placeholder` 专属 key，伏笔 dbc476c/46d03e4）**双层结构。`LANG === 'zh'` 时由三条路径替换：
 
 | 路径         | 实现                                                      | 覆盖对象                       |
 | ------------ | --------------------------------------------------------- | ------------------------------ |
@@ -535,3 +535,14 @@ afree 自有文件，整文件常量重放）——重放 vendor 不丢修复。
 `internal/traework`、`modules/traework2api/...` 测试全绿（含新增 4 条回归）。
 
 
+## 14. 2026-12-07 可用性审计 + 八线上游同步 + 全仓审计修复台账
+
+**可用性（本机 /v1/models 74 目标实测）**：68 PASS / 6 FAIL 全归因——loomy 图像模型×3（目录过滤修复，`ModelEntries` 跳过 `IsImage`）、zen tidepool（400 标死自愈）/tinsel（RegionError 按出口判定）/oprt gemma（上游 429 + 出口 EOF）三条上游限制。**zen RegionError 处置重构**：永久拉黑（gateway zenAutoBanRegion 全家拆除）→ 引擎内 `ZenHandleDeprecatedModel` 403 分支有界标死（目录同步/1h TTL 自愈，`ZenModelList` 过滤死标记）；`ZenDeadTTL` 语义扩为「400/403 实测不可用」通用。
+
+**上游同步**：cline 零新增；workbuddy 0bd4cff8→18c5c38b（51 提交，见 MERGE.md 当日节）；misakano 三树重建（dry-run 双向零差异）；freepi 0.6.30 已同步；opencode2api/magpie 零吸纳。**vendor 脚本锚点变更**：wb 的 ChatHTTP 锚点分两树形态（connPools 字段段插入，构建函数内联择一）、`roundTripCloseIdle` 计数 (1,2)、PACKAGES 扩 quotascan/taskhist（alert/probe 是本地已删包不入清单）；misakano 脚本补登记 UnableForce×3/OnlyRouter×3/doJSONFor(do+doJSONFor)/loomy chatOnce+chatStream 出口钩子（M2）/xhx QR 注释——活树手改必须当次落脚本。**教训**：冲突解决期间裸跑 `sync_workbuddy.py`（无参数）会把已解决冲突态整个覆盖回冲突态。
+
+**quotascan/taskhist 装配**（上游 PR #323/#326）：门面值别名 QuotascanOpen/TaskhistOpen 等 + Start 装配（扫描 opt-in 默认关、真计费请求；任务历史恒开）+ 热路径 SetQuotaScanInterval；bare_realm 快照双装配点补 BareRealm（cn/global/auto 下拉此前静默失效）；traework `StartHostDiscovery` 真装配（此前旋钮死配置、SetDiscoveryHTTP 注入链悬空）。
+
+**审计修复（P1×2 + P2×9 + 死代码）**：①鉴权移到模型闸外层（匿名请求不再触发 32MB 缓冲/目录聚合/上游同步）；②跨端点缓冲 usage 估算兜底（S5 第 6 处）；③cline/exitpool random 改 `kit.RandIntn`（Windows 粗时钟退化，同 zen）；④messages 流式 error 帧后不再补发 message_delta/stop；⑤emitToolBlock 返回 bool，无名跳过不再误报 tool_use；⑥缓冲路径统一 `readBodyBounded(sseBufferLimit)` + captureResponse 64MB 上限；⑦refreshFlight panic 摘表（防 err=nil 毒化）；⑧freepi stickyMigrations/stickyLocks 容量兜底（lockMark 结构 + stickySweepLocked，512 上限）；⑨CONNECT 先读错误体再关连接；⑩HandleModels 注释对齐 7+2 别名实况。死代码：cline 三零引用导出、zen.MaxInt（内建 max）。XSS：html.go 9 处内联 JS 事件改 dataset 范式（esc() 对 JS 字符串上下文无效，backup 导入可注入）。
+
+**文档/工具**：U1-U11 全修（compose 路径 tokenapp/、L7 行为勘正、布尔值删 y、i18n.go 归属、vendor 四个、25 包、trae-config 文件名、SKILL 引用）；`i18n_audit.py` 双扫描修复（html.go 全文版从 _paths[1:] 排除——96 条假阳性清零、退出码恢复语义）+ GBK 兜底；`egress_probe.py` TARGETS 补 xhx/loomy/freepi；`smoke_probe.go` 标记更新（platformBanApplyBtn/ppSubUpdateBtn）；wb vendor 脚本补 `_gofmt_tree` 收尾 + credit_frontend_adversarial_test.go 进 PRESERVE_RELATIVE（S18 负向守卫不回灌）。遗留建议（未修）：servedModelGate 全平台聚合缓存、reqlog/blacklist 双读 body 合并、gwconfig_bridge 九别名与 zen_bridge 测试包装死代码、23 个门面零消费导出、反向审计孤儿 233 条再甄别。

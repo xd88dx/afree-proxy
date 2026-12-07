@@ -224,8 +224,6 @@ func NewTextCallGateway(w http.ResponseWriter, names []string, model string) *Te
 	return newTextCallGateway(w, names, model)
 }
 
-func ZenAutoBanRegion(err error, zm *ZenModel) { zenAutoBanRegion(err, zm) }
-
 func ValidateCombo(id, platform, target string) error { return validateCombo(id, platform, target) }
 
 type UpstreamHTTPError = upstreamHTTPError

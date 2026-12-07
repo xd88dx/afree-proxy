@@ -313,20 +313,6 @@ func ReorderAccounts(order []string) (int, error) {
 	return len(next), nil
 }
 
-// ClineUseProxiesPtr 读取 cline 走池开关（cline-config.json useProxies，
-// 2026-11-17 迁回平台文件）；nil = 未配置 = 走池。platformUseProxies 的
-// cline 分发落点。锁纪律：LoadPool 自取 PoolMu，本函数不得外层再持——
-// Mutex 不可重入，外层持锁再进 LoadPool 是自死锁（TestConfigBackupStateRoundTrip
-// 5m0s 挂死实证，2026-11-17）。
-func ClineUseProxiesPtr() *bool {
-	p := LoadPool()
-	if p.UseProxies == nil {
-		return nil
-	}
-	v := *p.UseProxies
-	return &v
-}
-
 // ClineUseProxies 线程安全地读取 cline 走代理池开关；未设置（nil）默认开启。
 func ClineUseProxies() bool {
 	if v := Host.UseProxies(); v != nil {
@@ -334,14 +320,6 @@ func ClineUseProxies() bool {
 	}
 	return true
 }
-
-// PoolAdminLogEnabled 线程安全地读取"记录 /admin 访问日志"开关；未设置（nil）
-// 默认关闭 —— 本地自用部署不关心页面轮询产生的噪声行，只保留经过网关的模型
-// 会话日志。请求日志中间件在每个 /admin 请求上调用一次。
-func PoolAdminLogEnabled() bool { return Host.AdminLogEnabled() }
-
-// PoolKeysSnapshot 线程安全地返回客户端 API key 列表副本。
-func PoolKeysSnapshot() []string { return Host.ClientKeys() }
 
 func SavePool() {
 	PoolMu.Lock()
@@ -554,13 +532,20 @@ func RefreshAccountToken(acc *Account) error {
 	// 到达者看不到在飞的调用，于是再发一次刷新 —— 而 cline 的 refresh token
 	// 是轮换型的，第二次刷新必然用旧 token 失败，把活着的账号误标 expired。
 	func() {
-		defer close(c.done)
+		// panic 安全两件事：①唤醒等待者；②把表项摘掉——否则条目永驻且
+		// c.err 停留在 nil，等待者会把它当「刷新成功」继续用旧/空 token
+		//（2026-12-07 审计 #7）。摘除必须与加入同锁串行，且先于 close
+		//（先删后 close 的窗口会让后来者看不到在飞调用，对轮换型 refresh
+		// token 的二次刷新必然失败误标 expired——见上注）。
+		defer func() {
+			refreshFlightMu.Lock()
+			delete(refreshFlight, acc)
+			refreshFlightMu.Unlock()
+			close(c.done)
+		}()
 		c.err = doRefreshAccountToken(acc)
 	}()
 
-	refreshFlightMu.Lock()
-	delete(refreshFlight, acc)
-	refreshFlightMu.Unlock()
 	return c.err
 }
 
@@ -743,9 +728,9 @@ func PickAccount() *Account {
 		// Always pick the first available (fill)
 		acc = active[0]
 	case "random":
-		// Random selection
-		n := time.Now().UnixNano() % int64(len(active))
-		acc = active[n]
+		// Windows 墙钟是粗粒度中断时钟，同一跳内 UnixNano 相同会退化成固定选号
+		//（同 zen.go 修复结论）——用 crypto 随机。
+		acc = active[kit.RandIntn(len(active))]
 	default: // round_robin
 		// 下界也要夹：state 文件被手改/旧版写入负值时 active[-n] 会 panic，
 		// 请求路径有 recover 兜，后台目录同步 goroutine 没有 —— panic 会打挂进程。
@@ -824,8 +809,7 @@ func PickAccountExcluding(exclude map[string]bool) *Account {
 	case "fill":
 		acc = active[0]
 	case "random":
-		n := time.Now().UnixNano() % int64(len(active))
-		acc = active[n]
+		acc = active[kit.RandIntn(len(active))]
 	default: // round_robin
 		if poolUsage.CurrentIdx < 0 || poolUsage.CurrentIdx >= len(active) {
 			poolUsage.CurrentIdx = 0

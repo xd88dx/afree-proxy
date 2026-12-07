@@ -112,7 +112,7 @@ docker run -d --name afree-proxy \
 | `ONLY_ROUTER`                            | `false`       | 仅会话路由开关（全平台统一）。`true`：所有平台只保留 chat 请求及其必要支撑（token 续期、模型目录同步、倍率预热）；WorkBuddy 签到/保活/余额巡检/补领清扫、TraeWork/XhxWork 签到/保活/余额刷新、Loomy 额度刷新、FreePI credits 刷新等维护任务一律不启动，源面板的手动触发同样拒绝——面板顶部显示常驻提示条。维护性写操作同样关闭：凭据→出口绑定只读（定时重排不启动、出口故障只冷却不改绑/不写排除表、面板绑定写接口 409），绑定以主实例的同步快照为准。`false`（默认）按各自配置照常运行 |
 | `ALLOW_BANNED`                           | `false`       | 封禁放行开关（调试/灰度用）。`true`：被封禁的平台/模型**仅从 `/v1/models` 目录摘除**（客户端看不到），但请求这些模型 ID 时仍照常路由——用于排查"封禁是否误伤"或灰度观察；日志/统计对这类请求照常记录。`false`（默认）：封禁同时拒绝请求（平台 503 / 模型 404），维持"封禁 = 不再对外服务"的语义。面板各平台页的模型目录不受本开关影响（管理员始终可见） |
 
-以上三个风控开关（`UNABLE_FORCE` / `DISABLE_DIRECT` / `ONLY_ROUTER`）与 `ALLOW_BANNED` 解析同一套布尔值：`1` / `true` / `yes` / `y` / `on`（大小写不敏感）为真，其余为假；实时读取，改容器 env 重启即生效。
+以上三个风控开关（`UNABLE_FORCE` / `DISABLE_DIRECT` / `ONLY_ROUTER`）与 `ALLOW_BANNED` 解析同一套布尔值：`1` / `true` / `yes` / `on`（大小写不敏感）为真，`0` / `false` / `no` / `off` 为假；无法识别的值打 WARNING 后按默认 false 处理（kit.EnvBool）；实时读取，改容器 env 重启即生效。
 
 Fail-closed 启动：绑定非环回地址时，未设 `API_KEY` **或**未设 `ADMIN_PASSWORD`（且未设 `REQUIRE_ADMIN_AUTH=false` 豁免）都拒绝启动。
 
@@ -196,7 +196,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额快照与线程粘性绑定（stickySessions；迁移链/锁不落盘） |
 | `workbuddy/state.json`、`workbuddy/request-logs/`                                                        | WorkBuddy vendor 运行态/请求日志（vendor 目录结构）                                                                     |
 
-**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/(子目录显式登记)与顶层意志文件 traework-config.json 等(glob 自动收,2026-12-02 审计纳管;L1 命名统一后顶层为 trae/xhx/loomy-config.json)；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
+**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/(子目录显式登记)与顶层意志文件 trae/xhx/loomy-config.json(glob 自动收,2026-12-02 L1 审计纳管)；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
 
 设计要点：token 记账/冷却/状态等使用痕迹**不进** `*-config.json`——配置文件保持"仅面板操作才变"，外部按 manifest 监测配置零噪声。**平台配置内聚**（2026-11-17 配置重组）：每个平台的凭据、走池开关、出口绑定、平台专属开关都住在自己的一份 `*-config.json` 里（afree 对 vendor 子系统的增量配置用 `trae-config.json` / `wkbd-config.json` 与 vendor 目录分治）；`proxy-config.json` 只剩代理域本体。凭据的代理绑定表（`keyBindings`）跟着凭据池留在各自的平台文件里（键是凭据明文，不重复存放）。冷却是 2026-10-28 起的持久化决策：重启后冷却保留（落 `*-state.json`），避免刚被限流的凭据立即回池。
 
@@ -287,7 +287,7 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额
 │   ├── exitpool/            代理域：出口池/隔离绑定/健康/探测（proxy-config/proxy-state）
 │   ├── blacklist/           模型黑名单 + 平台封禁（存储与判定）
-│   ├── panel/               管理面板：认证、html.go 共享骨架（约 9600 行）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
+│   ├── panel/               管理面板：认证、html.go 共享骨架（约 8600 行，I18N 词典已迁 i18n.go）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
 │   ├── backup/              配置备份导出/导入
 │   ├── reqlog/              请求日志与 per-route 统计
 │   ├── gwconfig/            afree 全局配置、env 解析、config-manifest

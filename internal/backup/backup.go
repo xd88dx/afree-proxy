@@ -155,7 +155,7 @@ type ConfigBackup struct {
 	WorkBuddyProxies map[string]workbuddy.WorkbuddyProxyBinding `json:"-"`
 	// TraeworkAccounts / XhxworkAccounts / LoomyAccounts misakano 三平台
 	// 备份段（2026-11-30 平台基线变更）：config = 引擎 config.json 原文，
-	// xconfig = 平台意志文件（tw-config/xhx-config/loomy-config.json 原文），
+	// xconfig = 平台意志文件（trae-config/xhx-config/loomy-config.json 原文），
 	// accounts = auths/ 凭据文件名 → 原文。
 	TraeworkConfig   json.RawMessage            `json:"-"`
 	TraeworkXConfig  json.RawMessage            `json:"-"`

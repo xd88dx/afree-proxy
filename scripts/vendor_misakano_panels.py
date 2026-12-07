@@ -72,7 +72,7 @@ PANEL_FETCH_REWRITE = ("fetch('/panel/api/", "fetch('api/")
 # 会打到 afree 根路径 404（面板实际挂在 /admin/xhxwork/ 下）。改成相对页面的
 # 「api/...」——独立部署与 afree 挂载都成立。
 XHX_QR_FETCH_ANCHOR = "const kr = await fetch(d.png, {"
-XHX_QR_FETCH_REWRITE = "const kr = await fetch(d.png.replace(/^\\/panel\\//, ''), {"
+XHX_QR_FETCH_REWRITE = ("// 服务端返回的是挂在 /panel 前缀下的绝对路径；afree 把本面板挂在\n    // /admin/xhxwork/ 下，绝对路径会 404。改成相对页面的「api/...」——\n    // 独立部署（页面在 /panel/）与 afree 挂载（页面在 /admin/xhxwork/）都成立。\n    const kr = await fetch(d.png.replace(/^\\/panel\\//, ''), {")
 
 # xhx2api per-账号出口绑定钩子(2026-12-02 L2b):struct 字段 + ChatStream 分支 +
 # errNoUsableEgress。锚点计数强校验,活树已注入时幂等跳过。
@@ -88,7 +88,7 @@ XHX_PROXYFOR_CHAT_REWRITE = "\tc.timeoutMu.RLock()\n\tsc := c.streamClient()\n\t
 LOOMY_SERVER_FILE = "server/afree_egress.go"
 LOOMY_SERVER_FILE_CONTENT = "package server\n\n// afree_egress.go \u2014\u2014 per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a\u94a9\u5b50(afree \u6ce8\u5165,2026-12-02 L2c;\u7531\n// scripts/vendor_misakano_panels.py \u751f\u6210,re-vendor \u540e\u7531 LOOMY_EGRESS \u6587\u4ef6\u6bb5\u91cd\u5efa)\u3002\n// \u5bbf\u4e3b\u5b9e\u73b0 LoomyEgressRTHook(name) \u2192 (RoundTripper, ok):\n//   ok=false           \u2192 fail-closed(\u7ed1\u5b9a\u51fa\u53e3\u5168\u4e0d\u53ef\u7528,\u8be5\u8d26\u53f7\u672c\u6b21\u8bf7\u6c42\u5931\u8d25);\n//   tr!=nil            \u2192 \u8d70\u5bbf\u4e3b RT(\u7ed1\u5b9a\u51fa\u53e3/\u76f4\u8fde\u54e8\u5175);\n//   tr==nil            \u2192 \u56de\u843d vendor \u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n// nil \u94a9\u5b50 = \u4e0a\u6e38\u539f\u6837\u884c\u4e3a\u3002\n\nimport (\n\t\"context\"\n\t\"net/http\"\n\n\t\"github.com/misakano7545/loomy2api-panel/internal/upstream\"\n)\n\n// WithEgressRT \u628a\u672c\u6b21\u51fa\u7ad9\u4f7f\u7528\u7684 RoundTripper \u6302\u8fdb ctx(upstream.Do \u6d88\u8d39)\u3002\n//\n// \u5fc5\u987b\u590d\u7528 upstream \u5305\u7684 ctx key\uff1a\u4e24\u4e2a\u5305\u5404\u81ea\u5b9a\u4e49\u79c1\u6709 struct{} key \u65f6\u7c7b\u578b\u4e0d\u540c\uff0c\n// upstream.Do \u7684\u53d6\u503c\u6052 miss\uff0cper-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a\u4f1a\u9759\u9ed8\u5931\u6548\u3001\u5168\u90e8\u56de\u843d\u5e73\u53f0\u7ea7\u8d70\u6c60\n// \uff082026-12-04 \u751f\u4ea7\u5b9e\u6d4b\uff1a\u7ed1\u5b9a direct \u4e0e\u7ed1\u5b9a\u4ee3\u7406\u7684\u8d26\u53f7\u8868\u73b0\u5b8c\u5168\u4e00\u81f4\uff0c\u7ed1\u5b9a\u8868\u5f62\u540c\u865a\u8bbe\uff09\u3002\nfunc WithEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {\n\treturn upstream.WithEgressRT(ctx, tr)\n}\n\n// EgressRTHook \u5bbf\u4e3b\u6ce8\u5165\u7684\u6309\u8d26\u53f7\u51fa\u53e3\u89e3\u6790\u94a9\u5b50(nil = \u4e0a\u6e38\u539f\u6837)\u3002\nvar EgressRTHook func(accountName string) (tr http.RoundTripper, ok bool)\n"
 LOOMY_HANDLER_ANCHOR = "\t\ttried = append(tried, acc.Name)\n\t\tstarted := time.Now()\n\n\t\tresp, err := h.Upstream.Do(ctx, http.MethodPost, \"chat/completions\", acc.Session, upReq, extra)\n"
-LOOMY_HANDLER_REWRITE = "\t\ttried = append(tried, acc.Name)\n\t\tstarted := time.Now()\n\n\t\t// per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a(afree L2c):\u94a9\u5b50\u6309\u8d26\u53f7\u540d\u89e3\u6790 RT \u5e76\u6302\u8fdb ctx;\n\t\t// fail-closed \u65f6\u8be5\u8d26\u53f7\u672c\u6b21\u8bf7\u6c42\u5931\u8d25,\u4e0d\u56de\u9000\u5176\u4ed6\u51fa\u53e3/\u76f4\u8fde\u3002\n\t\tif EgressRTHook != nil {\n\t\t\ttr, ok := EgressRTHook(acc.Name)\n\t\t\tif !ok {\n\t\t\t\th.Pool.Release(acc)\n\t\t\t\th.Pool.ReportFailure(acc, 0, \"no usable egress proxy (fail-closed)\", skey, model)\n\t\t\t\tlastErr = fmt.Errorf(\"no usable egress proxy for account %s (fail-closed)\", acc.Name)\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tif tr != nil {\n\t\t\t\tctx = WithEgressRT(ctx, tr)\n\t\t\t}\n\t\t}\n\n\t\tresp, err := h.Upstream.Do(ctx, http.MethodPost, \"chat/completions\", acc.Session, upReq, extra)\n"
+LOOMY_HANDLER_REWRITE = "\t\ttried = append(tried, acc.Name)\n\t\tstarted := time.Now()\n\n\t\t// per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a(afree L2c):\u94a9\u5b50\u6309\u8d26\u53f7\u540d\u89e3\u6790 RT \u5e76\u6302\u8fdb ctx;\n\t\t// fail-closed \u65f6\u8be5\u8d26\u53f7\u672c\u6b21\u8bf7\u6c42\u5931\u8d25,\u4e0d\u56de\u9000\u5176\u4ed6\u51fa\u53e3/\u76f4\u8fde\u3002\n\t\tdoCtx := ctx\n\t\tif EgressRTHook != nil {\n\t\t\ttr, ok := EgressRTHook(acc.Name)\n\t\t\tif !ok {\n\t\t\t\th.Pool.Release(acc)\n\t\t\t\th.Pool.ReportFailure(acc, 0, \"no usable egress proxy (fail-closed)\", skey, model)\n\t\t\t\tlastErr = fmt.Errorf(\"no usable egress proxy for account %s (fail-closed)\", acc.Name)\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\t\t// attempt \u5185\u5c40\u90e8 ctx(2026-12-06 \u5ba1\u8ba1 M1):\u8de8\u8fed\u4ee3\u590d\u7528\u4f1a\u628a\u4e0a\u4e00\u8d26\u53f7\n\t\t\t\t// \u7684\u7ed1\u5b9a RT \u5e26\u7ed9\u672a\u7ed1\u5b9a\u7684\u4e0b\u4e00\u8d26\u53f7(\u51fa\u53e3\u8d8a\u6743\u590d\u7528)\u3002\n\t\t\tif tr != nil {\n\t\t\t\tdoCtx = WithEgressRT(doCtx, tr)\n\t\t\t}\n\t\t}\n\n\t\tresp, err := h.Upstream.Do(doCtx, http.MethodPost, \"chat/completions\", acc.Session, upReq, extra)\n"
 LOOMY_UP_ANCHOR = "\treq.Header = c.Headers(session, extra)\n\n\tresp, err := c.HTTP.Do(req)\n"
 LOOMY_UP_REWRITE = "\treq.Header = c.Headers(session, extra)\n\n\t// per-\u8d26\u53f7\u51fa\u53e3\u7ed1\u5b9a(afree L2c):ctx \u643a\u5e26\u5bbf\u4e3b RT(server \u5c42 EgressRTHook \u89e3\u6790)\n\t// \u65f6\u8d70\u9489\u5b9a client;\u5426\u5219\u56de\u843d\u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n\tif tr := egressRTFromContext(ctx); tr != nil {\n\t\tresp, err := (&http.Client{Transport: tr}).Do(req)\n\t\treturn wrapResponse(resp, err)\n\t}\n\n\tresp, err := c.HTTP.Do(req)\n"
 LOOMY_UPSTREAM_HELPER = "package upstream\n\n// afree_egress.go \u2014\u2014 per-\u8d26\u53f7\u51fa\u53e3 RT \u7684 ctx \u8f7d\u4f53(afree \u6ce8\u5165,2026-12-02 L2c;\n// scripts/vendor_misakano_panels.py \u751f\u6210)\u3002server \u5c42\u7ecf WithEgressRT \u6302\u8f7d,\n// Do \u6536\u655b\u70b9\u6d88\u8d39;\u672a\u6302\u8f7d\u65f6\u56de\u843d\u5171\u4eab client(afree \u52a8\u6001\u51fa\u53e3,\u5e73\u53f0\u7ea7\u8d70\u6c60)\u3002\n\nimport (\n\t\"context\"\n\t\"net/http\"\n)\n\ntype egressRTKey struct{}\n\n// WithEgressRT \u628a\u672c\u6b21\u51fa\u7ad9\u4f7f\u7528\u7684 RoundTripper \u6302\u8fdb ctx\u3002\nfunc WithEgressRT(ctx context.Context, tr http.RoundTripper) context.Context {\n\treturn context.WithValue(ctx, egressRTKey{}, tr)\n}\n\nfunc egressRTFromContext(ctx context.Context) http.RoundTripper {\n\tif ctx == nil {\n\t\treturn nil\n\t}\n\ttr, _ := ctx.Value(egressRTKey{}).(http.RoundTripper)\n\treturn tr\n}\n\n// wrapResponse \u7edf\u4e00\u9519\u8bef\u900f\u4f20\u5f62\u6001(Do \u5206\u652f\u5171\u7528)\u3002\nfunc wrapResponse(resp *http.Response, err error) (*Response, error) {\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn &Response{Status: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil\n}\n"
@@ -128,7 +128,7 @@ def apply_traework_proxyfor(pkg: Path) -> None:
     """ProxyFor 绑定钩子注入(2026-12-02 L2)。幂等:活树已注入时不再含原锚点。"""
     cl = pkg / "upstream" / "client.go"
     text = cl.read_text(encoding="utf-8")
-    if "ProxyFor" in text:
+    if "ProxyFor func(a *auth.Auth)" in text:
         return
     if (text.count(TRAE_PROXYFOR_STRUCT_ANCHOR) != 1
             or text.count(TRAE_PROXYFOR_CHAT_ANCHOR) != 1
@@ -143,7 +143,7 @@ def apply_xhx_proxyfor(pkg: Path) -> None:
     """xhx ProxyFor 绑定钩子注入(2026-12-02 L2b)。幂等:活树已注入时跳过。"""
     cl = pkg / "upstream" / "client.go"
     text = cl.read_text(encoding="utf-8")
-    if "ProxyFor" in text:
+    if "ProxyFor func(a *auth.Auth)" in text:
         return
     if (text.count(XHX_PROXYFOR_STRUCT_ANCHOR) != 1
             or text.count(XHX_PROXYFOR_CHAT_ANCHOR) != 1
@@ -1419,6 +1419,9 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     if name == "xhx2api":
         try:
             apply_xhx_pool_rewrites(pkg)
+            apply_xhx_unable_force(pkg)
+            apply_xhx_only_router(pkg)
+            apply_misakano_unable_force_tests(pkg, "xhx")
             apply_xhx_observe(pkg)
             apply_checkin_state(
                 pkg,
@@ -1440,16 +1443,24 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_loomy_models_refresh(pkg)
         try:
             apply_loomy_pool_rewrites(pkg)
+            apply_loomy_unable_force(pkg)
+            apply_loomy_only_router(pkg)
+            apply_misakano_unable_force_tests(pkg, "loomy")
             apply_loomy_rate_rewrites(pkg)
             # 单账号在途默认 3（2026-12-03，与 traework/xhx 对齐）。
             apply_loomy_maxinflight_default(pkg)
             apply_loomy_observe(pkg)
+            # chatOnce/chatStream 出口钩子（M2）：依赖 observe 注入后的锚点形态。
+            apply_loomy_chatonce_egress(pkg)
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
     if name == "traework2api":
         try:
             apply_traework_pool_rewrites(pkg)
+            apply_traework_unable_force(pkg)
+            apply_traework_only_router(pkg)
+            apply_misakano_unable_force_tests(pkg, "traework")
         except RuntimeError as exc:
             print(f"[{name}] {exc}", file=sys.stderr)
             return 1
@@ -1476,6 +1487,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_traework_test_fixture(pkg)
         # per-账号出口绑定钩子(2026-12-02 L2)。
         apply_traework_proxyfor(pkg)
+        # doJSONFor（S8）：依赖 ProxyFor 字段就位，必须在其后执行。
+        apply_traework_dojsonfor(pkg)
         # 统一请求日志观测钩子（2026-12-02）。
         apply_traework_observe(pkg)
         # 签到结果持久化（2026-12-02）。
@@ -1502,9 +1515,12 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_xhx_rate_rewrites(pkg)
         # per-账号出口绑定钩子（2026-12-02 L2b）。
         apply_xhx_proxyfor(pkg)
+        # do/doJSONFor（S8）：依赖 ProxyFor 字段就位。
+        apply_xhx_dojsonfor(pkg)
 
     for rel_name, content in root_preserved.items():
         (pkg.parent / rel_name).write_bytes(content)
+    _gofmt_tree(pkg)
 
     # go.mod/go.sum 取上游原文，go 指令钉到主 module 口径（go 1.26.0）：
     # golang:1.26-alpine 镜像 GOTOOLCHAIN=local（vendor_workbuddy 同款理由）。
@@ -1524,7 +1540,544 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
     return 0
 
 
+
+# ── 2026-12-07 审计补登记 ──────────────────────────────────────────────
+# a4558b22（2026-12-05 全平台统一顶班）与 2026-12-06 审计（S8 doFor/doJSONFor、
+# M2 chatOnce/chatStream 出口接线）当时直接手改活树、未登记进本脚本——违反
+# 「活树 afree 改动必须落进注入清单」纪律，re-vendor 会静默冲掉。本节全部锚点
+# 化补登记；补登记后 dry-run 必须与活树双向一致。
+
+UNABLE_FORCE_VAR_UID = """
+// UnableForce 全冷却兜底开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
+// kit.UnableForce；true 时 pickLocked 在无健康账号时改取最早到期的冷却账号。
+// nil/false = 拒绝（冷却账号不参与路由）。
+var UnableForce func() bool
+"""
+
+UNABLE_FORCE_VAR_NAME = """
+// UnableForce 全冷却兜底开关钩子（afree 本地补丁，上游原样 nil）：宿主注入
+// kit.UnableForce；true 时全冷却选号回落到最早到期的软冷却/熔断账号。
+// nil/false = 拒绝（冷却账号不参与路由）。
+var UnableForce func() bool
+"""
+
+ONLYROUTER_TW_XHX = """
+// OnlyRouter 维护任务开关钩子（afree 本地补丁，上游原样 nil）：true 时签到/
+// 保活/余额刷新等维护端点统一拒绝，与宿主 ONLY_ROUTER 语义一致（2026-12-05）。
+var OnlyRouter func() bool
+
+func maintenanceBlocked(w http.ResponseWriter) bool {
+	if OnlyRouter != nil && OnlyRouter() {
+		writeErr(w, http.StatusServiceUnavailable, "maintenance tasks are disabled by ONLY_ROUTER (session routing only)")
+		return true
+	}
+	return false
+}
+"""
+
+ONLYROUTER_LOOMY = """
+// OnlyRouter 维护任务开关钩子（afree 本地补丁，上游原样 nil）：true 时签到/
+// 额度刷新/领权益等维护端点统一拒绝，与宿主 ONLY_ROUTER 语义一致（2026-12-05）。
+var OnlyRouter func() bool
+
+func maintenanceDisabled() bool { return OnlyRouter != nil && OnlyRouter() }
+
+func maintenanceBlocked(w http.ResponseWriter) bool {
+	if maintenanceDisabled() {
+		writeErr(w, http.StatusServiceUnavailable, "maintenance tasks are disabled by ONLY_ROUTER (session routing only)")
+		return true
+	}
+	return false
+}
+"""
+
+
+def _insert_unable_force(pkg, kind):
+    """pool.go 追加 UnableForce 钩子变量 + 全冷却兜底闸（2026-12-05 a4558b22）。"""
+    path = pkg / "pool" / "pool.go"
+    text = path.read_text(encoding="utf-8")
+    if "var UnableForce func() bool" in text:
+        return
+    if kind in ("traework", "xhx"):
+        anchor = "var AccountAddedHook func(uid string)\n"
+        var = UNABLE_FORCE_VAR_UID
+        old = "\tif len(cands) == 0 {\n\t\treturn nil\n\t}"
+    else:
+        anchor = "var AccountAddedHook func(name string)\n"
+        var = UNABLE_FORCE_VAR_NAME
+        old = (
+            "\tif len(candidates) == 0 {\n"
+            "\t\t// 全冷却时从「非禁用、非暂停、非额度耗尽」的软冷却/熔断账号里选最早到期者顶班。\n"
+            "\t\tfallback := make([]*Account, 0)\n"
+            "\t\tfor _, a := range all {\n"
+            "\t\t\tif skip[a.Name] || !a.Enabled || a.Paused || !a.SessionValid() {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tif p.floorBlocked(a, model) {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tif RoutingAllowed != nil && !RoutingAllowed(a.Name) {\n"
+            "\t\t\tcontinue\n"
+            "\t\t}\n"
+            "\t\tfallback = append(fallback, a)\n"
+            "\t\t}\n"
+        )
+    if text.count(anchor) != 1:
+        raise RuntimeError(f"{kind} pool.go AccountAddedHook anchor != 1")
+    text = text.replace(anchor, anchor + var, 1)
+    if kind in ("traework", "xhx"):
+        if text.count(old) != 1:
+            raise RuntimeError(f"{kind} pool.go fallback anchor != 1")
+        new = (
+            "\tif len(cands) == 0 {\n"
+            "\t\t// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。禁用/暂停\n"
+            "\t\t// 账号绝不参与，realm/反代开关/在途上限照旧生效（2026-12-05 全平台统一）。\n"
+            "\t\tif UnableForce == nil || !UnableForce() {\n"
+            "\t\t\treturn nil\n"
+            "\t\t}\n"
+            "\t\tvar cooled []*entry\n"
+            "\t\tfor uid, e := range p.byUID {\n"
+            "\t\t\tif tried != nil && tried[uid] {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tif realm != \"\" && e.a.Realm() != realm {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+        )
+        if kind == "traework":
+            new += (
+                "\t\t\tif e.disabled || e.paused || e.until.IsZero() || !now.Before(e.until) {\n"
+                "\t\t\t\tcontinue\n"
+                "\t\t\t}\n"
+            )
+        else:
+            new += (
+                "\t\t\tif e.disabled || e.until.IsZero() || !now.Before(e.until) {\n"
+                "\t\t\t\tcontinue\n"
+                "\t\t\t}\n"
+            )
+        new += (
+            "\t\t\tif RoutingAllowed != nil && !RoutingAllowed(uid) {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tif p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tcooled = append(cooled, e)\n"
+            "\t\t}\n"
+            "\t\tif len(cooled) == 0 {\n"
+            "\t\t\treturn nil\n"
+            "\t\t}\n"
+            "\t\tsort.SliceStable(cooled, func(i, j int) bool { return cooled[i].until.Before(cooled[j].until) })\n"
+            "\t\treturn cooled[0]\n"
+            "\t}"
+        )
+    else:
+        if text.count(old) != 1:
+            raise RuntimeError("loomy pool.go fallback anchor != 1")
+        new = (
+            "\tif len(candidates) == 0 {\n"
+            "\t\t// UNABLE_FORCE=true 才允许全冷却兜底：从「非禁用、非暂停、非额度耗尽」\n"
+            "\t\t// 的软冷却/熔断账号里选最早到期者顶班（2026-12-05 全平台统一）。\n"
+            "\t\tif UnableForce == nil || !UnableForce() {\n"
+            "\t\t\treturn nil, ErrNoAccount\n"
+            "\t\t}\n"
+            "\t\tfallback := make([]*Account, 0)\n"
+            "\t\tfor _, a := range all {\n"
+            "\t\t\tif skip[a.Name] || !a.Enabled || a.Paused || !a.SessionValid() {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tif p.floorBlocked(a, model) {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tif RoutingAllowed != nil && !RoutingAllowed(a.Name) {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t\tfallback = append(fallback, a)\n"
+            "\t\t}\n"
+        )
+    text = text.replace(old, new, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _insert_only_router(pkg, kind, handlers):
+    """panel.go 追加 OnlyRouter 维护闸 + 逐维护端点守卫（2026-12-05）。"""
+    import re
+    path = pkg / "panel" / "panel.go"
+    text = path.read_text(encoding="utf-8")
+    if "var OnlyRouter func() bool" in text:
+        return
+    if kind == "loomy":
+        anchor = ")\n\n// Panel 管理面板。"
+        var = ONLYROUTER_LOOMY
+    else:
+        anchor = ")\n\n// Config 面板依赖。"
+        var = ONLYROUTER_TW_XHX
+    if text.count(anchor) != 1:
+        raise RuntimeError(f"{kind} panel.go import-close anchor != 1")
+    text = text.replace(anchor, ")\n" + var + "\n" + anchor[2:], 1)
+    for h in handlers:
+        pat = re.compile(r"(?m)^(func \(p \*Panel\) " + h + r"\([^\n]*\) \{)$")
+        m = pat.findall(text)
+        if len(m) != 1:
+            raise RuntimeError(f"{kind} panel.go guard anchor {h}: {len(m)} matches")
+        text = pat.sub(r"\1\n\tif maintenanceBlocked(w) {\n\t\treturn\n\t}", text, count=1)
+    if kind == "loomy":
+        # checkinAndRefresh 是内部助手（无 w），守卫形态不同。
+        anchor2 = "func (p *Panel) checkinAndRefresh(acc *pool.Account) {\n"
+        if text.count(anchor2) != 1:
+            raise RuntimeError("loomy panel.go checkinAndRefresh anchor != 1")
+        text = text.replace(anchor2, anchor2 + "\tif maintenanceDisabled() {\n\t\treturn\n\t}\n", 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def apply_traework_unable_force(pkg):
+    _insert_unable_force(pkg, "traework")
+
+
+def apply_xhx_unable_force(pkg):
+    _insert_unable_force(pkg, "xhx")
+
+
+def apply_loomy_unable_force(pkg):
+    _insert_unable_force(pkg, "loomy")
+
+
+def apply_traework_only_router(pkg):
+    _insert_only_router(pkg, "traework",
+                        ["checkinAll", "keepaliveAll", "balanceAll", "accountCheckin", "accountBalance"])
+
+
+def apply_xhx_only_router(pkg):
+    _insert_only_router(pkg, "xhx",
+                        ["checkinAll", "keepaliveAll", "balanceAll", "accountCheckin", "accountBalance"])
+
+
+def apply_loomy_only_router(pkg):
+    _insert_only_router(pkg, "loomy",
+                        ["checkinAccount", "checkinAll", "onboardingAccount", "onboardingAll",
+                         "refreshAccount", "refreshAll"])
+
+
+def apply_traework_dojsonfor(pkg):
+    """upstream/client.go：doJSON 拆出 doJSONFor，绑定账号目录/换票同出口（S8）。"""
+    path = pkg / "upstream" / "client.go"
+    text = path.read_text(encoding="utf-8")
+    if "func (c *Client) doJSONFor(" in text:
+        return
+    old = (
+        "// doJSON 发请求并解 JSON；HTTP 非 2xx 时返回带 body 片段的 *Error。\n"
+        "func (c *Client) doJSON(req *http.Request) (json.RawMessage, error) {\n"
+        "\tc.timeoutMu.RLock()\n"
+        "\tresp, err := c.HTTP.Do(req)\n"
+        "\tc.timeoutMu.RUnlock()\n"
+        "\tif err != nil {\n"
+        "\t\treturn nil, err\n"
+        "\t}\n"
+    )
+    new = (
+        "// doJSON 发请求并解 JSON；HTTP 非 2xx 时返回带 body 片段的 *Error。\n"
+        "// 无账号语境的调用走平台级出口。\n"
+        "func (c *Client) doJSON(req *http.Request) (json.RawMessage, error) {\n"
+        "\treturn c.doJSONFor(nil, req)\n"
+        "}\n"
+        "\n"
+        "// doJSONFor 与 doJSON 同形，但 a 非 nil 时经账号钉定出口（afree L2 绑定；\n"
+        "// 2026-12-06 审计 S8：目录刷新/换票此前一律平台级出口，绑定账号的目录\n"
+        "// 请求与 chat 从不同 IP 出站）。tr=nil=未绑定/隔离关 → 回落共享 client\n"
+        "// （平台级走池）；ok=false → fail-closed（与 ChatStream 同语义）。\n"
+        "func (c *Client) doJSONFor(a *auth.Auth, req *http.Request) (json.RawMessage, error) {\n"
+        "\tc.timeoutMu.RLock()\n"
+        "\thc := c.HTTP\n"
+        "\ttimeout := hc.Timeout\n"
+        "\tc.timeoutMu.RUnlock()\n"
+        "\tif a != nil && c.ProxyFor != nil {\n"
+        "\t\ttr, ok := c.ProxyFor(a)\n"
+        "\t\tif !ok {\n"
+        "\t\t\treturn nil, fmt.Errorf(\"uid=%s: %w\", a.UID, errNoUsableEgress)\n"
+        "\t\t}\n"
+        "\t\tif tr != nil {\n"
+        "\t\t\thc = &http.Client{Transport: tr, Timeout: timeout}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\tresp, err := hc.Do(req)\n"
+        "\tif err != nil {\n"
+        "\t\treturn nil, err\n"
+        "\t}\n"
+    )
+    if text.count(old) != 1:
+        raise RuntimeError("traework client.go doJSON anchor != 1")
+    text = text.replace(old, new, 1)
+    for tag, o2, n2 in (
+        ("refreshLocked", "OAuthHeaders(req)\n\tdata, err := c.doJSON(req)",
+         "OAuthHeaders(req)\n\tdata, err := c.doJSONFor(a, req)"),
+        ("fetchModels", "SOLOHeaders(req, a, false)\n\tdata, err := c.doJSON(req)",
+         "SOLOHeaders(req, a, false)\n\tdata, err := c.doJSONFor(a, req)"),
+        ("fetchBatchCatalog", "SOLOHeaders(req, a, false)\n\t\tdata, err := c.doJSON(req)",
+         "SOLOHeaders(req, a, false)\n\t\tdata, err := c.doJSONFor(a, req)"),
+    ):
+        if text.count(o2) != 1:
+            raise RuntimeError(f"traework client.go call-site {tag} != 1")
+        text = text.replace(o2, n2, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def apply_xhx_dojsonfor(pkg):
+    """upstream/client.go do/doJSON 拆出 For 变体 + models.go 目录刷新同出口
+    （afree S8，2026-12-06）。依赖 ProxyFor 字段就位。"""
+    path = pkg / "upstream" / "client.go"
+    text = path.read_text(encoding="utf-8")
+    if "func (c *Client) doFor(" in text:
+        return
+    old_do = (
+        "// do 发一次请求并读回响应体（上限 4MiB）。\n"
+        "func (c *Client) do(req *http.Request) (*apiResponse, error) {\n"
+        "\tif req.Header.Get(\"User-Agent\") == \"\" {\n"
+        "\t\treq.Header.Set(\"User-Agent\", c.currentUA())\n"
+        "\t}\n"
+        "\tc.timeoutMu.RLock()\n"
+        "\tresp, err := c.httpClient().Do(req)\n"
+        "\tc.timeoutMu.RUnlock()\n"
+        "\tif err != nil {\n"
+    )
+    new_do = (
+        "// do 发一次请求并读回响应体（上限 4MiB）。平台级出口（无账号语境）。\n"
+        "func (c *Client) do(req *http.Request) (*apiResponse, error) {\n"
+        "\treturn c.doFor(nil, req)\n"
+        "}\n"
+        "\n"
+        "// doFor 与 do 同形，但 a 非 nil 时经账号钉定出口（afree L2 绑定；2026-12-06\n"
+        "// 审计 S8：目录刷新/换票此前一律平台级出口，绑定账号的目录请求与 chat 从\n"
+        "// 不同 IP 出站）。tr=nil=未绑定/隔离关 → 回落共享 client（平台级走池）；\n"
+        "// ok=false → fail-closed（与 ChatStream 同语义）。\n"
+        "func (c *Client) doFor(a *auth.Auth, req *http.Request) (*apiResponse, error) {\n"
+        "\tif req.Header.Get(\"User-Agent\") == \"\" {\n"
+        "\t\treq.Header.Set(\"User-Agent\", c.currentUA())\n"
+        "\t}\n"
+        "\tc.timeoutMu.RLock()\n"
+        "\thc := c.HTTP\n"
+        "\tvar baseTimeout time.Duration\n"
+        "\tif hc != nil {\n"
+        "\t\tbaseTimeout = hc.Timeout\n"
+        "\t}\n"
+        "\tc.timeoutMu.RUnlock()\n"
+        "\tif a != nil && c.ProxyFor != nil {\n"
+        "\t\ttr, ok := c.ProxyFor(a)\n"
+        "\t\tif !ok {\n"
+        "\t\t\treturn nil, &Error{Kind: ErrServer, Status: 502, Msg: errNoUsableEgress.Error()}\n"
+        "\t\t}\n"
+        "\t\tif tr != nil {\n"
+        "\t\t\thc = &http.Client{Transport: tr, Timeout: baseTimeout}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\tif hc == nil {\n"
+        "\t\thc = http.DefaultClient\n"
+        "\t}\n"
+        "\tresp, err := hc.Do(req)\n"
+        "\tif err != nil {\n"
+    )
+    if text.count(old_do) != 1:
+        raise RuntimeError("xhx client.go do anchor != 1")
+    text = text.replace(old_do, new_do, 1)
+    old_dj = (
+        "// doJSON 发请求：body 非 nil 时按 JSON 序列化，headers 原样写入。\n"
+        "func (c *Client) doJSON(method, url string, body any, headers map[string]string) (*apiResponse, error) {\n"
+        "\tvar reader io.Reader\n"
+    )
+    new_dj = (
+        "// doJSON 发请求：body 非 nil 时按 JSON 序列化，headers 原样写入。\n"
+        "// 无账号语境的调用走平台级出口。\n"
+        "func (c *Client) doJSON(method, url string, body any, headers map[string]string) (*apiResponse, error) {\n"
+        "\treturn c.doJSONFor(nil, method, url, body, headers)\n"
+        "}\n"
+        "\n"
+        "// doJSONFor 与 doJSON 同形，但 a 非 nil 时经账号钉定出口（afree L2 绑定；\n"
+        "// 2026-12-06 审计 S8：换票此前与 chat 从不同 IP 出站）。\n"
+        "func (c *Client) doJSONFor(a *auth.Auth, method, url string, body any, headers map[string]string) (*apiResponse, error) {\n"
+        "\tvar reader io.Reader\n"
+    )
+    if text.count(old_dj) != 1:
+        raise RuntimeError("xhx client.go doJSON anchor != 1")
+    text = text.replace(old_dj, new_dj, 1)
+    old_end = "\treturn c.do(req)\n}"
+    if text.count(old_end) != 1:
+        raise RuntimeError("xhx client.go doJSON tail != 1")
+    text = text.replace(old_end, "\treturn c.doFor(a, req)\n}", 1)
+    for tag, o2, n2 in (
+        ("refresh", "c.doJSON(http.MethodPost, c.authBase()+RefreshPath,",
+         "c.doJSONFor(a, http.MethodPost, c.authBase()+RefreshPath,"),
+        ("userinfo", "c.doJSON(http.MethodGet, c.authBase()+UserInfoPath, nil,",
+         "c.doJSONFor(a, http.MethodGet, c.authBase()+UserInfoPath, nil,"),
+    ):
+        if text.count(o2) != 1:
+            raise RuntimeError(f"xhx client.go call-site {tag} != 1")
+        text = text.replace(o2, n2, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    mpath = pkg / "upstream" / "models.go"
+    mtext = mpath.read_text(encoding="utf-8")
+    old_m = "resp, err := c.do(req)"
+    if mtext.count(old_m) != 1:
+        raise RuntimeError("xhx models.go do call != 1")
+    mtext = mtext.replace(old_m, "resp, err := c.doFor(a, req)", 1)
+    mpath.write_text(mtext, encoding="utf-8", newline="\n")
+
+
+def apply_loomy_chatonce_egress(pkg):
+    """server/handler.go：chatOnce/chatStream 消费 EgressRTHook（M2/M1）。
+    必须在 apply_loomy_observe 之后执行（锚点依赖 observe 注入后的形态）。"""
+    path = pkg / "server" / "handler.go"
+    text = path.read_text(encoding="utf-8")
+    if "doCtx := r.Context()" in text:
+        return
+    old = (
+        "\t\topts := h.Pool.Options()\n"
+        "\t\tresp, err := h.Upstream.Do(r.Context(), http.MethodPost, \"chat/completions\", acc.Session, req, extra)\n"
+    )
+    new = (
+        "\t\topts := h.Pool.Options()\n"
+        "\t\t// per-账号出口绑定(afree L2c,2026-12-06 审计 M2 补接):chatOnce 此前\n"
+        "\t\t// 不消费 EgressRTHook,绑定账号走平台级出口。attempt 内局部 ctx——\n"
+        "\t\t// 跨迭代复用会把上一账号的绑定 RT 带给下一账号(审计 M1)。\n"
+        "\t\tdoCtx := r.Context()\n"
+        "\t\tif EgressRTHook != nil {\n"
+        "\t\t\ttr, ok := EgressRTHook(acc.Name)\n"
+        "\t\t\tif !ok {\n"
+        "\t\t\t\th.Pool.Release(acc)\n"
+        "\t\t\t\th.Pool.ReportFailure(acc, 0, \"no usable egress proxy (fail-closed)\", skey, model)\n"
+        "\t\t\t\tlastStatus, lastBody = http.StatusServiceUnavailable, \"no usable egress proxy (fail-closed)\"\n"
+        "\t\t\t\tcontinue\n"
+        "\t\t\t}\n"
+        "\t\t\tif tr != nil {\n"
+        "\t\t\t\tdoCtx = WithEgressRT(doCtx, tr)\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tresp, err := h.Upstream.Do(doCtx, http.MethodPost, \"chat/completions\", acc.Session, req, extra)\n"
+    )
+    if text.count(old) != 1:
+        raise RuntimeError("loomy handler.go chatOnce anchor != 1")
+    text = text.replace(old, new, 1)
+    old2 = (
+        "\t\tobserveAccount(r.Context(), acc)\n"
+        "\t\tresp, err := h.Upstream.Do(r.Context(), http.MethodPost, \"chat/completions\", acc.Session, req, extra)\n"
+    )
+    new2 = (
+        "\t\tobserveAccount(r.Context(), acc)\n"
+        "\t\t// per-账号出口绑定(afree L2c,2026-12-06 审计 M2 补接):chatStream(SSE\n"
+        "\t\t// 主路径)此前不消费 EgressRTHook,绑定账号走平台级出口。attempt 内\n"
+        "\t\t// 局部 ctx,防跨迭代携带上一账号的绑定 RT(审计 M1)。\n"
+        "\t\tdoCtx := r.Context()\n"
+        "\t\tif EgressRTHook != nil {\n"
+        "\t\t\ttr, ok := EgressRTHook(acc.Name)\n"
+        "\t\t\tif !ok {\n"
+        "\t\t\t\th.Pool.Release(acc)\n"
+        "\t\t\t\th.Pool.ReportFailure(acc, 0, \"no usable egress proxy (fail-closed)\", skey, model)\n"
+        "\t\t\t\tlastStatus, lastBody = http.StatusServiceUnavailable, \"no usable egress proxy (fail-closed)\"\n"
+        "\t\t\t\tcontinue\n"
+        "\t\t\t}\n"
+        "\t\t\tif tr != nil {\n"
+        "\t\t\t\tdoCtx = WithEgressRT(doCtx, tr)\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tresp, err := h.Upstream.Do(doCtx, http.MethodPost, \"chat/completions\", acc.Session, req, extra)\n"
+    )
+    if text.count(old2) != 1:
+        raise RuntimeError("loomy handler.go chatStream anchor != 1")
+    text = text.replace(old2, new2, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def apply_misakano_unable_force_tests(pkg, kind):
+    """pool/server 测试随 UnableForce 语义对齐（a4558b22/C2）。"""
+    if kind in ("traework", "xhx"):
+        path = pkg / "pool" / "pool_test.go"
+        if not path.is_file():
+            return  # xhx 上游无 pool_test.go
+        text = path.read_text(encoding="utf-8")
+        if "TestPickAllCoolingUnableForce" in text:
+            return
+        anchor = "func TestPickExcluding(t *testing.T) {"
+        if text.count(anchor) != 1:
+            raise RuntimeError(f"{kind} pool_test.go anchor != 1")
+        test = (
+            "func TestPickAllCoolingUnableForce(t *testing.T) {\n"
+            "\tp := New(\"\")\n"
+            "\tp.Add(&auth.Auth{UID: \"u1\"})\n"
+            "\tp.Add(&auth.Auth{UID: \"u2\"})\n"
+            "\tp.Cooldown(\"u1\", CoolPlan, 2*time.Hour, \"a\")\n"
+            "\tp.Cooldown(\"u2\", CoolSoft, time.Hour, \"b\")\n"
+            "\tif got := p.Pick(); got != nil {\n"
+            "\t\tt.Fatalf(\"UNABLE_FORCE=false 时全冷却应返回 nil，got %+v\", got)\n"
+            "\t}\n"
+            "\tUnableForce = func() bool { return true }\n"
+            "\tt.Cleanup(func() { UnableForce = nil })\n"
+            "\tgot := p.Pick()\n"
+            "\tif got == nil || got.UID != \"u2\" {\n"
+            "\t\tt.Fatalf(\"顶班应选最早解冻的 u2，got %+v\", got)\n"
+            "\t}\n"
+            "}\n"
+            "\n"
+        )
+        text = text.replace(anchor, test + anchor, 1)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return
+    # loomy
+    path = pkg / "pool" / "pool_test.go"
+    text = path.read_text(encoding="utf-8")
+    if "UNABLE_FORCE=false 时全冷却应拒绝" not in text:
+        old = (
+            "// TestAcquireAllCoolingFallsBack 全部冷却时仍挑一个顶班（不死锁 503）。\n"
+            "func TestAcquireAllCoolingFallsBack(t *testing.T) {\n"
+            "\tp := New(\"\")\n"
+            "\tp.Add(newTestAccount(\"a\", 100, true))\n"
+            "\tp.Get(\"a\").Cool(300, CoolSoft, \"test\")\n"
+        )
+        new = (
+            "// TestAcquireAllCoolingFallsBack 全冷却默认拒绝；UNABLE_FORCE=true 时才挑一个顶班。\n"
+            "func TestAcquireAllCoolingFallsBack(t *testing.T) {\n"
+            "\tp := New(\"\")\n"
+            "\tp.Add(newTestAccount(\"a\", 100, true))\n"
+            "\tp.Get(\"a\").Cool(300, CoolSoft, \"test\")\n"
+            "\tif _, err := p.Acquire(nil, \"m\", \"\"); err == nil {\n"
+            "\t\tt.Fatal(\"UNABLE_FORCE=false 时全冷却应拒绝\")\n"
+            "\t}\n"
+            "\tUnableForce = func() bool { return true }\n"
+            "\tt.Cleanup(func() { UnableForce = nil })\n"
+        )
+        if text.count(old) != 1:
+            raise RuntimeError("loomy pool_test.go anchor != 1")
+        text = text.replace(old, new, 1)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    hpath = pkg / "server" / "handler_test.go"
+    htext = hpath.read_text(encoding="utf-8")
+    if "a4558b22 起兜底需 UNABLE_FORCE=true" in htext:
+        return
+    stub = (
+        "\t// case 1 的上游 429 会把唯一账号打进冷却，case 2/3 靠全冷却兜底继续选号\n"
+        "\t//（a4558b22 起兜底需 UNABLE_FORCE=true，2026-12-06 审计 C2 同步）。\n"
+        "\tpool.UnableForce = func() bool { return true }\n"
+        "\tt.Cleanup(func() { pool.UnableForce = nil })\n"
+    )
+    old2 = (
+        "\tfs := newFakeUpstream(t, jsonHandler(429, `{\"error\":{\"message\":\"模型服务当前繁忙\",\"type\":\"rate_limit_error\"}}`))\n"
+        "\th, _, _ := newTestHandler(t, fs.srv.URL, nil)\n"
+    )
+    if htext.count(old2) != 1:
+        raise RuntimeError("loomy handler_test.go anchor != 1")
+    htext = htext.replace(old2, stub + old2, 1)
+    hpath.write_text(htext, encoding="utf-8", newline="\n")
+
+
+def _gofmt_tree(pkg):
+    """vendor 树收尾 gofmt：上游源树偶发未 gofmt（活树惯例是格式化落库），
+    dry-run 与活树的纯格式漂移由此消掉。"""
+    import subprocess
+    r = subprocess.run(["gofmt", "-w", str(pkg)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"gofmt failed: {r.stderr[:300]}")
+
+
 def main() -> int:
+
     only = sys.argv[1] if len(sys.argv) > 1 else None
     rc = 0
     for name, src in SOURCES.items():

@@ -72,10 +72,6 @@ type Status struct {
 	Until         time.Time `json:"until,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
 	Disabled      bool      `json:"disabled"`
-	// CheckinDay/CheckinOK：最近一次签到结果（自然日 + 成功/失败），面板
-	// 「今日已签/未签」徽章用；调度器/手动签到都会写，重启后仍在。
-	CheckinDay string `json:"checkin_day,omitempty"`
-	CheckinOK  bool   `json:"checkin_ok,omitempty"`
 	// Paused 暂停选号：不参与 Pick，签到等运维照常。面板「暂停选号」按钮写它。
 	Paused   bool `json:"paused,omitempty"`
 	ErrCount int  `json:"err_count,omitempty"`     // 熔断连败计数
@@ -95,6 +91,10 @@ type Status struct {
 	CheckinCooling bool      `json:"checkin_cooling,omitempty"`
 	CheckinUntil   time.Time `json:"checkin_until,omitempty"`
 	CheckinReason  string    `json:"checkin_reason,omitempty"`
+	// CheckinDay/CheckinOK：最近一次签到结果（自然日 + 成功/失败），面板
+	// 「今日已签/未签」徽章用；调度器/手动签到都会写，重启后仍在。
+	CheckinDay string `json:"checkin_day,omitempty"`
+	CheckinOK  bool   `json:"checkin_ok,omitempty"`
 }
 
 type entry struct {

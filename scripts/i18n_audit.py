@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """i18n 正向审计:检查面板文案是否都接进了词典(退出码非 0 = 有缺口)。
 
 三遍检查,覆盖三条翻译路径:
@@ -17,6 +18,7 @@ import html as htmlmod
 import io
 import re
 import sys
+if hasattr(sys.stdout, "reconfigure"): sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows GBK 控制台兜底
 from html.parser import HTMLParser
 
 if len(sys.argv) > 1:
@@ -127,7 +129,7 @@ class P(HTMLParser):
 html_trees = []
 for part_name, part_text in (
     [("html.go", html_part)]
-    + [(p, io.open(p, encoding="utf-8").read()) for p in _paths[1:]]
+    + [(p, io.open(p, encoding="utf-8").read()) for p in [x for x in _paths[1:] if x != "internal/panel/html.go"]]
 ):
     parser = P()
     parser.feed(part_text)

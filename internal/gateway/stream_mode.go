@@ -196,6 +196,11 @@ type captureResponse struct {
 	buf    bytes.Buffer
 }
 
+// captureBufferLimit 缓冲捕获的内存上限：vendor 引擎异常输出（死循环/巨帧）
+// 时中止捕获而不是无界吃内存——与 sseBufferLimit 同一防御口径
+// （2026-12-07 审计 #6；此前 Write 无上限）。
+const captureBufferLimit = 64 << 20
+
 func newCaptureResponse() *captureResponse {
 	return &captureResponse{header: http.Header{}}
 }
@@ -211,6 +216,9 @@ func (c *captureResponse) WriteHeader(code int) {
 func (c *captureResponse) Write(b []byte) (int, error) {
 	if c.code == 0 {
 		c.code = http.StatusOK
+	}
+	if int64(c.buf.Len())+int64(len(b)) > captureBufferLimit {
+		return 0, fmt.Errorf("captured response exceeds %d bytes limit", captureBufferLimit)
 	}
 	return c.buf.Write(b)
 }

@@ -15,6 +15,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 本次未涉及上游同步（2026-10-28 核对：`foxy1402/cline-proxy` main 仍为 `571f9b9`，与 2026-10-27 同步基线一致，无新提交；`571f9b9` 的改动全部属于 OpenCode 线，见文末 OpenCode 节。2026-10-29 复核：仍为 `571f9b9`，无新提交。2026-10-30 复核：上游推进到 `b8a1be0`，但区间内 4 提交全部落在 zen/OpenCode 侧（`git diff 571f9b9 b8a1be0` 无 Cline 侧文件），Cline 线本次零吸收，详见 OpenCode 节。2026-10-31 复核：仍为 `b8a1be0`，无新提交，本次未涉及。2026-10-31 二次复核：上游推进到 `a41f1756`，但区间内 1 提交全部落在 zen/OpenCode 侧（`git diff b8a1be0 a41f1756 --name-only` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节。2026-11-02 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-05 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-07 复核：上游推进到 `c6b3c45`，区间 3 提交全部落在 zen/OpenCode 侧（zen system prompt 换位/429 请求抓包/真实计费 tokens），Cline 线零吸收，详见 OpenCode 节。2026-11-14 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-19 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-21 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-23 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-27 复核：上游推进到 `ecee2d04`，区间 2 提交全 zen/OpenCode 侧（jsonwire 字节形状对齐 + toolFilter 判死删除；`git diff --name-only 4f12cd2 ecee2d04` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节）。
 
+### 2026-12-07 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- cline（`foxy1402/cline-proxy` 主线）：远端 main 仍为 `ecee2d04`（=本地 2026-12-06 已合并基线），零新提交，本次未合并。
+- OpenCode（同一上游）：同上零新增；本仓 zen 侧本次的 RegionError 处置改造为 afree 自有修正（非上游同步），详见下方「审计修复」说明与 audit 报告。
+
+
 ### 2026-11-08 — c6b3c45 → a8fe356
 
 本次区间内 2 提交（`7dd0afe` revert + `a8fe356` tool filter）全在 zen/OpenCode 侧（`git diff --name-only c6b3c45 a8fe356` 仅含 `zen*.go`、`admin_zen.go`、`admin_html.go`（OpenCode 面板区块）、`zen_toolfilter*.go`、env-marker 测试与 TODO.md），无 `proxy.go`/转发/方言转换侧文件，Cline 线零吸收，详见 OpenCode 节。
@@ -42,6 +48,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-07 — 上游同步（源树 ff 至 57eb6d9 + vendor 三树重建 + 补登记闭环）
+
+- TraeWork（`misakano7545/traework2api-panel` 主线，vendor 克隆重建线）：源树快进至 `57eb6d9`（readme reasoning_effort 交叉复验 + 头部骨架对齐），`vendor_misakano_panels.py` 整树重建（dry-run 双向 `differing: []` 达成）。
+- **补登记（审计发现）**：a4558b22（UnableForce 全冷却兜底钩子）、OnlyRouter 维护闸（panel.go）、doJSONFor（S8）、CheckinDay 徽章注入锚点漂移重定位、chatStream 出口钩子（M2 第二处）此前直接手改活树未登记——re-vendor 会静默冲掉；本次全部锚点化进脚本，并给 vendor_one 加 gofmt 收尾（活树格式化惯例固化）。
+- 验证：GOALL 全量 build/vet/test 79 包全绿 + `-race ./internal/app/`。
+
 
 ### 2026-12-04 — 生产 404：目录拉取瞬断回落静态表，`-max` 模型消失（stale-while-error）
 
@@ -228,6 +241,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-07 — 上游同步（源树 ff 至 0a13c1a + vendor 重建 + S8 补登记）
+
+- xhxwork（`misakano7545/xiaohuanxiong2api-panel` 主线，vendor 克隆重建线）：源树快进至 `0a13c1a`（前端设计语言对齐 + 共享原语对齐 httpauth/safefile），`vendor_misakano_panels.py` 重建（dry-run 双向零差异）。
+- **补登记（审计发现）**：UnableForce 钩子（a4558b22）、OnlyRouter 维护闸、doFor/doJSONFor 拆分（S8，目录/换票与 chat 同出口）+ models.go doFor 调用——此前活树手改未登记，全部锚点化。
+- 验证：同上全量绿。
+
+
 ### 2026-12-04 — 生产故障：目录刷新 401 且失败不可见（预刷新令牌 + 错误透出）
 
 - 现象：生产 xhx 模型目录每轮刷新失败，但 catalog 层零日志（`Refresh: ... return nil`），
@@ -287,6 +307,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-07 — 0bd4cff8 → 18c5c38b（51 提交，7 文件 16 冲突三方合并；vendor 脚本锚点随上游 connpool 重构修复）
+
+- WorkBuddy（`misakano7545/workbuddy2api-panel` 主线，三方 vendor 合并）：基线 `0bd4cff8`（2026-12-03）→ `18c5c38b`（2026-12-06），51 提交 88 文件 +7422/-1057。
+- **vendor_workbuddy.py 修复**：①PACKAGES 扩 `quotascan`/`taskhist`（PR #323/#326 新子包；alert/probe 属本地已删包，sync 跳过机制正确，不入清单）；②ChatHTTP 锚点分两树形态（上游 connPools 字段段插入，旧锚点失配——构建函数内联双形态择一）；③`roundTripCloseIdle` 计数元组 (1,1)→(1,2)（上游 header-timeout 路径新增第二处清池，PR #323 族）。
+- **吸收项**：出站连接池按凭据隔离（connpool，PR #324）、会话 MRU 候选列表（PR #322）、按模型首字节超时 + 认证债务可观测（PR #323）、账号任务历史 taskhist（PR #326）、额度主动扫描 quotascan（PR #323，默认关）、models.bare_realm 三档域偏好、裸名域不被 CN 未知闸拦死（bdfb799）、pattern 引用 NUL 编不过丢弃（903d109）、CSV 导出（#329）、单模型测试端点（#334）、旧目录账号迁移只跑一次（#336）。
+- **丢弃项（带原因）**：①`alert`/`probe` 子包不恢复——afree 无装配入口（死配置判据，2026-11-15 删除决策维持）；②PR #331/#332 纯前端改版（hero-grid/三日志页合并/积分历史回归）不吸纳——afree 面板 S18 积分历史移除是 2026-12-06 用户决策（负向守卫 TestBndCreditFrontendRemoved 锁定），afree 增量日志流（archive 感知 + since_seq）为本仓定制语义；据此丢弃 `TestAppJSCreditHistoryFormatting`/`TestAppJSLogsMergedTabsAndCsvWiring`/`TestQuotaScanViewWiring` 三个断言上游 UI 的测试，并摘除 app.js 中指向 OURS UI 不存在元素的自动合并死块（sCreditsExpBadge/setLogTab/logTabs）。
+- **冲突解决（7 文件 16 块）**：config.go 取并集（QuotaScan 组 + ModelRateFilter 双域组）；panel.go 并集（taskhist/session import 双保留；models/test 与 models/refresh 双路由）；handler.go #1 取 OURS（afree 有序策略「只查不建」门控注册语义）、#2 三 case 并集（interrupted/truncated + 上游工具调用流截断 WARN）；client.go 并集（connPools + ObserveAccount 钩子；按模型首字节超时代码 + afree 出站收敛注释）；app.js/index.html 全取 OURS（理由见丢弃项）。
+- **适配项**：afree `LookupForModel`（有序策略只查不建）适配上游 MRU 结构——entry.uid 单值 → uids 列表，改取 `lead()` 校验首位可用性。
+- **教训（新增）**：合并解决冲突期间**不得再裸跑 `sync_workbuddy.py`**（无 --report/--seal 参数即重跑合并，会把已解决的冲突态整个覆盖回冲突态；本次因此返工一轮）。
+- 验证：GOALL 全量 build/vet/test 79 包全绿（含 wb 新测试）+ `-race ./internal/app/`；版本常量 WorkbuddyVersion → 2026.12.07-misakano+afree。
+
 
 ### 2026-12-03 — 本地补丁：刷新模型同步失效 /v1/models 动态缓存
 
@@ -706,6 +738,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-07 — 上游同步（源树 ff 至 609d437 + vendor 重建 + M2/M1 补登记）
+
+- loomy（`misakano7545/loomy2api-panel` 主线，vendor 克隆重建线）：源树快进至 `609d437`（落盘与面板静态资源对齐 + 前端设计语言对齐），`vendor_misakano_panels.py` 重建（dry-run 双向零差异）。
+- **补登记（审计发现）**：UnableForce 钩子 + 兜底块重写（顺带修正既有注入在此处的缩进错误）、OnlyRouter 维护闸（含 checkinAndRefresh 内部助手守卫）、chatOnce/chatStream 双处 EgressRTHook 消费（M2/M1，2026-12-06 审计补接未登记）——全部锚点化；chatOnce/chatStream 注入顺序依赖 observe 注入先行，已在 vendor_one 固化。
+- 验证：同上全量绿。
+
+
 ### 2026-12-04 — 生产故障：额度刷新是死配置 + 出口 ctx key 跨包不一致
 
 - 现象：生产 loomy 额度长期停在 2026-12-01，`quota_refresh_minutes=30` 保存后
@@ -770,6 +809,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-07 — 上游核对（cline-proxy 零新增）+ 本仓 zen RegionError 处置改造
+
+- OpenCode（`foxy1402/cline-proxy` 主线）：零新提交（同 Cline 节）；`zenAutoBanRegion` 永久拉黑机制按本次可用性审计证据**降级重构为引擎内有界标死**（tinsel-alpha-free 实证 RegionError 按出口 IP 判定、换出口即 200，永久拉黑会错杀可用模型）——afree 自有修正，非上游同步，详见 audit 报告与 `internal/zen/zen_deprecated.go`。
+- 副线（`jasonxu114514/opencode2api`）：基线 `fc7744a509` → `2e938ef0`（1 提交：#198 zen/Go 文档 URL 随上游迁移修正，纯文档）——**零吸纳**，基线推进。
+
 
 ### 2026-11-28 本地特性 — zen 对外前缀 `zen:` → `opcd:`（与 Cline 节 cline: 改名同批）
 
@@ -988,6 +1033,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-07 — 上游核对（b3f0ed24 = 0.6.30，与本仓 CLIENT_VERSION 一致，零动作）
+
+- FreePI（`pingmike2/freepi-magpie-plugin` 移植参考线）：上游最新 `b3f0ed24`（0.6.30，2026-12-02）——本仓 `internal/freepi/config.go` ClientVersion 已是 0.6.30（0.6.29/0.6.30 均纯版本 bump），零动作。
+
+
 ### 2026-12-03 — bddad619（0.6.28）→ b3f0ed24（0.6.30）（2 提交，纯版本推进）
 
 - 上游 `pingmike2/freepi-magpie-plugin` 两个提交均**纯版本 bump**（`index.mjs`/`package.json` 各 1 行：0.6.29、0.6.30），patch 核实无逻辑变更。
@@ -1051,6 +1101,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-07 — 副线复核（opencode2api 1 提交零吸纳；magpie 200 提交零吸纳；freepi 已同步）
+
+- **opencode2api**：`fc7744a509 → 2e938ef0`（1 提交，#198 文档 URL 修正）——零吸纳，基线推进至 `2e938ef0`。
+- **magpie**：基线 `647071f2`（2026-11-12）→ HEAD `24f06129`（2026-12-06），约 200 提交。关键词扫描仅 3 条平台相邻：`e2624718`（OpenCode 插件 discovery 迁移后的命名/limit.context 保持——magpie 插件架构自有面）、`12d0c647`（WorkBuddy 插件 mover 需 0.2.55——同上）、`cc9f8946`（MiMo 插件 auth 0.1.13——同上）。三条全部是 magpie 自有插件体系（plugin mover 版本协商），与本仓原生实现形态不同，**零吸纳**；基线推进至 `24f06129`。
+- **freepi**：上游 0.6.30 = 本仓 ClientVersion，已同步零动作。
+
 
 ### 2026-12-03 — 副线复核（opencode2api 零新提交；magpie 约 300+ 提交，1 项 zen 取证与跟进建议）
 

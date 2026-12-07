@@ -19,14 +19,17 @@ import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/panel"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
+	"github.com/misakano7545/workbuddy2api-panel/internal/quotascan"
 	"github.com/misakano7545/workbuddy2api-panel/internal/ratelimit"
 	"github.com/misakano7545/workbuddy2api-panel/internal/redisstore"
 	"github.com/misakano7545/workbuddy2api-panel/internal/reqlog"
 	"github.com/misakano7545/workbuddy2api-panel/internal/scheduler"
 	"github.com/misakano7545/workbuddy2api-panel/internal/server"
 	"github.com/misakano7545/workbuddy2api-panel/internal/session"
+	"github.com/misakano7545/workbuddy2api-panel/internal/taskhist"
 	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 	"github.com/misakano7545/workbuddy2api-panel/internal/usage"
+	"time"
 )
 
 // ---- 类型别名（alias 携带全部方法与字段）----
@@ -38,6 +41,12 @@ type (
 	// panel 域
 	Panel       = panel.Panel
 	PanelConfig = panel.Config
+
+	// quotascan/taskhist（上游 PR #323/#326，2026-12-07 审计装配）：
+	// 额度主动扫描状态机与账号任务历史。afree 按上游 cmd/server 形态
+	// 装配（默认关，面板旋钮 opt-in）。
+	QuotascanRecorder = quotascan.Recorder
+
 	// pool 域
 	Pool             = pool.Pool
 	PoolStatus       = pool.Status
@@ -114,7 +123,20 @@ var (
 
 // SetPoolUnableForce 注入全冷却兜底开关（pool.UnableForce）：UNABLE_FORCE=true
 // 时才允许在「全部账号冷却」时按兜底策略选用冷却凭据（2026-10-28 用户定）。
+// quotascan/taskhist 值别名（2026-12-07 审计装配，上游 cmd/server 形态）。
+var (
+	QuotascanOpen           = quotascan.Open
+	TaskhistOpen            = taskhist.Open
+	TaskhistDefaultDays     = taskhist.DefaultDays
+	TaskhistDefaultMaxLines = taskhist.DefaultMaxLines
+)
+
 func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
+
+// SchedSetQuotaScanInterval 主动配额扫描周期热改（0 = 关闭）。
+func SchedSetQuotaScanInterval(sch *Scheduler, d time.Duration) {
+	sch.SetQuotaScanInterval(d)
+}
 
 // SetServerOnlyRouter 注入维护任务开关（server.OnlyRouter）：ONLY_ROUTER=true
 // 时面板「立即执行」的手动补跑以 503 拒绝（备用实例不得手动打上游）。

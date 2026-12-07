@@ -47,7 +47,7 @@ func (h wbDialects) ServeAnthropicMessages(rw http.ResponseWriter, r *http.Reque
 	if req.Stream {
 		if StreamBuffered() {
 			// 缓冲模式：vendor 返回的是 chat SSE，先读全、写 200 前过闸。
-			buf, readErr := io.ReadAll(resp.Body)
+			buf, readErr := readBodyBounded(resp.Body, sseBufferLimit)
 			if readErr != nil {
 				writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, readErr.Error())
 				return
@@ -105,7 +105,7 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 	if isStream {
 		if StreamBuffered() {
 			// 缓冲模式：vendor 返回的是 chat SSE，先读全、写 200 前过闸。
-			buf, readErr := io.ReadAll(resp.Body)
+			buf, readErr := readBodyBounded(resp.Body, sseBufferLimit)
 			if readErr != nil {
 				writeJSON(rw, http.StatusBadGateway, map[string]any{"error": readErr.Error()})
 				return

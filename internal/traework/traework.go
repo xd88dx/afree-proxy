@@ -443,6 +443,11 @@ func Start() (*Subsystem, error) {
 	srv.MountPanel(pn)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	// host 发现装配（2026-12-07 审计：StartHostDiscovery 此前仅上游 cmd/server
+	// 调用，afree 无入口——面板 host_discovery 旋钮是死配置、SetDiscoveryHTTP
+	// 注入链悬空。真装配：引擎 Client 上启动周期发现，ctx 随子系统生命周期）。
+	up.StartHostDiscovery(ctx, cfg.Upstream.HostDiscovery,
+		time.Duration(cfg.Upstream.HostDiscoveryHours)*time.Hour)
 	if kit.OnlyRouter() {
 		log.Printf("[only-router] ONLY_ROUTER=true: traework 签到/保活/余额刷新调度已禁用（仅会话路由）")
 	} else {

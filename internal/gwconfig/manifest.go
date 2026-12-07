@@ -92,7 +92,7 @@ func CollectConfigManifestEntries() []ConfigManifestEntry {
 	// misakano 面板族三平台（traework/xhxwork/loomy，2026-11-30 换线）：
 	// 引擎 config.json（配置态）与 auths/*.json（凭据，换号=配置变更）在平台
 	// 子目录，顶层 glob 收不到，须显式登记（与 workbuddy/config.json 同口径）；
-	// afree 意志文件已迁顶层（traework-config.json 等，2026-12-02 L1 布局统一），
+	// afree 意志文件已迁顶层（trae/xhx/loomy-config.json 等，2026-12-02 L1 布局统一），
 	// 由上方 glob 自动纳管；state.json / usage.jsonl 是运行态不进清单
 	// （2026-11-01 命名铁律）。旧 TraeWork（trae2api/）随 2026-11-30 平台下线
 	// 移除，目录已不存在。

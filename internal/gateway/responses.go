@@ -814,7 +814,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			recordUsage := func(u map[string]any) { recordZenKeyTokens(usedKey, usageTokens(u, chat)) }
 			if StreamBuffered() {
 				// 缓冲模式：先读全上游 chat SSE，写 200 前过坏 tool_call 闸。
-				body, readErr := io.ReadAll(resp.Body)
+				body, readErr := readBodyBounded(resp.Body, sseBufferLimit)
 				if readErr != nil {
 					writeUpstreamAPIError(w, chatModel, readErr, http.StatusBadGateway)
 					return

@@ -148,8 +148,6 @@ func newTextCallGateway(w http.ResponseWriter, names []string, model string) *ga
 	return gateway.NewTextCallGateway(w, names, model)
 }
 
-func zenAutoBanRegion(err error, zm *ZenModel) { gateway.ZenAutoBanRegion(err, zm) }
-
 func repairToolArguments(args string) string { return gateway.RepairToolArguments(args) }
 
 func chatToolArguments(args string) string { return gateway.ChatToolArguments(args) }

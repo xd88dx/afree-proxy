@@ -20,7 +20,7 @@ import (
 
 func resetStickyRuntime() {
 	keyMu.Lock()
-	stickyLocks = map[string]string{}
+	stickyLocks = map[string]lockMark{}
 	stickyMigrations = map[string]migrationMark{}
 	keyMu.Unlock()
 }
@@ -397,7 +397,7 @@ func TestClearStickySessions(t *testing.T) {
 	stickyBind(tk, "k1")
 	beginMigration(tk, "k1")
 	keyMu.Lock()
-	stickyLocks[tk] = "k1"
+	stickyLocks[tk] = lockMark{Owner: "k1", At: time.Now()}
 	keyMu.Unlock()
 	ClearStickySessions()
 	if len(usage.StickySessions) != 0 {

@@ -35,7 +35,7 @@ func post(url, body string) string {
 func main() {
 	base := "http://127.0.0.1:" + os.Args[1]
 	admin := get(base + "/admin/")
-	for _, marker := range []string{"Banned platforms", "Proxy exclusion rules", "accModelsBody", "ocModelsBody", "wbModelsBody", "data-wb-account", "platformBanBtn", "ppBulkBtn"} {
+	for _, marker := range []string{"Banned platforms", "Proxy exclusion rules", "accModelsBody", "ocModelsBody", "wbModelsBody", "data-wb-account", "platformBanApplyBtn", "ppSubUpdateBtn"} {
 		fmt.Printf("admin %q: %d\n", marker, strings.Count(admin, marker))
 	}
 	fmt.Println("admin stale 'Free model catalog':", strings.Count(admin, "Free model catalog"))

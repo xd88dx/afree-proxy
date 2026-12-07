@@ -52,6 +52,8 @@ PACKAGES = (
     "debugcap",    # 2026-11-10 上游新增：调试抓包（server/responses.go 引用）
     "jsonscan",    # 2026-11-10 上游新增：JSON 扫描件（prompt/session/upstream/kimi_tools 引用）
     "ratelimit",   # 2026-11-29 上游新增：模型限流映射页与请求路径限流（PR #300，server/handler 引用）
+    "quotascan",   # 2026-12-05 上游新增：上游模型额度主动扫描（PR #323，panel/server 引用）
+    "taskhist",    # 2026-12-05 上游新增：账号任务历史落盘（PR #326）
 )
 
 ASSET_SUFFIXES = (".go", ".md", ".json", ".html", ".js", ".css", ".txt")
@@ -89,7 +91,7 @@ EGRESS_REWRITES = {
         ("c.doJSON(req, a)", "c.doJSON(a, req)", (0, 1, 2)),
         # 上游 chat 出站失败清空闲连接：钉定出口时要清代理 Transport 而非基础
         # Transport（两树该字面量各 1 处，closeIdleEgress 两树通用）。
-        ("roundTripCloseIdle(c.chatHTTP().Transport)", "c.closeIdleEgress(a)", (1, 1)),
+        ("roundTripCloseIdle(c.chatHTTP().Transport)", "c.closeIdleEgress(a)", (1, 2)),  # 18c5c38 起上游 header-timeout 路径也清池（PR #323 族）
         # afree 本地定制：billing 回落 WARN 按账号限频（WarnThrottled 由 PRESERVE
         # 的 upstream/proxy.go 提供）。出口死/上游抖动的持续性失败单账号每小时
         # 可刷 60+ 条 WARN，60s 限频降噪不吞首报（2026-11-28 生产实测）。
@@ -385,6 +387,9 @@ def apply_egress_rewrites(pkg: Path) -> None:
 PRESERVE_RELATIVE = (
     Path("upstream") / "proxy.go",
     Path("upstream") / "proxy_test.go",
+    # afree S18 负向守卫（2026-12-06 用户决策）：断言已移除的 credit helpers
+    # 不回潮——上游版本依赖 app.js 已删除的积分历史代码，re-vendor 不回灌。
+    Path("panel") / "credit_frontend_adversarial_test.go",
     # afree-local: per-proxy health observation hook + its regression tests.
     Path("upstream") / "observe_proxy_test.go",
     # afree-local additions (2026-11-26/27): probe verdict regression tests and
@@ -533,6 +538,12 @@ EXTRA_ROOT_PRESERVE = (
 
 
 
+def _gofmt_tree(pkg):
+    import subprocess
+    r = subprocess.run(["gofmt", "-w", str(pkg)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"gofmt failed: {r.stderr[:300]}")
+
 def main(source_root=None, target_root=None, preserve_from=None, preserve=True) -> int:
     """Vendor upstream into target_root. All args default to the module
     constants; sync_workbuddy.py overrides them to build merge inputs into
@@ -613,10 +624,29 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
     client_path = pkg / "upstream" / "client.go"
     client_text = client_path.read_text(encoding="utf-8")
     if PROXY_FIELD_BLOCK not in client_text:
-        if PROXY_FIELD_ANCHOR not in client_text:
-            print("cannot locate upstream.Client ChatHTTP anchor", file=sys.stderr)
+        # 上游 18c5c38（2026-12-05 connpool PR #324）起 ChatHTTP 与 HeaderTimeout
+        # 之间多了 connPools 字段段——锚点分两树形态，按命中选用（与
+        # EGRESS_REWRITES 元组计数同一纪律）。
+        _t = "\t"
+        _n = "\n"
+        _conn = (_t + "// connPools 按账号凭据隔离的出站连接池（见 connpool.go）。" + _n
+                 + _t + "// nil 或关闭时回落 HTTP/ChatHTTP 自带的基座 Transport。" + _n
+                 + _t + "connPools *credPools" + _n + _n)
+        _anchor_new = _t + "ChatHTTP *http.Client" + _n + _n + _conn + _t + "// HeaderTimeout"
+        _block_new = (_t + "ChatHTTP *http.Client" + _n + _n
+                      + _t + "// ProxyFor resolves the account-bound egress proxy per request; nil keeps" + _n
+                      + _t + "// the upstream project's direct-connection behavior." + _n
+                      + _t + "ProxyFor        ProxyFunc" + _n
+                      + _t + "proxyMu         sync.Mutex" + _n
+                      + _t + "proxyTransports map[string]*http.Transport" + _n + _n
+                      + _conn + _t + "// HeaderTimeout")
+        if PROXY_FIELD_ANCHOR in client_text:
+            client_text = client_text.replace(PROXY_FIELD_ANCHOR, PROXY_FIELD_BLOCK, 1)
+        elif _anchor_new in client_text:
+            client_text = client_text.replace(_anchor_new, _block_new, 1)
+        else:
+            print("cannot locate upstream.Client ChatHTTP anchor (both shapes)", file=sys.stderr)
             return 1
-        client_text = client_text.replace(PROXY_FIELD_ANCHOR, PROXY_FIELD_BLOCK, 1)
         client_path.write_text(client_text, encoding="utf-8", newline="\n")
 
     try:
@@ -684,6 +714,11 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
                 break
         (pkg.parent / name).write_text("".join(lines), encoding="utf-8", newline="\n")
 
+    # vendor 树收尾 gofmt：上游源树偶发未 gofmt（活树惯例是格式化落库），
+    # dry-run 与活树的纯格式漂移由此消掉（与 vendor_misakano_panels.py 对齐；
+    # 2026-12-07 审计：sync_workbuddy 对合并输入有 gofmt_tree 预处理，直出
+    # re-vendor 没有——判据「differing:[]」会因纯格式假红）。
+    _gofmt_tree(pkg)
     print(f"copied {copied} Go files into {pkg} ({rewritten} rewritten)")
     return 0
 

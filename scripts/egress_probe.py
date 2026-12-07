@@ -44,6 +44,14 @@ TARGETS = [
     ("cline", "api.cline.bot", "/api/v1/ai/cline/recommended-models"),
     ("zen-api", "opencode.ai", "/inference/openai/v1/models"),
     ("zen-catalog", "models.opencode.ai", "/api.json"),
+    # xhxwork / loomy / freepi（2026-12-07 审计：三平台 2026-11-21/30 立线
+    # 至今未进目标表，出口排查矩阵对它们失明；路径取各上游真实探测端点——
+    # xhx 目录接口免鉴权 401/200 均可判路由存在，loomy 账号服务与模型网关
+    # 分域，freepi 根域 + /v1 目录）。
+    ("xhx-api", "xiaohuanxiong.com", "/api/web/llm/v2/models"),
+    ("loomy-api", "loomyad.xunfei.cn", "/"),
+    ("loomy-account", "account.xfinfr.com", "/"),
+    ("freepi-api", "api.freepi.ai", "/v1/models"),
 ]
 
 SOCKS_ERR = {0: "succeeded", 1: "general_failure", 2: "not_allowed",

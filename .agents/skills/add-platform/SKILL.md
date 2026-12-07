@@ -50,7 +50,7 @@ description: 在 afree-proxy 中新增一个上游平台的完整迁移配方—
 | 代理池相关 | egComboHTML 主/备双槽绑定、proxy/clear 语义、出口观测 | backend §6 |
 | 克隆一个 key 池平台 | internal/other 四件套抽取单平台形态 + app 桥接接线清单 | backend §9 |
 
-## 4. 平台对照速查表（amd/tkhb 列已随 2026-11-15、OpenRouter 列已随 2026-11-16 平台删除移除；旧 TraeWork 的 XCool 引擎随 2026-11-30 换基线移除，并入 misakano 三平台列。2026-12-06 抽象重构后 misakano 家族通用面收敛——新增家族平台只需：vendored 线 + 门面 + 域包适配器 + misakanoFamily 表行 + MK_PLATFORMS 表行 + 路由注册（循环生成），绑定/改绑/日志/用量/配置/审批由共享设施自动覆盖）
+## 4. 平台对照速查表（amd/tkhb 列已随 2026-11-15、OpenRouter 列已随 2026-11-16 平台删除移除；旧 TraeWork 的 XCool 引擎随 2026-11-30 换基线移除，并入 misakano 三平台列。2026-12-06 抽象重构后 misakano 家族通用面收敛——新增家族平台只需：vendored 线 + 门面 + 域包适配器 + misakanoFamily 表行 + MK_PLATFORMS 表行 + `/admin/api/<x>/…` mux 注册（逐平台显式行，admin.go），绑定/改绑/日志/用量/配置/审批由共享设施自动覆盖）
 
 | | Cline | OpenCode(zen) | WorkBuddy | **traework/xhxwork/loomy**（misakano 面板族，2026-11-30） | Other | **FreePI** |
 |---|---|---|---|---|---|---|

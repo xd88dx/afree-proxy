@@ -5,7 +5,7 @@ package app
 //
 // 三层口径与 wb/trae 旧线一致：
 //   - config：引擎 config.json 原文（平台自身运行配置）；
-//   - xconfig：平台意志文件（tw-config/xhx-config/loomy-config.json，
+//   - xconfig：平台意志文件（trae-config/xhx-config/loomy-config.json，
 //     useProxies/routing 段）；
 //   - accounts：auths/ 凭据文件名 → 原文；
 //   - state：引擎 state.json（额度/冷却/签到等账号事实）与 usage.jsonl
@@ -75,7 +75,7 @@ func misakanoAuthsSnapshot(dataDir, platform string) map[string]json.RawMessage 
 }
 
 // 平台意志文件路径走域包导出（XConfigPath，单一事实源——此前本文件自拼
-// traework-config.json 与域包实际 tw-config.json 漂移，导入永不生效，
+// traework-config.json（旧名）与现行 trae/xhx/loomy-config.json 漂移，导入永不生效，
 // 2026-12-02 审计修复）。
 func traeworkXConfigPath() string { return traework.XConfigPath() }
 func xhxworkXConfigPath() string  { return xhxwork.XConfigPath() }

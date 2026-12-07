@@ -104,6 +104,8 @@ func SaveWorkbuddyConfig(
 		// 入站 IP 黑名单（上游 #244）热应用：面板保存后立即按新表拦截，
 		// 漏填即保存后黑名单静默清零（装配点契约同 Thinking 五镜像）。
 		IPBlacklist: wbbridge.LivecfgNormalizeIPBlacklist(newCfg.Security.IPBlacklist),
+		// 裸名域偏好热应用（同启动装配点，漏填=面板设置静默失效）。
+		BareRealm: newCfg.Models.BareRealm,
 	})
 	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
 	up.SanitizeBrandScope.Store(newCfg.Features.SanitizeBrandScope)
@@ -172,6 +174,10 @@ func SaveWorkbuddyConfig(
 	p.SetModelQuotaSkipPercent(newCfg.Pool.ModelQuotaSkipPercent) // 模型 24h 窗口百分比阈值热生效（#305，0 关）
 	p.SetBalanceWindow(newCfg.BalanceWindowDur)                   // 窗口用量调度热生效（0 关停）
 	sch.SetTaskSweepInterval(newCfg.TaskSweepInterval)
+	// 主动配额扫描周期热生效（0 = 关闭；开关本身要重启建/销毁状态机）。
+	if sch != nil && newCfg.Pool.QuotaScanEnabled {
+		sch.SetQuotaScanInterval(time.Duration(newCfg.Pool.QuotaScanIntervalMinutes) * time.Minute)
+	}
 	if pn != nil {
 		pn.SetGrowthConcurrency(newCfg.Schedule.GrowthConcurrency) // 排程轮次并发热生效
 	}

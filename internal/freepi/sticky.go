@@ -79,10 +79,22 @@ type migrationMark struct {
 	At     time.Time
 }
 
+// lockMark 锁 owner + 建锁时刻：错误路径不清锁，靠容量上限 + TTL 兜底
+// （2026-12-07 审计 #8：此前 stickyLocks/stickyMigrations 无界累积）。
+type lockMark struct {
+	Owner string
+	At    time.Time
+}
+
+// stickyMapCap 迁移链/线程锁的容量上限：超限即清扫过期（迁移链按 TTL、
+// 锁按同款 30min 窗），清扫后仍超限的按建龄淘汰最旧——内存兜底而非精确
+// LRU。两表都是「请求路径旁路记账」，淘汰的代价只是少一次快速失败/回滚。
+const stickyMapCap = 512
+
 var (
 	// stickyLocks 线程锁（内存态）：threadKey -> owner key。回滚后上锁，
 	// owner 冷却期间该线程快速失败；owner 解冻后自动释放。
-	stickyLocks = map[string]string{}
+	stickyLocks = map[string]lockMark{}
 	// stickyMigrations 迁移链（内存态，TTL stickyMigrationTTL）。
 	stickyMigrations = map[string]migrationMark{}
 )
@@ -375,6 +387,54 @@ func hasAssistantTurn(params map[string]any) bool {
 	return false
 }
 
+// stickySweepLocked 容量兜底清扫（调用方已持 keyMu）：迁移链按 TTL 过期、
+// 锁按同款 30min 窗过期；清扫后仍超限的按建龄淘汰最旧（2026-12-07 审计 #8）。
+func stickySweepLocked() {
+	now := time.Now()
+	if len(stickyMigrations) > stickyMapCap {
+		for thread, m := range stickyMigrations {
+			if now.Sub(m.At) > stickyMigrationTTL {
+				delete(stickyMigrations, thread)
+			}
+		}
+	}
+	if len(stickyLocks) > stickyMapCap {
+		for thread, lm := range stickyLocks {
+			if now.Sub(lm.At) > stickyMigrationTTL {
+				delete(stickyLocks, thread)
+			}
+		}
+	}
+	for len(stickyLocks) > stickyMapCap {
+		var oldestT time.Time
+		var oldestK string
+		first := true
+		for thread, lm := range stickyLocks {
+			if first || lm.At.Before(oldestT) {
+				oldestT, oldestK, first = lm.At, thread, false
+			}
+		}
+		if oldestK == "" {
+			break
+		}
+		delete(stickyLocks, oldestK)
+	}
+	for len(stickyMigrations) > stickyMapCap {
+		var oldestT time.Time
+		var oldestK string
+		first := true
+		for thread, m := range stickyMigrations {
+			if first || m.At.Before(oldestT) {
+				oldestT, oldestK, first = m.At, thread, false
+			}
+		}
+		if oldestK == "" {
+			break
+		}
+		delete(stickyMigrations, oldestK)
+	}
+}
+
 // stickyForgetKey key 从池中移除时清掉所有指向它的映射、锁与迁移链
 // （PruneUsage 调用）。调用方必须已持 keyMu。
 func stickyForgetKey(valid map[string]bool) {
@@ -383,8 +443,8 @@ func stickyForgetKey(valid map[string]bool) {
 			delete(usage.StickySessions, k)
 		}
 	}
-	for thread, owner := range stickyLocks {
-		if !valid[owner] {
+	for thread, lm := range stickyLocks {
+		if !valid[lm.Owner] {
 			delete(stickyLocks, thread)
 		}
 	}
@@ -440,8 +500,11 @@ func ActiveBindingCounts() map[string]int {
 func stickyLockOwner(thread string) (string, bool) {
 	keyMu.Lock()
 	defer keyMu.Unlock()
-	owner, ok := stickyLocks[thread]
-	return owner, ok
+	lm, ok := stickyLocks[thread]
+	if !ok {
+		return "", false
+	}
+	return lm.Owner, true
 }
 
 // stickyClearLock 清线程锁（自持 keyMu）。
@@ -464,6 +527,7 @@ func beginMigration(thread, oldKey string) {
 	}
 	stickyMigrations[thread] = migrationMark{OldKey: oldKey, At: time.Now()}
 	delete(stickyLocks, thread)
+	stickySweepLocked()
 	keyMu.Unlock()
 }
 
@@ -499,7 +563,8 @@ func StickyRevertOnRejection(thread string) bool {
 		usage.StickySessions = map[string]StickyEntry{}
 	}
 	usage.StickySessions[thread] = StickyEntry{Key: m.OldKey, LastSeen: time.Now()}
-	stickyLocks[thread] = m.OldKey
+	stickyLocks[thread] = lockMark{Owner: m.OldKey, At: time.Now()}
+	stickySweepLocked()
 	keyMu.Unlock()
 	markTokensDirty()
 	return true
@@ -510,7 +575,7 @@ func StickyRevertOnRejection(thread string) bool {
 func ClearStickySessions() {
 	keyMu.Lock()
 	usage.StickySessions = nil
-	stickyLocks = map[string]string{}
+	stickyLocks = map[string]lockMark{}
 	stickyMigrations = map[string]migrationMark{}
 	keyMu.Unlock()
 	saveUsage()

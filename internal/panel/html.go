@@ -4894,7 +4894,7 @@ function renderPlatformBan() {
   // chips：按选项序展示暂存集，× 取消暂存（点击不冒泡，避免开菜单）
   chips.innerHTML = opts.filter(o => platformBansStaged.has(o.key)).map(o =>
     '<span class="pr-chip" title="' + esc(T('staged_click_save_to_save')) + '"><span title="' + esc(o.key) + '">' + esc(o.label) + '</span>' +
-    '<button type="button" onclick="event.stopPropagation();stagePlatformBan(\'' + esc(o.key) + '\',false)" title="' + esc(T('remove')) + '">×</button></span>'
+    '<button type="button" data-bk="' + esc(encodeURIComponent(o.key)) + '" onclick="event.stopPropagation();stagePlatformBan(decodeURIComponent(this.dataset.bk),false)" title="' + esc(T('remove')) + '">×</button></span>'
   ).join('');
   const cnt = _('platformBanCount');
   if (cnt) cnt.textContent = platformBansStaged.size ? '· ' + platformBansStaged.size : '';
@@ -5098,19 +5098,6 @@ async function loadOcConfig() {
     _('ocRetries').value = c.retries || 3;
     if (_('ocOrgID')) _('ocOrgID').value = c.orgID || '';
     if (_('ocPinProxy')) _('ocPinProxy').value = String(c.pinProxyPerKey !== false);
-    const eg = c.egress || {};
-    if (_('ocEgressInfo')) {
-      // T() 前后缀词条拆分（2026-12-06 审计 I2）：拼接串 MutationObserver 兜底
-      // 永远匹配不上（只翻整段等于词典键的节点），中文界面此前整行露英文。
-      const un = eg.unassigned || 0;
-      _('ocEgressInfo').innerHTML = !eg.enabled
-        ? '<span style="color:var(--text2)">' + T('oc_egress_disabled') + '</span>'
-        : (!eg.active
-            ? '<span style="color:var(--text2)">' + T('oc_egress_direct') + '</span>'
-            : '<span style="color:' + (un > 0 ? 'var(--danger)' : 'var(--accent2)') + '">' +
-              (eg.proxies || 0) + T('oc_egress_stat_pre') + (eg.assigned || 0) + '/' + (eg.identities || 0) + T('oc_egress_stat_mid') +
-              (un > 0 ? T('oc_egress_skipped_pre') + un : '') + '</span>');
-    }
     _('ocCompactAuto').value = String(c.compaction ? c.compaction.auto : true);
     _('ocCompactBuffer').value = c.compaction ? c.compaction.buffer : 80000;
     _('ocKeepTokens').value = c.compaction ? c.compaction.keepTokens : 8000;
@@ -5831,18 +5818,18 @@ function prCard(leaf, s) {
       '<span class="pr-ctl">' +
         '<span class="pr-capbox"><span class="pr-unit">' + T('max_reuse_per_proxy') + '</span>' +
         '<input class="pr-cap" id="ppCap-' + esc(k) + '" type="number" min="0" step="1" placeholder="1" value="' + (s.cap || 1) + '"' +
-        ' oninput="ppRuleCapInput(\'' + esc(k) + '\',this.value)">' +
+        ' data-pk="' + esc(encodeURIComponent(k)) + '" oninput="ppRuleCapInput(decodeURIComponent(this.dataset.pk),this.value)">' +
         '<span class="pr-unit">' + T('times') + '</span></span>' +
         '<label class="pr-switch" title="' + esc(T('exclude_direct')) + '"><input type="checkbox"' + (s.dx ? ' checked' : '') +
-        ' onchange="ppRuleToggleDirect(\'' + esc(k) + '\',this.checked)"><span>' + esc(T('exclude_direct')) + '</span></label>' +
+        ' data-pk="' + esc(encodeURIComponent(k)) + '" onchange="ppRuleToggleDirect(decodeURIComponent(this.dataset.pk),this.checked)"><span>' + esc(T('exclude_direct')) + '</span></label>' +
       '</span>' +
     '</div>' +
     '<div class="pr-anchor">' +
-      '<div class="pr-tagbox" onclick="ppRuleFocus(\'' + esc(k) + '\')">' + chips +
+      '<div class="pr-tagbox" data-pk="' + esc(encodeURIComponent(k)) + '" onclick="ppRuleFocus(decodeURIComponent(this.dataset.pk))">' + chips +
         '<input class="pr-tagin" id="prTagIn-' + esc(k) + '" value="' + esc(q) + '"' +
         ' placeholder="' + esc(chips ? '' : T('search_and_add_a_proxy')) + '"' +
-        ' onfocus="ppRuleFocus(\'' + esc(k) + '\')" oninput="ppRuleInput(\'' + esc(k) + '\',this.value)"' +
-        ' onkeydown="ppRuleKey(event,\'' + esc(k) + '\')">' +
+        ' data-pk="' + esc(encodeURIComponent(k)) + '" onfocus="ppRuleFocus(decodeURIComponent(this.dataset.pk))" oninput="ppRuleInput(decodeURIComponent(this.dataset.pk),this.value)"' +
+        ' data-pk="' + esc(encodeURIComponent(k)) + '" onkeydown="ppRuleKey(event,decodeURIComponent(this.dataset.pk))">' +
       '</div>' +
       (prActiveKind === k ? '<div class="pr-menu">' + menu + '</div>' : '') +
     '</div>' +
@@ -6085,7 +6072,7 @@ function renderZoneRealms() {
   // 分组未含的暂存键（otherConfig 未加载）兜底追加——不丢 chip。
   const chipHtml = k =>
     '<span class="pr-chip" title="' + esc(k) + '">' + esc(zoneRealmLabelOf(k)) +
-    '<button type="button" onclick="event.stopPropagation();stageZoneRealm(\'' + esc(k) + '\',false)" title="' + esc(T('remove')) + '">×</button></span>';
+    '<button type="button" data-zk="' + esc(encodeURIComponent(k)) + '" onclick="event.stopPropagation();stageZoneRealm(decodeURIComponent(this.dataset.zk),false)" title="' + esc(T('remove')) + '">×</button></span>';
   const ordered = [];
   groups.forEach(it => {
     (it.children ? zoneRealmChildKeys(it) : [it.key]).forEach(k => {
@@ -6393,7 +6380,7 @@ function renderToolRename() {
   const opts = trPlatOptions();
   chips.innerHTML = opts.filter(o => trStaged.has(o.key)).map(o =>
     '<span class="pr-chip"><span>' + esc(o.label) + '</span>' +
-    '<button type="button" onclick="event.stopPropagation();stageToolRename(\'' + esc(o.key) + '\',false)">×</button></span>'
+    '<button type="button" data-tk="' + esc(encodeURIComponent(o.key)) + '" onclick="event.stopPropagation();stageToolRename(decodeURIComponent(this.dataset.tk),false)">×</button></span>'
   ).join('');
   menu.innerHTML = opts.map(o =>
     '<label class="pb-row">' +
@@ -6589,7 +6576,7 @@ function renderOtherModelSelect(models, selected, manual) {
       const colorStyle = (isManual || isStale) ? 'color:var(--amber,#d9b04a)' : '';
       const del = isManual
         ? '<button class="ms-del" title="' + esc(T('remove_this_manually_added_model')) +
-          '" onclick="removeOtherManualModel(\'' + esc(m) + '\', event)">\u00d7</button>'
+          '" data-mm="' + esc(encodeURIComponent(m)) + '" onclick="removeOtherManualModel(decodeURIComponent(this.dataset.mm), event)">\u00d7</button>'
         : '';
       const title = isStale ? esc(m) + ' — ' + esc(T('stale_model_hint')) : esc(m);
       return '<label class="ms-item" data-id="' + esc(m) + '">' +
@@ -8146,7 +8133,7 @@ function renderFreepiKeys(ks) {
         '<span class="mono">' + esc(fmtNum(k.creditsLeft)) + '/' + esc(fmtNum(k.creditsAllowance)) + '</span></td>'
       : '<td style="text-align:center">—</td>' },
     { cell: k => (k.weightShare)
-      ? '<td style="text-align:center;white-space:nowrap" title="' + esc(T('freepi_weight_hint')) + '">' + esc(k.weightShare) + '%</td>'
+      ? '<td style="text-align:center;white-space:nowrap" title="' + esc(T('misakano_weight_hint')) + '">' + esc(k.weightShare) + '%</td>'
       : '<td style="text-align:center">—</td>' },
     { cell: k => '<td style="text-align:center;white-space:nowrap" title="' +
         esc(T('active_sessions_hint')) + '"><span class="mono">' + Number(k.activeBindings || 0) + '</span></td>' },

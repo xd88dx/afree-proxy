@@ -283,8 +283,8 @@ func Uncool(key string) {
 	delete(usage.Cool, key)
 	// 线程锁随 owner 解冻自动释放（2026-12-02）：回滚上锁只是等旧 key 冷却
 	// 结束，Uncool/探测成功即可恢复该线程的正常粘性。
-	for thread, owner := range stickyLocks {
-		if owner == key {
+	for thread, lm := range stickyLocks {
+		if lm.Owner == key {
 			delete(stickyLocks, thread)
 		}
 	}

@@ -131,7 +131,10 @@ func bufferedStreamCaller(caller platformChatCall) platformChatCall {
 			lines, usage, complete, brk := bufferUpstreamSSE(resp.Body)
 			resp.Body.Close()
 			if complete {
-				if usageFn != nil && usage != nil {
+				// usage 为 nil 也要调：usageTokens 退回入站估算兜底，与 chat
+				// 缓冲路径（proxy.go）同口径，不把缺 usage 帧记成 0（2026-12-07
+				// 审计 #2：跨端点缓冲分支是 S5 修复漏网的第 6 处）。
+				if usageFn != nil {
 					usageFn(usage)
 				}
 				return sseLinesResponse(lines), nil, nil
@@ -194,7 +197,7 @@ func guardBufferedChatSSE(ctx context.Context, w http.ResponseWriter, resp *http
 	if resp == nil || resp.Body == nil {
 		return false
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBodyBounded(resp.Body, sseBufferLimit)
 	resp.Body.Close()
 	if err != nil {
 		resp.Body = io.NopCloser(bytes.NewReader(body))

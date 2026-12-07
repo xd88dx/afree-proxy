@@ -178,17 +178,19 @@ func StartProxy(host string, port int) error {
 
 	// 自动拉黑扫描：上游回「账号类型不支持该模型」时把该平台模型加入黑名单，
 	// /v1/models 随即不再对外提供（面板「收费模型」区可见/可测试/可解禁）。
-	mux.HandleFunc("/v1/chat/completions", withModelBlacklistScan(gateway.APIKeyAuth(gateway.HandleChat)))
-	mux.HandleFunc("/chat/completions", withModelBlacklistScan(gateway.APIKeyAuth(gateway.HandleChat)))
+	// 鉴权在最外层：模型闸的 body 探测/目录聚合/上游同步不得为未鉴权请求服务
+	//（2026-12-07 审计：原顺序让匿名请求可枚举目录状态并放大内存/上游负载）。
+	mux.HandleFunc("/v1/chat/completions", gateway.APIKeyAuth(withModelBlacklistScan(gateway.HandleChat)))
+	mux.HandleFunc("/chat/completions", gateway.APIKeyAuth(withModelBlacklistScan(gateway.HandleChat)))
 
 	// Anthropic Messages API support
-	mux.HandleFunc("/v1/messages", withModelBlacklistScan(gateway.APIKeyAuth(gateway.HandleAnthropic)))
-	mux.HandleFunc("/messages", withModelBlacklistScan(gateway.APIKeyAuth(gateway.HandleAnthropic)))
+	mux.HandleFunc("/v1/messages", gateway.APIKeyAuth(withModelBlacklistScan(gateway.HandleAnthropic)))
+	mux.HandleFunc("/messages", gateway.APIKeyAuth(withModelBlacklistScan(gateway.HandleAnthropic)))
 
 	// OpenAI Responses API
-	responsesHandler := gateway.APIKeyAuth(gateway.HandleResponses)
-	mux.HandleFunc("/v1/responses", withModelBlacklistScan(responsesHandler))
-	mux.HandleFunc("/responses", withModelBlacklistScan(responsesHandler))
+	responsesScan := withModelBlacklistScan(gateway.HandleResponses)
+	mux.HandleFunc("/v1/responses", gateway.APIKeyAuth(responsesScan))
+	mux.HandleFunc("/responses", gateway.APIKeyAuth(responsesScan))
 
 	addr := fmt.Sprintf("%s:%d", host, port)
 	proxyListenAddress = addr

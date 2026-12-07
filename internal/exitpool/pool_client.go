@@ -328,7 +328,8 @@ func PickUpstreamProxyFor(kind string) (string, int) {
 	idx := int(rrCounter.Add(1)-1) % n
 	switch cfg.Strategy {
 	case "random":
-		idx = int(time.Now().UnixNano() % int64(n))
+		// 同 cline/zen：UnixNano 在 Windows 粗时钟下退化，用 crypto 随机。
+		idx = kit.RandIntn(n)
 	case "fill":
 		idx = 0
 	}
@@ -628,8 +629,10 @@ func dialHTTPProxy(ctx context.Context, u *url.URL, network, addr string) (net.C
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		rawConn.Close()
+		// 先读错误体再关连接：Close 之后再读必然为空，排障会丢代理返回的
+		// 拒绝原因（2026-12-07 审计 #9）。
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		rawConn.Close()
 		return nil, fmt.Errorf("proxy CONNECT %s: %s %s", u.Host, resp.Status, strings.TrimSpace(string(b)))
 	}
 	rawConn.SetDeadline(time.Time{})

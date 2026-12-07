@@ -26,7 +26,7 @@ import (
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
 // 与同步日期；基线 misakano/main 0bd4cff8（2026-12-03 同步）。
-const WorkbuddyVersion = "2026.12.03-misakano+afree"
+const WorkbuddyVersion = "2026.12.07-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -289,6 +289,15 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		return 0
 	}
 
+	// quotascan/taskhist 装配（2026-12-07 审计，上游 cmd/server/main.go 形态）：
+	// 扫描默认关（opt-in，真计费请求）；任务历史恒开（一行一次真实尝试落盘）。
+	var quotaScan *wbbridge.QuotascanRecorder
+	if cfg.Pool.QuotaScanEnabled {
+		quotaScan = wbbridge.QuotascanOpen(filepath.Join(dir, "quota_scan.json"))
+	}
+	taskHist := wbbridge.TaskhistOpen(filepath.Join(dir, "task-history"),
+		wbbridge.TaskhistDefaultDays, wbbridge.TaskhistDefaultMaxLines)
+
 	sch := wbbridge.SchedNew(wbbridge.SchedConfig{
 		Pool:               p,
 		Upstream:           up,
@@ -307,7 +316,15 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		GrowthDisabled:      !cfg.Schedule.GrowthEnabled,
 		// 保号类四任务是否覆盖禁用账号（缺省 false = 禁用即跳过，与源项目同口径）。
 		IncludeDisabledInTasks: cfg.Schedule.IncludeDisabledInTasks,
+		// 任务历史（PR #326）：一行一次真实尝试，调度器统一落账。
+		Tasks: taskHist,
+		// 主动配额扫描（PR #323）：nil = 关闭；批量上限透传配置。
+		QuotaScan:      quotaScan,
+		QuotaScanBatch: cfg.Pool.QuotaScanBatch,
 	})
+	if quotaScan != nil {
+		sch.SetQuotaScanInterval(time.Duration(cfg.Pool.QuotaScanIntervalMinutes) * time.Minute)
+	}
 
 	allowedModels, allowlistEnabled := wbbridge.LivecfgNormalizeAllowedModels(cfg.Models.Allowed)
 	live := wbbridge.LivecfgNew(wbbridge.LivecfgSnapshot{
@@ -335,6 +352,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 入站 IP 黑名单（上游 #244）：vendor handler.ipBlocked 走 loadLive()
 		// 读本快照——装配点漏填即保存/启动后黑名单静默清零（Thinking 五镜像同款事故）。
 		IPBlacklist: wbbridge.LivecfgNormalizeIPBlacklist(cfg.Security.IPBlacklist),
+		// 裸名域偏好（上游 issue #320，models.bare_realm 三档）：vendor
+		// bareRealmRoute 走 loadLive().BareRealm——漏填则面板设置静默失效
+		//（2026-12-07 审计：cn/global/auto 下拉会保存但恒按 cn 路由）。
+		BareRealm: cfg.Models.BareRealm,
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
 	// vendor 子目录 workbuddy/usage.json 到 data 根，与 trae2api/tokens.json 同（README 曾误记 trae-state.json，2026-11-27 勘误）
@@ -378,7 +399,16 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// RunGrowthQueueNow 恒被"成长任务未启用"死闸吃掉，任务中心的
 		// 待办扫描/自动 accept/动作/领奖排程轮全部静默空转（2026-12-06 审计 W1）。
 		AutoTasksEnabled: sch.GrowthEnabled,
-		Version:          WorkbuddyVersion,
+		// 任务历史/额度扫描面板视图（上游 PR #323/#326 配套）。
+		Tasks:     taskHist,
+		QuotaScan: quotaScan,
+		RunQuotaScan: func() int {
+			return sch.RunQuotaScanOnce(context.Background())
+		},
+		QuotaScanEnabled:         func() bool { return quotaScan != nil },
+		QuotaScanIntervalMinutes: cfg.Pool.QuotaScanIntervalMinutes,
+		QuotaScanBatch:           cfg.Pool.QuotaScanBatch,
+		Version:                  WorkbuddyVersion,
 		// 上游新增的 panel.poll_interval_sec（前端自动刷新间隔；0 = 缺省 5s，
 		// 负值 = 关闭自动刷新）。panel.Config 是构造期静态值，与上游独立部署
 		// 同语义：改动在重启后生效。

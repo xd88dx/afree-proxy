@@ -237,7 +237,7 @@ type Client struct {
 	// 兜底「上游一直不返首字节」的悬挂。
 	StreamHTTP *http.Client
 
-	// ProxyFor 按账号解析出站 RoundTripper(afree 注入,2026-12-02 L2 绑定):
+	// ProxyFor 按账号解析出站 RoundTripper(afree 注入,2026-12-02 L2b 绑定):
 	//   ok=false → fail-closed;tr!=nil → 走宿主 RT(绑定出口/直连哨兵);
 	//   tr==nil → 回落共享 client(afree 动态出口,平台级走池)。nil=上游原样。
 	ProxyFor func(a *auth.Auth) (tr http.RoundTripper, ok bool)
@@ -727,7 +727,7 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte, turnTitle string) (io.Rea
 	c.timeoutMu.RUnlock()
 	var resp *http.Response
 	if c.ProxyFor != nil {
-		// 账号钉定出口(afree L2):tr=nil=未绑定/直连 → 回落共享 client(平台级);
+		// 账号钉定出口(afree L2b):tr=nil=未绑定/直连 → 回落共享 client(平台级);
 		// tr!=nil → 绑定出口 RT;ok=false → fail-closed。
 		tr, ok := c.ProxyFor(a)
 		if !ok {

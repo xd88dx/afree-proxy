@@ -226,6 +226,7 @@ const i18nJS = `const I18N = {
   'free': { en: 'free', zh: '免费' },
   // 上游促销标签的英文原文（WB 国际域）按中文展示；未知标签原样透传。
   'Free now': { en: 'Free now', zh: '限时免费' },
+  '限时免费': { en: 'Free now', zh: '限时免费' },  // vendor 数据透传（xhx free_note 中文兜底，EN 界面防露中文）
   'default_tier': { en: 'Default tier', zh: '默认档' },
   'No WorkBuddy models under the current filter': { en: 'No WorkBuddy models under the current filter', zh: '当前筛选下没有 WorkBuddy 模型' },
   'CN model rate filter': { en: 'CN model rate filter', zh: '国内模型倍率筛选' },
@@ -710,7 +711,7 @@ const i18nJS = `const I18N = {
   'freepi_account': { en: 'freepi account', zh: 'freepi 账号' },
   'activation_link': { en: 'Activation link', zh: '激活链接' },
   'device_code': { en: 'Device code', zh: '设备码' },
-  'freepi_weight_hint': { en: 'Scheduling weight = remaining credits (unknown = 1). Higher balance serves more traffic — credits level out.', zh: '调度权重 = 剩余额度（未知按 1）：余额越多承接越多，额度自动趋平' },
+  'misakano_weight_hint': { en: 'Scheduling weight = remaining credits (unknown = 1). Higher balance serves more traffic — credits level out.', zh: '调度权重 = 剩余额度（未知按 1）：余额越多承接越多，额度自动趋平' },
   'freepi_config': { en: 'FreePI configuration', zh: 'FreePI 配置' },
   'freepi_routing_whitelist_on': { en: 'Only ticked models are served to clients.', zh: '仅勾选的模型对外提供路由。' },
   'freepi_routing_whitelist_off': { en: 'No models ticked — the whole catalog is served.', zh: '未勾选任何模型——目录全部对外路由。' },
@@ -780,11 +781,6 @@ const i18nJS = `const I18N = {
   'tool_rename_prefix': { en: 'Rename prefix', zh: '改写前缀' },
   'tool_rename_platforms': { en: 'Platforms', zh: '生效平台' },
   'tool_rename_pick_placeholder': { en: 'Click to pick platforms…', zh: '点击选择生效平台…' },
-  'oc_egress_disabled': { en: 'disabled — per-request rotation', zh: '已停用 — 按请求轮转出口' },
-  'oc_egress_direct': { en: 'no proxies — direct', zh: '无代理 — 直连' },
-  'oc_egress_stat_pre': { en: ' proxies · ', zh: ' 个代理 · ' },
-  'oc_egress_stat_mid': { en: ' keys bound', zh: ' 把 key 已绑定' },
-  'oc_egress_skipped_pre': { en: ' · skipped keys: ', zh: ' · 跳过 ' },
   'tool_rename_hint': { en: 'Outbound requests rename client tools to prefix+hash; responses restore original names automatically.', zh: '出站请求把客户端工具名改写为「前缀+哈希」，响应自动还原真名。' },
   'isolation_env_locked_hint': { en: 'PROXY_ISOLATION=true is set — isolation is forced on. Unset the env var (or set it to false) to control isolation from the panel.', zh: 'PROXY_ISOLATION=true 已设置——隔离被强制开启。取消该环境变量(或设为 false)才能在面板控制隔离。' },
   'account_rotation_strategy': { en: 'Account rotation strategy', zh: '账号轮转策略' },

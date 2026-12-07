@@ -93,21 +93,6 @@ func applyOverride(params map[string]any) {
 	}
 }
 
-// zenAutoBanRegion zen 上游区域限制的模型级自动拉黑（2026-11-04 全平台审计
-// 补缺）：RegionError 是上游按部署区域判死的模型级永久错误（crouton-alpha/
-// pulse-alpha 实测稳定 403，与 key/会话无关，换号无用）——拉黑摘出目录，别让
-// 客户端每次撞墙。其余 zen 错误（429/5xx/会话死）不动模型，归 key/会话层。
-func zenAutoBanRegion(err error, zm *ZenModel) {
-	he, ok := err.(*zenHTTPError)
-	if !ok || !strings.Contains(he.Body, "RegionError") {
-		return
-	}
-	id := zenPrefixedID(zm.ID)
-	BlacklistModel(platZen, id, fmt.Sprintf("http%d", he.Status),
-		BanReasonFeedRemoved, kit.Truncate(he.Body, 200))
-	log.Printf("  zen autoban (region): %s removed from catalog", id)
-}
-
 // handleZenChat opencode zen 免费模型分支: 压缩 -> 上游 -> 透传,并记录统计
 func handleZenChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
 	model, _ := params["model"].(string)
@@ -158,7 +143,6 @@ func handleZenChat(w http.ResponseWriter, r *http.Request, params map[string]any
 	}
 	if err != nil {
 		log.Printf("  zen api error: %v", err)
-		zenAutoBanRegion(err, zm)
 		writeUpstreamAPIError(w, zm.ID, err, zenClientErrorStatus(err))
 		return
 	}
@@ -198,7 +182,6 @@ func handleZenChatDirect(w http.ResponseWriter, r *http.Request, params map[stri
 	resp, _, err := callZenAPI(r.Context(), params, true)
 	if err != nil {
 		log.Printf("  zen api error: %v", err)
-		zenAutoBanRegion(err, zm)
 		writeUpstreamAPIError(w, zm.ID, err, zenClientErrorStatus(err))
 		return
 	}
@@ -587,6 +570,20 @@ func newReqID() string {
 // sseBufferLimit 单次尝试的上游 SSE 缓冲上限。cline 响应通常 <100KB，
 // 16MB 是极端防御值：超限说明响应异常巨大，重试无意义。
 const sseBufferLimit = 16 << 20
+
+// readBodyBounded 带上限的全量读：超过 limit 视为上游异常输出，返回错误
+// 而不是把请求内存吃穿——与 bufferUpstreamSSE 的 sseBufferLimit 同一防御，
+// 供各缓冲分支统一使用（2026-12-07 审计 #6：此前 io.ReadAll 无界）。
+func readBodyBounded(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("upstream body exceeds %d bytes limit", limit)
+	}
+	return b, nil
+}
 
 // bufferUpstreamSSE 完整读一份上游 SSE，不向客户端写任何字节。
 // 返回：原始行（保持逐字透传的回放保真度）、usage（成功时记账用）、
@@ -2153,7 +2150,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		if StreamBuffered() {
 			// 缓冲模式：先读全上游 chat SSE，写 200 前过坏工具调用闸；
 			// 命中 502 让 Claude Code 重试。代价 TTFB=上游完整响应时间。
-			buf, readErr := io.ReadAll(resp.Body)
+			buf, readErr := readBodyBounded(resp.Body, sseBufferLimit)
 			if readErr != nil {
 				writeUpstreamAPIError(w, req.Model, readErr, http.StatusBadGateway)
 				return
@@ -2386,7 +2383,7 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 			return
 		}
 		// 缓冲模式：先读完再过坏 tool_call 闸，命中 502 让客户端重试。
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := readBodyBounded(resp.Body, sseBufferLimit)
 		if readErr != nil {
 			writeUpstreamAPIError(w, zm.ID, readErr, http.StatusBadGateway)
 			return
@@ -2567,11 +2564,11 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		}
 	}
 
-	emitToolBlock := func(acc *toolAccumulator) {
+	emitToolBlock := func(acc *toolAccumulator) bool {
 		acc.emitted = true
 		if acc.name == "" {
 			log.Printf("  tool_use missing name, skipping (id=%s)", acc.id)
-			return
+			return false
 		}
 		idx := nextIndex()
 		id := acc.id
@@ -2612,8 +2609,10 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 			"type":  "content_block_stop",
 			"index": idx,
 		})
+		return true
 	}
 
+	sawErrorFrame := false
 	processSSELine := func(line string) {
 		line = strings.TrimRight(line, "\r\n")
 		if !strings.HasPrefix(line, "data:") {
@@ -2643,6 +2642,7 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		if errPayload, ok := obj["error"]; ok {
 			errBody, _ := json.Marshal(errPayload)
 			log.Printf("  upstream SSE error: %s", string(errBody))
+			sawErrorFrame = true
 			emit("error", map[string]any{"type": "error", "error": errPayload})
 			return
 		}
@@ -2759,6 +2759,13 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		}
 	}
 
+	// 上游协议内 error 帧（2026-12-07 审计 #4）：error 事件是 Anthropic 规范的
+	// 流终止信号——不再补发 closeCurrentBlock/message_delta/message_stop，否则
+	// 错误流被伪装成成功收尾（reqlog 记 success、客户端 agent 循环误继续）。
+	if sawErrorFrame {
+		return
+	}
+
 	// 关闭仍在打开的内容块（thinking/text）
 	closeCurrentBlock()
 
@@ -2772,9 +2779,10 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 	emittedTools := 0
 	for _, i := range idxs {
 		if acc := pendingTools[i]; !acc.emitted {
-			emitToolBlock(acc)
+			if emitToolBlock(acc) {
+				emittedTools++
+			}
 		}
-		emittedTools++
 	}
 	if emittedTools > 0 && stopReason == "end_turn" {
 		// 上游 finish_reason 常为 stop 但确实发了工具调用；报 end_turn 会让
@@ -3224,7 +3232,8 @@ func wbEntryRate(m map[string]any) (float64, bool) {
 
 // servedModelEntries 对外模型目录的单一口径：全平台聚合（cline/zen/wb/
 // trae/other/combo 别名）减去平台封禁与模型黑名单，每条目经
-// normalizeModelEntry 统一为基础 7 字段（2026-11-28 用户定）。/v1/models
+// normalizeModelEntry 统一为基础 7 字段（2026-11-28 用户定；HandleModels
+// 出口再补 context_length/max_output_tokens 兼容别名）。/v1/models
 // 输出与请求路径的服务闸共用，保证「目录里能看到的才能请求到」严格一致。
 func servedModelEntries() []map[string]any {
 	ensureModelsFresh()
@@ -3565,21 +3574,17 @@ func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
-// HandleModels /v1/models 输出（servedModelEntries + 字段归一化）。
+// HandleModels /v1/models 输出（servedModelEntries + 兼容别名补齐）。
 func HandleModels(w http.ResponseWriter, r *http.Request) {
 	data := servedModelEntries()
-	// 字段归一化（归纳、统一、透传）：业内 OpenAI 官方 /v1/models 只有
-	// id/object/created/owned_by，同类聚合器每条带 context_length
-	//（Gemini 叫 inputTokenLimit）。各来源字段名不一，统一到标准形态：
-	//
-	//	context_length   ← WorkBuddy 已用该名，原样透传；
-	//	                   ← zen 的 context，统一补齐；
-	//	max_output_tokens ← WorkBuddy 已用该名，原样透传；
-	//	                   ← zen 的 output（最大输出 tokens），统一补齐。
-	//
-	// 零值不透出（与 WorkBuddy「不透出假 131072」同哲学，误导客户端提前
-	// 截断）；cline/other 上游无数据不编造。原字段保留（向后兼容）；
-	// source/cost/requiresStream/toolCall 等为 afree 自有元数据，原样透传。
+	// servedModelEntries 已把每条目收口为基础 7 字段（id/object/created/
+	// status/cost/context/output，见 normalizeModelEntry）。这里再补一对
+	// 兼容别名：context_length / max_output_tokens（业内聚合器惯例命名，
+	// newapi 渠道映射与 IDE 客户端在读这两个名）。来源字段名不一的归一
+	// 已在 normalizeModelEntry 完成（cline/wb 的 *_length、trae 的
+	// context_window、zen 的 context/output 各自映射）。零值不透出——
+	// 与 vendor 侧「不透出假 131072」同哲学；上游无数据不编造。
+	//（2026-12-07 审计 #10：原注释描述的重构前透传行为已不存在。）
 	for _, m := range data {
 		normalizeModelEntryFields(m)
 	}
@@ -3820,7 +3825,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 // finishClineChatNonStream cline 纯非流式收尾：读上游 JSON → 坏 tool_call 闸 →
 // 既有 usage 记账/stop 截断/写出。抽函数供 G1 回归测试（2026-11-27）。
 func finishClineChatNonStream(w http.ResponseWriter, resp *http.Response, params map[string]any, usageFn func(map[string]any)) {
-	rawBody, rerr := io.ReadAll(resp.Body)
+	rawBody, rerr := readBodyBounded(resp.Body, sseBufferLimit)
 	if rerr != nil {
 		m, _ := params["model"].(string)
 		writeUpstreamAPIError(w, m, rerr, http.StatusInternalServerError)
