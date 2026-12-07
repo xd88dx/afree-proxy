@@ -292,6 +292,37 @@ func RunProxyLatencyBatch(ctx context.Context) []map[string]any {
 	return rows
 }
 
+// RunProxyLatencyOne 对健康表里的一条出口做单测（面板行内 Test）。入参是
+// 打码 URL/原始 URL/备注名，经 IdxByPanelID 解析回池内原始条目；找不到
+// 返回 ok=false，不触发任何网络请求。结果写 testStats 并刷健康统计。
+func RunProxyLatencyOne(ctx context.Context, panelID string) ([]map[string]any, bool) {
+	idx := IdxByPanelID(panelID)
+	if idx < 0 {
+		return nil, false
+	}
+	cfg := GetPool()
+	if idx >= len(cfg.Proxies) {
+		return nil, false
+	}
+	raw := cfg.Proxies[idx]
+	ctx, cancel := context.WithTimeout(ctx, proxyTestSingleOverall)
+	defer cancel()
+	start := time.Now()
+	ent := ProbeProxyLatency(ctx, raw)
+	ent.At = time.Now()
+	testMu.Lock()
+	testStats[RuleKeyOf(raw)] = ent
+	testMu.Unlock()
+	healthMu.Lock()
+	healthDirty = true
+	healthMu.Unlock()
+	if FlushHealthHook != nil {
+		FlushHealthHook()
+	}
+	log.Printf("[proxy-test] single done: %s in %v", kit.MaskProxyURL(raw), time.Since(start).Round(time.Millisecond))
+	return []map[string]any{testRow(raw, ent)}, true
+}
+
 // FlushHealthHook 延迟测试批次完成后刷健康统计落盘（装配根注入；health 域
 // 的 flushProxyHealth 留本包与否随 ②-b 拆分，此处解耦避免包内互持）。
 var FlushHealthHook func()

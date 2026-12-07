@@ -5798,7 +5798,8 @@ async function runProxyLatencyTest(btn) {
   renderProxyHealth(proxyHealthPoolRows());
   try {
     const d = await api('POST', '/proxypool/test', {});
-    (d.data.rows || []).forEach(row => {
+    const rows = Array.isArray(d.data) ? d.data : ((d.data && d.data.rows) || []);
+    rows.forEach(row => {
       const k = proxyHealthKey(row.proxy);
       if (!proxyHealthByProxy[k]) return;
       delete proxyHealthByProxy[k].testing;
@@ -5835,7 +5836,8 @@ async function testOneProxy(btn) {
   if (row) { row.testing = 1; renderProxyHealth(proxyHealthPoolRows()); }
   try {
     const d = await api('POST', '/proxypool/test', { proxy: proxy });
-    (d.data.rows || []).forEach(r => {
+    const rows = Array.isArray(d.data) ? d.data : ((d.data && d.data.rows) || []);
+    rows.forEach(r => {
       const k2 = proxyHealthKey(r.proxy);
       if (!proxyHealthByProxy[k2]) return;
       delete proxyHealthByProxy[k2].testing;

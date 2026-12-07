@@ -18,11 +18,21 @@ func handleProxyPoolLatencyTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Proxy   string   `json:"proxy"`
 		Proxies []string `json:"proxies"`
 		Target  string   `json:"target,omitempty"`
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	_ = json.Unmarshal(body, &req)
+	if req.Proxy != "" {
+		rows, ok := exitpool.RunProxyLatencyOne(context.Background(), req.Proxy)
+		if !ok {
+			writeAPI(w, http.StatusNotFound, apiResponse{Error: "proxy is not in the current pool"})
+			return
+		}
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: rows})
+		return
+	}
 	rows := runProxyLatencyBatch(context.Background())
 	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: rows})
 }
