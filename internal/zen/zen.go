@@ -83,13 +83,14 @@ var zenGraceModels = map[string]ZenGraceEntry{} // 读写均走 zenModelsMu
 // （见 ApplyZenRegistryBase），不再依赖某次人工观测。
 const ZenAPIBase = "https://opencode.ai/inference/openai/v1"
 
-// Max429KeySwitches 一次客户端请求因 429 最多切换几个 key 的硬上限。
+// Max429KeySwitches 一次客户端请求最多换几个 key 的硬上限（429 与 403
+// 区域门共用，2026-12-07 用户定为 3）。实际预算 = min(retries, 3)：
+// retries 小时按 retries，硬上限 3。
 // 换 key 是本次调用里唯一不可逆的操作：CooldownZenKey 会把该 key 冻结到
 // ZenRateLimitCooldown。若不设上限，一个大请求 429 后沿池顺序把每个 key 逐个
 // 冷却，整池在几秒内报废——2026-10-30 实测：单个 291 条消息的请求 4 秒内冷却
-// 了 5 个 key。上限取 4（实际生效值再与 retries 取小），保证一次坏请求最多
-// 牺牲少数几个 key，而不是整个池。
-const Max429KeySwitches = 4
+// 了 5 个 key。上限 3 保证一次坏请求最多牺牲少数几个 key，而不是整个池。
+const Max429KeySwitches = 3
 
 // MaxZenAttempts 单次上游调用的循环硬上限（纯安全网）。
 //
@@ -2783,8 +2784,9 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 	// 耗尽"形态 429 → 同 key 去客户端工具重试一次。
 	stripTools := false
 	toolRetryDone := false
-	// keySwitches 限制"一次客户端请求最多冷却几个 key"（同 chat 路径，
-	// 见 CallZenAPI 里的说明：换 key 会不可逆地冷却 key，必须单独设上限）。
+	// keySwitches 限制"一次客户端请求最多冷却几个 key"（同 chat 路径）。
+	// 预算 = min(retries, Max429KeySwitches=3)：面板 retries 小时按 retries，
+	// 硬上限 3。
 	keySwitches := 0
 	maxKeySwitches := retries
 	if maxKeySwitches > Max429KeySwitches {
@@ -2799,10 +2801,13 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 	// session across retries of this call, fresh if the key switches
 	// or a 403 forces a refresh. See zen_session.go.
 	callIdent := NewZenCallIdentity()
-	// regionSwitches 区域门换出口预算：与 429 换 key 共用同一个
-	// Max429KeySwitches 上限，避免「一个全出口区域门的模型把整池 key 轮一遍」。
+	// regionSwitches 区域门换出口预算 = min(retries, Max429KeySwitches=3)，
+	// 再受 key 总数限制——避免「一个全出口区域门的模型把整池 key 轮一遍」。
 	regionSwitches := 0
-	maxRegionSwitches := Max429KeySwitches
+	maxRegionSwitches := retries
+	if maxRegionSwitches > Max429KeySwitches {
+		maxRegionSwitches = Max429KeySwitches
+	}
 	if maxRegionSwitches > len(cfg.Keys) {
 		maxRegionSwitches = len(cfg.Keys)
 	}
@@ -3228,10 +3233,8 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 	//
 	// 语义区分：睡眠重试（sleeps < retries）是"等一等再用同一个 key"，成本低；
 	// 换 key 会永久冷却一个 key，成本高且不可逆。故单独计数、单独设上限，
-	// 不占用重试预算：keySwitches 上限 = retries（默认 3），即一次请求最多
-	// 触碰 1 + 3 = 4 个 key，最多冷却 4 个。两者必须是两个计数器——
-	// 早先共用一个 attempt 时，换 key 的 continue 也会 ++attempt，
-	// 换得多就把睡眠预算吃光（网络抖动 + 限流同时出现时一次都不重试）。
+	// 不占用重试预算。2026-12-07 用户定：预算 = min(retries, Max429KeySwitches=3)，
+	// 即一次请求最多触碰 1 + 3 = 4 个 key，最多冷却 4 个。
 	keySwitches := 0
 	maxKeySwitches := retries
 	if maxKeySwitches > Max429KeySwitches {
@@ -3243,10 +3246,14 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 	// session across retries of this call, fresh if the key switches
 	// or a 403 forces a refresh. See zen_session.go.
 	callIdent := NewZenCallIdentity()
-	// regionSwitches 区域门换出口预算（同 responses 路径：与 429 共用上限，
-	// 防止全出口区域门的模型把整池 key 轮一遍）。
+	// regionSwitches 区域门换出口预算（同 responses 路径）=
+	// min(retries, Max429KeySwitches=3)，再受 key 总数限制，
+	// 防止全出口区域门的模型把整池 key 轮一遍。
 	regionSwitches := 0
-	maxRegionSwitches := Max429KeySwitches
+	maxRegionSwitches := retries
+	if maxRegionSwitches > Max429KeySwitches {
+		maxRegionSwitches = Max429KeySwitches
+	}
 	if maxRegionSwitches > len(cfg.Keys) {
 		maxRegionSwitches = len(cfg.Keys)
 	}
