@@ -2799,6 +2799,13 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 	// session across retries of this call, fresh if the key switches
 	// or a 403 forces a refresh. See zen_session.go.
 	callIdent := NewZenCallIdentity()
+	// regionSwitches 区域门换出口预算：与 429 换 key 共用同一个
+	// Max429KeySwitches 上限，避免「一个全出口区域门的模型把整池 key 轮一遍」。
+	regionSwitches := 0
+	maxRegionSwitches := Max429KeySwitches
+	if maxRegionSwitches > len(cfg.Keys) {
+		maxRegionSwitches = len(cfg.Keys)
+	}
 
 	for attempt := 0; attempt < MaxZenAttempts; attempt++ {
 		// 全池停放（日额度耗尽）：与 chat 路径一致，不发上游往返，
@@ -3069,6 +3076,24 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 
 		// 5xx 不再推进任何全局状态：故障转移已删除，上游 500 直接按重试/
 		// 报错路径处理（同 chat 路径注释：pinned 探测结论只属于这次点击）。
+		// 区域门（403 RegionError）必须排在通用会话 403 之前：它按出口 IP
+		// 判定（换出口即 200），不是会话/账号问题——先短封当前出口、换绑定
+		// 另一出口的 key 重试；无路可走才短标死模型（见 zen_region.go）。
+		if resp.StatusCode == http.StatusForbidden && IsRegionErrorBody(bodyBytes) {
+			if o.PinKey != "" || PinnedZenKey() != "" {
+				return nil, rateLimited, apiErr
+			}
+			if regionSwitches < maxRegionSwitches {
+				if next, ok := handleZenRegionGate(zm.ID, key, proxyURL, pidx, false); ok {
+					regionSwitches++
+					key, retryKey = next, next
+					continue
+				}
+			} else {
+				ZenMarkModelRegionDead(zm.ID)
+			}
+			return nil, rateLimited, apiErr
+		}
 		// 会话失效（FreeTier 403 且非限流）：403 针对 key/会话，换到别的 key 只会
 		// 把同一批坏状态扩散到全池，绕过不了它。正确做法是同一 key 上同步换一次
 		// 会话再重试一次（sessionRetried 保证本请求至多一次）；仍 403 则该 key
@@ -3103,8 +3128,7 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 		}
 		// 弃用迁移（410 + replacement / 400 unavailable）：非 pin 探测才迁移——
 		// 探测的结论只属于这次点击，不得改写共享状态。
-		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest ||
-			(resp.StatusCode == http.StatusForbidden && IsRegionErrorBody(bodyBytes)) {
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest {
 			if migrated := ZenHandleDeprecatedModel(resp.StatusCode, bodyBytes, zm.ID, params, o.PinKey != "", remapped); migrated {
 				remapped = true
 				// params["model"] 已改写为继任模型；重建 body 后就地重试。
@@ -3219,6 +3243,13 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 	// session across retries of this call, fresh if the key switches
 	// or a 403 forces a refresh. See zen_session.go.
 	callIdent := NewZenCallIdentity()
+	// regionSwitches 区域门换出口预算（同 responses 路径：与 429 共用上限，
+	// 防止全出口区域门的模型把整池 key 轮一遍）。
+	regionSwitches := 0
+	maxRegionSwitches := Max429KeySwitches
+	if maxRegionSwitches > len(cfg.Keys) {
+		maxRegionSwitches = len(cfg.Keys)
+	}
 	// retryKey pins the key for the duration of this call. Previously
 	// this was an emergent property of the sticky session: PickZenKey
 	// prefers keys with a live session, so a 403 retry naturally stayed
@@ -3507,6 +3538,25 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 
 		// 非 2xx 直接按重试/报错路径处理（故障转移已删除，无全局状态可污染；
 		// pinned 探测结论只属于这次点击）。
+		// 区域门（403 RegionError）必须排在通用会话 403 之前：它按出口 IP
+		// 判定（换出口即 200），不是会话/账号问题——先短封当前出口、换绑定
+		// 另一出口的 key 重试；无路可走才短标死模型（见 zen_region.go）。
+		if resp.StatusCode == http.StatusForbidden && IsRegionErrorBody(bodyBytes) {
+			if o.PinKey != "" || PinnedZenKey() != "" {
+				return nil, rateLimited, apiErr
+			}
+			modelID, _ := body["model"].(string)
+			if regionSwitches < maxRegionSwitches {
+				if next, ok := handleZenRegionGate(modelID, key, proxyURL, pidx, false); ok {
+					regionSwitches++
+					key, retryKey = next, next
+					continue
+				}
+			} else {
+				ZenMarkModelRegionDead(modelID)
+			}
+			return nil, rateLimited, apiErr
+		}
 		// 会话失效（FreeTier 403 且非限流）：403 针对 key/会话，换到别的 key 只会
 		// 把坏状态扩散到全池。同一 key 上同步换一次会话再重试一次（sessionRetried
 		// 保证至多一次）；仍 403 则冷却该 key 并快速失败，不再跨 key 扇出。
@@ -3543,8 +3593,7 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 		}
 		// 弃用迁移（410 + replacement / 400 unavailable）：非 pin 探测才迁移；
 		// 迁移成功则重建 body 就地重试（至多一次）。
-		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest ||
-			(resp.StatusCode == http.StatusForbidden && IsRegionErrorBody(bodyBytes)) {
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusBadRequest {
 			if migrated := ZenHandleDeprecatedModel(resp.StatusCode, bodyBytes, body["model"].(string), params, o.PinKey != "", remapped); migrated {
 				remapped = true
 				body = BuildZenBody(params, stream)
@@ -3619,8 +3668,9 @@ func ZenModelList() []map[string]any {
 		return nil
 	}
 	// 别名表与死标记先快照（DepMu 不与 zenModelsMu 嵌套）。死标记来自上游
-	// 400 unavailable / 403 RegionError 的实测结论（目录同步成功或 1h TTL 后
-	// 自动解除）——列出来的必须调得通，标记期内不进目录。
+	// 400 unavailable（1h）与 403 区域门「所有出口都不通」（10min，见
+	// zen_region.go）——目录同步成功或 TTL 到期自动解除；列出来的必须调得通，
+	// 标记期内不进目录。
 	depAliases := map[string]string{}
 	deadIDs := map[string]bool{}
 	now := time.Now().Unix()
@@ -3630,6 +3680,11 @@ func ZenModelList() []map[string]any {
 	}
 	for id, since := range ZenDeadModels {
 		if now-since <= int64(ZenDeadTTL/time.Second) {
+			deadIDs[id] = true
+		}
+	}
+	for id, since := range ZenRegionDeadModels {
+		if now-since <= int64(ZenRegionDeadTTL/time.Second) {
 			deadIDs[id] = true
 		}
 	}

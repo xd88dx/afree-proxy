@@ -164,6 +164,7 @@ func ZenMarkModelDead(id string) {
 }
 
 // ZenModelDead 模型是否仍在死亡 TTL 内（路由层据此跳过，不再白烧请求）。
+// 两张表都查：400 unavailable（1h）与 403 区域门短标死（10min）。
 // 过期条目就地删除并返回 false，无需等待目录同步。
 func ZenModelDead(id string) bool {
 	id = NormalizeZenModelID(id)
@@ -172,32 +173,39 @@ func ZenModelDead(id string) bool {
 	}
 	DepMu.Lock()
 	defer DepMu.Unlock()
-	since, ok := ZenDeadModels[id]
-	if !ok {
-		return false
+	if since, ok := ZenDeadModels[id]; ok {
+		if time.Now().Unix()-since > int64(ZenDeadTTL/time.Second) {
+			delete(ZenDeadModels, id)
+		} else {
+			return true
+		}
 	}
-	if time.Now().Unix()-since > int64(ZenDeadTTL/time.Second) {
-		delete(ZenDeadModels, id)
-		return false
+	if since, ok := ZenRegionDeadModels[id]; ok {
+		if time.Now().Unix()-since > int64(ZenRegionDeadTTL/time.Second) {
+			delete(ZenRegionDeadModels, id)
+		} else {
+			return true
+		}
 	}
-	return true
+	return false
 }
 
 // ZenClearDeadModels 目录同步成功后清空死亡标记（上游列表已刷新，
-// 之前的 400 可能只是目录滞后）。
+// 之前的 400/403 可能只是目录或线路滞后）。
 func ZenClearDeadModels() {
 	DepMu.Lock()
 	ZenDeadModels = map[string]int64{}
+	ZenRegionDeadModels = map[string]int64{}
 	DepMu.Unlock()
 }
 
-// ZenHandleDeprecatedModel 上游返回 410/400/403 后的弃用处理。返回 true 表示
+// ZenHandleDeprecatedModel 上游返回 410/400 后的弃用处理。返回 true 表示
 // 已完成迁移，调用方应就地重试（params["model"] 已改写为继任模型）。
 // pinned（面板探测）与已迁移过一次的请求不迁移——探测结论只属于这次点击，
 // 迁移标记防止别名链无限重试。400 "unavailable" 形态永远返回 false（只标记）。
-// 403 RegionError 同样只标记：2026-12-07 实证 tinsel-alpha-free 的区域门按
-// 出口 IP 判定（同一模型换出口即 200）——永久拉黑会错杀还能用的模型，降级为
-// 有界标死，目录同步/1h TTL 后自动复探。
+//
+// 403 RegionError 不在这里处理：它按出口 IP 判定（换出口即 200），归
+// zen_region.go 的出口级处置（短封出口→换出口→短标死兜底）。
 func ZenHandleDeprecatedModel(status int, body, modelID string, params map[string]any, pinned, alreadyRemapped bool) bool {
 	repl := ZenDeprecationFromError(status, body)
 	if status == http.StatusBadRequest {
@@ -208,15 +216,6 @@ func ZenHandleDeprecatedModel(status int, body, modelID string, params map[strin
 				ZenMarkModelDead(modelID)
 				log.Printf("zen model unavailable: %s marked dead until next catalog sync (upstream 400)", modelID)
 			}
-		}
-		return false
-	}
-	if status == http.StatusForbidden && IsRegionErrorBody(body) {
-		// 403 RegionError：区域门（按出口 IP/账号区域判定，模型本身可能经
-		// 其他出口可用）——有界标死，与 400 unavailable 同语义；本次请求照常失败。
-		if !pinned {
-			ZenMarkModelDead(modelID)
-			log.Printf("zen region gate: %s marked dead until next catalog sync (upstream 403 RegionError)", modelID)
 		}
 		return false
 	}
@@ -253,15 +252,17 @@ func IsRegionErrorBody(body string) bool {
 }
 
 // PruneZenDeadAndAliases 配置/目录变更后清理指向不存在模型的别名。
-// 死亡标记整体清空（调用点在同步成功后）。
+// 两张死标记表都按同一 valid 集清理（不存在的模型没有保留标记的意义）。
 func PruneZenDeadAndAliases(valid map[string]bool) {
 	DepMu.Lock()
 	defer DepMu.Unlock()
 	n := 0
-	for k := range ZenDeadModels {
-		if !valid[k] {
-			delete(ZenDeadModels, k)
-			n++
+	for _, table := range []map[string]int64{ZenDeadModels, ZenRegionDeadModels} {
+		for k := range table {
+			if !valid[k] {
+				delete(table, k)
+				n++
+			}
 		}
 	}
 	for k, e := range DepAliasesVar {

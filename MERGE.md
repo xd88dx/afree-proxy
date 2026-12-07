@@ -815,6 +815,25 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - OpenCode（`foxy1402/cline-proxy` 主线）：零新提交（同 Cline 节）；`zenAutoBanRegion` 永久拉黑机制按本次可用性审计证据**降级重构为引擎内有界标死**（tinsel-alpha-free 实证 RegionError 按出口 IP 判定、换出口即 200，永久拉黑会错杀可用模型）——afree 自有修正，非上游同步，详见 audit 报告与 `internal/zen/zen_deprecated.go`。
 - 副线（`jasonxu114514/opencode2api`）：基线 `fc7744a509` → `2e938ef0`（1 提交：#198 zen/Go 文档 URL 随上游迁移修正，纯文档）——**零吸纳**，基线推进。
 
+### 2026-12-07 勘误 — 副线升主观察面；403 区域门漏吸纳与「不可达分支」纠正
+
+- **触发**：主线 `foxy1402/cline-proxy` 自 2026-11-21 起停滞（最近复核 `ecee2d04` 零新增）。按用户指示，副线 `jasonxu114514/opencode2api` **升为主观察面**：不再只按提交区间差分，拿到 bug root cause 后必须按关注点重扫副线全树。
+- **勘误一（漏吸纳）**：副线 `internal/gateway/abuse.go` / `upstream.go` 的「免费层 IP 封锁按出口处理」逻辑自 **2026-10-20**（`3e831857`，`fa9a2557`/`0bb23c7a` 同日打磨，`14faec76` 2026-11-16 加固）即存在，早于本仓副线最早记录基线 `b296a61`（2026-11-05），因此**从未出现在任何一次区间差分里**。2026-12-07 的「零吸纳」只对 `fc7744a5 → 2e938ef0` 区间成立，不等于该上游没有相关实现；此前以「架构不同（匿名出口 vs key 绑定出口）」整体跳过，属方法缺口。
+- **勘误二（实现与陈述不符）**：本仓 2026-12-07 的 RegionError 改造（`ZenHandleDeprecatedModel` 403 分支 + `zen.go` 两处 `(403 && IsRegionErrorBody)` 条件）在真实请求路径上**不可达**——通用 403 会话分支先 return/continue；单测直接调用函数掩盖了这一点。当时「1h 有界标死」的陈述只对 400 unavailable 成立。
+- **本次吸纳（代码已落地）**：
+  - 分类：`IsRegionErrorBody` 前移到通用 403 之前，区域门不再铸会话（铸会话对出口问题无用）；
+  - 出口级处置：短冷却当前出口（zen 平台级 60s）+ 换绑定不同出口的 key 重试（有界，复用 `Max429KeySwitches`）；
+  - 短标死兜底：所有出口都不可用才标死 10 分钟（`ZenRegionDeadTTL`，目录同步清空），与 400 的 `ZenDeadTTL`（1h）分表；
+  - 死代码清理：删除两处不可达 403 条件与 `ZenHandleDeprecatedModel` 的 403 分支；测试改为覆盖真实决策函数（`handleZenRegionGate` / `PickZenKeyOtherExit`）。
+- **近期提交重审（2026-11-29 批次起，逐条）**：
+  - `fc7744a5` WARP 匿名代理回退（#196）：本仓出口=订阅池+exitpool，无 WARP，零吸纳（维持 2026-11-30 判定）；
+  - `fac8dd3d` 匿名流断连续传（#75）：本仓 zen 走缓冲流（写 200 前可重试），中途续传属特性级改动，记录为候选、本次不吸纳；
+  - `30d6c08a` 热重载轮转日志 sink（#116）：本仓 reqlog 已有轮转，零吸纳；
+  - `9b44a031` 冲突安全别名与模型回显（#125）：本仓 zen 别名是 410 继任表，afree 自定义别名另有 registry，问题域不同，零吸纳；
+  - `a0fbd6b6` / `a256090e`（#113 / #193）：per-key 直连路由与 IP 族，本仓出口绑定已 fail-closed，零吸纳（维持 2026-11-30 判定）；
+  - `2e938ef0`（#198）：纯文档，零吸纳。
+
+
 
 ### 2026-11-28 本地特性 — zen 对外前缀 `zen:` → `opcd:`（与 Cline 节 cline: 改名同批）
 

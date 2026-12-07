@@ -30,7 +30,7 @@
 
 - **cline**：`foxy1402/cline-proxy`（主线），`git merge --no-ff --no-commit <上游哈希>`。
 - **workbuddy**：`misakano7545/workbuddy2api-panel`（主线），`python scripts/sync_workbuddy.py`（三方 vendor 合并，基线 `scripts/workbuddy-vendor-baseline.json`；源工作树为 `D:\下载\Github\workbuddy2api-panel-misakano`，脚本以源树 HEAD 为上游）。vendor 树落点 `modules/workbuddy2api/internal/`（2026-11-17 起独立 module、import 零改写；主 module 经根门面 `afree_bridge.go` 消费）。
-- **opencode**：`foxy1402/cline-proxy`（主线，与 cline 同步一起）+ `jasonxu114514/opencode2api`（副线，只看更新、吸纳有价值逻辑，不 merge 不 vendor；2026-11-21 起主线停滞，副线为主观察面）。
+- **opencode**：`foxy1402/cline-proxy`（主线，与 cline 同步一起）+ `jasonxu114514/opencode2api`（副线，只看更新、吸纳有价值逻辑，不 merge 不 vendor；2026-11-21 起主线停滞，副线为**主观察面**）。副线同步纪律（2026-12-07 用户定）：①区间差分之外，拿到 bug root cause 必须按关注点重扫副线全树（只按提交区间扫会漏掉比基线更老的现成实现——`abuse.go` 出口级 403 处置自 2026-10-20 就在树上却从未进过 diff）；②「架构不同」不得作为整体跳过的理由，必须先判断原则是否可移植。
 - **traework（主线，2026-11-30 换线）**：`misakano7545/traework2api-panel`（Sliverkiss/traework2api 延续分支，wb 同族面板）——**vendor 克隆重建**（`scripts/vendor_misakano_panels.py` 整树拷贝到 `modules/traework2api/internal/` + 幂等注入：panel app.js fetch 基址、upstream discovery 钩子、pool 选号/新增身份钩子）。对外前缀 `twcn:`/`twgb:` → 引擎 `cn:`/`intl:`。旧线（XCool-603/trae2api、`tacn:`/`tagb:`、`modules/trae2api/`、`internal/trae/`）随 2026-11-30 平台下线全部移除，数据目录 `data/trae2api/` 直接删除。
 - **xhxwork（主线，2026-11-30 立线）**：`misakano7545/xiaohuanxiong2api-panel`（workbuddy2api 严格派生，只换上游适配层）——vendor 克隆重建（同 `scripts/vendor_misakano_panels.py`，池钩子注入）。对外前缀 `stxhx:` → 引擎 `cn:`。
 - **loomy（主线，2026-11-30 立线）**：`misakano7545/loomy2api-panel`（讯飞 Loomy 多账号网关，零第三方依赖，结构与 wb 族有差异）——vendor 克隆重建（同脚本，池钩子注入）。对外前缀 `loomy:`，模型名剥前缀后原样透传。
