@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-07T14:45:29Z",
+  "updated_at": "2026-12-07T15:42:49Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "9674057749556dd5c3eda1287fdb207988e3f7af58b0f8304a0fcfe4a6129c58",
-      "size": 389272,
-      "normalized_sha256": "9674057749556dd5c3eda1287fdb207988e3f7af58b0f8304a0fcfe4a6129c58"
+      "sha256": "ba307fd9858e0a1f3e597b27c3886cdd7d765fea46eea08ce5ccf59b627e2e58",
+      "size": 389247,
+      "normalized_sha256": "ba307fd9858e0a1f3e597b27c3886cdd7d765fea46eea08ce5ccf59b627e2e58"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -2821,18 +2821,18 @@
     },
     "internal/panel/html.go": {
       "role": "index",
-      "sha256": "c96fb614ff35d403874aac469ef650a196e937d3e262387b286eaf2bbd599e6b",
-      "size": 473570,
-      "normalized_sha256": "c96fb614ff35d403874aac469ef650a196e937d3e262387b286eaf2bbd599e6b",
-      "format_sha256": "c96fb614ff35d403874aac469ef650a196e937d3e262387b286eaf2bbd599e6b",
+      "sha256": "77e2fd022d5f2145378d1890da427b92f66415a7420afdcc9f690063befaa09d",
+      "size": 473836,
+      "normalized_sha256": "77e2fd022d5f2145378d1890da427b92f66415a7420afdcc9f690063befaa09d",
+      "format_sha256": "77e2fd022d5f2145378d1890da427b92f66415a7420afdcc9f690063befaa09d",
       "format_kind": "gofmt"
     },
     "internal/panel/i18n.go": {
       "role": "index",
-      "sha256": "971cfe7aa8ff1fd9cedb7ac433d5b4c25fde89861f57c8061eafbcb91a5c83b6",
-      "size": 122106,
-      "normalized_sha256": "971cfe7aa8ff1fd9cedb7ac433d5b4c25fde89861f57c8061eafbcb91a5c83b6",
-      "format_sha256": "971cfe7aa8ff1fd9cedb7ac433d5b4c25fde89861f57c8061eafbcb91a5c83b6",
+      "sha256": "b4223727106df07fd6f69a1fe8b76f3a3e58a06424b7b954a4f8988cc3126674",
+      "size": 122616,
+      "normalized_sha256": "b4223727106df07fd6f69a1fe8b76f3a3e58a06424b7b954a4f8988cc3126674",
+      "format_sha256": "b4223727106df07fd6f69a1fe8b76f3a3e58a06424b7b954a4f8988cc3126674",
       "format_kind": "gofmt"
     },
     "internal/panel/models_refresh.go": {
