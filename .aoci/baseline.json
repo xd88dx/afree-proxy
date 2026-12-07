@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-07T15:42:49Z",
+  "updated_at": "2026-12-07T16:10:41Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "ba307fd9858e0a1f3e597b27c3886cdd7d765fea46eea08ce5ccf59b627e2e58",
-      "size": 389247,
-      "normalized_sha256": "ba307fd9858e0a1f3e597b27c3886cdd7d765fea46eea08ce5ccf59b627e2e58"
+      "sha256": "cf912ffb47f7ef5db1a39fa30e5a49e6d3f2bd7f9d57fc3c89a49d859834632e",
+      "size": 389255,
+      "normalized_sha256": "cf912ffb47f7ef5db1a39fa30e5a49e6d3f2bd7f9d57fc3c89a49d859834632e"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -2821,10 +2821,10 @@
     },
     "internal/panel/html.go": {
       "role": "index",
-      "sha256": "77e2fd022d5f2145378d1890da427b92f66415a7420afdcc9f690063befaa09d",
-      "size": 473836,
-      "normalized_sha256": "77e2fd022d5f2145378d1890da427b92f66415a7420afdcc9f690063befaa09d",
-      "format_sha256": "77e2fd022d5f2145378d1890da427b92f66415a7420afdcc9f690063befaa09d",
+      "sha256": "848c3d700d8ab74b492e0f4856597aca146c47c43a8980365af040ef0acf9f33",
+      "size": 473840,
+      "normalized_sha256": "848c3d700d8ab74b492e0f4856597aca146c47c43a8980365af040ef0acf9f33",
+      "format_sha256": "848c3d700d8ab74b492e0f4856597aca146c47c43a8980365af040ef0acf9f33",
       "format_kind": "gofmt"
     },
     "internal/panel/i18n.go": {
