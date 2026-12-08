@@ -1,6 +1,7 @@
 package gwconfig
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,5 +87,99 @@ func TestCollectConfigManifestMissingPlatformDirsSkipped(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Fatalf("want only 1 entry, got %d: %+v", len(entries), entries)
+	}
+}
+
+func resetManifestBaseline(t *testing.T) {
+	t.Helper()
+	ManifestMu.Lock()
+	ManifestLastBody = ""
+	ManifestMu.Unlock()
+	t.Cleanup(func() {
+		ManifestMu.Lock()
+		ManifestLastBody = ""
+		ManifestMu.Unlock()
+	})
+}
+
+func readManifestFile(t *testing.T, path string) ConfigManifestFile {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	var out ConfigManifestFile
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	return out
+}
+
+// 进程重启后 ManifestLastBody 为空，但现有 manifest 的 entries 未变：不得重写
+// updatedAt（外部按文件/watch 判断配置变化时，重启不能算配置变更）。
+func TestRebuildConfigManifestKeepsUpdatedAtAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	resetManifestBaseline(t)
+	cfg := filepath.Join(dir, "zen-config.json")
+	if err := os.WriteFile(cfg, []byte(`{"a":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := ConfigManifestFile{
+		UpdatedAt: "2020-01-01T00:00:00Z",
+		Entries:   CollectConfigManifestEntries(),
+	}
+	raw, err := json.MarshalIndent(old, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ConfigManifestPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	RebuildConfigManifest()
+
+	got := readManifestFile(t, ConfigManifestPath())
+	if got.UpdatedAt != old.UpdatedAt {
+		t.Fatalf("restart rewrote updatedAt: got %q want %q", got.UpdatedAt, old.UpdatedAt)
+	}
+}
+
+// 基线回填后配置真变了仍必须写盘：updatedAt 与对应条目哈希都要更新。
+func TestRebuildConfigManifestWritesWhenEntriesChange(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	resetManifestBaseline(t)
+	cfg := filepath.Join(dir, "zen-config.json")
+	if err := os.WriteFile(cfg, []byte(`{"a":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := ConfigManifestFile{
+		UpdatedAt: "2020-01-01T00:00:00Z",
+		Entries:   CollectConfigManifestEntries(),
+	}
+	raw, err := json.MarshalIndent(old, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ConfigManifestPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	RebuildConfigManifest() // 先回填基线，确认无变化不写
+	if got := readManifestFile(t, ConfigManifestPath()); got.UpdatedAt != old.UpdatedAt {
+		t.Fatalf("unchanged rebuild rewrote updatedAt: got %q", got.UpdatedAt)
+	}
+
+	if err := os.WriteFile(cfg, []byte(`{"a":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	RebuildConfigManifest()
+
+	got := readManifestFile(t, ConfigManifestPath())
+	if got.UpdatedAt == old.UpdatedAt {
+		t.Fatal("changed entries did not update updatedAt")
+	}
+	if len(got.Entries) != 1 || got.Entries[0].SHA256 == old.Entries[0].SHA256 {
+		t.Fatalf("changed file hash not refreshed: %+v", got.Entries)
 	}
 }

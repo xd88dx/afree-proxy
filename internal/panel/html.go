@@ -6652,6 +6652,8 @@ function currentOtherPlatform() {
 }
 
 async function loadOtherConfig() {
+  // 绑定列同样依赖代理池缓存；首屏不先拉会让已绑定代理误判不在池。
+  await loadProxyListCache();
   let d;
   try { d = await api('GET', '/other/config'); }
   catch (e) { d = { data: { platforms: [], useProxies: null } }; }
@@ -7354,6 +7356,9 @@ function mkAccountsUrl(p) { return MK_PLATFORMS[p].api + '/accounts'; }
 // loadMisakanoAccounts 拉账号列表并渲染（切 tab 时调用）。
 async function loadMisakanoAccounts(p) {
   const cfg = MK_PLATFORMS[p];
+  // 绑定列依赖代理池缓存与 backupProxyEnabled；首屏不先拉缓存时，
+  // 已绑定代理会被误判为“不在池”并隐藏备用槽（切到代理池页再回来才恢复）。
+  await loadProxyListCache();
   let d;
   try { d = await api('GET', mkAccountsUrl(p)); }
   catch (e) {
@@ -8152,6 +8157,8 @@ let freepiEditSnapshot = null;
 let freepiEditCred = { revealed: false, plain: '' };
 
 async function loadFreepiConfig() {
+  // 绑定列同样依赖代理池缓存；首屏不先拉会让已绑定代理误判不在池。
+  await loadProxyListCache();
   let d;
   try { d = await api('GET', '/freepi/config'); }
   catch (e) { d = { data: {} }; }

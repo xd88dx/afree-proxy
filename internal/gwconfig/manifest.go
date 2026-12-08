@@ -33,7 +33,8 @@ import (
 // 状态态文件（*-state.json 等）不进清单——它们随请求高频变化，不属监测对象。
 //
 // 零噪声保证：与上次 entries 对比无变化时不写盘（连 updatedAt 都保持不变），
-// 所以对 manifest 本身做 watch/hash 不会收到任何非配置变化的假信号。
+// 进程重启时也会先读回现有 manifest 的 entries 作为基线，不会因内存态清空
+// 而误写一次；所以对 manifest 本身做 watch/hash 不会收到非配置变化的假信号。
 //
 // 重建：后台 10s 轮询（配置文件总量通常 < 百 KB，sha256 开销可忽略），无需
 // 在各域保存路径上挂钩子——轮询天然覆盖所有写点，漏接不可能发生。
@@ -59,7 +60,7 @@ func ConfigManifestPath() string { return kit.ResolveDataPath("config-manifest.j
 
 var (
 	ManifestMu       sync.Mutex
-	ManifestLastBody string // 上次写盘的 entries 序列化体（判变化；空 = 尚未建过）
+	ManifestLastBody string // 上次写盘的 entries 序列化体（判变化；空 = 尚未回填/建过）
 )
 
 // CollectConfigManifestEntries 收集全部配置态文件的指纹，按路径排序（稳定
@@ -127,8 +128,38 @@ func CollectConfigManifestEntries() []ConfigManifestEntry {
 	return out
 }
 
+// seedManifestBaseline 用现有 config-manifest.json 的 entries 回填
+// ManifestLastBody，避免进程重启后把同一份配置误判为变化、重写 updatedAt。
+// 文件缺失/损坏时保持空串，由首轮重建正常写盘。
+func seedManifestBaseline() {
+	ManifestMu.Lock()
+	seeded := ManifestLastBody != ""
+	ManifestMu.Unlock()
+	if seeded {
+		return
+	}
+	raw, err := os.ReadFile(ConfigManifestPath())
+	if err != nil {
+		return
+	}
+	var prev ConfigManifestFile
+	if err := json.Unmarshal(raw, &prev); err != nil {
+		return
+	}
+	body, err := json.Marshal(prev.Entries)
+	if err != nil {
+		return
+	}
+	ManifestMu.Lock()
+	if ManifestLastBody == "" {
+		ManifestLastBody = string(body)
+	}
+	ManifestMu.Unlock()
+}
+
 // RebuildConfigManifest 重建清单并在配置态有变化时写盘。并发安全。
 func RebuildConfigManifest() {
+	seedManifestBaseline()
 	entries := CollectConfigManifestEntries()
 	body, err := json.Marshal(entries)
 	if err != nil {
@@ -154,7 +185,7 @@ func RebuildConfigManifest() {
 }
 
 // StartConfigManifestWatcher 启动清单重建循环（StartProxy 启动序列调用）。
-// 首轮立即建一次（外部脚本从进程启动起就有完整清单可读）并留一行观测日志。
+// 首轮先以现有 manifest 为基线（缺失/变化才写盘），并留一行观测日志。
 func StartConfigManifestWatcher() {
 	go func() {
 		RebuildConfigManifest()

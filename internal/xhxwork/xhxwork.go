@@ -506,6 +506,12 @@ func (s *Subsystem) AdminHandler() http.HandlerFunc {
 		// 「空密钥 = 仅本机」闸在此冗余；容器网络下真实 RemoteAddr 是
 		// Docker 网桥地址（非环回），统一补环回地址让该闸按本机语义放行。
 		r2.RemoteAddr = "127.0.0.1:0"
+		// 公网反代会带 X-Forwarded-For；vendor 的「空密钥只信本机」会因此
+		// 判成非本机并 401。afree 的 /admin 会话门禁已在外层完成，这里剥掉
+		// 转发头后再交给 vendor，避免 Test 等源面板 API 在公网失效。
+		r2.Header.Del("X-Forwarded-For")
+		r2.Header.Del("X-Real-Ip")
+		r2.Header.Del("Forwarded")
 		h(rw, r2)
 	}
 }
