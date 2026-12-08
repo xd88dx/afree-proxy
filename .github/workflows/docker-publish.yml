@@ -55,8 +55,16 @@ jobs:
       # seed 必须写成 -shuffle=<n>：go 没有 -shuffle.seed 这个 flag，传了会让
       # test 二进制直接 "flag provided but not defined" 退出（2026-11-08 踩过）。
       # 固定 seed 让失败可复现。
+      #
+      # 只对主仓库 shuffle：四个 vendor 子 module 的上游测试自身带顺序依赖
+      # （2026-12-09 实测 seed=1：traework/internal/server 的
+      # TestApplyRuntimeSwapsAPIKey 在空模型缓存下走 fetch，Config 未给
+      # Upstream → nil 解引用 panic；TestChatStreamRotatesOnFirstFrameError
+      # 依赖前序测试留下的缓存状态）。vendor 树的行为覆盖由下面的 -race 步骤
+      # 承担（本地全量 -race 通过）；对 vendor 换序检查比上游更严，会把上游
+      # 测试自身的缺陷算成我们的红灯。
       - name: Test (shuffled)
-        run: go test ./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/... -count=1 -shuffle=1
+        run: go test ./... -count=1 -shuffle=1
 
       # -race：本仓库大量使用包级可变状态，而默认测试只覆盖串行路径。
       # Linux runner 有 cgo，可以跑；这是唯一能自动发现未加锁访问的关卡。

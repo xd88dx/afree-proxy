@@ -55,6 +55,8 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ### 2026-12-09 — 57eb6d9 → 64de0c0（113 提交，含 leonsong09 fork 合并 96 提交；vendor 整树重建 + 锚点适配）
 
+- CI 口径（2026-12-09 补）：`.github/workflows/docker-publish.yml` 的 shuffled 步骤收窄到主仓库 `./...`。原因：本树 vendor 的上游测试自身带顺序依赖（seed=1 实测 `TestApplyRuntimeSwapsAPIKey` 空缓存+无 Upstream 时 nil 解引用 panic；`TestChatStreamRotatesOnFirstFrameError` 依赖前序测试的缓存状态）。vendor 行为覆盖仍由 -race 步骤承担（本地全量 -race 绿）。
+
 - 上游 `misakano7545/traework2api-panel`：源树 ff 至 `64de0c0`（2026-12-08 上游把 leonsong09 fork 的 main 合入，逐能力核过）。
 - 方式：vendor 克隆重建（`scripts/vendor_misakano_panels.py traework2api`），253 文件。
 - **吸收项（全部上游能力）**：
