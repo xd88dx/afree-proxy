@@ -198,7 +198,6 @@ process.stdout.write(JSON.stringify({
   realBalanceErr: ctx.logLevel('panel: task auto uid=x status=done claim_error="" balance_error="timeout"'),
   chineseFail: ctx.logLevel('panel: disable uid=x（人工禁用）失败'),
   warn: ctx.logLevel('pool: uid=x 冷却中'),
-  truncRow: ctx.logLevel('[req] cn:glm-5.3-flash stream acct=u1(9476b8ad) finish=stop tok=1+2 credit=0.06 tools=0 total=4.1s | out=truncated | try=1 | credit=- |'),
   plain: ctx.logLevel('panel: task auto uid=x status=done'),
 }));`
 	f, err := os.CreateTemp(t.TempDir(), "log-level-*.cjs")
@@ -213,7 +212,7 @@ process.stdout.write(JSON.stringify({
 	if err != nil {
 		t.Fatalf("log level node test failed: %v\n%s", err, out)
 	}
-	const want = `{"okTask":"","twoEmpty":"","realFail":" e","realBalanceErr":" e","chineseFail":" e","warn":" w","truncRow":" w","plain":""}`
+	const want = `{"okTask":"","twoEmpty":"","realFail":" e","realBalanceErr":" e","chineseFail":" e","warn":" w","plain":""}`
 	if strings.TrimSpace(string(out)) != want {
 		t.Fatalf("log level=%s want %s", out, want)
 	}
@@ -420,6 +419,7 @@ if ([escStart, escEnd, start, end].some(v => v < 0)) throw new Error('error summ
 const els = {};
 const store = { 'wb2api.errReadAt': '1700000000' };
 const ctx = { String, Math, localStorage: { getItem: k => (k in store ? store[k] : null) },
+  remarkLabel: s => s,
   $: id => (els[id] = els[id] || { innerHTML: '', textContent: '' }) };
 vm.createContext(ctx);
 vm.runInContext("'use strict';\n" + src.slice(escStart, escEnd) + src.slice(start, end) +
@@ -473,9 +473,9 @@ const fmtEnd = src.indexOf('function usStat(');
 const reqStart = src.indexOf('function requestLogText');
 const reqEnd = src.indexOf('function fmtBytes');
 if ([escStart, escEnd, fmtStart, fmtEnd, reqStart, reqEnd].some(v => v < 0)) throw new Error('request log helpers not found');
-const ctx = { Date, Number, String, Math, RegExp, isNaN };
+const ctx = { Date, Number, String, Math, RegExp, isNaN, remarkLabel: s => (s || '—') };
 vm.createContext(ctx);
-vm.runInContext("'use strict';\n" + 
+vm.runInContext("'use strict';\n" +
   src.slice(escStart, escEnd) + src.slice(fmtStart, fmtEnd) + src.slice(reqStart, reqEnd) +
   '\nthis.requestLogText=requestLogText;',
   ctx
@@ -562,9 +562,51 @@ process.stdout.write(JSON.stringify({ csv: ctx.reqCsvText(rows).replace(/\uFEFF/
 }
 
 // 积分历史区块：变动列 +N / −N（U+2212）、余额千分位、空列表提示。
-// 积分历史区块测试已随面板移除（2026-12-06 用户决策）：credit helpers 从
-// app.js 删除，负向守卫见 credit_frontend_adversarial_test.go
-// TestBndCreditFrontendRemoved——helpers 回潮即红灯。
+func TestAppJSCreditHistoryFormatting(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; credit history formatting test skipped")
+	}
+	script := `const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const start = src.indexOf('function creditNum');
+const end = src.indexOf('function renderCreditHistory');
+if (start < 0 || end < 0) throw new Error('credit history helpers not found');
+const ctx = { Date, Number, String, Math, RegExp, isNaN };
+vm.createContext(ctx);
+vm.runInContext("'use strict';\n" + 
+  src.slice(start, end) +
+  '\nthis.creditEntryText=creditEntryText;this.creditHistoryNote=creditHistoryNote;',
+  ctx
+);
+const time = new Date(2026, 8, 28, 14, 5, 6).toISOString();
+process.stdout.write(JSON.stringify({
+  gain: ctx.creditEntryText({ time, uid: '89374120', account: '小明', delta: 100, before: 1300, after: 1400 }),
+  loss: ctx.creditEntryText({ time, uid: '89374120', account: '', delta: -30, before: 1400, after: 1370 }),
+  note: ctx.creditHistoryNote([{ delta: 1300 }, { delta: -60 }]),
+  empty: ctx.creditHistoryNote([]),
+}));`
+	f, err := os.CreateTemp(t.TempDir(), "credit-history-format-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	out, err := exec.Command(node, f.Name(), "app.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("credit history formatting node test failed: %v\n%s", err, out)
+	}
+	gain := "14:05:06 | 小明 | +100 | 1,400 | 余额 1,300 → 1,400"
+	loss := "14:05:06 | 89374120 | −30 | 1,370 | 余额 1,400 → 1,370"
+	want := `{"gain":` + strconv.Quote(gain) + `,"loss":` + strconv.Quote(loss) +
+		`,"note":"2 条 · 净 +1,240","empty":"暂无积分变动记录"}`
+	if strings.TrimSpace(string(out)) != want {
+		t.Fatalf("credit history formatting=%s want %s", out, want)
+	}
+}
 
 // 请求记录筛选：IP / UA / 模型 / 账号 / 请求 ID 的包含匹配（空格分词 AND）+ 结果精确匹配。
 func TestAppJSRequestMatch(t *testing.T) {
@@ -823,8 +865,82 @@ process.stdout.write(JSON.stringify({
 	}
 }
 
-// TestAppJSDailyBarsTitlePerBar 已随余额趋势/每日变化区块移除（2026-12-06 用户决策），
-// 负向守卫见 credit_frontend_adversarial_test.go TestBndCreditFrontendRemoved。
+// 「每日变化」柱状图：每根柱子必须自带 <title> 子节点。
+// 挂在 <svg> 根下（兄弟节点）时浏览器把它当整图说明，所有柱子共用第一条 ——
+// 表现是「悬停任意柱子永远是同一行」（issue #289）。故断言标题数 == 柱子数、
+// 互不相同、且全部出现在 <rect> 开闭标签之间。
+func TestAppJSDailyBarsTitlePerBar(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; daily bars test skipped")
+	}
+	script := `const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const escStart = src.indexOf('function esc(');
+const escEnd = src.indexOf('function ago(');
+const deadStart = src.indexOf('function bhIsDead(');
+const deadEnd = src.indexOf('function disabledAge(');
+const mwStart = src.indexOf('function measureWidth(');
+const mwEnd = src.indexOf('function lineWidthFor(');
+const numStart = src.indexOf('function fmtNum(');
+const numEnd = src.indexOf('function fmtTokens(');
+const start = src.indexOf('function renderDailyBars(');
+const end = src.indexOf('function dayChangeOf(');
+if ([escStart, escEnd, deadStart, deadEnd, mwStart, mwEnd, numStart, numEnd, start, end].some(v => v < 0)) {
+  throw new Error('daily bars helpers not found');
+}
+const host = { innerHTML: '', clientWidth: 760 };
+const legendHost = { innerHTML: '' };
+const ctx = {
+  Date, Number, String, Math, RegExp, isNaN, Set, Map, Array, Object, Infinity, JSON,
+  CHART_FALLBACK_W: 760,
+  BH_COLORS: ['#111', '#222', '#333'],
+  overviewData: { accounts: [] },
+  remarkName: (uid, html) => html,
+  remarkText: (uid, name) => name,
+  getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0' }),
+  document: { getElementById: id => (id === 'bhDailyLegend' ? legendHost : host) },
+  $: id => (id === 'bhDailyLegend' ? legendHost : host),
+};
+vm.createContext(ctx);
+vm.runInContext("'use strict';\n" + src.slice(escStart, escEnd) + src.slice(deadStart, deadEnd) +
+  src.slice(mwStart, mwEnd) + src.slice(numStart, numEnd) + src.slice(start, end) +
+  '\nthis.renderDailyBars=renderDailyBars;', ctx);
+ctx.renderDailyBars([
+  { uid: 'a', name: 'A', daily: [{ day: '2026-11-16', change: -455, full: false }, { day: '2026-11-17', change: 0, full: true }] },
+  { uid: 'b', name: 'B', daily: [{ day: '2026-11-16', change: 120, full: true }, { day: '2026-11-17', change: -30, full: true }] },
+]);
+const svg = host.innerHTML;
+const titles = [...svg.matchAll(/<title>([\s\S]*?)<\/title>/g)].map(m => m[1]);
+process.stdout.write(JSON.stringify({
+  barCount: (svg.match(/<rect/g) || []).length,
+  closedRects: (svg.match(/<\/rect>/g) || []).length,
+  titleCount: titles.length,
+  uniqueTitles: new Set(titles).size,
+  aTitles: titles.filter(x => x.startsWith('A ')).length,
+  bTitles: titles.filter(x => x.startsWith('B ')).length,
+  incompleteWarn: titles.filter(x => x.includes('采样不完整')).length,
+}));`
+	f, err := os.CreateTemp(t.TempDir(), "daily-bars-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	out, err := exec.Command(node, f.Name(), "app.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("daily bars node test failed: %v\n%s", err, out)
+	}
+	// 4 根柱（含 A 的零值底痕）各一条自己的标题；不完整日只有 A/11-16 那一条带警告。
+	const want = `{"barCount":4,"closedRects":4,"titleCount":4,"uniqueTitles":4,` +
+		`"aTitles":2,"bTitles":2,"incompleteWarn":1}`
+	if strings.TrimSpace(string(out)) != want {
+		t.Fatalf("daily bars=%s\nwant %s", out, want)
+	}
+}
 
 // 时间范围控件：预设 → 查询参数的映射。要点：
 //   - 「今天」必须发浏览器本地时区的 00:00（服务端时区未必一致），且不带 to；
@@ -1035,6 +1151,8 @@ const ctx = {
   $: () => host,
   esc: s => String(s),
   fmtTok: n => String(n),
+  remarkName: (uid, html) => html,
+  remarkText: (uid, name) => name,
 };
 vm.createContext(ctx);
 vm.runInContext("'use strict';\n" + src.slice(start, end) +
@@ -1289,7 +1407,7 @@ const el = k => (els[k] = els[k] || { textContent: '', value: '', innerHTML: '',
 const stubs = {
   document: { activeElement: null },
   lastAccountsList: [], accRealmFilter: 'all',
-  accGroupFilter: '', lastVisibleAccounts: [], syncGroupFilter: () => {},
+  accGroupFilter: '', lastVisibleAccounts: [], syncGroupFilter: () => {}, syncStateFilter: () => {}, ACC_STATES: [], accStateFilter: '',
   esc: x => String(x == null ? '' : x),
   remarkName: (uid, name) => name,
   rateLimitRowsHtml: () => '',
@@ -1376,6 +1494,91 @@ console.log('OK');`
 }
 
 // TestAppJSLogsMergedTabsAndCsvWiring 钉住运行日志三页签合并、旧 #events 重定向、CSV 导出绑定与折叠区块。
+func TestAppJSLogsMergedTabsAndCsvWiring(t *testing.T) {
+	htmlBytes, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(htmlBytes)
+	for _, forbidden := range []string{`id="view-events"`, `href="#events"`, `<details class="box exp-box" open`, `id="creditHistDetails" open`} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("index.html 不应包含 %q", forbidden)
+		}
+	}
+	for _, required := range []string{
+		`class="hero-grid"`,
+		`<details class="box exp-box">`,
+		`id="logTabs"`,
+		`data-ltab="events"`,
+		`data-ltab="errors"`,
+		`data-ltab="sys"`,
+		`id="errTabBadge"`,
+		`id="btnReqCsv"`,
+		`<details class="box credit-hist-box" id="creditHistDetails">`,
+	} {
+		if !strings.Contains(html, required) {
+			t.Errorf("index.html 缺少 %q", required)
+		}
+	}
+
+	appBytes, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := string(appBytes)
+	if strings.Contains(app, "checkAuthGate") {
+		t.Error("app.js 不应保留冗余的 checkAuthGate")
+	}
+	if !strings.Contains(app, "if (v === 'events') {\n    v = 'logs';") {
+		t.Error("go() 应将旧路由 #events 重定向到 logs")
+	}
+	if !strings.Contains(app, "reqCsvText(eventRows)") {
+		t.Error("#btnReqCsv 应通过 reqCsvText(eventRows) 导出过滤后的请求事件")
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; renderEventTable empty-filter check skipped")
+	}
+	script := `const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const s = src.indexOf('function renderEventTable() {');
+const e = src.indexOf('function eventEffortPill(');
+assert.ok(s >= 0 && e > s, 'renderEventTable block not found');
+const els = {
+  eventTableBody: { innerHTML: '' },
+  eventBadge: { textContent: '' },
+  eventFilterModel: { value: 'missing-model' },
+  eventFilterAccount: { value: '' },
+  eventFilterStatus: { value: '' },
+};
+const ctx = {
+  $: id => els[id] || null,
+  setHTML: (node, html) => { node.innerHTML = html; },
+  remarkLabel: s => s,
+  rawEventsData: [{ id: 'ev1', model: 'gpt-4o', account: 'a1', status: 200, ok: true, time: '2026-12-05T12:00:00Z' }],
+  eventRows: [{ id: 'stale-row' }],
+  reqFilter: { q: '' },
+  reqMatch: () => true,
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(s, e) + '\nthis.renderEventTable = renderEventTable;', ctx);
+ctx.renderEventTable();
+assert.equal(ctx.eventRows.length, 0, 'renderEventTable must clear eventRows when filtered list is empty');
+assert.equal(els.eventBadge.textContent, '共 0 条事件');
+console.log('OK');`
+	f, err := os.CreateTemp(t.TempDir(), "evcsv-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if out, err := exec.Command(node, f.Name(), "app.js").CombinedOutput(); err != nil {
+		t.Fatalf("renderEventTable empty-filter test failed: %v\n%s", err, out)
+	}
+}
 
 // TestAppJSIdsExistInHTML 钉住「app.js 里 $('id') 引用的字面 id 必须在 index.html 里存在」。
 // 为什么需要：元素缺失时 $('x').innerHTML = ... 抛 TypeError，而 loadLogs 这类函数把它吞在
@@ -1813,6 +2016,8 @@ const ctx = {
     querySelector: () => null,   // 无按钮桩 → applyRestToggle 取不到按钮直接返回
   }),
   esc: s => String(s == null ? '' : s),
+  remarkName: (uid, html) => html,
+  remarkText: (uid, name) => name,
   fmtTok: v => String(v == null ? 0 : v),
   pkExpiryDateTime: ms => new Date(ms).toISOString(),   // 只取前 10 位，时区口径由真函数负责
 };
@@ -1878,9 +2083,8 @@ process.stdout.write(JSON.stringify({
 	}
 }
 
-// 账号备注：键取 uid 前 8 位（与 renderUsageDim 账号维度、积分扣除表的 uid 前缀同源，
-// 三个表格因此能直接 join）；有备注时备注当主标识、原昵称作浅色虚体跟随；备注来自本机
-// 输入，必须转义后才能拼进 innerHTML。
+// 账号备注：值来自服务端 overviewData.accounts[].remark（完整 uid）；有备注时备注当
+// 主标识、原昵称作浅色虚体跟随；备注是用户输入，必须转义后才能拼进 innerHTML。
 func TestAppJSRemarkName(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -1891,26 +2095,37 @@ const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const escStart = src.indexOf('function esc(');
 const escEnd = src.indexOf('function ago(');
-const start = src.indexOf('function remarkKey(');
-const end = src.indexOf('function storeRemarks(');
+const start = src.indexOf('// 备注值取自服务端');
+const end = src.indexOf('/* 旧版本机备注迁移');
 if (escStart < 0 || escEnd < 0) throw new Error('esc helpers not found');
 if (start < 0 || end < 0) throw new Error('remark helpers not found');
 const ctx = { String, RegExp, Number };
 vm.createContext(ctx);
-vm.runInContext("'use strict';\n" + 
+vm.runInContext("'use strict';\n" +
   src.slice(escStart, escEnd) + src.slice(start, end) +
-  '\nconst REM = {abcdef12: "JTOL", deadbeef: "<b>x</b>"};' +
-  '\nfunction remarksAll() { return REM; }' +
-  '\nthis.remarkKey=remarkKey; this.remarkName=remarkName;',
+  '\nconst overviewData = { accounts: [ ' +
+  '{ uid: "abcdef1234567890", nickname: "张三", remark: "JTOL" }, ' +
+  '{ uid: "deadbeef00001111", remark: "<b>x</b>" }, ' +
+  '{ uid: "cafe000000000001", remark: "撞车A" }, ' +
+  '{ uid: "cafe000000000002", remark: "撞车B" } ] };' +
+  '\nthis.remarkName=remarkName; this.remarkText=remarkText; this.remarkLabel=remarkLabel; this.remarkSysLog=remarkSysLog;',
   ctx
 );
 process.stdout.write(JSON.stringify({
-  key: ctx.remarkKey('ABCDEF1234567890'),
-  short: ctx.remarkKey('abc'),
-  empty: ctx.remarkKey(null),
-  remarked: ctx.remarkName('abcdef12', '张三'),
-  plain: ctx.remarkName('zzzzzzzz', '张三'),
-  escaped: ctx.remarkName('deadbeef', 'n'),
+  remarked: ctx.remarkName('abcdef1234567890', '张三'),
+  byFullUID: ctx.remarkName('deadbeef00001111', 'n'),
+  plain: ctx.remarkName('zzzzzzzzzzzzzzzz', '张三'),
+  empty: ctx.remarkName(null, 'x'),
+  escaped: ctx.remarkName('deadbeef00001111', 'n'),
+  textRemarked: ctx.remarkText('abcdef1234567890', '张三'),
+  textPlain: ctx.remarkText('zzzzzzzzzzzzzzzz', '张三'),
+  labelUnique: ctx.remarkLabel('张三(abcdef12)'),
+  labelShown: ctx.remarkLabel('张三(abcdef12)', '张三'),
+  labelCollision: ctx.remarkLabel('撞车(cafe0000)'),
+  labelMissing: ctx.remarkLabel('路人(99999999)'),
+  labelNoParen: ctx.remarkLabel('—'),
+  sysLogHit: ctx.remarkSysLog('WARN: chat acct=张三(abcdef12) 429'),
+  sysLogOther: ctx.remarkSysLog('WARN: chat acct=路人(99999999) 429'),
 }));`
 	f, err := os.CreateTemp(t.TempDir(), "remark-name-*.cjs")
 	if err != nil {
@@ -1924,16 +2139,19 @@ process.stdout.write(JSON.stringify({
 	if err != nil {
 		t.Fatalf("remark name node test failed: %v\n%s", err, out)
 	}
-	const want = `{"key":"ABCDEF12","short":"abc","empty":"","remarked":"JTOL<span class=\"rm-ghost\">张三</span>","plain":"张三","escaped":"&lt;b&gt;x&lt;/b&gt;<span class=\"rm-ghost\">n</span>"}`
+	const want = `{"remarked":"JTOL<span class=\"rm-ghost\">张三</span>","byFullUID":"&lt;b&gt;x&lt;/b&gt;<span class=\"rm-ghost\">n</span>","plain":"张三","empty":"x","escaped":"&lt;b&gt;x&lt;/b&gt;<span class=\"rm-ghost\">n</span>",` +
+		`"textRemarked":"JTOL 张三","textPlain":"张三",` +
+		`"labelUnique":"JTOL 张三(abcdef12)","labelShown":"JTOL 张三",` +
+		`"labelCollision":"撞车(cafe0000)","labelMissing":"路人(99999999)","labelNoParen":"—",` +
+		`"sysLogHit":"WARN: chat acct=JTOL 张三(abcdef12) 429",` +
+		`"sysLogOther":"WARN: chat acct=路人(99999999) 429"}`
 	if strings.TrimSpace(string(out)) != want {
 		t.Fatalf("remark name=%s\nwant %s", strings.TrimSpace(string(out)), want)
 	}
 }
 
-// 备注与折叠的接线齐备性：少一个 id 或漏一个 localStorage 键，表现为「按钮点了没反应」，
+// 备注与分组的接线齐备性：少一个 id 或一条接口接线，表现为「按钮点了没反应 / 保存不上」，
 // 而 Go 编译、JS 语法检查、顶层冒烟都发现不了（脚本能正常跑，只是挂不上）。
-// 本仓只取了 PR #178 的备注部分（积分到期折叠未移植：到期提醒已重做为图表式），
-// 故这里只查备注相关 id / 键 / 函数。
 func TestPanelRemarkWiring(t *testing.T) {
 	html, err := os.ReadFile("index.html")
 	if err != nil {
@@ -1952,20 +2170,22 @@ func TestPanelRemarkWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
+		// 旧版本机备注只用于「上传」迁移，不再作为展示真值。
 		"LS_REMARKS = 'wb2api.remarks.v1'",
-		"function remarkKey(",
 		"function remarkName(",
-		"function storeRemarks(",
-		// 行内「备注」按钮 + 分发 + 单账号过滤 + 合并保存：少任一处，行内按钮点了没反应
-		// 或保存后别的号备注被清空，而 Go 编译与 JS 语法检查都发现不了。
+		"function remarkMigrateMap(",
+		// 行内「备注」按钮 + 分发 + 单账号过滤 + 只提交改动行：
+		// 少任一处，行内按钮点了没反应或保存后改不动。
 		`data-a="remark"`,
 		"if (a === 'remark') { openRemarks(u); return; }",
-		"rows = rows.filter(r => r.key === k);",
-		"const map = Object.assign({}, remarksAll());",
-		// 分组（issue #159）：编辑器里的分组输入 + 只提交改动行的 POST 接线。
-		// 少任一处，分组填了保存不上而界面显示成功（备注是本机的，不会跟着报错）。
+		"rows = rows.filter(r => r.uid === onlyUID);",
+		// 备注与分组都打服务端接口，按完整 uid 存。
 		`data-guid="`,
-		`'/group', { method: 'POST', body: JSON.stringify({ group }) }`,
+		`'/' + kind, { method: 'POST', body: JSON.stringify(body) }`,
+		`changed.push([uid, 'remark', { remark: v }]);`,
+		`changed.push([uid, 'group', { group: v }]);`,
+		// 服务端清空全部备注前必须先列出对象并确认，不能静默清空。
+		"const rows = ((overviewData && overviewData.accounts) || []).filter(s => s.uid && s.remark);",
 	} {
 		if !bytes.Contains(js, []byte(want)) {
 			t.Fatalf("app.js 缺少 %s", want)
@@ -2155,6 +2375,8 @@ const ctx = {
   expBody: { innerHTML: '', querySelector: () => null }, expNote: { textContent: '' },
   expTotalBody: { innerHTML: '' }, expTotalNote: { textContent: '' },
   esc: s => String(s), fmtTok: n => String(n),
+  remarkName: (uid, html) => html,
+  remarkText: (uid, name) => name,
   pkExpiryDateTime: ms => new Date(ms).toISOString(),
 };
 ctx.$ = id => ctx[id];
@@ -2420,8 +2642,88 @@ func TestAppJSAllCalledFunctionsDefined(t *testing.T) {
 	}
 }
 
-// TestAppJSBalanceWindowFilterWired 已随余额趋势/每日变化区块移除（2026-12-06 用户决策），
-// 负向守卫见 credit_frontend_adversarial_test.go TestBndCreditFrontendRemoved。
+// TestAppJSBalanceWindowFilterWired 钉住「余额趋势」的窗口选择器与刷新按钮**真的接了事件**。
+//
+// 为什么需要（issue #186）：这两个控件在 index.html 里一直都在，loadBalance 也会读
+// `#bhWindow.value`，但没人给它们绑事件——只有切视图才会重跑一次。用户改窗口、点刷新
+// 全都没反应，看起来就是「时间筛选器失效」。
+//
+// 判据是行为而非字面：在 node + DOM 桩里调用绑上去的处理函数，看它有没有按当前窗口值
+// 去取数据，而不是 grep 源码里有没有那两行。
+func TestAppJSBalanceWindowFilterWired(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; balance filter wiring test skipped")
+	}
+	harness := `const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const inert = new Proxy(function () {}, {
+  get(t, k) { if (k === Symbol.toPrimitive) return () => ''; return inert; },
+  set() { return true; }, apply() { return inert; }, construct() { return inert; }, has() { return true; },
+});
+// 只有这两个控件给真对象：要读回 app.js 绑上去的 onchange/onclick 并调用它们。
+const els = {};
+function el(id) {
+  if (!els[id]) els[id] = { id, value: '', innerHTML: '', textContent: '', style: {}, className: '', setAttribute() {}, getAttribute() { return null; }, querySelectorAll() { return []; }, addEventListener() {}, appendChild() {} };
+  return els[id];
+}
+const fetched = [];
+// 先把两个控件建出来：撤掉接线时 getElementById 不会被子调用，桩里没有它们就会
+// 以「桩没拿到」这种看不清的错失败，而真正想说的是「没绑事件」。
+el('bhWindow'); el('btnBalHist');
+const sandbox = new Proxy({
+  location: { hash: '#accounts' },   // 不要在加载期就落到 balhist，否则请求数是脏的
+  history: { replaceState() {} },
+  localStorage: { getItem: () => null, setItem() {} },
+  navigator: { clipboard: { writeText: () => Promise.resolve() } },
+  document: { getElementById: id => (id === 'bhWindow' || id === 'btnBalHist') ? el(id) : inert,
+    querySelectorAll: () => [], querySelector: () => inert, addEventListener() {},
+    documentElement: inert, head: inert, body: inert, createElement: () => inert, cookie: '' },
+  fetch: u => { fetched.push(String(u)); return new Promise(() => {}); },  // 永不 resolve：只验「有请求发出」
+  addEventListener() {}, removeEventListener() {},
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  setInterval, clearInterval, setTimeout, clearTimeout,
+  console, JSON, Math, Date, Number, String, Boolean, Object, Array, Promise, Map, Set, WeakMap, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, URL, Symbol, Proxy, Reflect,
+}, { get(t, k) { return t[k]; }, has() { return true; } });
+sandbox.window = sandbox; sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+try { vm.runInContext("'use strict';\n" + src, sandbox, { filename: 'app.js' }); }
+catch (e) { console.log('LOAD FAIL: ' + (e && e.stack ? e.stack : e)); process.exit(2); }
+
+function fail(m) { console.log('FAIL: ' + m); process.exit(1); }
+const w = els.bhWindow, b = els.btnBalHist;
+if (!w) fail('桩没拿到 #bhWindow');
+if (typeof w.onchange !== 'function') fail('#bhWindow 没有绑定 onchange —— 改了窗口不会重新取数（issue #186）');
+w.value = '1'; w.onchange();
+if (!fetched.some(u => u.indexOf('api/balance_history?days=1') >= 0))
+  fail('改窗口后没有按 days=1 取数，实际请求：' + JSON.stringify(fetched));
+if (!b) fail('桩没拿到 #btnBalHist');
+if (typeof b.onclick !== 'function') fail('#btnBalHist 没有绑定 onclick —— 刷新按钮是死的');
+const before = fetched.length;
+w.value = '7'; b.onclick();
+if (fetched.length <= before) fail('点刷新没有重新取数');
+const last = fetched[fetched.length - 1];
+if (last.indexOf('days=7') < 0) fail('刷新用的是过期的窗口值，实际请求：' + last);
+console.log('OK');
+process.exit(0);
+`
+	hf, err := os.CreateTemp(t.TempDir(), "balwire-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hf.WriteString(harness); err != nil {
+		t.Fatal(err)
+	}
+	hf.Close()
+	out, err := exec.Command(node, hf.Name(), "app.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("余额趋势控件接线测试失败: %v\n%s", err, out)
+	}
+	if !bytes.Contains(out, []byte("OK")) {
+		t.Fatalf("余额趋势控件接线测试未通过:\n%s", out)
+	}
+}
 
 // stripJSCommentsAndStrings 单遍去掉 JS 注释与字符串字面量（保留换行，其余字符
 // 用空格占位，避免把相邻标识符粘成一个）。

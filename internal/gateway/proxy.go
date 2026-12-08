@@ -762,9 +762,10 @@ func sseDeltaHasContent(v any) bool {
 //     [DONE] 才回放；中途断流整单重试；写 200 前过守卫（坏工具调用 / freepi
 //     拒绝 / 纯错误帧）。
 //   - 为空：单次尝试、真流式逐帧转发，不缓冲、不重试、不做前置守卫。
-func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat string, params map[string]any, attempt streamAttemptFn) {
+func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat string, params map[string]any, attempt streamAttemptFn, forceBuffer ...bool) {
 	model, _ := params["model"].(string)
-	if !StreamBuffered() {
+	forced := len(forceBuffer) > 0 && forceBuffer[0]
+	if !StreamBuffered() && !forced {
 		liveChatAttempt(w, r, plat, model, params, attempt)
 		return
 	}

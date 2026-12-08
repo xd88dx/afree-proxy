@@ -346,6 +346,12 @@ def apply_panel_iframe_rewrites(pkg: Path) -> None:
         "panel/index.html": (
             ('<li><a href="#proxies" data-view="proxies">', '<li hidden><a href="#proxies" data-view="proxies">', (0, 1)),
         ),
+        # 2026-12-09：app.js 的出站基址在挂载时被改写成相对 `api/`（见
+        # copy 段），上游该测试仍断言绝对 `/panel/api/`——只改这一处期望值，
+        # 测试逻辑（窗口改值后按 days=1 取数、刷新按钮再取数）保持上游原样。
+        "panel/frontend_test.go": (
+            ("u.indexOf('/panel/api/balance_history?days=1')", "u.indexOf('api/balance_history?days=1')", (0, 1)),
+        ),
     }
     for relative, replacements in rewrites.items():
         path = pkg / relative
@@ -387,9 +393,6 @@ def apply_egress_rewrites(pkg: Path) -> None:
 PRESERVE_RELATIVE = (
     Path("upstream") / "proxy.go",
     Path("upstream") / "proxy_test.go",
-    # afree S18 负向守卫（2026-12-06 用户决策）：断言已移除的 credit helpers
-    # 不回潮——上游版本依赖 app.js 已删除的积分历史代码，re-vendor 不回灌。
-    Path("panel") / "credit_frontend_adversarial_test.go",
     # afree-local: per-proxy health observation hook + its regression tests.
     Path("upstream") / "observe_proxy_test.go",
     # afree-local additions (2026-11-26/27): probe verdict regression tests and
@@ -434,16 +437,13 @@ PRESERVE_RELATIVE = (
     Path("livecfg/livecfg.go"),
     Path("loginsite/loginsite.go"),
     Path("panel/add_default_test.go"),
-    Path("panel/app.js"),
     Path("panel/autotask_claim_test.go"),
     Path("panel/credit_upgrade_test.go"),
-    Path("panel/frontend_test.go"),
     # 2026-12-03：API Key 添加路径补“新增身份默认不参与路由”（login/import 早已
     # 有，apikey 漏了）。整文件保留，re-vendor 不冲掉。
     Path("panel/apikey.go"),
     Path("panel/import.go"),
     Path("panel/index.go"),
-    Path("panel/index.html"),
     Path("panel/login.go"),
     # 2026-11-17 补登记：手改④（logstore_test 相对日期时间炸弹修复）晚于
     # 2026-11-15 的全量登记，当时漏网——dry-run 双向比对抓出。

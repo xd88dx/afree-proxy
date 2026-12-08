@@ -1645,6 +1645,22 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			st.outcome = reqlog.OutcomeHTTPError
 		}
 		if d := tr.Decide(realm, curModel); d.Action != "" {
+			if row, ok := tr.RowOf(realm, curModel); ok {
+				source := ratelimit.LimitSourceLocalHold
+				switch d.Kind {
+				case "tokens":
+					source = ratelimit.LimitSourceLocalQuota
+				case "pool_credit":
+					source = ratelimit.LimitSourcePoolCredit
+				}
+				resetAt, _ := time.Parse(time.RFC3339, row.QuotaResetAt)
+				tr.RecordLimitEvent(ratelimit.LimitEvent{
+					At: time.Now(), Realm: realm, Model: curModel, Source: source,
+					Scope:  ratelimit.LimitEventScopePool,
+					Tokens: row.Pool.UsedTokens, Credits: row.Pool.UsedCredits,
+					Requests: row.Usage.Requests, ResetAt: resetAt, Reason: d.Reason,
+				})
+			}
 			switch d.Action {
 			case ratelimit.ActionHold:
 				hold(d)
@@ -2128,6 +2144,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// no_healthy_account（那是「账号不可用」，客户端会按服务端故障重试）。
 			if tr := h.cfg.ModelLimits; tr != nil && tr.LocalQuotaExhausted(realm, curModel) {
 				row, _ := tr.RowOf(realm, curModel)
+				resetAt, _ := time.Parse(time.RFC3339, row.QuotaResetAt)
+				tr.RecordLimitEvent(ratelimit.LimitEvent{
+					At: time.Now(), Realm: realm, Model: curModel, Source: ratelimit.LimitSourceLocalQuota,
+					Scope:  ratelimit.LimitEventScopePool,
+					Tokens: row.Pool.UsedTokens, Credits: row.Pool.UsedCredits,
+					Requests: row.Usage.Requests, ResetAt: resetAt,
+					Reason: "all accounts reached the local token quota",
+				})
 				if row.RetryAfterSec > 0 {
 					w.Header().Set("Retry-After", strconv.Itoa(row.RetryAfterSec))
 				}
@@ -2378,6 +2402,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					if !resetAt.IsZero() {
 						tr.RecordQuotaReset(realm, acct.UID, curModel, resetAt)
 					}
+					snap := tr.UsageSnapshot(realm, acct.UID, curModel)
+					tr.RecordLimitEvent(ratelimit.LimitEvent{
+						At: time.Now(), Realm: realm, UID: acct.UID, Model: curModel,
+						Source: ratelimit.LimitSourceUpstream6004, Scope: ratelimit.LimitEventScopeAccount,
+						Tokens: snap.Tokens, Credits: snap.Credits,
+						CreditSamples: snap.CreditSamples, Requests: snap.Requests,
+						UpstreamCode: 6004, ResetAt: resetAt, Reason: string(respBody),
+					})
 				}
 				lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody), RetryAfter: uerr.RetryAfter}
 
@@ -2609,6 +2641,18 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody), RetryAfter: uerr.RetryAfter}
 			// 同上：模型级冷却/窗口登记按本轮实际出站的模型，避免降级后把错误记到原模型。
 			h.applyErrorPolicy(acct.UID, kind, string(respBody), curModel, uerr)
+			if kind == upstream.ErrSoftRate {
+				source := ratelimit.LimitSourceUpstream429
+				code := 429
+				if upstream.IsModelRateLimit(string(respBody)) {
+					source, code = ratelimit.LimitSourceUpstream6004, 6004
+				}
+				resetAt, _ := upstream.ParseRateReset(string(respBody))
+				if resetAt.IsZero() && uerr.RetryAfter > 0 {
+					resetAt = time.Now().Add(uerr.RetryAfter)
+				}
+				h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, string(respBody), resetAt)
+			}
 			fail(acct.UID)
 			if kind == upstream.ErrSoftRate && upstream.IsModelRateLimit(string(respBody)) &&
 				!upstream.IsModelBusy(string(respBody)) && curModel == "deepseek-v4.1-flash" && tryPoolQuotaFallback(fallbackTo()) {
@@ -2707,6 +2751,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					// 与 HTTP ≥400 路径同口径：模型级冷却按本轮实际出站的模型（帧内 6004
 					// 出现在降级重试上时，撞墙的是等价模型，不是请求原模型）。
 					h.applyErrorPolicy(acct.UID, kind, hv.Payload, curModel, nil)
+					if kind == upstream.ErrSoftRate {
+						source := ratelimit.LimitSourceUpstream429
+						code := 429
+						if upstream.IsModelRateLimit(hv.Payload) {
+							source, code = ratelimit.LimitSourceUpstream6004, 6004
+						}
+						resetAt, _ := upstream.ParseRateReset(hv.Payload)
+						h.recordUpstreamLimitEvent(realm, acct.UID, curModel, source, code, hv.Payload, resetAt)
+					}
 					if kind == upstream.ErrSoftRate && upstream.IsModelRateLimit(hv.Payload) &&
 						!upstream.IsModelBusy(hv.Payload) && curModel == "deepseek-v4.1-flash" && tryPoolQuotaFallback(fallbackTo()) {
 						i--
@@ -3581,6 +3634,35 @@ var requestErrorCodes = map[upstream.ErrKind]string{
 // 零值/防御路径下为 nil，冷却时长回落既有计算。
 //
 // 11140 账号限制的「停止换号 + 连坐计数」不在这里：由调用方随后调 noteRestriction（见 restrict.go）。
+// recordUpstreamLimitEvent 把一次真实的 6004/429 命中冻结成账本事件。
+// 事件里的 token/积分是本地窗口账本在触发时刻的累计，不是上游内部计数器：
+// 6004 响应通常没有 usage，这次失败请求本身也不能当成一次成功 token 消耗。
+func (h *Handler) recordUpstreamLimitEvent(realm, uid, model, source string, code int, body string, resetAt time.Time) {
+	if h == nil || h.cfg.ModelLimits == nil {
+		return
+	}
+	snap := h.cfg.ModelLimits.UsageSnapshot(realm, uid, model)
+	h.cfg.ModelLimits.RecordLimitEvent(ratelimit.LimitEvent{
+		At: time.Now(), Realm: realm, UID: uid, Model: model, Source: source,
+		Scope:  ratelimit.LimitEventScopeAccount,
+		Tokens: snap.Tokens, Credits: snap.Credits, CreditSamples: snap.CreditSamples,
+		Requests: snap.Requests, UpstreamCode: code, ResetAt: resetAt, Reason: body,
+		RequestID: rateLimitRequestID(body),
+	})
+}
+
+// rateLimitRequestID 只从结构化 requestId 字段取值；错误体里的其它数字
+// （例如 request_id 中恰好含 6004）不能被当成业务 code。
+func rateLimitRequestID(body string) string {
+	var env struct {
+		RequestID string `json:"requestId"`
+	}
+	if json.Unmarshal([]byte(body), &env) == nil {
+		return strings.TrimSpace(env.RequestID)
+	}
+	return ""
+}
+
 func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, model string, uerr *upstream.Error) {
 	switch kind {
 	case upstream.ErrHardCredit:

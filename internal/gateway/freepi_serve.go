@@ -148,9 +148,12 @@ func handleFreepiChat(w http.ResponseWriter, r *http.Request, params map[string]
 	}
 	isStream, _ := params["stream"].(bool)
 	if isStream {
+		// freepi 强制走缓冲：上游的账号共享拒绝是 200+正文，只有聚合后才能
+		// 判出来（guardFreepiRejectionSSE）。真流式会把拒绝句当正常回答转给
+		// 客户端，表现为会话突然结束——这里宁可多一次缓冲也不让该文案漏出。
 		handleStreamBufferedGeneric(w, r, "freepi", params, func(ctx context.Context) (*http.Response, func(map[string]any), error) {
 			return freepiChatCall(ctx, params, bare, true)
-		})
+		}, true)
 		return
 	}
 	resp, usageFn, err := freepiChatCall(r.Context(), params, bare, true)

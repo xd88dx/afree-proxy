@@ -217,7 +217,9 @@ func misakanoTraeworkAdapter() *misakanoPlatform {
 		setEnabled: func(id string, enabled bool) bool {
 			s := traework.Current()
 			if enabled {
-				return s.Pool.Enable(id)
+				// 上游 2026-12-08 起 Enable 返回 (bool, error)。
+				ok, _ := s.Pool.Enable(id)
+				return ok
 			}
 			if _, ok := s.Pool.Status(id); !ok {
 				return false
@@ -240,7 +242,8 @@ func misakanoTraeworkAdapter() *misakanoPlatform {
 		},
 		deleteAcct: func(id string) bool {
 			s := traework.Current()
-			if _, ok := s.Pool.Remove(id); !ok {
+			// 上游 2026-12-08 起 Remove 返回 (auth, bool, error)。
+			if _, ok, _ := s.Pool.Remove(id); !ok {
 				return false
 			}
 			_ = traework.SetTraeworkProxyBinding(id, "", "")

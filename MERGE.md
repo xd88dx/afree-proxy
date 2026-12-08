@@ -15,6 +15,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 本次未涉及上游同步（2026-10-28 核对：`foxy1402/cline-proxy` main 仍为 `571f9b9`，与 2026-10-27 同步基线一致，无新提交；`571f9b9` 的改动全部属于 OpenCode 线，见文末 OpenCode 节。2026-10-29 复核：仍为 `571f9b9`，无新提交。2026-10-30 复核：上游推进到 `b8a1be0`，但区间内 4 提交全部落在 zen/OpenCode 侧（`git diff 571f9b9 b8a1be0` 无 Cline 侧文件），Cline 线本次零吸收，详见 OpenCode 节。2026-10-31 复核：仍为 `b8a1be0`，无新提交，本次未涉及。2026-10-31 二次复核：上游推进到 `a41f1756`，但区间内 1 提交全部落在 zen/OpenCode 侧（`git diff b8a1be0 a41f1756 --name-only` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节。2026-11-02 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-05 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-07 复核：上游推进到 `c6b3c45`，区间 3 提交全部落在 zen/OpenCode 侧（zen system prompt 换位/429 请求抓包/真实计费 tokens），Cline 线零吸收，详见 OpenCode 节。2026-11-14 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-19 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-21 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-23 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-27 复核：上游推进到 `ecee2d04`，区间 2 提交全 zen/OpenCode 侧（jsonwire 字节形状对齐 + toolFilter 判死删除；`git diff --name-only 4f12cd2 ecee2d04` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节）。
 
+### 2026-12-09 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- `foxy1402/cline-proxy` main 仍为 `ecee2d04`（与 2026-12-07 基线一致），无新提交；Cline 与 OpenCode 两线均无动作。
+
 ### 2026-12-07 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - cline（`foxy1402/cline-proxy` 主线）：远端 main 仍为 `ecee2d04`（=本地 2026-12-06 已合并基线），零新提交，本次未合并。
@@ -48,6 +52,27 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-09 — 57eb6d9 → 64de0c0（113 提交，含 leonsong09 fork 合并 96 提交；vendor 整树重建 + 锚点适配）
+
+- 上游 `misakano7545/traework2api-panel`：源树 ff 至 `64de0c0`（2026-12-08 上游把 leonsong09 fork 的 main 合入，逐能力核过）。
+- 方式：vendor 克隆重建（`scripts/vendor_misakano_panels.py traework2api`），253 文件。
+- **吸收项（全部上游能力）**：
+  - 新子包 `billing`（计费账单回补缓存命中）、`deviceproof`（tc 信封解密 + ECDSA P-256 设备证明 v3，20405 单列）、`keyquota`（Key 级配额/百分比）、`profile`（账号资料）。`PACKAGES` 同步扩这四包——漏加即 `go build` 报 "does not contain package"。
+  - pool 重写：异步落盘（锁内快照 + 锁外单 writer）、版本化 state sidecar（`state_sidecar.go`，回滚安全/fail-closed）、多级选号管线（`selection.go` 三加权表 + 60s 份额窗）、并发三档闸（全池/账号/账号×模型 + 有界 FIFO 排队）、三族退避阶梯、延迟归因、模型级冷却可见。
+  - 服务端：`AcquireLease` 统一取号（排队/429 语义）、`stream_recovery`（aggregate/hybrid）、realm 回退有向图（`egress.catalog_fail_open`）、按模型首字节超时、`/healthz/auth` 认证快照、请求事件页、账号诊断端点、账号备注/分组、签到双冷却与设备轮换。
+  - 配置：`checkin_pending_window`（缺 dual 时 normalize fail-closed）、`async_state_save`、`selection_pipeline`、`queue_lane_cap` 等；rebuild 后 afree 侧 `SaveConfigPatch` 透传即可达，原版面板 `/admin/traework/` 可见，非死配置。
+- **本地补丁重锚（均已登记脚本，re-vendor 不丢）**：
+  - `RoutingAllowed` 反代开关从「pick 循环一处」扩为四路硬闸：`pickCandidatesLocked`、`canTakeLocked`（粘性命中）、`Acquire`（手工取号）、`AcquireIfHealthyModel`（粘性模型感知入口）——上游新增旁路不补就是「关掉反代的号仍被粘性/手工选中」。
+  - `AccountAddedHook` 锚点随 `Add`/`SyncToDir` 新结构重写（新增 `adoptPendingSidecarLocked`/`wakeLocked`）。
+  - `UnableForce` 全冷却兜底迁到 `AcquireLease` 的空候选分支（上游 handler 改走 `AcquireLease`），同时保留 `pickLocked` 一处（单测与其他 `Pick()` 调用方仍走它）。
+  - 签到徽章（`CheckinDay`/`CheckinOK`）：`statusOf` 锚点随双冷却合并行重写；落盘字段从 `stateAccount` 迁到 `async_save.go` 的 `buildStateFileLocked`（上游把状态写盘整体迁到 async_save）。
+  - 观测钩子 `AfreeAccountObserver`：handler 选号循环缩进由 2 tab 变 3 tab，锚点重写。
+  - ProxyFor 出站分支：去掉与上游重复的 `if err != nil` 块，fail-closed 早退补 `cancel()`（vet lostcancel）。
+  - 倍率筛选：`Limits` 锚点由「struct 尾部」改为 `SoftCooldownMax` 行（尾部新增了并发闸字段）；`ApplyLimits` 锚点去掉旧 `p.lim = cur` 尾（新函数在中间还有 DailyReqCap/并发闸赋值，提前赋值会吞掉后续）。
+  - 上游新测试 `async_save_errseq_test.go` 的 `marker` 裸 slice 跨 goroutine 读写（12-08 引入）在 `-race` 下报竞争；脚本改为 `atomic.Pointer[[]byte]`（纯夹具、语义不变，CI 跑 -race）。
+- **丢弃项**：无。
+- **验证**：`go build` / `go vet` 全 GOALL 绿；`go test` 全 GOALL `-count=1` 与 `-race` 全绿；`traework2api/internal/pool` 单测（含 `TestPickAllCoolingUnableForce`）与 `-race` 通过；`gofmt` 干净。
 
 ### 2026-12-07 — 上游同步（源树 ff 至 57eb6d9 + vendor 三树重建 + 补登记闭环）
 
@@ -241,6 +266,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-09 — 上游核对（0a13c1a 无新提交，零动作）
+
+- 上游 `misakano7545/xiaohuanxiong2api-panel`：HEAD 仍为 `0a13c1a`（2026-12-07 同步基线），无新提交；本次未重建。
+
 ### 2026-12-07 — 上游同步（源树 ff 至 0a13c1a + vendor 重建 + S8 补登记）
 
 - xhxwork（`misakano7545/xiaohuanxiong2api-panel` 主线，vendor 克隆重建线）：源树快进至 `0a13c1a`（前端设计语言对齐 + 共享原语对齐 httpauth/safefile），`vendor_misakano_panels.py` 重建（dry-run 双向零差异）。
@@ -307,6 +336,46 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-09（补）— 原版入口恢复上游面板全量 UI；积分历史/余额趋势后端装配
+
+- 用户澄清（2026-12-09）：afree 自己的面板不加积分历史/余额趋势 UI，但**原版入口**
+  `/admin/workbuddy/` 必须与上游一致、功能可用。此前的 S18 删除被应用到了 vendored
+  面板，属于过度收敛——本次回灌上游 `panel/app.js`、`panel/index.html`、
+  `panel/frontend_test.go`，只保留两项挂载适配：app.js 出站基址 `api/`（脚本拷贝段）
+  与测试期望同口径（frontend_test.go REWRITES）、上游「代理池」导航项隐藏（afree 出口
+  由自己的代理池接管，该页在 afree 无执行层）。
+- 后端装配（否则原版 UI 恒 501）：`balance.Recorder`（balance_history.json，启动即
+  采样）与 `credithist.Ledger`（credit-history.json，挂到 `upstream.Client.
+  SetCreditObserver`）在 `StartWorkBuddy` 创建并注入 Scheduler/Panel。
+- 脚本：`app.js`/`index.html`/`frontend_test.go` 移出 PRESERVE_RELATIVE（恢复随上游
+  更新）；删除 `credit_frontend_adversarial_test.go` 负向守卫与其登记。
+- 验证：本机测试镜像（test-20261209-freepi）冒烟——`/admin/workbuddy/` 200 且页面含
+  `creditHistDetails`/`view-balhist`；`/admin/workbuddy/api/credit_history`、
+  `/balance_history` 均 200（修复前 501）；panel 包全量测试绿。
+
+### 2026-12-09 — 18c5c38b → 5aa4b063（18 提交，7 文件冲突三方合并；限流事件账本/账号备注/额度扫描配置）
+
+- 上游 `misakano7545/workbuddy2api-panel`：基线 `18c5c38b`（2026-12-07）→ `5aa4b063`（2026-12-08），18 提交 47 文件 +2382/-276；`sync_workbuddy.py` 三方合并，基线已 `--seal` 至 `5aa4b063`。
+- **吸收项（逐 diff 核过）**：
+  - `ratelimit/events.go`（新 311 行）+ `handler.go`：真实限流事件账本，区分上游 6004 / 上游 429 / 本地 token / 本地池积分来源；面板限流页 `events` 字段、按来源拆分「吃紧」计数、`account_quota` 操作。
+  - `pool` 账号备注 `Remark`（落 state.json，面板全站显示备注，PR #344）+ 落盘往返测试。
+  - 额度扫描：`normalize` 钳制周期/批量/阈值；`SetQuotaScanParams` 让批量与失败阈值真正热改；`pool.quota_scan_enabled` 进 restartRequiredFields；配置页补齐控件（PR #343）。
+  - `proxypool` 首轮探测屏障（issue #340）：重启头几秒经代理出站等 `CheckAll` 一轮，避免假 503；`main.go` 把探测/预热前移到所有经代理启动路径之前。
+  - `upstream/sanitize`：identity 档下工具描述也洗身份句/品牌词（#337）；`usage.ModelWindow` 增 `CreditSamples`（积分样本数，0 显示「—」）。
+  - `cmd/server/config.go` 的 `FillMissingConfigKeys`（启动补齐新配置项）随 `internal/config` 拷贝进 vendor 树；afree 不走上游 main，该函数在 afree 侧不触发（无副作用）。
+- **冲突解决**：
+  - `pool/persist.go`、`pool/state.go`：保留 afree 的「账号事实 vs 本机统计」分层（`applyAccountFactsLocked`）与 `PoolEnabled/AccountEnabled/签到尝试徽章` 本地字段；把上游新增的 `Remark` 补进 `accountfacts.go` 与 `statusOf`。
+  - `config/config.go`：两处插入型冲突取并集——上游 `FillMissingConfigKeys` 全块 + 本仓 `migrateModelRateFilterSplit`；`normalize` 里上游额度扫描钳制 + 本仓倍率筛选校验并存。
+  - `config/config_test.go`：上游 `TestFillMissingConfigKeys` 与本仓 `TestModelRateFilterDefaultsAndValidation` 均保留。
+  - `panel/app.js` / `index.html`：按 2026-12-06 用户决策**保持 afree 版**（无积分历史/余额趋势/三日志页签改版），上游对应 UI 不回灌。
+  - `panel/frontend_test.go`：保留本仓的 `TestAppJSLogsMergedTabsAndCsvWiring` 丢弃结论（上游同名测试断言已移除 UI），改注释说明；`credit_frontend_adversarial_test.go` 保留负向守卫 `TestBndCreditFrontendRemoved`。
+- **afree 侧接线（不改则功能静默缺失）**：
+  - `newModelLimitsTracker` 增 `EventPath`（`limit_events.json`，与 state.json 同目录）与 `UsageRow.CreditSamples`——否则事件账本只在内存、面板积分样本恒 0。
+  - 启动与热保存改调 `SetQuotaScanParams`（桥接新增 `SchedSetQuotaScanParams`），批量/阈值改完立即生效。
+  - `RestartRequiredWorkbuddyFields` 增 `pool.quota_scan_enabled` / `pool.quota_scan_models`（afree 自有清单，漏列=提示已生效但没扫）。
+- **丢弃项**：上游积分历史/余额趋势 UI 与 `TestAppJSLogsMergedTabsAndCsvWiring`（2026-12-06 用户决策，负向守卫锁定）；`FillMissingConfigKeys` 在 afree 无装配入口（上游 main 专有），随树保留不接线。
+- **验证**：GOALL build/vet 绿；`go test` 全 GOALL `-count=1` 与 `-race` 全绿；workbuddy panel/pool/ratelimit/proxypool 包测试通过。
 
 ### 2026-12-07 — 0bd4cff8 → 18c5c38b（51 提交，7 文件 16 冲突三方合并；vendor 脚本锚点随上游 connpool 重构修复）
 
@@ -738,6 +807,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-09 — 上游核对（609d437 无新提交，零动作）
+
+- 上游 `misakano7545/loomy2api-panel`：HEAD 仍为 `609d437`（2026-12-07 同步基线），无新提交；本次未重建。
+
 ### 2026-12-07 — 上游同步（源树 ff 至 609d437 + vendor 重建 + M2/M1 补登记）
 
 - loomy（`misakano7545/loomy2api-panel` 主线，vendor 克隆重建线）：源树快进至 `609d437`（落盘与面板静态资源对齐 + 前端设计语言对齐），`vendor_misakano_panels.py` 重建（dry-run 双向零差异）。
@@ -809,6 +882,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-09 — 上游核对（cline-proxy ecee2d04 无新提交，零动作）
+
+- 上游 `foxy1402/cline-proxy`：main 仍为 `ecee2d04`（2026-12-07 基线，含 OpenCode 线），无新提交；Cline/OpenCode 两线本次均未涉及。
 
 ### 2026-12-07 — 上游核对（cline-proxy 零新增）+ 本仓 zen RegionError 处置改造
 
@@ -1052,6 +1129,29 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-09（补）— 账号轮换根因修复：续轮绝不换 key；拒绝文案识别兼容新品牌拼写
+
+- 根因：续轮粘住的 key 长冷却（>5m）时旧逻辑迁移换 key；上游把「同会话换 Bearer」
+  判账号共享，返回 HTTP 200 + 拒绝正文，客户端把拒绝句当正常回答、会话中途中断。
+- 修复：**已绑定线程绝不换 key**——续轮遇冷却保持绑定并返回可重试 429
+  （Retry-After=剩余冷却，HTTPError.Status=429），key 解冻后同线程自动续上；
+  首轮（无 assistant 轮）仍允许解绑重抽。删除迁移触发与迁移成功/拒绝分支，
+  保留回滚原语供网关处理历史迟到拒绝（无迁移链时 no-op）。
+- 拒绝文案识别：上游改版为 `Freepi`（原 `free-pi`）并追加 `use one account per
+  person.`；`reject.go` 归一 `free-pi`/`free pi` 与弯撇号后匹配，仍要求两句同时命中。
+- 防漏出：freepi 流式强制走缓冲（`handleStreamBufferedGeneric(..., true)`），保证
+  200+正文拒绝在写客户端前被 `guardFreepiRejectionSSE` 改成 502；真流式不再可能把
+  拒绝句当正常回答。
+- 测试：迁移相关两例改写为「续轮冷却→429+绑定保持+零上游调用」；新增新拼写识别用例。
+- 验证：freepi/gateway/app 单测全绿；本机镜像构建与冒烟通过。
+
+### 2026-12-09 — b3f0ed24（0.6.30）→ e4116153（0.6.33）（3 提交，纯版本推进）
+
+- 上游 `pingmike2/freepi-magpie-plugin`：`b3f0ed24` → `e4116153`，3 提交。`compare` 逐文件核过：`index.mjs` 仅 `CLIENT_VERSION` 0.6.30→0.6.33，`package.json` 版本 0.3.23→0.3.26，**无逻辑变更**。
+- 吸收：`internal/freepi/config.go` 的 `ClientVersion` 0.6.30 → 0.6.33（注释同步），对齐参考插件当前版本、防服务端最低版本闸抬底；面板 `clientVersion` 覆盖机制不受影响。
+- 丢弃项：无。
+- 验证：随本轮全量 GOALL build/vet/test（含 -race）全绿。
+
 ### 2026-12-07 — 上游核对（b3f0ed24 = 0.6.30，与本仓 CLIENT_VERSION 一致，零动作）
 
 - FreePI（`pingmike2/freepi-magpie-plugin` 移植参考线）：上游最新 `b3f0ed24`（0.6.30，2026-12-02）——本仓 `internal/freepi/config.go` ClientVersion 已是 0.6.30（0.6.29/0.6.30 均纯版本 bump），零动作。
@@ -1120,6 +1220,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-09 — 副线复核（opencode2api 零新增；magpie 300 提交零吸纳，2 条 zen/出口证据入账）
+
+- opencode2api（`jasonxu114514/opencode2api`）：HEAD 仍为 `2e938ef0`（2026-12-07 基线），零新增。
+- magpie（`yetone/magpie`，纯参考）：`24f06129`（12-06）→ `aa200a7d`（12-08），扫最近 300 提交（覆盖 12-05 20:16 起）。主体是 magpie 自有插件体系与网关内部面（Cursor/Kiro/Qoder 的 mover 最低版本、plugin host 的 `client.auth.lock` 续期、上下文计量、多处性能优化、Copilot/Gemini 协议修整）——与本仓「面板 + 网关」形态不同，**零吸纳**。
+  - 证据①（zen 工具面，值得跟进）：`3d34745720`「Zen's free models get a compatible Bash as shell, not a stub (#8830)」——Claude Code 的工具叫 `Bash` 而 Zen 免费层要的是 `shell`，magpie 原先把它哈希改名、把 `shell` 当不可调用 stub 提供，模型调用 `shell` 时客户端没有对应工具。改法是让 schema 可映射的 `Bash` 顶替 `shell`（出站用 OpenCode 的 shell schema，调用参数双向映射，跨帧参数保持不拆）。本仓 `internal/zen` 的 gate 策略是「客户端工具优先、缺名补官方 gate stub」（`ZenMergeResponsesTools` 等，`zen_gate_tools.json` 带 12 个官方 schema）——同样存在「注入的 `shell` 可能被模型调用、而客户端没有该工具」的面。是否移植双向映射需实测确认调用频率，本轮不改。
+  - 证据②（Trae CN 出口）：`a1ce9ddc64`「a proxied request's refusal names the forwarding header it saw (Trae CN, #5073)」——Trae CN 的自定义模型请求由 Trae 服务端发起、客户端经隧道在本机回放，携带 `X-Forwarded-For`（fc00::1），被 magpie 的 LAN 守卫按「经代理/隧道」拒绝；守卫不改，只在拒绝文案里点名转发头。与本仓既有纪律一致：misakano 面板挂载层补环回后剥 `X-Forwarded-For`/`X-Real-Ip`/`Forwarded`（否则公网反代带头会让 vendor 空密钥本机闸 401）。无代码改动。
+- freepi：已随本轮升级到 0.6.33，见 FreePI 节。
 
 ### 2026-12-07 — 副线复核（opencode2api 1 提交零吸纳；magpie 200 提交零吸纳；freepi 已同步）
 

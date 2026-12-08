@@ -174,9 +174,11 @@ func SaveWorkbuddyConfig(
 	p.SetModelQuotaSkipPercent(newCfg.Pool.ModelQuotaSkipPercent) // 模型 24h 窗口百分比阈值热生效（#305，0 关）
 	p.SetBalanceWindow(newCfg.BalanceWindowDur)                   // 窗口用量调度热生效（0 关停）
 	sch.SetTaskSweepInterval(newCfg.TaskSweepInterval)
-	// 主动配额扫描周期热生效（0 = 关闭；开关本身要重启建/销毁状态机）。
+	// 主动配额扫描周期/条数/阈值热生效（0 = 关闭；开关本身要重启建/销毁状态机）。
 	if sch != nil && newCfg.Pool.QuotaScanEnabled {
-		sch.SetQuotaScanInterval(time.Duration(newCfg.Pool.QuotaScanIntervalMinutes) * time.Minute)
+		wbbridge.SchedSetQuotaScanParams(sch,
+			time.Duration(newCfg.Pool.QuotaScanIntervalMinutes)*time.Minute,
+			newCfg.Pool.QuotaScanBatch, newCfg.Pool.QuotaScanMaxFails)
 	}
 	if pn != nil {
 		pn.SetGrowthConcurrency(newCfg.Schedule.GrowthConcurrency) // 排程轮次并发热生效
@@ -233,6 +235,7 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 			"prompt.mode", "prompt.text",
 			"metrics",
 			"logging.request_archive_enabled", "logging.request_retention_days", "logging.request_archive_max_mb",
+			"pool.quota_scan_enabled", "pool.quota_scan_models",
 		}
 	}
 	var out []string
@@ -262,6 +265,11 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 	// 关闭后再勾选并保存，循环永不启动且面板原本不提示重启（2026-11-09 审计修复）。
 	changed("schedule.balance_refresh_enabled", cur.Schedule.BalanceRefreshEnabled, next.Schedule.BalanceRefreshEnabled)
 	changed("schedule.balance_refresh_minutes", cur.Schedule.BalanceRefreshMinutes, next.Schedule.BalanceRefreshMinutes)
+	// 主动配额扫描：开关与模型白名单只在启动装配期读取（建/销毁状态机与扫描目标集），
+	// 周期/条数/失败阈值是热项。上游 PR #343 已把开关列入其 restartRequiredFields，
+	// afree 侧自有一份清单（面板 namespace 不同），漏列的表现是「提示已生效但没扫」。
+	changed("pool.quota_scan_enabled", cur.Pool.QuotaScanEnabled, next.Pool.QuotaScanEnabled)
+	changed("pool.quota_scan_models", cur.Pool.QuotaScanModels, next.Pool.QuotaScanModels)
 	return out
 }
 

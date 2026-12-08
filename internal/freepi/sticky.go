@@ -31,15 +31,16 @@ import (
 // 对齐路径而非风险路径。指纹按调用方 apiKey 做 namespace 防撞；当前唯一调用点
 // （Chat）没有调用方 key 上下文，传空 = 所有调用方共用一个 namespace。
 //
-// 分配策略（v2）：新会话/迁移会话避让「在用」key（stickyBusyWindow 内有绑定
-// 指向的 key），线程内部紧着自己的 key 用到死。粘住的 key 不可用时：
-//   - 首轮：任意冷却都可解绑重抽（首轮无所有权，跨 key 安全）；
-//   - 续轮：冷却 ≤ stickyDetachCooling 快速失败（等一等可续上）；
-//   - 续轮：冷却 > stickyDetachCooling 迁移换 key。
+// 分配策略（v2）：新会话避让「在用」key（stickyBusyWindow 内有绑定指向的
+// key），线程内部紧着自己的 key 用到死。粘住的 key 不可用时：
+//   - 首轮（尚无 assistant 轮）：任意冷却都可解绑重抽（上游还没建立会话归属）；
+//   - 续轮：**绝不换 key**（2026-12-09 用户定，根因修复）——上游把「同会话
+//     换 Bearer」判账号共享，返回 200 + 拒绝正文，客户端会把它当正常回答、
+//     会话中途断掉。这里保持绑定并返回可重试 429（Retry-After=剩余冷却），
+//     key 解冻后同一线程自动续上；宁可让客户端稍后重试，也不让轮换触发拒绝。
 //
-// 迁移被上游迟到拒绝时（200 + 拒绝文案）回滚到旧 key 并上锁，后续请求在锁
-// 冷却期间快速失败；旧 key 解冻后锁自动释放（Uncool 清理 / Chat 惰性清理）。
-// 迁移链与锁是运行态，不落盘；重启后多一次「迁移→被拒→重锁」循环，自愈。
+// 迁移链与锁是旧版（≤2026-12-08）的运行态机制：现在不再发起迁移，但保留
+// 回滚原语供网关守卫处理历史迟到拒绝（无迁移链时 no-op）。不落盘；重启清空。
 //
 // 映射落盘在 freepi-state.json 的 stickySessions 段，与 Cool/KeyTokens 同域
 // （keyMu 保护），重启沿用。条数上限 500 LRU（按 LastSeen 最旧淘汰）。
@@ -48,11 +49,6 @@ import (
 
 const (
 	stickyMaxEntries = 500
-	// stickyDetachCooling 续轮解绑重抽的冷却阈值（2026-11-30）：粘住的 key
-	// 剩余冷却超过它才解绑重抽。短冷却（限流 RetryAfter/1 分钟）等一等就能
-	// 续上，解绑会让共用同一指纹的另一条活会话再也换不回来；配额耗尽这类
-	// 冷却持续到次日补充时刻（数小时），复用完全无望，解绑是唯一出路。
-	stickyDetachCooling = 5 * time.Minute
 	// stickyBusyWindow 「在用」窗口：LastSeen 在窗口内的绑定指向的 key 视为
 	// 正在服务活跃线程，新会话/迁移会话选号时避让（分配级摊开）。
 	stickyBusyWindow = 10 * time.Minute

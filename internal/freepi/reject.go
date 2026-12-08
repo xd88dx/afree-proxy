@@ -13,16 +13,30 @@ import (
 // 共用本文件，文案改版只改一处。
 
 const (
-	shareMarker1 = "this conversation belongs to another free-pi account"
+	shareMarker1 = "this conversation belongs to another freepi account"
 	shareMarker2 = "sharing or rotating accounts isn't allowed"
 )
+
+// normalizeShareText 归一品牌拼写与撇号形态后再匹配。
+//
+// 2026-12-09 实测上游改版：把 "free-pi" 写成 "Freepi"（无连字符），而判据
+// 原先钉死 "free-pi"——200 正文里的拒绝句因此漏判，被当成正常回答转给
+// 客户端（现象：拒绝句出现在助手回复里，会话还粘在坏 key 上）。这里把
+// free-pi / free pi 统一成 freepi，并统一弯撇号；两句同时命中的收窄规则不变。
+func normalizeShareText(s string) string {
+	s = strings.ToLower(s)
+	s = strings.ReplaceAll(s, "free-pi", "freepi")
+	s = strings.ReplaceAll(s, "free pi", "freepi")
+	s = strings.ReplaceAll(s, "\u2019", "'")
+	return s
+}
 
 // IsSharingRejectionText 判断聚合文本是否为 freepi 账号共享/轮转拒绝。
 func IsSharingRejectionText(text string) bool {
 	if text == "" {
 		return false
 	}
-	low := strings.ToLower(text)
+	low := normalizeShareText(text)
 	return strings.Contains(low, shareMarker1) && strings.Contains(low, shareMarker2)
 }
 

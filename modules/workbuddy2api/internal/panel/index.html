@@ -1232,7 +1232,11 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <li><a href="#packages" data-view="packages">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.2 5.4 8 2.5l5.8 2.9v5.2L8 13.5l-5.8-2.9z"/><path d="M2.2 5.4 8 8.3l5.8-2.9M8 8.3v5.2"/></svg>
         积分构成</a></li>
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5h10v9H8l-3 3v-3H3z"/><path d="M6 6.5h4M6 9h2.5"/></svg>
+      <li><a href="#balhist" data-view="balhist">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 11.5 6 8l3 2.2 4.5-5.7"/><path d="M2.5 13.5h11"/></svg>
+        余额趋势</a></li>
+      <li><a href="#taskscenter" data-view="taskscenter">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 8.2 7.2 9.9l3.3-3.6"/></svg>
         任务中心</a></li>
       <li class="nav-sec">模型与路由</li>
       <li><a href="#models" data-view="models">
@@ -1290,16 +1294,72 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
 
     <!-- 账号池 -->
     <section class="view" id="view-accounts">
-      <div class="stats">
-        <div class="stat"><div class="v" id="sTotal">-</div><div class="k">账号总数</div></div>
-        <div class="stat good"><div class="v" id="sHealthy">-</div><div class="k">可用</div></div>
-        <div class="stat warn"><div class="v" id="sCooling">-</div><div class="k">冷却中</div></div>
-        <div class="stat warn"><div class="v" id="sPaused">-</div><div class="k">已暂停选号</div></div>
-        <div class="stat bad"><div class="v" id="sDisabled">-</div><div class="k">已禁用</div></div>
-        <div class="stat"><div class="v" id="sCredits">-</div><div class="k">积分剩余 / 总额</div></div>
-        <div class="stat"><div class="v" id="sSticky">-</div><div class="k">粘性会话</div></div>
-        <!-- 今日救援：网关替「停在半句上」的回复补发的续写次数。每条都要多打一次上游、
-             重付整段 prompt，异常升高就是假阳性（issue #273）。 -->
+      <div class="hero-grid">
+        <div class="hero-card hero-pool">
+          <div class="hero-hd">
+            <span class="hero-lb">账号池状态</span>
+            <span class="hero-sub">实时节点可用度</span>
+          </div>
+          <div class="hero-main">
+            <div class="hero-num" id="sTotal">-</div>
+            <span class="hero-unit">个账号</span>
+          </div>
+          <div class="hero-pills">
+            <div class="hpill good"><span class="dot"></span><span class="k">可用</span><b id="sHealthy">-</b></div>
+            <div class="hpill warn"><span class="dot"></span><span class="k">冷却</span><b id="sCooling">-</b></div>
+            <div class="hpill mute"><span class="dot"></span><span class="k">暂停</span><b id="sPaused">-</b></div>
+            <div class="hpill bad"><span class="dot"></span><span class="k">禁用</span><b id="sDisabled">-</b></div>
+          </div>
+        </div>
+
+        <div class="hero-card hero-credits">
+          <div class="hero-hd">
+            <span class="hero-lb">当前可用积分</span>
+            <span class="hero-pct" id="sCreditsExpBadge">—</span>
+          </div>
+          <div class="hero-main">
+            <div class="hero-num" id="sCredits">-</div>
+          </div>
+          <div class="realm-credit-grid">
+            <div class="rcard cn">
+              <div class="rcard-top">
+                <span class="rbadge cn">国内版 CN</span>
+                <span class="rmeta" id="sCreditsCnMeta">0 账号</span>
+              </div>
+              <div class="rval" id="sCreditsCn">-</div>
+              <div class="rexp" id="sCreditsCnExp">—</div>
+            </div>
+            <div class="rcard global">
+              <div class="rcard-top">
+                <span class="rbadge global">国际版 Global</span>
+                <span class="rmeta" id="sCreditsGlobalMeta">0 账号</span>
+              </div>
+              <div class="rval" id="sCreditsGlobal">-</div>
+              <div class="rexp" id="sCreditsGlobalExp">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-card hero-runtime">
+          <div class="hero-hd">
+            <span class="hero-lb">实时运行</span>
+            <span class="hero-sub">会话与续写救援</span>
+          </div>
+          <div class="rt-grid">
+            <div class="rt-item">
+              <div class="rt-k">粘性会话</div>
+              <div class="rt-v" id="sSticky">-</div>
+              <div class="rt-s">当前绑定会话</div>
+            </div>
+            <!-- 今日救援：网关替「停在半句上」的回复补发的续写次数。每条都要多打一次上游、
+                 重付整段 prompt，异常升高就是假阳性（issue #273）。 -->
+            <div class="rt-item" title="narration / toolonly / starved">
+              <div class="rt-k">今日救援</div>
+              <div class="rt-v" id="sRescue" title="narration / toolonly / starved">-</div>
+              <div class="rt-s">补发续写次数</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 到期提醒：数据取 /overview 的 credits_expiry_buckets（签到与余额后台刷新
@@ -1347,13 +1407,17 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <!-- 分组筛选（issue #159）：账号的分组标签是服务端字段，这里只做筛选；
                组内批量按钮平时隐藏，选了某一组才出现——避免「以为在操作整池」。 -->
           <select id="accGroupFilter" class="xs" aria-label="按分组筛选"><option value="">全部分组</option></select>
+          <!-- 鉴权状态筛选（issue #338）：取值是服务端 auth_state 枚举，与 /healthz 的
+               reauth_required 同一判据——「6 个待重登」得能一键筛出是哪 6 个。 -->
+          <select id="accStateFilter" class="xs" aria-label="按鉴权状态筛选"><option value="">全部状态</option></select>
           <span id="accGroupActions" hidden>
             <button class="xs" type="button" data-gact="checkin">组内签到</button>
             <button class="xs" type="button" data-gact="pause">组内暂停选号</button>
             <button class="xs" type="button" data-gact="resume">组内恢复选号</button>
           </span>
-          <button class="xs" id="btnRemarks" title="批量编辑账号备注（本机）与分组（服务端）">备注 / 分组</button>
+          <button class="xs" id="btnRemarks" title="批量编辑账号备注与分组（都存服务端 state.json，跨浏览器保留）">备注 / 分组</button>
           <button class="xs" id="btnAccExport" title="导出全部账号凭证（JSON，含 token，可直接导入另一个实例；不含暂停/禁用/分组这类运行态）">导出账号</button>
+          <button class="xs" id="btnAccStateCsv" title="导出当前筛选视图的账号状态清单（CSV，不含任何 token；派活/对账/发群里用）">导出状态清单</button>
           <button class="xs" id="btnCheckinAll">全部签到</button>
           <button class="xs" id="btnTravelAll">旅行巡检</button>
           <button class="xs" id="btnActivityAll">活跃上报</button>
@@ -1578,6 +1642,59 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       </div>
     </section>
 
+<section class="view" id="view-balhist" hidden>
+      <div class="box">
+        <header>
+          <h3>余额趋势</h3>
+          <span class="grow"></span>
+          <span class="seg" id="bhRealmSeg"></span>
+          <span class="note" id="bhNote">—</span>
+          <select id="bhWindow" class="xs">
+            <option value="1">近 24 小时</option>
+            <option value="7">近 7 天</option>
+            <option value="30" selected>近 30 天</option>
+          </select>
+          <button class="xs" id="btnBalHist">刷新</button>
+        </header>
+        <div class="stats auto" id="bhStats"></div>
+        <div class="pad">
+          <div class="uschart">
+            <div class="uschart-hd">
+              <span class="lb">积分水位（每 30 分钟一点）</span>
+              <span class="grow"></span>
+              <span class="legend" id="bhLegend"></span>
+            </div>
+            <div id="bhChart" class="uschart-body"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="box">
+        <header><h3>每日变化</h3><span class="grow"></span>
+          <span class="note" id="bhDailyNote">每账号每天一根：绿=当日净增，红=当日净减；浅色/斜纹 = 该日采样不完整</span>
+        </header>
+        <div class="pad">
+          <div id="bhDaily" class="uschart-body"></div>
+          <div class="bh-daylegend" id="bhDailyLegend"></div>
+        </div>
+      </div>
+
+      <div class="box">
+        <header><h3>按账号</h3><span class="grow"></span>
+          <span class="note">净变化 = 窗口末值 − 窗口首值</span></header>
+        <div class="tbl-wrap">
+          <table class="acc">
+            <thead><tr>
+              <th class="mark" aria-hidden="true"></th><th>账号</th>
+              <th class="num">当前</th><th class="num">最低</th><th class="num">最高</th>
+              <th class="num">净变化</th><th class="num">今日</th><th class="num">昨日</th><th class="num" title="上行=今日、下行=本月。均为按 30 分钟采样估算的消耗（相邻采样下降量之和）；采样间隔远粗于真实事件密度，同一窗口内的消耗与到账会被合并为净差，故为下界估计，实际可能更高。本月值受窗口限制，若窗口未覆盖整月会以淡化+提示标注。">消耗*</th><th class="num" title="上行=今日、下行=本月。均为按 30 分钟采样估算的到账（相邻采样上升量之和），口径与「消耗*」相同。">到账*</th><th class="num">采样点</th>
+            </tr></thead>
+            <tbody id="bhAccBody"></tbody>
+            <tfoot id="bhAccFoot"></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
 
     <!-- 积分构成 -->
     <section class="view" id="view-packages" hidden>
@@ -1768,6 +1885,22 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           </table>
         </div>
       </div>
+      <div class="box" id="mrlEventBox">
+        <header>
+          <h3>最近限流事件 <span class="hint">真实上游 6004 / 429 与本地 429 的触发快照；token/积分是触发时窗口累计（上游=单号，本地=池），不是本次失败请求的消耗</span></h3>
+          <span class="grow"></span>
+          <span class="note" id="mrlEventNote"></span>
+        </header>
+        <div class="tbl-wrap">
+          <table class="acc">
+            <thead><tr>
+              <th>时间</th><th>域</th><th>模型</th><th>账号</th><th>来源</th><th class="num">次数</th>
+              <th class="num">触发时 token</th><th class="num">触发时积分</th><th>重置 / 原因</th><th>建议配额</th>
+            </tr></thead>
+            <tbody id="mrlEventBody"></tbody>
+          </table>
+        </div>
+      </div>
       <div class="hint" id="mrlFoot"></div>
     </section>
     <!-- <<< modellimits-view -->
@@ -1783,7 +1916,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
           <div class="hint" style="margin-bottom:8px">
             不等 429 才知情：按周期为每条「账号 × 模型」配额线发一个最小请求，
             撞到额度上限就把该模型记为冷却。默认关闭（这是真计费请求）。
-            周期与开关在「配置」页的 <code>pool.quota_scan_*</code>。
+            开关、周期与每轮条数在「配置」页的「<b>主动额度扫描</b>」块里改。
           </div>
           <div class="stats auto" id="qsStats"></div>
         </div>
@@ -2052,6 +2185,34 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </div>
 
         <div class="box">
+          <header><h3>主动额度扫描</h3></header>
+          <div class="pad">
+            <div class="hint" style="margin-bottom:8px">
+              按周期为每条「账号 × 模型」配额线发一个最小请求，撞到额度上限就把该模型记为冷却，
+              不必等真实请求撞 429 才发现。这是<b>真计费请求</b>，默认关闭。<br>
+              每轮条数与周期改完立即生效；<b>开关与模型白名单改完要重启进程</b>（面板会提示）。
+            </div>
+            <div class="switch"><span class="lb">启用额度扫描</span>
+              <input type="checkbox" name="quota_scan_enabled">
+              <span class="hint"><b>改动后重启生效</b></span></div>
+            <div class="grid3">
+              <label class="fld"><span class="lb">扫描周期（分钟）</span>
+                <input name="quota_scan_interval_minutes" type="number" min="30" max="10080" placeholder="360">
+                <span class="hint">合法 30~10080；默认 360（6 小时），比额度重置更密没有收益</span></label>
+              <label class="fld"><span class="lb">每轮最多扫几条</span>
+                <input name="quota_scan_batch" type="number" min="1" placeholder="4">
+                <span class="hint">串行 + 间隔发送，别和真实请求抢上游</span></label>
+              <label class="fld"><span class="lb">连续失败几次推周期</span>
+                <input name="quota_scan_max_fails" type="number" min="1" placeholder="3">
+                <span class="hint">连续失败达此次数后不再短退避，直接等下一周期</span></label>
+            </div>
+            <label class="fld"><span class="lb">模型白名单</span>
+              <input name="quota_scan_models" placeholder="留空 = 用每个账号近期实测过的模型">
+              <span class="hint">逗号分隔。留空时只扫每个账号近期真实用过、且未过期的模型；改动需重启</span></label>
+          </div>
+        </div>
+
+        <div class="box">
           <header><h3>上游与高级</h3></header>
           <div class="pad">
             <div class="grid3">
@@ -2068,7 +2229,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
             <div class="hr"></div>
             <div class="grid2">
               <label class="fld"><span class="lb">出站 User-Agent</span>
-                <input name="user_agent" placeholder="留空 = CLI/2.171.0 CodeBuddy/2.171.0">
+                <input name="user_agent" placeholder="留空 = CLI/2.63.2 CodeBuddy/2.63.2">
                 <span class="hint">影响官网积分记录「使用端」显示；需重启</span></label>
             </div>
             <div class="hr"></div>
@@ -2313,28 +2474,55 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
         </div>
       </div>
 
-      <div class="box">
-        <header>
-          <h3>运行日志</h3>
-          <span class="grow"></span>
-          <span class="chips" id="logChips">
-            <button class="xs chip on" data-ch="all">全部</button>
-            <button class="xs chip" data-ch="task">任务</button>
-            <button class="xs chip" data-ch="chat">对话</button>
-            <button class="xs chip" data-ch="sys">系统</button>
-          </span>
-          <span class="note" id="logNote">每频道最近 500 行；已按天落盘，重启后自动回填，可按区间导出</span>
-          <select id="logExportDays" aria-label="导出区间">
-            <option value="1">今天</option>
-            <option value="3" selected>最近 3 天</option>
-            <option value="7">最近 7 天</option>
-          </select>
-          <button class="xs" id="btnLogExport">导出 ZIP</button>
-          <button class="xs" id="btnLogPin">自动滚动：开</button>
-        </header>
-        <pre id="logBox"></pre>
-      </div>
+      <div id="logPaneSys" hidden>
+        <div class="box">
+          <header>
+            <h3>系统日志</h3>
+            <span class="grow"></span>
+            <span class="chips" id="logChips">
+              <button class="xs chip on" data-ch="all">全部</button>
+              <button class="xs chip" data-ch="task">任务</button>
+              <button class="xs chip" data-ch="chat">对话</button>
+              <button class="xs chip" data-ch="sys">系统</button>
+            </span>
+            <span class="note" id="logNote">每频道最近 500 行；已按天落盘，重启后自动回填，可按区间导出</span>
+            <select id="logExportDays" aria-label="导出区间">
+              <option value="1">今天</option>
+              <option value="3" selected>最近 3 天</option>
+              <option value="7">最近 7 天</option>
+            </select>
+            <button class="xs" id="btnLogExport">导出 ZIP</button>
+            <button class="xs" id="btnLogPin">自动滚动：开</button>
+          </header>
+          <pre id="logBox"></pre>
+        </div>
 
+        <details class="box credit-hist-box" id="creditHistDetails">
+          <summary class="box-sum">
+            <span class="sum-chev" aria-hidden="true">▸</span>
+            <h3>积分历史 <span class="hint">每次真实查到余额与上次比对，变动即留痕</span></h3>
+            <span class="grow"></span>
+            <span class="note" id="creditNote">—</span>
+          </summary>
+          <div class="fbar">
+            <select id="creditLimit" aria-label="读取条数">
+              <option value="100" selected>最近 100 条</option>
+              <option value="300">最近 300 条</option>
+              <option value="1000">最近 1000 条</option>
+            </select>
+            <span class="grow"></span>
+            <button class="xs" id="btnCreditReload">重新读取</button>
+          </div>
+          <div class="tbl-wrap">
+            <table class="acc">
+              <thead><tr>
+                <th>时间</th><th>账号</th><th class="num">变动</th><th class="num">变动后余额</th><th>说明</th>
+              </tr></thead>
+              <tbody id="creditBody"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
     </section>
   </div>
 </div>
@@ -2468,19 +2656,20 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
   </div>
 </div>
 
-<!-- 账号备注（只写本机 localStorage）与分组（服务端 state.json）；账号池与用量两个视图同步显示 -->
+<!-- 账号备注与分组（都存服务端 state.json）；账号池与用量两个视图同步显示 -->
 <div class="veil" id="remarkVeil">
   <div class="dlg" style="width:760px">
     <header>
       <h3>账号备注与分组</h3>
-      <div class="hint">备注只存在本机浏览器（localStorage: wb2api.remarks.v1），不写回后端；账号池与用量页会同时显示「备注 + 原昵称」。留空即清除该账号备注。<br>
-        分组写回服务端（state.json），用于账号池按组筛选与组内批量操作；只提交改动过的行。分组不参与选号 / 计费 / 鉴权。</div>
+      <div class="hint">备注与分组都存服务端（state.json），换浏览器 / 清缓存都保留；账号池与用量页会同时显示「备注 + 原昵称」。留空即清除该账号的备注或分组。<br>
+        分组用于账号池按组筛选与组内批量操作。两者都不参与选号 / 计费 / 鉴权；只提交改动过的行。<br>
+        旧版本机备注（localStorage: wb2api.remarks.v1）如有残留，可在下方逐条上传到服务端。</div>
     </header>
     <div class="body">
       <div class="rm-list" id="remarkBody"></div>
     </div>
     <footer>
-      <button class="danger" id="btnRemarkClear">清空全部</button>
+      <button class="danger" id="btnRemarkClear" title="清空服务端全部账号的备注（不含分组），会先列出受影响账号">清空全部备注</button>
       <span class="grow"></span>
       <button id="btnRemarkClose">关闭</button>
       <button class="primary" id="btnRemarkSave">保存</button>

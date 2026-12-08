@@ -299,6 +299,15 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	taskHist := wbbridge.TaskhistOpen(filepath.Join(dir, "task-history"),
 		wbbridge.TaskhistDefaultDays, wbbridge.TaskhistDefaultMaxLines)
 
+	// 余额趋势 / 积分历史（上游 cmd/server/main.go 同款装配）：只服务原版面板
+	// /admin/workbuddy/ 的两个视图与 API。afree 自己的面板不展示这两块 UI
+	// （2026-12-06 决策），但原版入口要与上游一致、能正常用——不装配会让
+	// /panel/api/balance_history、/panel/api/credit_history 恒 501。
+	bal := wbbridge.BalanceNew(filepath.Join(dir, "balance_history.json"))
+	bal.Start()
+	creditHist := wbbridge.CredithistNew(filepath.Join(dir, "credit-history.json"), 2000)
+	up.SetCreditObserver(creditHist.Observe)
+
 	sch := wbbridge.SchedNew(wbbridge.SchedConfig{
 		Pool:               p,
 		Upstream:           up,
@@ -319,12 +328,17 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		IncludeDisabledInTasks: cfg.Schedule.IncludeDisabledInTasks,
 		// 任务历史（PR #326）：一行一次真实尝试，调度器统一落账。
 		Tasks: taskHist,
+		// 余额采样（上游 balance.Recorder）：余额刷新后顺手记一点，供原版面板
+		// 的「余额趋势」视图；与 usage（流量）刻意分开。
+		Balance: bal,
 		// 主动配额扫描（PR #323）：nil = 关闭；批量上限透传配置。
 		QuotaScan:      quotaScan,
 		QuotaScanBatch: cfg.Pool.QuotaScanBatch,
 	})
 	if quotaScan != nil {
-		sch.SetQuotaScanInterval(time.Duration(cfg.Pool.QuotaScanIntervalMinutes) * time.Minute)
+		sch.SetQuotaScanParams(
+			time.Duration(cfg.Pool.QuotaScanIntervalMinutes)*time.Minute,
+			cfg.Pool.QuotaScanBatch, cfg.Pool.QuotaScanMaxFails)
 	}
 
 	allowedModels, allowlistEnabled := wbbridge.LivecfgNormalizeAllowedModels(cfg.Models.Allowed)
@@ -403,6 +417,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 任务历史/额度扫描面板视图（上游 PR #323/#326 配套）。
 		Tasks:     taskHist,
 		QuotaScan: quotaScan,
+		// 余额趋势 / 积分历史（原版面板视图需要；afree 自己的面板不展示）。
+		Balance:       bal,
+		CreditHistory: creditHist,
 		RunQuotaScan: func() int {
 			return sch.RunQuotaScanOnce(context.Background())
 		},
@@ -832,6 +849,9 @@ func newModelLimitsTracker(p *wbbridge.Pool, up *wbbridge.UpClient, rec *wbbridg
 	path := modelLimitsPath(stateFile)
 	return wbbridge.RatelimitNewTracker(wbbridge.RatelimitTrackerConfig{
 		Path: path,
+		// EventPath 限流事件账本（上游记录真实 6004/429 事件，面板限流页取数）；
+		// 空串只在内存，重启即丢——与策略文件同目录持久化。
+		EventPath: filepath.Join(filepath.Dir(stateFile), "limit_events.json"),
 		Deps: wbbridge.RatelimitDeps{
 			// 窗口内 (域, 账号, 模型) 的消耗：配额按账号发，必须保留账号维度。
 			Usage: func(d time.Duration) []wbbridge.RatelimitUsageRow {
@@ -848,7 +868,8 @@ func newModelLimitsTracker(p *wbbridge.Pool, up *wbbridge.UpClient, rec *wbbridg
 					out = append(out, wbbridge.RatelimitUsageRow{
 						Realm: r.Realm, UID: r.UID, Model: r.Model,
 						Tokens: r.Tokens, Requests: r.Requests, Errors: r.Errors, Credits: r.Credits,
-						FirstAt: r.FirstAt,
+						CreditSamples: r.CreditSamples,
+						FirstAt:       r.FirstAt,
 					})
 				}
 				return out

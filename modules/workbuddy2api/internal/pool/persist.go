@@ -343,6 +343,7 @@ func stateOf(e *entry, now time.Time) stateAccount {
 		Disabled:                 e.disabled,
 		Paused:                   e.paused,
 		Group:                    e.group,
+		Remark:                   e.remark,
 		SuccessCount:             e.successCount,
 		ErrTotal:                 e.errTotal,
 		LastSuccess:              e.lastSuccess,

@@ -15,7 +15,9 @@ package wbbridge
 
 import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
+	"github.com/misakano7545/workbuddy2api-panel/internal/balance"
 	"github.com/misakano7545/workbuddy2api-panel/internal/config"
+	"github.com/misakano7545/workbuddy2api-panel/internal/credithist"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
 	"github.com/misakano7545/workbuddy2api-panel/internal/panel"
 	"github.com/misakano7545/workbuddy2api-panel/internal/pool"
@@ -72,6 +74,10 @@ type (
 	// livecfg 域
 	LivecfgHolder   = livecfg.Holder
 	LivecfgSnapshot = livecfg.Snapshot
+	// balance / credithist 域（原版面板 /admin/workbuddy/ 的余额趋势与积分历史
+	// 视图；afree 自己的面板不展示，但原版入口必须完整可用）
+	BalanceRecorder  = balance.Recorder
+	CredithistLedger = credithist.Ledger
 	// redisstore 域
 	RedisStore = redisstore.Store
 	RedisNoop  = redisstore.Noop
@@ -131,6 +137,8 @@ var (
 	TaskhistOpen            = taskhist.Open
 	TaskhistDefaultDays     = taskhist.DefaultDays
 	TaskhistDefaultMaxLines = taskhist.DefaultMaxLines
+	BalanceNew              = balance.New
+	CredithistNew           = credithist.New
 )
 
 func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
@@ -138,6 +146,12 @@ func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
 // SchedSetQuotaScanInterval 主动配额扫描周期热改（0 = 关闭）。
 func SchedSetQuotaScanInterval(sch *Scheduler, d time.Duration) {
 	sch.SetQuotaScanInterval(d)
+}
+
+// SchedSetQuotaScanParams 周期 + 每轮条数 + 连续失败阈值一起热改（上游 PR #343）。
+// 只调周期时，面板改 batch/maxFails 会「保存成功但不生效」。
+func SchedSetQuotaScanParams(sch *Scheduler, d time.Duration, batch, maxFails int) {
+	sch.SetQuotaScanParams(d, batch, maxFails)
 }
 
 // SetServerOnlyRouter 注入维护任务开关（server.OnlyRouter）：ONLY_ROUTER=true

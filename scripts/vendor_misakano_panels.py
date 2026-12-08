@@ -42,9 +42,13 @@ TARGET_ROOT = Path(r"D:\下载\Github\afree-proxy")
 # 各树要 vendor 的 internal 子包（全量；这些上游包数量少、无 afree 不需要的包）。
 PACKAGES = (
     "auth",
+    "billing",
+    "deviceproof",
     "httpauth",
+    "keyquota",
     "panel",
     "pool",
+    "profile",
     "prompt",
     "reqlog",
     "safefile",
@@ -119,7 +123,7 @@ TRAE_PROXYFOR_CHAT_ANCHOR = (
     "\tresp, err := hc.Do(req)\n"
     "\tc.timeoutMu.RUnlock()\n"
 )
-TRAE_PROXYFOR_CHAT_REWRITE = "\tc.timeoutMu.RLock()\n\thc := c.HTTP\n\tif c.StreamHTTP != nil {\n\t\thc = c.StreamHTTP\n\t}\n\tidle := c.idleTimeout\n\tc.timeoutMu.RUnlock()\n\tvar resp *http.Response\n\tif c.ProxyFor != nil {\n\t\t// \u8d26\u53f7\u9489\u5b9a\u51fa\u53e3(afree L2):tr=nil=\u672a\u7ed1\u5b9a/\u76f4\u8fde \u2192 \u56de\u843d\u5171\u4eab client(\u5e73\u53f0\u7ea7);\n\t\t// tr!=nil \u2192 \u7ed1\u5b9a\u51fa\u53e3 RT;ok=false \u2192 fail-closed\u3002\u9489\u5b9a client \u4e0d\u5403\n\t\t// timeoutMu \u7ba1\u7684\u8d85\u65f6(SSE Timeout=0,\u7a7a\u95f2\u7531\u8c03\u7528\u65b9 idleTimeoutReader \u515c\u5e95)\u3002\n\t\ttr, ok := c.ProxyFor(a)\n\t\tif !ok {\n\t\t\tlog.Printf(\"chat_stream uid=%s: %v\", a.UID, errNoUsableEgress)\n\t\t\treturn nil, 0, nil, errNoUsableEgress\n\t\t}\n\t\tif tr == nil {\n\t\t\tresp, err = hc.Do(req)\n\t\t} else {\n\t\t\tresp, err = (&http.Client{Transport: tr, Timeout: 0}).Do(req)\n\t\t}\n\t} else {\n\t\tc.timeoutMu.RLock()\n\t\tresp, err = hc.Do(req)\n\t\tc.timeoutMu.RUnlock()\n\t}\n\tif err != nil {\n\t\tlog.Printf(\"chat_stream uid=%s: transport error: %v\", a.UID, err)\n\t\treturn nil, 0, nil, err\n\t}\n"
+TRAE_PROXYFOR_CHAT_REWRITE = "\tc.timeoutMu.RLock()\n\thc := c.HTTP\n\tif c.StreamHTTP != nil {\n\t\thc = c.StreamHTTP\n\t}\n\tidle := c.idleTimeout\n\tc.timeoutMu.RUnlock()\n\tvar resp *http.Response\n\tif c.ProxyFor != nil {\n\t\t// \u8d26\u53f7\u9489\u5b9a\u51fa\u53e3(afree L2):tr=nil=\u672a\u7ed1\u5b9a/\u76f4\u8fde \u2192 \u56de\u843d\u5171\u4eab client(\u5e73\u53f0\u7ea7);\n\t\t// tr!=nil \u2192 \u7ed1\u5b9a\u51fa\u53e3 RT;ok=false \u2192 fail-closed\u3002\u9489\u5b9a client \u4e0d\u5403\n\t\t// timeoutMu \u7ba1\u7684\u8d85\u65f6(SSE Timeout=0,\u7a7a\u95f2\u7531\u8c03\u7528\u65b9 idleTimeoutReader \u515c\u5e95)\u3002\n\t\ttr, ok := c.ProxyFor(a)\n\t\tif !ok {\n\t\t\tlog.Printf(\"chat_stream uid=%s: %v\", a.UID, errNoUsableEgress)\n\t\t\tcancel()\n\t\t\treturn nil, 0, nil, errNoUsableEgress\n\t\t}\n\t\tif tr == nil {\n\t\t\tresp, err = hc.Do(req)\n\t\t} else {\n\t\t\tresp, err = (&http.Client{Transport: tr, Timeout: 0}).Do(req)\n\t\t}\n\t} else {\n\t\tc.timeoutMu.RLock()\n\t\tresp, err = hc.Do(req)\n\t\tc.timeoutMu.RUnlock()\n\t}\n"
 TRAE_PROXYFOR_ERRVAR_ANCHOR = "func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {"
 TRAE_PROXYFOR_ERRVAR_REWRITE = "// errNoUsableEgress \u8d26\u53f7\u7ed1\u5b9a\u51fa\u53e3\u5168\u4e0d\u53ef\u7528(fail-closed,\u4e0d\u56de\u9000\u76f4\u8fde/\u6c60)\u3002\nvar errNoUsableEgress = errors.New(\"traework upstream: no usable egress proxy for account (fail-closed)\")\n\nfunc (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {"
 
@@ -577,15 +581,15 @@ func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
 '''
 
 OBSERVE_LOOP_ANCHOR = (
-    "\t\ttried[acct.UID] = true\n"
-    "\t\tif tr := traceFrom(r); tr != nil && tr.Account == \"\" {\n"
-    "\t\t\ttr.Account = accountLabel(acct.UID, acct.Nickname)\n"
-    "\t\t}\n"
+    "\t\t\ttried[acct.UID] = true\n"
+    "\t\t\tif tr := traceFrom(r); tr != nil && tr.Account == \"\" {\n"
+    "\t\t\t\ttr.Account = accountLabel(acct.UID, acct.Nickname)\n"
+    "\t\t\t}\n"
 )
 OBSERVE_LOOP_REWRITE = OBSERVE_LOOP_ANCHOR + (
-    "\t\tif AfreeAccountObserver != nil {\n"
-    "\t\t\tAfreeAccountObserver(r.Context(), acct)\n"
-    "\t\t}\n"
+    "\t\t\tif AfreeAccountObserver != nil {\n"
+    "\t\t\t\tAfreeAccountObserver(r.Context(), acct)\n"
+    "\t\t\t}\n"
 )
 
 
@@ -600,6 +604,28 @@ def apply_traework_observe(pkg: Path) -> None:
         raise RuntimeError("traework handler.go observe anchor not unique")
     text = text.replace(OBSERVE_LOOP_ANCHOR, OBSERVE_LOOP_REWRITE, 1)
     hnd.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+def apply_traework_errseq_race_fix(pkg: Path) -> None:
+    """async_save_errseq_test 的 marker 跨 goroutine 裸读写（上游 12-08 引入）在
+    -race 下报数据竞争；改成 atomic.Pointer。纯测试夹具，语义不变（CI 跑 -race）。"""
+    path = pkg / "pool" / "async_save_errseq_test.go"
+    text = path.read_text(encoding="utf-8")
+    if "atomic.Pointer[[]byte]" in text:
+        return
+    pairs = (
+        ("\tmarker []byte\n", "\tmarker atomic.Pointer[[]byte]\n"),
+        ("\tif len(h.marker) > 0 && !bytes.Contains(raw, h.marker) {\n",
+         "\tif m := h.marker.Load(); m != nil && len(*m) > 0 && !bytes.Contains(raw, *m) {\n"),
+        ("\th.marker = []byte(`\"u1\"`)\n",
+         "\tmarker := []byte(`\"u1\"`)\n\th.marker.Store(&marker)\n"),
+        ("\th.marker = nil\n", "\th.marker.Store(nil)\n"),
+    )
+    for old, new in pairs:
+        if text.count(old) != 1:
+            raise RuntimeError("traework errseq race fix anchor not unique: " + old.strip())
+        text = text.replace(old, new, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
 OBSERVE_XHX_FILE = "server/afree_observe.go"
@@ -799,6 +825,24 @@ CHECKIN_SAVE_REWRITE = CHECKIN_SAVE_ANCHOR + (
     "\t\t\tCheckinDay:    e.checkinDay,\n"
     "\t\t\tCheckinOK:     e.checkinOK,\n"
 )
+# traework 2026-12-08 上游大改：状态落盘迁到 async_save.go 的 buildStateFileLocked，
+# statusOf 融入了 claim/status/pending 三域冷却。xhx 仍是旧形状，故两处锚点分树维护。
+TRAE_CHECKIN_STATUSOF_ANCHOR = (
+    "\t\tCheckinUntil:  e.coolUntil,\n"
+    "\t\tCheckinReason: firstNonEmpty(e.coolReason, e.pendingReason, e.claimReason),\n"
+)
+TRAE_CHECKIN_STATUSOF_REWRITE = TRAE_CHECKIN_STATUSOF_ANCHOR + (
+    "\t\tCheckinDay:    e.checkinDay,\n"
+    "\t\tCheckinOK:     e.checkinOK,\n"
+)
+TRAE_CHECKIN_SAVE_ANCHOR = (
+    "\t\t\tCoolUntil:       e.coolUntil,\n"
+    "\t\t\tCoolReason:      e.coolReason,\n"
+)
+TRAE_CHECKIN_SAVE_REWRITE = TRAE_CHECKIN_SAVE_ANCHOR + (
+    "\t\t\tCheckinDay:      e.checkinDay,\n"
+    "\t\t\tCheckinOK:       e.checkinOK,\n"
+)
 CHECKIN_NOTE_FUNC = '''
 
 // NoteCheckin 记录最近一次签到结果（自然日 + 成功/失败），面板徽章用。
@@ -830,20 +874,23 @@ CHECKIN_SCHED_REWRITE = CHECKIN_SCHED_ANCHOR + (
 )
 
 
-def apply_checkin_state(pkg: Path, state_anchor: str, state_rewrite: str) -> None:
+def apply_checkin_state(pkg: Path, state_anchor: str, state_rewrite: str,
+                        statusof_anchor: str = "", statusof_rewrite: str = "",
+                        save_anchor: str = "", save_rewrite: str = "",
+                        save_file: str = "pool/pool.go") -> None:
     """签到结果持久化注入（2026-12-02）。幂等：活树已含 NoteCheckin 时跳过。"""
     pool = pkg / "pool" / "pool.go"
     text = pool.read_text(encoding="utf-8")
     if "NoteCheckin" in text:
         return
-    for anchor, rewrite, label in (
+    pool_edits = [
         (CHECKIN_STATUS_ANCHOR, CHECKIN_STATUS_REWRITE, "status"),
         (state_anchor, state_rewrite, "state"),
         (CHECKIN_ENTRY_ANCHOR, CHECKIN_ENTRY_REWRITE, "entry"),
-        (CHECKIN_STATUSOF_ANCHOR, CHECKIN_STATUSOF_REWRITE, "statusof"),
+        (statusof_anchor or CHECKIN_STATUSOF_ANCHOR, statusof_rewrite or CHECKIN_STATUSOF_REWRITE, "statusof"),
         (CHECKIN_LOAD_ANCHOR, CHECKIN_LOAD_REWRITE, "load"),
-        (CHECKIN_SAVE_ANCHOR, CHECKIN_SAVE_REWRITE, "save"),
-    ):
+    ]
+    for anchor, rewrite, label in pool_edits:
         if text.count(anchor) != 1:
             raise RuntimeError(f"{pkg.name} pool.go checkin anchor {label} not unique")
         text = text.replace(anchor, rewrite, 1)
@@ -858,6 +905,14 @@ def apply_checkin_state(pkg: Path, state_anchor: str, state_rewrite: str) -> Non
     end += len(close)
     text = text[:end] + CHECKIN_NOTE_FUNC + text[end:]
     pool.write_text(text, encoding="utf-8", newline=chr(10))
+    # 落盘字段：traework 迁到 async_save.go，xhx 仍在 pool.go。
+    save_path = pkg / save_file
+    stext = save_path.read_text(encoding="utf-8")
+    sa = save_anchor or CHECKIN_SAVE_ANCHOR
+    sr = save_rewrite or CHECKIN_SAVE_REWRITE
+    if stext.count(sa) != 1:
+        raise RuntimeError(f"{pkg.name} {save_file} checkin anchor save not unique")
+    save_path.write_text(stext.replace(sa, sr, 1), encoding="utf-8", newline=chr(10))
     sch = pkg / "scheduler" / "scheduler.go"
     stext = sch.read_text(encoding="utf-8")
     if stext.count(CHECKIN_SCHED_ANCHOR) != 1:
@@ -898,9 +953,7 @@ var AccountAddedHook func(uid string)
 POOL_PICK_ANCHOR = """		if !e.healthy(now) {
 			continue
 		}
-		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-			continue
-		}"""
+		// 模型维度软限流：该号在这个模型上刚吃过 429，就跳过它——"""
 
 POOL_PICK_REWRITE = """		if !e.healthy(now) {
 			continue
@@ -908,49 +961,143 @@ POOL_PICK_REWRITE = """		if !e.healthy(now) {
 		if RoutingAllowed != nil && !RoutingAllowed(uid) {
 			continue
 		}
-		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-			continue
-		}"""
+		// 模型维度软限流：该号在这个模型上刚吃过 429，就跳过它——"""
 
-POOL_ADD_ANCHOR = """func (p *Pool) Add(a *auth.Auth) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if e, ok := p.byUID[a.UID]; ok {
-		e.a = a // 保留 credits/cooling 状态
-		return
-	}
-	p.byUID[a.UID] = &entry{a: a}
+POOL_ADD_ANCHOR = """	e := &entry{a: a}
+	// 旧版重写 state.json 时可能把这个账号整条丢了，新字段还在 sidecar 里暂存。
+	p.adoptPendingSidecarLocked(e, a.UID)
+	p.byUID[a.UID] = e
+	// 新号 = 新容量 → 唤醒排队者（否则排队的人要等到超时才走，白等一轮）。
+	p.wakeLocked()
 }"""
 
-POOL_ADD_REWRITE = """func (p *Pool) Add(a *auth.Auth) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if e, ok := p.byUID[a.UID]; ok {
-		e.a = a // 保留 credits/cooling 状态
-		return
-	}
-	p.byUID[a.UID] = &entry{a: a}
+POOL_ADD_REWRITE = """	e := &entry{a: a}
+	// 旧版重写 state.json 时可能把这个账号整条丢了，新字段还在 sidecar 里暂存。
+	p.adoptPendingSidecarLocked(e, a.UID)
+	p.byUID[a.UID] = e
 	if AccountAddedHook != nil {
 		AccountAddedHook(a.UID)
 	}
+	// 新号 = 新容量 → 唤醒排队者（否则排队的人要等到超时才走，白等一轮）。
+	p.wakeLocked()
 }"""
 
-POOL_SYNC_ANCHOR = """		seen[a.UID] = true
-		if e, ok := p.byUID[a.UID]; ok {
-			e.a = a
-		} else {
-			p.byUID[a.UID] = &entry{a: a}
+POOL_SYNC_ANCHOR = """		} else {
+			e := &entry{a: a}
+			p.adoptPendingSidecarLocked(e, a.UID)
+			p.byUID[a.UID] = e
 		}"""
 
-POOL_SYNC_REWRITE = """		seen[a.UID] = true
-		if e, ok := p.byUID[a.UID]; ok {
-			e.a = a
-		} else {
-			p.byUID[a.UID] = &entry{a: a}
+POOL_SYNC_REWRITE = """		} else {
+			e := &entry{a: a}
+			p.adoptPendingSidecarLocked(e, a.UID)
+			p.byUID[a.UID] = e
 			if AccountAddedHook != nil {
 				AccountAddedHook(a.UID)
 			}
 		}"""
+
+# 2026-12-08 上游 pool 重构（选号管线/粘性/容量闸）后新增的三条旁路：
+# 粘性命中、显式取号、手工占号都不经过 pickCandidatesLocked，必须同样受
+# 反代开关约束，否则「关掉反代的号仍被粘性/手工路径选中」。
+POOL_CANTAKE_ANCHOR = """func (p *Pool) canTakeLocked(e *entry, realm, model string, now time.Time) bool {
+	if realm != "" && e.a.Realm() != realm {
+		return false
+	}"""
+
+POOL_CANTAKE_REWRITE = """func (p *Pool) canTakeLocked(e *entry, realm, model string, now time.Time) bool {
+	if realm != "" && e.a.Realm() != realm {
+		return false
+	}
+	if RoutingAllowed != nil && !RoutingAllowed(e.a.UID) {
+		return false
+	}"""
+
+POOL_ACQUIRE_ANCHOR = """func (p *Pool) Acquire(uid string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok {
+		return false
+	}"""
+
+POOL_ACQUIRE_REWRITE = """func (p *Pool) Acquire(uid string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok {
+		return false
+	}
+	if RoutingAllowed != nil && !RoutingAllowed(uid) {
+		return false
+	}"""
+
+POOL_ACQHEALTHY_ANCHOR = """	e, ok := p.byUID[uid]
+	if !ok || !e.healthy(now) {
+		return nil, false
+	}"""
+
+POOL_ACQHEALTHY_REWRITE = """	e, ok := p.byUID[uid]
+	if !ok || !e.healthy(now) {
+		return nil, false
+	}
+	if RoutingAllowed != nil && !RoutingAllowed(uid) {
+		return nil, false
+	}"""
+
+POOL_ACQHEALTHYMODEL_ANCHOR = """	e, ok := p.byUID[uid]
+	if !ok || !e.healthy(now) || e.coolForModel(model, now) {
+		return nil, false
+	}"""
+
+POOL_ACQHEALTHYMODEL_REWRITE = POOL_ACQHEALTHYMODEL_ANCHOR + """
+	if RoutingAllowed != nil && !RoutingAllowed(uid) {
+		return nil, false
+	}"""
+
+# 非 AcquireLease 的取号入口（Pick/PickRealm/PickModel → pickLocked）同样要兜底：
+# 单测与部分调用方仍走 Pick()，只改 AcquireLease 会让 UNABLE_FORCE 在那条路径失效。
+TRAE_UNABLE_PICK_ANCHOR = (
+    "\tnow := p.now()\n"
+    "\tcands, _ := p.pickCandidatesLocked(tried, realm, model, now, true)\n"
+    "\tif len(cands) == 0 {\n"
+    "\t\treturn nil\n"
+    "\t}"
+)
+
+TRAE_UNABLE_PICK_REWRITE = (
+    "\tnow := p.now()\n"
+    "\tcands, _ := p.pickCandidatesLocked(tried, realm, model, now, true)\n"
+    "\tif len(cands) == 0 {\n"
+    "\t\t// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。\n"
+    "\t\tif UnableForce != nil && UnableForce() {\n"
+    "\t\t\tvar cooled []*entry\n"
+    "\t\t\tfor uid, e := range p.byUID {\n"
+    "\t\t\t\tif tried != nil && tried[uid] {\n"
+    "\t\t\t\t\tcontinue\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tif realm != \"\" && e.a.Realm() != realm {\n"
+    "\t\t\t\t\tcontinue\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tif e.disabled || e.paused || e.until.IsZero() || !now.Before(e.until) {\n"
+    "\t\t\t\t\tcontinue\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tif RoutingAllowed != nil && !RoutingAllowed(uid) {\n"
+    "\t\t\t\t\tcontinue\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tif p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {\n"
+    "\t\t\t\t\tcontinue\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tcooled = append(cooled, e)\n"
+    "\t\t\t}\n"
+    "\t\t\tif len(cooled) > 0 {\n"
+    "\t\t\t\tsort.SliceStable(cooled, func(i, j int) bool { return cooled[i].until.Before(cooled[j].until) })\n"
+    "\t\t\t\treturn cooled[0]\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t\treturn nil\n"
+    "\t}"
+)
 
 def apply_traework_pool_rewrites(pkg: Path) -> None:
     path = pkg / "pool" / "pool.go"
@@ -961,9 +1108,20 @@ def apply_traework_pool_rewrites(pkg: Path) -> None:
         raise RuntimeError(
             f"traework pool.go anchor counts: pick={text.count(POOL_PICK_ANCHOR)} "
             f"add={text.count(POOL_ADD_ANCHOR)} sync={text.count(POOL_SYNC_ANCHOR)} (each must be 1)")
+    if (text.count(POOL_CANTAKE_ANCHOR) != 1 or text.count(POOL_ACQUIRE_ANCHOR) != 1
+            or text.count(POOL_ACQHEALTHY_ANCHOR) != 1
+            or text.count(POOL_ACQHEALTHYMODEL_ANCHOR) != 1):
+        raise RuntimeError(
+            f"traework pool.go side-path anchor counts: cantake={text.count(POOL_CANTAKE_ANCHOR)} "
+            f"acquire={text.count(POOL_ACQUIRE_ANCHOR)} acqhealthy={text.count(POOL_ACQHEALTHY_ANCHOR)} "
+            f"acqhealthymodel={text.count(POOL_ACQHEALTHYMODEL_ANCHOR)} (each must be 1)")
     text = text.replace(POOL_PICK_ANCHOR, POOL_PICK_REWRITE, 1)
     text = text.replace(POOL_ADD_ANCHOR, POOL_ADD_REWRITE, 1)
     text = text.replace(POOL_SYNC_ANCHOR, POOL_SYNC_REWRITE, 1)
+    text = text.replace(POOL_CANTAKE_ANCHOR, POOL_CANTAKE_REWRITE, 1)
+    text = text.replace(POOL_ACQUIRE_ANCHOR, POOL_ACQUIRE_REWRITE, 1)
+    text = text.replace(POOL_ACQHEALTHY_ANCHOR, POOL_ACQHEALTHY_REWRITE, 1)
+    text = text.replace(POOL_ACQHEALTHYMODEL_ANCHOR, POOL_ACQHEALTHYMODEL_REWRITE, 1)
     # 钩子变量插在文件头部 import 之后：找第一个 top-level 声明前的位置——
     # 简化为插在 "type Limits struct" 之前（pool.go 稳定锚点）。
     anchor = "type Limits struct"
@@ -1249,10 +1407,13 @@ def apply_xhx_rate_rewrites(pkg: Path) -> None:
         text = text.replace(XHX_RATE_POOL_APPLY_ANCHOR, XHX_RATE_POOL_APPLY_REWRITE, 1)
         pool.write_text(text, encoding="utf-8", newline=chr(10))
 
-TRAE_RATE_STRUCT_ANCHOR = XHX_RATE_STRUCT_ANCHOR
+TRAE_RATE_STRUCT_ANCHOR = (
+    '\t\tAsyncStateSave bool `json:"async_state_save"`\n'
+    '\t} `json:"pool"`'
+)
 
 TRAE_RATE_STRUCT_REWRITE = (
-    '\t\tExpiringSoon string `json:"expiring_soon"`\n'
+    '\t\tAsyncStateSave bool `json:"async_state_save"`\n'
     '\t\t// ModelRateFilterCN / ModelRateFilterGlobal 模型倍率筛选阈值（2026-12-01\n'
     '\t\t// afree 集成新增，wb 同款分域）：0 = 只列免费；倍率高于阈值的模型从\n'
     '\t\t// /v1/models 与面板模型页隐藏，倍率缺失（nil）一律隐藏（宁缺毋滥）。\n'
@@ -1261,13 +1422,12 @@ TRAE_RATE_STRUCT_REWRITE = (
     '\t} `json:"pool"`'
 )
 
-TRAE_RATE_DEFAULT_ANCHOR = XHX_RATE_DEFAULT_ANCHOR
+TRAE_RATE_DEFAULT_ANCHOR = '\tc.Pool.ExpiringSoon = "168h"\n'
 
 TRAE_RATE_DEFAULT_REWRITE = (
     '\tc.Pool.ExpiringSoon = "168h"\n'
     '\tc.Pool.ModelRateFilterCN = 0.2\n'
     '\tc.Pool.ModelRateFilterGlobal = 0.2\n'
-    '\tc.SessionSticky.Enabled = true'
 )
 
 TRAE_RATE_HANDLER_ANCHOR = (
@@ -1296,14 +1456,13 @@ TRAE_RATE_HANDLER_REWRITE = (
     '\t\t\tout = append(out, entry)'
 )
 
-TRAE_RATE_POOL_LIMITS_ANCHOR = '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n}'
+TRAE_RATE_POOL_LIMITS_ANCHOR = '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n'
 
 TRAE_RATE_POOL_LIMITS_REWRITE = (
     '\tSoftCooldownMax    time.Duration // 软冷却指数退避封顶\n'
     '\t// 模型倍率筛选阈值（2026-12-01 afree 集成，wb 同款分域）：0 = 只列免费；面板热改。\n'
     '\tModelRateFilterCN     float64\n'
     '\tModelRateFilterGlobal float64\n'
-    '}'
 )
 
 TRAE_RATE_POOL_DEFAULT_ANCHOR = (
@@ -1344,7 +1503,11 @@ TRAE_RATE_POOL_DEFAULT_REWRITE = (
     '\t}'
 )
 
-TRAE_RATE_POOL_APPLY_ANCHOR = XHX_RATE_POOL_APPLY_ANCHOR
+TRAE_RATE_POOL_APPLY_ANCHOR = (
+    '\tif l.SoftCooldownMax > 0 {\n'
+    '\t\tcur.SoftCooldownMax = l.SoftCooldownMax\n'
+    '\t}'
+)
 
 TRAE_RATE_POOL_APPLY_REWRITE = (
     '\tif l.SoftCooldownMax > 0 {\n'
@@ -1357,8 +1520,7 @@ TRAE_RATE_POOL_APPLY_REWRITE = (
     '\t}\n'
     '\tif l.ModelRateFilterGlobal >= 0 {\n'
     '\t\tcur.ModelRateFilterGlobal = l.ModelRateFilterGlobal\n'
-    '\t}\n'
-    '\tp.lim = cur'
+    '\t}'
 )
 
 
@@ -1491,6 +1653,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_traework_dojsonfor(pkg)
         # 统一请求日志观测钩子（2026-12-02）。
         apply_traework_observe(pkg)
+        # 异步落盘测试夹具的 -race 竞争修复（上游 12-08 引入）。
+        apply_traework_errseq_race_fix(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,
@@ -1501,6 +1665,11 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
             '\t// 最近一次签到结果（自然日 + 成功/失败），面板徽章用。\n'
             '\tCheckinDay string `json:"checkin_day,omitempty"`\n'
             '\tCheckinOK  bool   `json:"checkin_ok,omitempty"`\n',
+            statusof_anchor=TRAE_CHECKIN_STATUSOF_ANCHOR,
+            statusof_rewrite=TRAE_CHECKIN_STATUSOF_REWRITE,
+            save_anchor=TRAE_CHECKIN_SAVE_ANCHOR,
+            save_rewrite=TRAE_CHECKIN_SAVE_REWRITE,
+            save_file="pool/async_save.go",
         )
     if name == "xhx2api":
         # cmd/server/config.go 同款拷贝（xhx 无独立测试文件）。
@@ -1598,7 +1767,22 @@ def _insert_unable_force(pkg, kind):
     text = path.read_text(encoding="utf-8")
     if "var UnableForce func() bool" in text:
         return
-    if kind in ("traework", "xhx"):
+    if kind == "traework":
+        anchor = "var AccountAddedHook func(uid string)\n"
+        var = UNABLE_FORCE_VAR_UID
+        # 2026-12-08 上游改用 AcquireLease：对话路径的取号点在 tryAcquireLocked
+        # 的空候选分支，不再是 pickLocked。
+        old = (
+            "\tcands, blocked := p.pickCandidatesLocked(req.Tried, req.Realm, req.Model, now, true)\n"
+            "\tif len(cands) == 0 {\n"
+            "\t\tres := AcquireResult{StickyDropped: dropped}\n"
+            "\t\tif blocked && p.newGatesOnLocked() {\n"
+            "\t\t\treturn res, ErrCapacity\n"
+            "\t\t}\n"
+            "\t\treturn res, ErrNoHealthy\n"
+            "\t}"
+        )
+    elif kind == "xhx":
         anchor = "var AccountAddedHook func(uid string)\n"
         var = UNABLE_FORCE_VAR_UID
         old = "\tif len(cands) == 0 {\n\t\treturn nil\n\t}"
@@ -1625,9 +1809,51 @@ def _insert_unable_force(pkg, kind):
     if text.count(anchor) != 1:
         raise RuntimeError(f"{kind} pool.go AccountAddedHook anchor != 1")
     text = text.replace(anchor, anchor + var, 1)
-    if kind in ("traework", "xhx"):
+    if kind == "traework":
         if text.count(old) != 1:
-            raise RuntimeError(f"{kind} pool.go fallback anchor != 1")
+            raise RuntimeError("traework pool.go fallback anchor != 1")
+        new = (
+            "\tcands, blocked := p.pickCandidatesLocked(req.Tried, req.Realm, req.Model, now, true)\n"
+            "\tif len(cands) == 0 {\n"
+            "\t\t// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。禁用/暂停\n"
+            "\t\t// 账号绝不参与，realm/反代开关/在途上限照旧生效（2026-12-05 全平台统一）。\n"
+            "\t\tif UnableForce != nil && UnableForce() {\n"
+            "\t\t\tvar cooled []*entry\n"
+            "\t\t\tfor uid, e := range p.byUID {\n"
+            "\t\t\t\tif req.Tried != nil && req.Tried[uid] {\n"
+            "\t\t\t\t\tcontinue\n"
+            "\t\t\t\t}\n"
+            "\t\t\t\tif req.Realm != \"\" && e.a.Realm() != req.Realm {\n"
+            "\t\t\t\t\tcontinue\n"
+            "\t\t\t\t}\n"
+            "\t\t\t\tif e.disabled || e.paused || e.until.IsZero() || !now.Before(e.until) {\n"
+            "\t\t\t\t\tcontinue\n"
+            "\t\t\t\t}\n"
+            "\t\t\t\tif RoutingAllowed != nil && !RoutingAllowed(uid) {\n"
+            "\t\t\t\t\tcontinue\n"
+            "\t\t\t\t}\n"
+            "\t\t\t\tif p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {\n"
+            "\t\t\t\t\tcontinue\n"
+            "\t\t\t\t}\n"
+            "\t\t\t\tcooled = append(cooled, e)\n"
+            "\t\t\t}\n"
+            "\t\t\tif len(cooled) > 0 {\n"
+            "\t\t\t\tsort.SliceStable(cooled, func(i, j int) bool { return cooled[i].until.Before(cooled[j].until) })\n"
+            "\t\t\t\te := cooled[0]\n"
+            "\t\t\t\tl := p.takeLocked(e, req.Model)\n"
+            "\t\t\t\treturn AcquireResult{Auth: e.a, Lease: l, StickyDropped: dropped}, nil\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t\tres := AcquireResult{StickyDropped: dropped}\n"
+            "\t\tif blocked && p.newGatesOnLocked() {\n"
+            "\t\t\treturn res, ErrCapacity\n"
+            "\t\t}\n"
+            "\t\treturn res, ErrNoHealthy\n"
+            "\t}"
+        )
+    elif kind == "xhx":
+        if text.count(old) != 1:
+            raise RuntimeError("xhx pool.go fallback anchor != 1")
         new = (
             "\tif len(cands) == 0 {\n"
             "\t\t// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。禁用/暂停\n"
@@ -1643,20 +1869,9 @@ def _insert_unable_force(pkg, kind):
             "\t\t\tif realm != \"\" && e.a.Realm() != realm {\n"
             "\t\t\t\tcontinue\n"
             "\t\t\t}\n"
-        )
-        if kind == "traework":
-            new += (
-                "\t\t\tif e.disabled || e.paused || e.until.IsZero() || !now.Before(e.until) {\n"
-                "\t\t\t\tcontinue\n"
-                "\t\t\t}\n"
-            )
-        else:
-            new += (
-                "\t\t\tif e.disabled || e.until.IsZero() || !now.Before(e.until) {\n"
-                "\t\t\t\tcontinue\n"
-                "\t\t\t}\n"
-            )
-        new += (
+            "\t\t\tif e.disabled || e.until.IsZero() || !now.Before(e.until) {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
             "\t\t\tif RoutingAllowed != nil && !RoutingAllowed(uid) {\n"
             "\t\t\t\tcontinue\n"
             "\t\t\t}\n"
@@ -1697,6 +1912,10 @@ def _insert_unable_force(pkg, kind):
             "\t\t}\n"
         )
     text = text.replace(old, new, 1)
+    if kind == "traework":
+        if text.count(TRAE_UNABLE_PICK_ANCHOR) != 1:
+            raise RuntimeError("traework pool.go pick fallback anchor != 1")
+        text = text.replace(TRAE_UNABLE_PICK_ANCHOR, TRAE_UNABLE_PICK_REWRITE, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
 
 

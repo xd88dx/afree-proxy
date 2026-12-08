@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -191,7 +192,11 @@ func TestPickKeyAvoidsBusyKeys(t *testing.T) {
 	}
 }
 
-func TestChatStickyMigrationOnLongCooling(t *testing.T) {
+// TestChatStickyCoolingPinnedNoRotation 续轮粘住的 key 冷却时不再迁移换 key
+// （2026-12-09 用户定，根因修复）：上游把「同会话换 Bearer」判账号共享，
+// 返回 200 + 拒绝正文，客户端会把拒绝句当正常回答、会话中途断掉。这里必须
+// 保持绑定并返回可重试 429，一次上游都不打。
+func TestChatStickyCoolingPinnedNoRotation(t *testing.T) {
 	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
 	t.Cleanup(func() {
 		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
@@ -219,7 +224,7 @@ func TestChatStickyMigrationOnLongCooling(t *testing.T) {
 		map[string]any{"role": "assistant", "content": "ok"},
 		map[string]any{"role": "user", "content": "more"},
 	}}
-	ctx := WithStickySession(context.Background(), "migrate-run")
+	ctx := WithStickySession(context.Background(), "pinned-run")
 	resp, _, err := Chat(ctx, first, "glm-5.3-flash", false, "fill", nil, nil)
 	if err != nil || resp == nil {
 		t.Fatalf("first chat: %v", err)
@@ -227,99 +232,22 @@ func TestChatStickyMigrationOnLongCooling(t *testing.T) {
 	resp.Body.Close()
 
 	Cooldown("k1", time.Hour)
-	resp, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "fill", nil, nil)
-	if err != nil || resp == nil {
-		t.Fatalf("long cooling continuation must migrate, got %v", err)
+	if _, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "fill", nil, nil); err == nil {
+		t.Fatal("continuation on cooling pinned key must fail, not rotate")
 	}
-	resp.Body.Close()
-	if len(keys) != 2 || keys[0] != "k1" || keys[1] != "k2" {
-		t.Fatalf("want migration k1->k2, keys=%v", keys)
+	var ue *HTTPError
+	if !errors.As(err, &ue) || ue.Status != http.StatusTooManyRequests || ue.RetryAfter <= 0 {
+		t.Fatalf("want retryable 429 with RetryAfter, got %v", err)
 	}
-	tk := threadKey("id:migrate-run", "glm-5.3-flash")
-	if got := stickyLookup(tk, map[string]bool{"k1": true, "k2": true}); got != "k2" {
-		t.Fatalf("binding must move to k2, got %q", got)
+	if len(keys) != 1 || keys[0] != "k1" {
+		t.Fatalf("pinned thread must not call upstream again or switch key, keys=%v", keys)
+	}
+	tk := threadKey("id:pinned-run", "glm-5.3-flash")
+	if got := stickyLookup(tk, map[string]bool{"k1": true, "k2": true}); got != "k1" {
+		t.Fatalf("binding must stay on k1, got %q", got)
 	}
 	if owner, locked := stickyLockOwner(tk); locked {
-		t.Fatalf("successful migration must not leave a lock, owner=%q", owner)
-	}
-}
-
-func TestChatStickyMigrationRejectionRollsBackAndLocks(t *testing.T) {
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
-	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
-		resetStickyRuntime()
-	})
-	UsagePath = ""
-	usage = &usageData{}
-	resetStickyRuntime()
-	off := false
-	cfg = &Config{Keys: []string{"k1", "k2"}, MaxConcurrency: 8, WeightOptimize: &off}
-
-	reject := `{"choices":[{"message":{"content":"This conversation belongs to another free-pi account. Sharing or rotating accounts isn't allowed."}}]}`
-	calls := 0
-	var keys []string
-	clientProvider = func(string) *http.Client {
-		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
-			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
-				return stickyResp(200, "{}"), nil
-			}
-			calls++
-			k := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			keys = append(keys, k)
-			if k == "k2" {
-				return stickyResp(200, reject), nil
-			}
-			return stickyResp(200, `{"choices":[]}`), nil
-		})}
-	}
-	first := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
-	cont := map[string]any{"messages": []any{
-		map[string]any{"role": "user", "content": "task"},
-		map[string]any{"role": "assistant", "content": "ok"},
-		map[string]any{"role": "user", "content": "more"},
-	}}
-	ctx := WithStickySession(context.Background(), "reject-run")
-	resp, _, err := Chat(ctx, first, "glm-5.3-flash", false, "fill", nil, nil)
-	if err != nil || resp == nil {
-		t.Fatalf("first chat: %v", err)
-	}
-	resp.Body.Close()
-
-	Cooldown("k1", time.Hour)
-	if _, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "fill", nil, nil); err == nil ||
-		!strings.Contains(err.Error(), "rejected migrated thread") {
-		t.Fatalf("migrated rejection must surface as error, got %v", err)
-	}
-	tk := threadKey("id:reject-run", "glm-5.3-flash")
-	if got := stickyLookup(tk, map[string]bool{"k1": true, "k2": true}); got != "k1" {
-		t.Fatalf("rejection must roll back binding to k1, got %q", got)
-	}
-	if owner, locked := stickyLockOwner(tk); !locked || owner != "k1" {
-		t.Fatalf("rejection must lock thread to k1, got owner=%q locked=%v", owner, locked)
-	}
-	if calls != 2 {
-		t.Fatalf("want 2 upstream calls, got %d keys=%v", calls, keys)
-	}
-
-	// 锁生效：k1 仍冷却时续轮快速失败，不打上游。
-	if _, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "fill", nil, nil); err == nil ||
-		!strings.Contains(err.Error(), "locked to key") {
-		t.Fatalf("locked thread must fail fast, got %v", err)
-	}
-	if calls != 2 {
-		t.Fatalf("locked thread must not touch upstream, calls=%d", calls)
-	}
-
-	// owner 解冻：Uncool 自动释放锁，线程回到 k1。
-	Uncool("k1")
-	resp, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "fill", nil, nil)
-	if err != nil || resp == nil {
-		t.Fatalf("after Uncool the thread must resume on k1: %v", err)
-	}
-	resp.Body.Close()
-	if calls != 3 || keys[len(keys)-1] != "k1" {
-		t.Fatalf("want final call on k1, calls=%d keys=%v", calls, keys)
+		t.Fatalf("pinned wait must not leave a lock, owner=%q", owner)
 	}
 }
 
@@ -419,5 +347,16 @@ func TestIsSharingRejectionBody(t *testing.T) {
 	}
 	if IsSharingRejectionBody([]byte(`{"choices":[{"message":{"content":"hello"}}]}`)) {
 		t.Fatal("normal body must not match")
+	}
+	// 2026-12-09 上游改版：品牌拼写从 free-pi 变成 Freepi（并追加
+	// "use one account per person."）。判据必须继续命中，否则拒绝句会被
+	// 当成正常回答转给客户端。
+	v2 := "This conversation belongs to another Freepi account. Sharing or rotating accounts isn't allowed; use one account per person."
+	if !IsSharingRejectionBody([]byte(`{"choices":[{"message":{"content":"` + v2 + `"}}]}`)) {
+		t.Fatal("renamed brand spelling (Freepi) must still be detected")
+	}
+	// 只命中一句不算拒绝（保持收窄判据，避免正文讨论误报）。
+	if IsSharingRejectionText("this conversation belongs to another freepi account") {
+		t.Fatal("single marker must not match")
 	}
 }

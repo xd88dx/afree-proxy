@@ -470,8 +470,6 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		thread = threadKey(convKey, modelID)
 	}
 	stuckKey := ""
-	migrating := false
-	migrateFrom := ""
 	if thread != "" {
 		valid := map[string]bool{}
 		for _, k := range cfg.Keys {
@@ -490,19 +488,26 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		stuckKey = stickyLookup(thread, valid)
 		if stuckKey != "" {
 			if until, cooling := CooldownUntil(stuckKey); cooling && time.Now().Before(until) {
-				remaining := time.Until(until)
-				// 首轮无所有权，任意冷却都可解绑重抽；续轮只有长冷却才迁移
-				// （短冷却等一等可续上，解绑会连累共用指纹的活会话）。
-				if !hasAssistantTurn(params) || remaining > stickyDetachCooling {
-					beginMigration(thread, stuckKey)
+				// 已绑定的线程绝不换 key（2026-12-09 用户定，根因修复）：
+				// 上游按「同一会话换 Bearer」判账号共享，换 key 后即使迁移成功，
+				// 返回的也是 HTTP 200 + 拒绝正文——客户端把它当正常回答，会话
+				// 中途断掉。这里 fail-fast 成可重试 429（绑定保持，key 解冻后
+				// 同线程自动续上），宁可让客户端稍后重试，也不让轮换触发拒绝。
+				// 首轮（尚无 assistant 轮）没有可迁移的会话历史，仍允许解绑重抽。
+				if !hasAssistantTurn(params) {
 					stickyUnbind(thread)
-					migrateFrom = stuckKey
-					migrating = true
-					log.Printf("  freepi sticky migrate: thread=%q from key#%d (cooling until %s)",
-						thread, KeyIndex(migrateFrom), until.Format(time.RFC3339))
 					stuckKey = ""
 				} else {
-					return nil, rateLimited, fmt.Errorf("freepi sticky session key#%d cooling until %s; fail fast without switching key", KeyIndex(stuckKey), until.Format(time.RFC3339))
+					remaining := time.Until(until)
+					log.Printf("  freepi sticky pinned: thread=%q key#%d cooling until %s (retryable 429, no key switch)",
+						thread, KeyIndex(stuckKey), until.Format(time.RFC3339))
+					return nil, rateLimited, &HTTPError{
+						Status:      429,
+						RateLimited: true,
+						RetryAfter:  remaining,
+						Body: fmt.Sprintf("freepi session is pinned to key#%d which is cooling until %s; retry after %s (switching keys would be rejected by upstream as account sharing)",
+							KeyIndex(stuckKey), until.Format(time.RFC3339), remaining.Round(time.Second)),
+					}
 				}
 			}
 		}
@@ -520,13 +525,6 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			key = PickKey(strategy, boundRoutable)
 		}
 		if key == "" {
-			// 迁移中无号可抽：先把绑定恢复回旧 key，别把线程弄丢。
-			if migrating {
-				stickyBind(thread, migrateFrom)
-				clearMigration(thread)
-				log.Printf("  freepi sticky migrate aborted: thread=%q restored key#%d (no alternative routable)",
-					thread, KeyIndex(migrateFrom))
-			}
 			return nil, rateLimited, fmt.Errorf("no freepi key routable: all configured keys are cooling, routing-disabled or bound-exit-blocked")
 		}
 		if key != held {
@@ -555,30 +553,8 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		if gerr == nil {
 			resp.Header.Set("X-Afree-Used-Key", key)
 			if stickyOn && thread != "" {
-				if migrating {
-					// 迁移后的首个 200 仍可能是拒绝文案（上游 200 + 正文）：
-					// 全读嗅探；真实响应回装 body，拒绝则回滚旧 key 并上锁。
-					body, rerr := io.ReadAll(resp.Body)
-					resp.Body.Close()
-					if rerr != nil {
-						clearMigration(thread)
-						return nil, rateLimited, fmt.Errorf("freepi read migrated response: %w", rerr)
-					}
-					if IsSharingRejectionBody(body) {
-						reverted := StickyRevertOnRejection(thread)
-						log.Printf("  freepi sticky migrate rejected: thread=%q from key#%d to key#%d reverted=%v",
-							thread, KeyIndex(migrateFrom), KeyIndex(key), reverted)
-						return nil, rateLimited, fmt.Errorf("freepi rejected migrated thread (conversation belongs to another free-pi account); reverted to key#%d", KeyIndex(migrateFrom))
-					}
-					resp.Body = io.NopCloser(bytes.NewReader(body))
-					stickyBind(thread, key)
-					clearMigration(thread)
-					log.Printf("  freepi sticky migrate ok: thread=%q from key#%d to key#%d",
-						thread, KeyIndex(migrateFrom), KeyIndex(key))
-				} else {
-					stickyBind(thread, key) // 首轮绑定 / 后续刷新 LastSeen
-					clearMigration(thread)  // 陈旧链不跨成功请求生效
-				}
+				stickyBind(thread, key) // 首轮绑定 / 后续刷新 LastSeen
+				clearMigration(thread)  // 陈旧链不跨成功请求生效
 			}
 			return resp, rateLimited, nil
 		}

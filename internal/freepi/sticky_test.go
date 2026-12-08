@@ -2,6 +2,7 @@ package freepi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -223,8 +224,12 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 	Cooldown(boundKey, time.Minute)
 
 	_, _, err = Chat(ctx, cont, "glm-5.3-flash", false, "round_robin", nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "fail fast") {
-		t.Fatalf("want fail-fast error for cooling sticky key, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "pinned to key") {
+		t.Fatalf("want pinned-key 429 for cooling sticky key, got %v", err)
+	}
+	var ue *HTTPError
+	if !errors.As(err, &ue) || ue.Status != http.StatusTooManyRequests {
+		t.Fatalf("cooling sticky key must surface as retryable 429, got %v", err)
 	}
 	if calls != 1 {
 		t.Fatalf("cooling sticky key must not touch upstream: calls=%d, want 1", calls)
@@ -298,8 +303,8 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 	resp.Body.Close()
 	Cooldown("k1", time.Minute)
 	if _, _, err = Chat(ctx2, cont, "glm-5.3-flash", false, "fill", nil, nil); err == nil ||
-		!strings.Contains(err.Error(), "fail fast") {
-		t.Fatalf("short cooling must still fail fast, got %v", err)
+		!strings.Contains(err.Error(), "pinned to key") {
+		t.Fatalf("short cooling must still keep the binding and return 429, got %v", err)
 	}
 	if calls != 3 {
 		t.Fatalf("short cooling must not touch upstream: calls=%d, want 3", calls)

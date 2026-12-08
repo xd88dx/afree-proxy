@@ -488,12 +488,16 @@ const TITLES = { accounts: '账号池', proxies: '代理池', usage: '用量', p
 function go(v) {
   if (v === 'events') {
     v = 'logs';
+    if (typeof setLogTab === 'function') setLogTab('events', false);
   }
   navSet(false);
   view = v;
   document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'view-' + v);
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === v));
   $('ttl').textContent = TITLES[v];
+  // 备注来自 overview 快照：深链直接进非账号池页时先补一次，否则账号名要等 5 秒轮询
+  // 才带上备注。已加载过就不重复请求。
+  if (!overviewData && v !== 'accounts') loadOverview(true);
   if (v === 'models' && !$('mdBody').children.length) loadModels();
   if (v === 'modelrules') loadModelRules();
   if (v === 'modellimits') loadModelLimits();
@@ -505,8 +509,7 @@ function go(v) {
   if (v === 'logs') { if (logTab === 'sys' && !logRows.length) resetLogWindow(); loadLogs(); }
   if (v === 'usage') loadUsage();
   if (v === 'packages') loadPackages();
-  // balhist 视图随 S18 移除（负向守卫锁定），不恢复其钩子；quotascan 视图
-  //（上游 PR #323）经三方合并保留在 index.html，钩子补回使其可用。
+  if (v === 'balhist') loadBalance();
   if (v === 'quotascan') loadQuotaScan();
   if (v === 'taskscenter') {
     reattachQueueView();
@@ -534,6 +537,28 @@ let lastAccountsList = [];
    「组内批量」只对它生效——作用域与用户眼前看到的行一致，不会误伤被筛掉的账号。 */
 let accGroupFilter = '';
 let lastVisibleAccounts = [];
+
+/* 鉴权状态筛选（issue #338）：取值就是服务端 Status.auth_state 的枚举，不在前端另立一套。
+   顺序即下拉顺序：先把要动手的排前面，正常号最后。 */
+const ACC_STATES = [
+  ['reauth', '待重登'], ['restricted', '上游封禁'], ['renew_dead', '续期失效'],
+  ['session_dead', '疑似登录失效'], ['disabled', '其它禁用'], ['ok', '正常'],
+];
+let accStateFilter = '';
+
+/* syncStateFilter 重建状态下拉（数量按全池算，与 realm 页签同口径：筛了国内版也能看到
+   全池有 6 个待重登）。选中值在新池里没有就退回「全部状态」，否则会筛出永远空表。 */
+function syncStateFilter() {
+  const sel = $('accStateFilter');
+  if (!sel) return;
+  const cnt = {};
+  lastAccountsList.forEach(s => { const k = s.auth_state || ''; cnt[k] = (cnt[k] || 0) + 1; });
+  const opts = ACC_STATES.filter(([k]) => cnt[k]);
+  if (accStateFilter && !opts.some(([k]) => k === accStateFilter)) accStateFilter = '';
+  setHTML(sel, '<option value="">全部状态</option>' + opts.map(([k, label]) =>
+    '<option value="' + k + '">' + esc(label) + ' (' + cnt[k] + ')</option>').join(''));
+  sel.value = accStateFilter;
+}
 
 /* syncGroupFilter 按当前账号列表重建分组下拉（组是自由标签，没有独立的组表可查）。
    选中值不在新列表里就退回「全部分组」——否则筛到一个已清空的组会看到永远空表。 */
@@ -578,6 +603,11 @@ function renderAccounts(list) {
   if (accGroupFilter) {
     filtered = filtered.filter(s => (s.group || '') === accGroupFilter);
   }
+  syncStateFilter();
+  // 鉴权状态筛选与 realm/分组是「与」关系：筛了待重登再筛国内版，看的是国内的待重登。
+  if (accStateFilter) {
+    filtered = filtered.filter(s => (s.auth_state || '') === accStateFilter);
+  }
   lastVisibleAccounts = filtered;
   // 组内批量只在「筛到某一组」时才露出来：全部分组下这几个按钮等于第二个「全部签到」，
   // 白占位还容易点错作用域。
@@ -588,6 +618,8 @@ function renderAccounts(list) {
       setHTML(tb, '<tr><td colspan="9"><div class="empty"><div class="big">账号池是空的</div>点击右上角「添加账号」，用浏览器登录一个 WorkBuddy 账号</div></td></tr>');
     } else if (accGroupFilter) {
       setHTML(tb, '<tr><td colspan="9"><div class="empty"><div class="big">分组「' + esc(accGroupFilter) + '」下没有账号</div>在「备注」里给账号填上分组后就会出现在这里</div></td></tr>');
+    } else if (accStateFilter) {
+      setHTML(tb, '<tr><td colspan="9"><div class="empty"><div class="big">当前筛选下没有该鉴权状态的账号</div>换个状态或点「全部状态」看看</div></td></tr>');
     } else if (accRealmFilter === 'cn') {
       setHTML(tb, '<tr><td colspan="9"><div class="empty"><div class="big">暂无国内版账号</div>当前账号池内均为国际版账号（共 ' + globalCnt + ' 个）</div></td></tr>');
     } else if (accRealmFilter === 'global') {
@@ -606,7 +638,13 @@ function renderAccounts(list) {
     const dg = (new Date(s.degrade_until || 0) - Date.now()) / 1000;
     const cool = Math.max(s.cool_remaining_sec || 0, bl > 0 ? bl : 0, dg > 0 ? dg : 0);
     let cls = '', tag;
-    if (s.disabled) { cls = 'off'; tag = '<span class="tag bad">已禁用</span>'; }
+    // 标签直接取服务端 auth_state（issue #338）：/healthz 的 reauth_required 与面板 tag
+    // 必须同源。此前前端自己判 session_dead_fails>0 打「待重登」，而真正被禁的 reauth 号
+    // 只显示「已禁用」——于是 healthz 说 6 个、面板上数不出 6 个。
+    if (s.disabled) {
+      cls = 'off';
+      tag = '<span class="tag bad">' + (ACC_STATES.find(([k]) => k === s.auth_state)?.[1] || '已禁用') + '</span>';
+    }
     // 暂停选号：与禁用同属「不可选」，但照常保号（吸收上游 fd835df）
     else if (s.paused) { cls = 'off'; tag = '<span class="tag warn">已暂停选号</span>'; }
     else if (cool > 0) {
@@ -622,7 +660,8 @@ function renderAccounts(list) {
     else if (s.reserve_blocked) { cls = 'cool'; tag = '<span class="tag warn">保留积分</span>'; }
     // 会话疑似失效（12153 连续计数已 >0、还没到禁用阈值）：上游已判死、号还留在池里。
     // 此前这种中间态完全不可见，面板照样打「可用」（issue #215 复盘）。
-    else if (s.session_dead_fails > 0) { cls = 'cool'; tag = '<span class="tag warn">疑似登录失效 · 待重登</span>'; }
+    // 判据走 auth_state（同一枚举），不再自己读 session_dead_fails>0（issue #338）。
+    else if (s.auth_state === 'session_dead') { cls = 'cool'; tag = '<span class="tag warn">疑似登录失效 · 待重登</span>'; }
     else tag = '<span class="tag ok">可用</span>' + (s.in_flight ? '' : '');
     // 禁用原因分两行：类别+时长（谁来处置、多久了）/ 原始 reason（细节）。
     // 不分行的话「上游封禁 · 3 天前」和一段长 reason 挤在同一行，扫视时读不出重点。
@@ -719,7 +758,7 @@ function renderAccounts(list) {
                 : (s.paused ? '<button class="xs primary" data-a="resume" data-u="' + esc(s.uid) + '">恢复选号</button>'
                             : '<button class="xs ghost" data-a="pause" data-u="' + esc(s.uid) + '" title="' + (personal ? '退出选号，但照常签到 / 活跃上报 / 保活 / 刷新余额' : '退出选号，但照常保活 / 刷新额度') + '">暂停选号</button>')),
         (s.disabled ? '' : '<button class="xs ghost" data-a="disable" data-u="' + esc(s.uid) + '">禁用</button>'),
-        '<button class="xs ghost" data-a="remark" data-u="' + esc(s.uid) + '" title="给这个账号起个本机备注（只存浏览器）">备注</button>',
+        '<button class="xs ghost" data-a="remark" data-u="' + esc(s.uid) + '" title="给这个账号起个备注（存服务端，跨浏览器保留）">备注</button>',
         '<button class="xs ghost danger" data-a="remove" data-u="' + esc(s.uid) + '">移除</button>',
       ].filter(html => html !== null).map(html => html || '<span class="slot" aria-hidden="true"></span>').join('') +
       '</div></td></tr>';
@@ -966,9 +1005,27 @@ async function loadOverview(quiet) {
     if ($('sPaused')) $('sPaused').textContent = d.paused == null ? '-' : d.paused;
     const creditSum = summarizeRealmCredits(d.accounts || []);
     $('sCredits').textContent = formatRealmCreditVal(creditSum.total, true);
+    if ($('sCreditsExpBadge')) {
+      const badge = $('sCreditsExpBadge');
+      if (creditSum.total.exp7 > 0) {
+        badge.textContent = '7日内到期 ' + creditSum.total.exp7.toLocaleString('zh-CN');
+        badge.className = 'hero-pct ' + (creditSum.total.earliestDays === 0 ? 'bad' : 'warn');
+      } else {
+        badge.textContent = '7日内到期 0';
+        badge.className = 'hero-pct ok';
+      }
+    }
     renderRealmCreditTile('sCreditsCn', 'sCreditsCnMeta', 'sCreditsCnExp', creditSum.cn);
     renderRealmCreditTile('sCreditsGlobal', 'sCreditsGlobalMeta', 'sCreditsGlobalExp', creditSum.global);
     $('sSticky').textContent = d.sticky_sessions;
+    // 今日救援次数（issue #273）：按类型拼在悬停提示里，卡片上只放合计。
+    if ($('sRescue')) {
+      const rs = d.rescue_today || {};
+      const total = Object.values(rs).reduce((a, n) => a + n, 0);
+      $('sRescue').textContent = total;
+      const parts = Object.keys(rs).sort().map(k => k + ' ' + rs[k]);
+      $('sRescue').title = parts.length ? parts.join(' / ') : 'narration / toolonly / starved';
+    }
     if (typeof renderUpdateStatus === 'function') renderUpdateStatus(d.update || { current_version: d.version });
     if (d.update && d.update.update_available &&
       (!previousUpdate || !previousUpdate.update_available || previousUpdate.latest_version !== d.update.latest_version)) {
@@ -1109,7 +1166,8 @@ $('accBody').addEventListener('click', async ev => {
   const b = ev.target.closest('button[data-a]');
   if (!b) return;
   const u = b.dataset.u, a = b.dataset.a;
-  // 行内「备注」只开本机编辑器，不打后端接口：提前返回，跳过下面的 disable 与 confirm。
+  // 行内「备注」打开编辑器（备注 / 分组都存服务端，保存时才提交改动行）：提前返回，
+  // 跳过下面的 disable 与 confirm。
   if (a === 'remark') { openRemarks(u); return; }
   if (a === 'remove' && !confirm('移除账号将删除池状态与 auths/ 下的凭证文件，且不可恢复。确认移除？')) return;
   if (a === 'disable' && !confirm('禁用后该账号不再参与选号（保号任务默认也跳过），需手动解冻才能恢复。若只是想临时让位、仍要保号，请改用「暂停选号」。确认禁用？')) return;
@@ -1201,6 +1259,20 @@ $('btnAccExport').onclick = async () => {
   } catch (e) { toast('导出失败：' + e.message, 'err'); }
   finally { btn.disabled = false; }
 };
+/* 导出状态清单（issue #338）：不含 token，范围=当前筛选视图。CSV 在浏览器本地生成——
+   数据本来就在 lastVisibleAccounts 里（auth_state 由 /panel/api/accounts 下发），
+   加一个后端导出端点等于把同一份快照再算一遍，还多一处要跟筛选口径对齐。 */
+if ($('btnAccStateCsv')) $('btnAccStateCsv').onclick = () => {
+  if (!lastVisibleAccounts.length) { toast('当前视图没有可导出的账号', 'err'); return; }
+  mrlDownload('wb2api-account-state-' + mrlStamp() + '.csv', accStateCsvText(lastVisibleAccounts), 'text/csv;charset=utf-8');
+  toast('已导出 ' + lastVisibleAccounts.length + ' 个账号的状态（不含 token）', 'ok');
+};
+if ($('accStateFilter')) {
+  $('accStateFilter').onchange = () => {
+    accStateFilter = $('accStateFilter').value;
+    renderAccounts(lastAccountsList);
+  };
+}
 if ($('accRealmTabs')) {
   $('accRealmTabs').addEventListener('click', ev => {
     const btn = ev.target.closest('button[data-realm]');
@@ -1240,7 +1312,7 @@ if ($('accGroupActions')) {
     let ok = 0, already = 0, skippedN = 0;
     const bad = [];
     for (const s of targets) {
-      const name = s.nickname || String(s.uid).slice(0, 8);
+      const name = remarkText(s.uid, s.nickname || String(s.uid).slice(0, 8));
       try {
         const r = await api('accounts/' + encodeURIComponent(s.uid) + '/' + b.dataset.gact, { method: 'POST' });
         /* 签到端点对失败也回 200（错误在 body 里）：只按 HTTP 成功计数，会把「今天早就
@@ -1695,7 +1767,7 @@ $('mdBody').addEventListener('click', async ev => {
     if (!list.length) { toast('号池为空，没有可测的账号', 'err'); return; }
   }
   const opts = list.map(s => '<option value="' + esc(s.uid) + '">' +
-    esc(s.nickname || String(s.uid).slice(0, 8)) +
+    esc(remarkText(s.uid, s.nickname || String(s.uid).slice(0, 8))) +
     '（' + (s.realm === 'global' ? '国际版' : '国内版') + (s.disabled ? '·停用' : '') + '）</option>').join('');
   const box = document.createElement('div');
   box.setAttribute('data-test-pick', '1');
@@ -1783,84 +1855,48 @@ $('logChips').addEventListener('click', ev => {
   document.querySelectorAll('#logChips .chip').forEach(c => c.classList.toggle('on', c === b));
   loadLogs();
 });
+function setLogTab(tab, reload = true) {
+  logTab = tab === 'errors' || tab === 'sys' ? tab : 'events';
+  const panes = { events: $('logPaneEvents'), errors: $('logPaneErrors'), sys: $('logPaneSys') };
+  for (const [k, el] of Object.entries(panes)) if (el) el.hidden = k !== logTab;
+  document.querySelectorAll('#logTabs button[data-ltab]').forEach(b => {
+    const on = b.dataset.ltab === logTab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if (logTab === 'sys' && !logRows.length) resetLogWindow();
+  if (reload) loadLogs();
+}
+if ($('logTabs')) $('logTabs').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-ltab]');
+  if (b) setLogTab(b.dataset.ltab, true);
+});
 // logLevel 日志行的颜色级别。先抹掉「空赋值」字段再判：
 // `claim_error=""`（值为空 = 这一项没有错误）里带 error 字样，裸匹配会把成功的任务行
 // 整行标红；非空赋值（`claim_error="task not completed"`）仍然照常标红。
 function logLevel(text) {
   const t = String(text == null ? '' : text).replace(/\b[a-z_]+=(?:""|'')/g, '');
   if (/error|失败|错误/.test(t)) return ' e';
-  // 截断交付（out=truncated / 截断终态）：降级但非失败，与 warn 同级琥珀警示。
-  if (/truncated|截断/.test(t)) return ' w';
   if (/warn|冷却|熔断/.test(t)) return ' w';
   return '';
 }
 
 async function loadLogs() {
   try {
-    // 归档是否开启要先知道，否则无法决定 request_metrics 要不要带 recent。
-    // 先拉指标（recent=0，不带那 100 条事件），再用它决定请求记录表的数据源。
-    const metrics = await api('request_metrics?recent=0').catch(() => ({}));
-    const archiveOn = !!(metrics && metrics.archive && metrics.archive.enabled);
-    // 运行日志：常态只传**新增行**（?since=），不再每 5 秒重拉 500 行。
-    // logRows 是本地累积的窗口（上限 LOG_ROWS_MAX）；首次加载/手动重载时全量拉
-    // （since 置空），之后走增量。
-    //
-    // 例外：切走很久再回来时，服务端环形缓冲（500 行）可能已经把中间的旧行
-    // 淘汰掉了——增量只会拿到「还在环里」的那部分，中间缺一段。因此游标超过
-    // LOG_CURSOR_MAX_AGE_MS 就退回全量拉（一次 90KB，换来不缺行）。
-    if (logCursorAt && (Date.now() - logCursorAt.getTime()) > LOG_CURSOR_MAX_AGE_MS) {
-      resetLogWindow();
-    }
-    const lq = logSeq ? '?since_seq=' + logSeq : '';
-    const [d, requestRows, errSum] = await Promise.all([
-      api('logs' + lq),
-      api('request_logs?' + rq.toString()).catch(() => ({ entries: [] })),
-      api('error_summary').catch(() => null),
-    ]);
-    // 归档开启时以归档为准——「区间内没有记录」是一个真实结果，不能回落成内存里
-    // 的最近 100 条（那会把筛选条件之外、时间范围之外的请求显示出来）。
-    // 只有归档关闭时才回落到内存指标，保证没有归档的部署仍能看到最近请求；
-    // 此时才需要 recent（第一次拉指标时已经知道归档关了，重新取一次带 recent 的）。
-    // shortcut: 归档关闭时这是两次串行请求（默认 archive 开启，只有关掉才多一个 RTT），
-    // 要省就先让 overview 透出 archive.enabled、别为此单独打一次 request_metrics。
-    const recent = archiveOn
-      ? (requestRows.entries || [])
-      : ((await api('request_metrics').catch(() => ({}))).recent || []);
-    renderRequestMetrics(metrics, recent);
-    // 增量合并到本地窗口（增量拉到的行 append；全量拉到的行 replace）。
-    const incoming = d.entries || [];
-    if (logSeq) {
-      logRows = logRows.concat(incoming);
-      if (logRows.length > LOG_ROWS_MAX) logRows = logRows.slice(-LOG_ROWS_MAX);
-    } else {
-      logRows = incoming.slice(-LOG_ROWS_MAX);
+    if (logTab === 'events') {
+      await Promise.all([
+        api('request_metrics?recent=0').then(renderRequestMetrics).catch(() => renderRequestMetrics({})),
+        loadEvents(),
+      ]);
+      return;
     }
     if (logTab === 'errors') {
       const errSum = await api('error_summary').catch(() => null);
       renderErrorSummary(errSum);
       return;
     }
-    // logCursorAt 记的是「上次成功同步的时刻」，不是「上次出现新行的时刻」：
-    // 老化判断要回答的是「我离开多久没跟了」，与有没有新日志无关。空闲时也刷新，
-    // 否则静默期每 5 分钟就会误触发一次全量拉（90KB 白拉）。真正切走很久再回来时
-    // 轮询本来就停了，这里的值会自然变旧，届时照旧回落全量。
-    logCursorAt = new Date();
-    const entries = logRows.filter(e => logCh === 'all' || e.ch === logCh);
-    setHTML(box, entries.length
-      ? entries.map(e => {
-        const lvl = logLevel(e.text);
-        const t = e.ts ? new Date(e.ts).toLocaleTimeString('zh-CN', { hour12: false }) : '';
-        const ch = logCh === 'all' ? '<i class="lch c-' + esc(e.ch) + '">' + ({ task: '任务', chat: '对话', sys: '系统' }[e.ch] || e.ch) + '</i>' : '';
-        return '<span class="ln' + lvl + '">' + ch + esc(t + ' ' + e.text) + '</span>';
-      }).join('')
-      : '<span style="color:var(--ink-3)">暂无日志</span>');
-    if (logPin && atEnd) box.scrollTop = box.scrollHeight;
-    const counts = {};
-    for (const e of logRows) counts[e.ch] = (counts[e.ch] || 0) + 1;
-    $('logNote').textContent = logCh === 'all'
-      ? '任务 ' + (counts.task || 0) + ' · 对话 ' + (counts.chat || 0) + ' · 系统 ' + (counts.sys || 0)
-      : (logCh === 'task' ? '任务' : logCh === 'chat' ? '对话' : '系统') + ' ' + entries.length + ' 行';
-    renderErrorSummary(errSum);
+    await loadSysLogs();
+    if ($('creditHistDetails')?.open) await loadCreditHistory();
   } catch (e) { /* 概览已提示 */ }
 }
 
@@ -1899,7 +1935,7 @@ async function loadSysLogs() {
       const lvl = logLevel(e.text);
       const t = e.ts ? new Date(e.ts).toLocaleTimeString('zh-CN', { hour12: false }) : '';
       const ch = logCh === 'all' ? '<i class="lch c-' + esc(e.ch) + '">' + ({ task: '任务', chat: '对话', sys: '系统' }[e.ch] || e.ch) + '</i>' : '';
-      return '<span class="ln' + lvl + '">' + ch + esc(t + ' ' + e.text) + '</span>';
+      return '<span class="ln' + lvl + '">' + ch + esc(t + ' ' + remarkSysLog(e.text)) + '</span>';
     }).join('')
     : '<span style="color:var(--ink-3)">暂无日志</span>');
   if (logPin && atEnd) box.scrollTop = box.scrollHeight;
@@ -1931,7 +1967,7 @@ function renderErrorSummary(d) {
   const show = hideRead ? rows.filter(r => !isRead(r)) : rows;
   $('errBody').innerHTML = show.length ? show.map(r =>
     '<tr class="' + (isRead(r) ? 'is-read ' : '') + (r.sev === 'bad' ? 'lv-e' : r.sev === 'warn' ? 'lv-w' : '') + '">' +
-    '<td>' + esc(r.account || '—') + '</td>' +
+    '<td>' + esc(remarkLabel(r.account || '—')) + '</td>' +
     '<td>' + esc(r.kind) + '</td>' +
     '<td>' + esc(r.code || '—') + '</td>' +
     '<td>' + esc(r.model || '—') + '</td>' +
@@ -1965,6 +2001,74 @@ function renderRequestMetrics(m) {
     : '仅内存指标，JSONL 归档已关闭';
 }
 
+/* ── 积分历史（每次真实查到余额与上次比对，变动即留痕）─────────────────
+   纯格式化函数集中在此，便于前端测试按切片断言；变动列 +N / −N（U+2212，
+   与请求记录一致），余额用千分位。 */
+function creditNum(n) {
+  return Number(n || 0).toLocaleString('zh-CN');
+}
+function creditDeltaText(delta) {
+  const d = Number(delta || 0);
+  if (d > 0) return '+' + creditNum(d);
+  if (d < 0) return '−' + creditNum(-d);
+  return '0';
+}
+function creditTimeText(e) {
+  if (!e || !e.time) return '—';
+  const d = new Date(e.time);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleTimeString('zh-CN', { hour12: false });
+}
+function creditAccountText(e) {
+  e = e || {};
+  return e.account ? String(e.account) : (e.uid || '—');
+}
+function creditBalanceText(e) {
+  return creditNum(e && e.after);
+}
+function creditDescText(e) {
+  return '余额 ' + creditNum(e && e.before) + ' → ' + creditNum(e && e.after);
+}
+function creditEntryText(e) {
+  return creditTimeText(e) + ' | ' + creditAccountText(e) + ' | ' + creditDeltaText(e && e.delta) +
+    ' | ' + creditBalanceText(e) + ' | ' + creditDescText(e);
+}
+function creditHistoryNote(entries) {
+  entries = entries || [];
+  if (!entries.length) return '暂无积分变动记录';
+  let net = 0;
+  for (const e of entries) net += Number(e && e.delta || 0);
+  return entries.length + ' 条 · 净 ' + (net > 0 ? '+' : net < 0 ? '−' : '') + creditNum(Math.abs(net));
+}
+function renderCreditHistory(d) {
+  const body = $('creditBody'), note = $('creditNote');
+  if (!body) return;
+  if (!d) {
+    if (note) note.textContent = '积分历史不可用';
+    body.innerHTML = '<tr><td colspan="5" style="color:var(--ink-3)">积分历史不可用</td></tr>';
+    return;
+  }
+  const entries = d.entries || [];
+  if (note) note.textContent = creditHistoryNote(entries);
+  setHTML(body, entries.length
+    ? entries.map(e => '<tr>' +
+      '<td>' + esc(creditTimeText(e)) + '</td>' +
+      '<td>' + remarkName(e && e.uid, esc(creditAccountText(e))) + '</td>' +
+      '<td class="num">' + esc(creditDeltaText(e && e.delta)) + '</td>' +
+      '<td class="num">' + esc(creditBalanceText(e)) + '</td>' +
+      '<td>' + esc(creditDescText(e)) + '</td>' +
+      '</tr>').join('')
+    : '<tr><td colspan="5" style="color:var(--ink-3)">暂无积分变动记录</td></tr>');
+}
+function creditLimitValue() {
+  const el = $('creditLimit');
+  const n = el ? Number(el.value) : 100;
+  return n === 300 || n === 1000 ? n : 100;
+}
+async function loadCreditHistory() {
+  let d = null;
+  try { d = await api('credit_history?limit=' + creditLimitValue()); } catch (e) { d = null; }
+  renderCreditHistory(d);
+}
 
 /* reqMatch 请求记录筛选：q 对 IP/UA/模型/账号/请求 ID 做空格分词的 AND 包含匹配，
    outcome 精确匹配。两者都在已拉取的条目上做（最多 1000 条），不发新请求。 */
@@ -1983,10 +2087,9 @@ function reqMatch(e, f) {
 
 function reqOutcomeTag(e) {
   const outcome = String(e && e.outcome || '');
-  const label = { success: '成功', http_error: 'HTTP 错误', stream_error: '流错误', interrupted: '中断', truncated: '截断' }[outcome] || outcome || '—';
+  const label = { success: '成功', http_error: 'HTTP 错误', stream_error: '流错误', interrupted: '中断' }[outcome] || outcome || '—';
   const cls = outcome === 'success' ? 'ok'
     : outcome === 'interrupted' ? 'warn'
-    : outcome === 'truncated' ? 'warn'
     : outcome ? 'bad' : 'mute';
   return '<span class="tag ' + cls + '">' + esc(String(e && e.status || '—') + ' ' + label) + '</span>';
 }
@@ -2052,6 +2155,29 @@ function reqCsvText(rows) {
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
+/* ── 账号状态清单 CSV（issue #338）─────────────────────────────────────
+   与「导出账号」（凭证 JSON）并列：那个含 token、用于换实例；这份**不含任何 token**、
+   用于派活/对账/钉群里。范围 = 当前筛选视图（lastVisibleAccounts），选了「待重登」就只导
+   那几行。转义与公式注入防护复用 reqCsvField（昵称/禁用原因都是外部来源文本）。 */
+const ACC_STATE_HEADER = ['uid', 'nickname', 'realm', 'auth_state', 'disabled_reason', 'session_dead_fails', 'last_fail_at', 'last_success_at'];
+
+function accStateCsvText(rows) {
+  const lines = [ACC_STATE_HEADER.join(',')];
+  for (const s of rows || []) {
+    lines.push([
+      reqCsvField(s && s.uid, false),
+      reqCsvField(s && s.nickname, true),
+      reqCsvField(s && s.realm, false),
+      reqCsvField(s && s.auth_state, false),
+      reqCsvField(s && s.disabled_reason, true),
+      reqCsvField(s && s.session_dead_fails || 0, false),
+      reqCsvField(reqCsvTime(s && s.last_err), false),
+      reqCsvField(reqCsvTime(s && s.last_success), false),
+    ].join(','));
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
 /* renderRequestTable（已与请求事件表合并；保留此锚点注释以兼容 CSV 导出切片测试）*/
 let reqQTimer = null;
 if ($('reqQ')) $('reqQ').oninput = () => {
@@ -2059,10 +2185,21 @@ if ($('reqQ')) $('reqQ').oninput = () => {
   reqQTimer = setTimeout(() => { reqFilter.q = $('reqQ').value.trim(); renderEventTable(); }, 150);
 };
 if ($('reqRange')) trangeBind('reqRange', loadLogs, '0');
+if ($('btnReqCsv')) $('btnReqCsv').onclick = () => {
+  if (!eventRows.length) { toast('当前列表没有可导出的请求事件', 'err'); return; }
+  // 复用模型限流导出的 blob 下载助手（函数声明提升，定义在文件后部不影响）。
+  mrlDownload('request-logs-' + mrlStamp() + '.csv', reqCsvText(eventRows), 'text/csv;charset=utf-8');
+  toast('已导出 ' + eventRows.length + ' 条', 'ok');
+};
+if ($('creditHistDetails')) $('creditHistDetails').addEventListener('toggle', () => {
+  if ($('creditHistDetails').open) loadCreditHistory();
+});
+if ($('creditLimit')) $('creditLimit').onchange = loadCreditHistory;
+if ($('btnCreditReload')) $('btnCreditReload').onclick = loadCreditHistory;
 
 function requestLogText(e) {
   const when = e && e.time ? new Date(e.time).toLocaleTimeString('zh-CN', { hour12: false }) : '—';
-  const outcomeLabel = { success: '成功', http_error: 'HTTP 错误', stream_error: '流错误', interrupted: '中断', truncated: '截断' };
+  const outcomeLabel = { success: '成功', http_error: 'HTTP 错误', stream_error: '流错误', interrupted: '中断' };
   const token = Number(e && e.total_tokens || 0) ||
     (Number(e && e.prompt_tokens || 0) + Number(e && e.completion_tokens || 0));
   let credit = 'credit —';
@@ -2075,7 +2212,7 @@ function requestLogText(e) {
     String(e && e.status || '—') + ' ' + (outcomeLabel[e && e.outcome] || (e && e.outcome) || '—'),
     e && e.model || '—',
     (e && e.model_eff && e.model_eff !== e.model) ? '⤳ ' + e.model_eff : '',
-    e && e.account || '—',
+    remarkLabel(e && e.account) || e && e.account || '—',
     e && e.client_ip || '—',
     e && e.user_agent || '—',
     fmtMs(e && e.duration_ms),
@@ -2183,6 +2320,12 @@ const CFG_MAP = {
   breaker_cooldown: ['pool', 'breaker_cooldown'], breaker_cooldown_max: ['pool', 'breaker_cooldown_max'],
   idle_weight_per_hour: ['pool', 'idle_weight_per_hour'], idle_weight_max: ['pool', 'idle_weight_max'],
   reserve_credits: ['pool', 'reserve_credits'],
+  // 主动额度扫描（真计费）：开关与模型白名单要重启，周期/条数/阈值热生效。
+  quota_scan_enabled: ['pool', 'quota_scan_enabled'],
+  quota_scan_interval_minutes: ['pool', 'quota_scan_interval_minutes'],
+  quota_scan_batch: ['pool', 'quota_scan_batch'],
+  quota_scan_max_fails: ['pool', 'quota_scan_max_fails'],
+  quota_scan_models: ['pool', 'quota_scan_models'],
   ttl: ['session_sticky', 'ttl'],
   timeout_seconds: ['upstream', 'timeout_seconds'], header_timeout_seconds: ['upstream', 'header_timeout_seconds'],
   idle_timeout_seconds: ['upstream', 'idle_timeout_seconds'], user_agent: ['upstream', 'user_agent'],
@@ -2312,6 +2455,8 @@ function collectConfig() {
       // 逗号/空白分隔的列表字段：空 = 显式清空黑名单（空数组照发，否则删不掉条目）。
       // 白名单同款语义（issue #68）：空串显式发空数组 = 关闭白名单。
       if (name === 'models_hidden' || name === 'models_allowed') v = raw.split(/[,，\s]+/).filter(Boolean);
+      // 额度扫描模型白名单：同样的列表语义，空串 = 显式发空数组（回落「按实测模型自动选」）。
+      else if (name === 'quota_scan_models') v = raw.split(/[,，\s]+/).filter(Boolean);
       // 入站 IP 黑名单（issue #244）：同上，空串 = 发空数组（清空黑名单，不是「没改」）。
       else if (name === 'ip_blacklist') v = raw.split(/[,，\s]+/).filter(Boolean);
       // 模型映射（issue #30）："客户端名=真实名" 条目数组，同列表语义；空数组照发 = 清空。
@@ -2517,7 +2662,7 @@ async function pollLogin() {
       $('addReady').hidden = true;
       $('addDone').hidden = false;
       const warn = r.balance_error ? '；但余额校验失败：' + r.balance_error + '（若持续 401，请在浏览器退出腾讯账号后重登）' : '';
-      $('addDone').textContent = '已添加 ' + (r.nickname || r.uid) + (r.realm === 'global' ? '（国际版）' : '') + (r.credits >= 0 ? ' · 积分 ' + r.credits + (r.credits_total > 0 ? '/' + r.credits_total : '') : '') + '，账号已载入池中' + warn;
+      $('addDone').textContent = '已添加 ' + remarkText(r.uid, r.nickname || r.uid) + (r.realm === 'global' ? '（国际版）' : '') + (r.credits >= 0 ? ' · 积分 ' + r.credits + (r.credits_total > 0 ? '/' + r.credits_total : '') : '') + '，账号已载入池中' + warn;
       invalidatePackages(); // 凭据换新：缓存里的旧 401 行必须作废
       setTimeout(() => { closeAdd(); loadOverview(true); }, 1600);
     }
@@ -2577,7 +2722,7 @@ $('btnAddApiKey').onclick = async () => {
       }),
     });
     $('apiKeyDone').hidden = false;
-    $('apiKeyDone').textContent = '已添加 ' + (r.nickname || r.uid) + '（API Key 账号），账号已载入池中';
+    $('apiKeyDone').textContent = '已添加 ' + remarkText(r.uid, r.nickname || r.uid) + '（API Key 账号），账号已载入池中';
     $('apiKeyInput').value = '';
     setTimeout(() => { closeAdd(); loadOverview(true); }, 1600);
   } catch (e) {
@@ -2586,7 +2731,7 @@ $('btnAddApiKey').onclick = async () => {
   } finally { btn.disabled = false; }
 };
 $('btnOpenUrl').onclick = () => open($('addUrl').textContent, '_blank');
-$('btnCopyUrl').onclick = () => copyText($('addUrl').textContent)
+$('btnCopyUrl').onclick = () => navigator.clipboard.writeText($('addUrl').textContent)
   .then(() => toast('链接已复制', 'ok'), () => toast('复制失败，请手动选择复制', 'err'));
 $('importFile').onchange = async () => {
   const files = Array.from($('importFile').files || []);
@@ -2730,11 +2875,11 @@ function refreshVisible() {
   if (view === 'accounts') {
     loadOverview(true);
   }
-  else if (view === 'logs') loadLogs();
+  else if (view === 'logs') { loadOverview(true); loadLogs(); }
   else if (view === 'proxies') loadProxies(true);
-  else if (view === 'taskscenter') reattachQueueView();
+  else if (view === 'taskscenter') { loadOverview(true); reattachQueueView(); }
   // 模型限流映射页的数字是实时额度，同样只在它可见时刷；quiet=true 保住上一屏。
-  else if (view === 'modellimits') loadModelLimits(true);
+  else if (view === 'modellimits') { loadOverview(true); loadModelLimits(true); }
 }
 // startPolling（重）建轮询定时器。间隔取 pollIntervalMs（服务端配置可调）；
 // pollAutoRefresh=false（配置为负）时不开表——只在用户手动操作时更新。
@@ -2867,7 +3012,10 @@ function openTasks(uid) {
   $('taskJobView').hidden = true;
   $('btnTaskAutoAll').disabled = false;
   $('btnTaskAutoAll').textContent = '后台完成可自动任务';
-  $('taskWho').textContent = uid.slice(0, 16);
+  {
+    const a = ((overviewData && overviewData.accounts) || []).find(s => s.uid === uid);
+    $('taskWho').textContent = remarkText(uid, (a && a.nickname) || uid.slice(0, 16));
+  }
   $('taskVeil').classList.add('on');
   $('btnTaskReload').hidden = false;
   loadTasks();
@@ -3070,7 +3218,7 @@ function renderLiveTasks(d) {
     cnt: a.error ? '查询失败' : ((a.pending || 0) + ' 待办 · ' + (a.claimable || 0) + ' 可领 · ' + (a.claimed || 0) + ' 已领'),
     tip: a.error || '',
     rows: a.error
-      ? [{ code: '(账号)', title: a.nickname || String(a.uid).slice(0, 8), status: 'error', message: a.error }]
+      ? [{ code: '(账号)', title: remarkText(a.uid, a.nickname || String(a.uid).slice(0, 8)), status: 'error', message: a.error }]
       : (a.tasks || []).map(liveTaskRow),
   }));
   if (!groups.length) {
@@ -3083,7 +3231,7 @@ function renderLiveTasks(d) {
   }
   empty.style.display = 'none';
   list.innerHTML = groups.map(g =>
-    '<div class="qgroup" title="' + esc(g.tip) + '"><header><span class="nm">' + esc(g.nick) + '</span>' +
+    '<div class="qgroup" title="' + esc(g.tip) + '"><header><span class="nm">' + remarkName(g.uid, esc(g.nick || String(g.uid).slice(0, 8))) + '</span>' +
     '<span class="cnt">' + esc(g.cnt) + '</span><span class="grow"></span>' +
     '<button class="xs" data-live-uid="' + esc(g.uid) + '">打开任务</button></header>' +
     g.rows.map(qrowHTML).join('') + '</div>').join('');
@@ -3365,7 +3513,7 @@ function renderQueue(groups, progress, emptyTitle, emptyDesc) {
     const tasks = g.rows.filter(row => row.kind !== 'account' && row.kind !== 'job').length;
     // cnt 给后台任务用（"每日定时 · 执行中"）；扫描/队列按任务项数自己算
     const cnt = g.cnt ? g.cnt : (tasks ? tasks + ' 项任务' : '账号状态');
-    return '<div class="qgroup" title="' + esc(g.tip || '') + '"><header><span class="nm">' + esc(g.nick || g.uid.slice(0, 12)) + '</span><span class="cnt">' + esc(cnt) + '</span><span class="grow"></span>' +
+    return '<div class="qgroup" title="' + esc(g.tip || '') + '"><header><span class="nm">' + remarkName(g.uid, esc(g.nick || g.uid.slice(0, 12))) + '</span><span class="cnt">' + esc(cnt) + '</span><span class="grow"></span>' +
       '<button class="xs" data-task-uid="' + esc(g.uid) + '">查看任务</button></header>' +
       g.rows.map(qrowHTML).join('') + '</div>';
   }).join('');
@@ -4049,6 +4197,8 @@ async function warmUsageModelRates() {
 async function loadUsage() {
   const q = trangeQuery('usRange', true);
   try {
+    // 备注取自 overview 快照；深链直接进用量页时先补一次，否则备注列全空。
+    if (!overviewData) { try { await loadOverview(true); } catch (e) { /* 备注缺失不影响用量数字 */ } }
     await warmUsageModelRates();
     const d = await api('usage?' + q.toString());
     renderUsage(d);
@@ -4246,7 +4396,7 @@ function renderExpiryDistribution(list, now) {
       const color = colors.get(segment.uid) || 'var(--accent)';
       const title = segment.source + '\n' + fmtTok(segment.amount) + ' 积分\n到期时间 ' +
         pkExpiryDateTime(segment.expiresAt) + '（' + pkExpiryText(segment.expiresAt) + '）\n' +
-        segment.accountName;
+        remarkText(segment.uid, segment.accountName);
       return '<span class="pk-expiry-seg" style="--seg-color:' + color +
         ';opacity:' + pkCreditOpacity(segment.days).toFixed(5) +
         ';flex:' + Math.max(0.008, segment.amount / total).toFixed(4) +
@@ -4259,7 +4409,7 @@ function renderExpiryDistribution(list, now) {
     const detail = row.segments.map(segment => {
       const color = colors.get(segment.uid) || 'var(--accent)';
       return '<div><i style="background:' + color + '"></i><b>' + esc(fmtTok(segment.amount)) +
-        '</b><span>' + esc(segment.accountName) + ' · ' + esc(segment.source) + ' · ' +
+        '</b><span>' + remarkName(segment.uid, esc(segment.accountName)) + ' · ' + esc(segment.source) + ' · ' +
         esc(pkExpiryDateTime(segment.expiresAt)) + '</span></div>';
     }).join('');
     return '<details class="pk-expiry-row">' +
@@ -4272,7 +4422,7 @@ function renderExpiryDistribution(list, now) {
   const legend = (list || []).filter(a =>
     a && !a.error && a.uid && pkAccountSegments(a, now).some(s => s.days != null)
   ).map(a => '<span><i style="background:' + (colors.get(String(a.uid)) || 'var(--accent)') +
-    '"></i>' + esc(a.nickname || String(a.uid).slice(0, 8)) + '</span>').join('');
+    '"></i>' + remarkName(String(a.uid), esc(a.nickname || String(a.uid).slice(0, 8))) + '</span>').join('');
   const hdr = '<div class="pk-expiry-hdr"><span>剩余天数</span><span style="text-align:center">各账号该批剩余</span><b>剩余积分</b></div>';
   $('pkExpiry').innerHTML = (rows
     ? hdr + '<div class="pk-expiry-chart">' + rows + '</div>'
@@ -4352,7 +4502,7 @@ function renderPackages(d, detailLimit) {
   $('pkSummary').innerHTML = list.map(a => {
     if (a.error) {
       return '<div class="pk-card"><div class="who"><span class="nm">' +
-        esc((a.nickname || a.uid.slice(0, 8))) + '</span>' +
+        remarkName(a.uid, esc((a.nickname || a.uid.slice(0, 8)))) + '</span>' +
         '<span class="realm">' + esc(a.realm || '') + '</span></div>' +
         '<div class="err">查询失败：' + esc(a.error) + '</div></div>';
     }
@@ -4368,7 +4518,7 @@ function renderPackages(d, detailLimit) {
       (s.minCreated ? ' · 首发 ' + esc(s.minCreated.slice(5)) : '') + '</span>'
     ).join('');
     return '<div class="pk-card">' +
-      '<div class="who"><span class="nm">' + esc(a.nickname || a.uid.slice(0, 8)) + '</span>' +
+      '<div class="who"><span class="nm">' + remarkName(a.uid, esc(a.nickname || a.uid.slice(0, 8))) + '</span>' +
       '<span class="realm">' + esc(a.realm || '') + '</span></div>' +
       '<div class="big">' + fmtTok(a.remain) + '</div>' +
       '<div class="sub">共 ' + fmtTok(a.size) + ' · ' + (a.packages || []).length +
@@ -4419,7 +4569,7 @@ function renderPackages(d, detailLimit) {
         groups.used.map(p => rowOf(p, 'used')).join('')
       : '';
     return '<div class="box"><header><h3>' +
-      esc(a.nickname || a.uid.slice(0, 8)) + ' · ' + esc(a.realm || '') +
+      remarkName(a.uid, esc(a.nickname || a.uid.slice(0, 8))) + ' · ' + esc(a.realm || '') +
       '</h3><span class="grow"></span><span class="note">余额 ' + fmtTok(a.remain) +
       ' / 总额 ' + fmtTok(a.size) + ' · 可用 ' + (groups.visible.length + groups.rest.length) + ' 个包' +
       (groups.used.length ? ' / 已用完 ' + groups.used.length + ' 个' : '') +
@@ -4550,7 +4700,7 @@ function renderExpirySnapshot(d) {
       fmtTok(b.remain) + '</span>').join('');
     const more = bs.length > 4 ? '<span>等 ' + bs.length + ' 批</span>' : '';
     return '<tr' + (hidden ? ' data-exp-row="rest" hidden' : '') + '>' +
-      '<td>' + esc(a.nickname || String(a.uid || '').slice(0, 8)) + '</td>' +
+      '<td>' + remarkName(a.uid, esc(a.nickname || String(a.uid || '').slice(0, 8))) + '</td>' +
       '<td>' + head +
         (rest ? '<div class="exp-batches">' + rest + more + '</div>' : '') + '</td>' +
       '<td class="num" style="color:' + color + '">' +
@@ -4860,7 +5010,7 @@ async function loadSchoolVouchers() {
     const ok = arr.filter(a => !a.error);
     const total = ok.reduce((n, a) => n + (a.vouchers || []).length, 0);
     body.innerHTML = ok.filter(a => (a.vouchers || []).length).map(a =>
-      '<div class="vc-acct"><span class="nm">' + esc(a.nickname || a.uid) + '</span>' +
+      '<div class="vc-acct"><span class="nm">' + remarkName(a.uid, esc(a.nickname || a.uid)) + '</span>' +
       '<span>' + a.vouchers.length + ' 张</span></div>' +
       a.vouchers.map(vcCard).join('')
     ).join('') || '<div class="empty"><div class="big">🎟️</div>还没有抽到券</div>';
@@ -4868,7 +5018,7 @@ async function loadSchoolVouchers() {
     const errs = arr.filter(a => a.error);
     if (errs.length) {
       body.insertAdjacentHTML('beforeend', '<div class="note" style="color:var(--warn);margin-top:8px">查询失败：' +
-        errs.map(a => esc(a.nickname || a.uid.slice(0, 8)) + '（' + esc(a.error) + '）').join('、') + '</div>');
+        errs.map(a => remarkName(a.uid, esc(a.nickname || a.uid.slice(0, 8))) + '（' + esc(a.error) + '）').join('、') + '</div>');
     }
     body.querySelectorAll('button[data-copy]').forEach(b => b.onclick = async () => {
       try { await copyText(b.dataset.copy); toast('券码已复制', 'ok'); }
@@ -4927,114 +5077,181 @@ async function loadPackages(force) {
 // 「刷新」始终实时查：必须显式 force —— 直接 `onclick = loadPackages` 会把事件对象当真值传进去，恒等于强刷。
 if ($('btnPk')) $('btnPk').onclick = () => loadPackages(true);
 
-/* ══ 账号备注（只写本机 localStorage；账号池 / 用量两个视图共用同一份映射）══════
-   键取 uid 前 8 位——与 renderUsageDim 账号维度的 key 和积分扣除表的 uid 前缀同源，
-   三个表格因此都能直接 join。展示层只替换文本并挂 .rm-ghost 虚体，账号标识本身
-   仍由服务端下发，不写回后端；备注是纯展示层信息，不参与选号 / 计费 / 鉴权。 */
+/* ══ 账号备注（服务端 state.json；账号池 / 用量两个视图共用 overview 里的值）══════
+   备注存在服务端（与分组同一条通路），换浏览器 / 清缓存都还在。
+   展示层只替换文本并挂 .rm-ghost 虚体，账号标识本身仍由服务端下发；
+   备注是纯管理信息，不参与选号 / 计费 / 鉴权。 */
 function remarksAll() {
   if (remarksCache) return remarksCache;
   try { remarksCache = JSON.parse(localStorage.getItem(LS_REMARKS)) || {}; }
   catch (e) { remarksCache = {}; }
   return remarksCache;
 }
-function remarkKey(uid) { return String(uid == null ? '' : uid).slice(0, 8); }
+// 备注值取自服务端下发的 overviewData.accounts[].remark（完整 uid）。
 function remarkOf(uid) {
-  const k = remarkKey(uid);
-  return k ? String(remarksAll()[k] || '') : '';
+  const u = String(uid == null ? '' : uid);
+  if (!u) return '';
+  const acc = ((overviewData && overviewData.accounts) || []).find(s => s.uid === u);
+  return acc ? String(acc.remark || '') : '';
 }
 /* nameHtml 必须是已转义的 HTML；有备注时返回「备注 + 原标识（浅色虚体）」 */
 function remarkName(uid, nameHtml) {
   const r = remarkOf(uid);
   return r ? esc(r) + '<span class="rm-ghost">' + nameHtml + '</span>' : nameHtml;
 }
-// 返回是否真的落盘：localStorage 在隐私模式/配额满时会抛，吞掉就等于「界面说保存了、
-// 刷新后全没了」。调用方必须把 false 报出去。
-function storeRemarks(map) {
-  remarksCache = map;
-  try { localStorage.setItem(LS_REMARKS, JSON.stringify(map)); return true; } catch (e) { return false; }
+/* 纯文本上下文（title / toast / confirm / option / textContent）不能塞 HTML */
+function remarkText(uid, name) {
+  const r = remarkOf(uid);
+  return r ? r + ' ' + name : name;
 }
-
-/* 编辑器的行来自 overview 缓存（账号池加载过就有），另外补上「已有备注但当前列表里
-   没有」的键，避免账号被移除后备注看起来凭空消失。 */
-function remarkFormRows() {
-  // key = uid 前 8 位（备注映射的键）；uid 保留全值，分组要打真接口按完整 uid 走；
-  // inPool=false 的行是「账号已不在池里、但本机还留着备注」的孤儿，只能改备注。
-  const rows = ((overviewData && overviewData.accounts) || [])
-    .map(s => ({ key: remarkKey(s.uid), uid: s.uid, who: s.nickname || remarkKey(s.uid), group: s.group || '', inPool: true }))
-    .filter(r => r.key);
-  for (const k of Object.keys(remarksAll())) {
-    if (!rows.some(r => r.key === k)) rows.push({ key: k, uid: '', who: k, group: '', inPool: false });
+/* C 类：只拿得到「昵称(uid8)」标签，按 uid 前 8 位反查；前缀撞车或查不到就原样返回。
+   shown 可覆盖展示文本（请求记录表格只显示剥掉括号的昵称，但仍按完整标签反查）。 */
+function remarkLabel(acctLabel, shown) {
+  const label = String(acctLabel == null ? '' : acctLabel);
+  const out = shown == null ? label : String(shown);
+  const m = /^(.*)\(([^()]*)\)$/.exec(label);
+  if (!m || !m[2] || m[2].length > 8) return out;
+  const hits = ((overviewData && overviewData.accounts) || []).filter(s => String(s.uid || '').slice(0, 8) === m[2]);
+  if (hits.length !== 1) return out;
+  const r = remarkOf(hits[0].uid);
+  return r ? r + ' ' + out : out;
+}
+/* C006：日志行是「昵称(uid8)」自由文本，只按已知标签做精确子串替换（不用正则） */
+function remarkSysLog(text) {
+  let t = String(text == null ? '' : text);
+  for (const s of (overviewData && overviewData.accounts) || []) {
+    const nick = String(s.nickname || '').trim();
+    if (!nick || !s.remark) continue;
+    const label = nick + '(' + String(s.uid || '').slice(0, 8) + ')';
+    t = t.split(label).join(remarkOf(s.uid) + ' ' + label);
   }
-  return rows;
+  return t;
+}
+/* 旧版本机备注迁移：本地键是 uid 前 8 位，服务端按完整 uid 存。把前缀映射回池内
+   账号；前缀撞车（多个账号同前缀）或池里没有的，跳过不猜——宁可漏也不写到错的号上。 */
+function remarkMigrateMap(local, accounts) {
+  const byPrefix = {};
+  for (const s of accounts || []) {
+    const p = String(s.uid || '').slice(0, 8);
+    if (p) (byPrefix[p] = byPrefix[p] || []).push(s.uid);
+  }
+  const out = [];
+  for (const k of Object.keys(local || {})) {
+    const v = String(local[k] || '').trim();
+    const hits = byPrefix[k] || [];
+    if (v && hits.length === 1) out.push([hits[0], v]);
+  }
+  return out;
 }
 
-/* 分组编辑的原始值（保存时只提交真正改动过的行，避免「保存备注」顺手把几十个账号
-   的分组各打一次接口）。 */
-let remarkGroupOrig = {};
+/* 编辑器的行来自 overview 缓存（账号池加载过就有）。只列池内账号——账号移出池后
+   服务端不再下发它，本机也没有真值可改。 */
+function remarkFormRows() {
+  return ((overviewData && overviewData.accounts) || [])
+    .filter(s => s.uid)
+    .map(s => ({ uid: s.uid, who: s.nickname || s.uid, group: s.group || '', remark: s.remark || '' }));
+}
+
+/* 备注 / 分组的原始值（保存时只提交真正改动过的行，避免「保存」顺手把几十个账号
+   各打一次接口）。 */
+let remarkOrig = {};
 /* onlyUID 非空时只渲染该账号一行（账号池行内「备注」按钮走这条），避免为改一个号
    在几十行里翻找。 */
 function renderRemarkBody(onlyUID) {
   const box = $('remarkBody');
   if (!box) return;
   let rows = remarkFormRows();
-  if (onlyUID) {
-    const k = remarkKey(onlyUID);
-    rows = rows.filter(r => r.key === k);
-  }
-  remarkGroupOrig = {};
-  rows.forEach(r => { if (r.inPool) remarkGroupOrig[r.uid] = r.group; });
-  box.innerHTML = rows.length
+  if (onlyUID) rows = rows.filter(r => r.uid === onlyUID);
+  remarkOrig = {};
+  rows.forEach(r => { remarkOrig[r.uid] = { remark: r.remark, group: r.group }; });
+  // 旧版本机备注（uid 前 8 位）只在用户点按钮后逐条上传，不自动写服务端。
+  const pending = remarkMigrateMap(remarksAll(), (overviewData && overviewData.accounts) || []);
+  box.innerHTML = (rows.length
     ? rows.map(r => '<div class="rm-row"><span class="rm-who" title="' + esc(r.who) + '">' + esc(r.who) + '</span>' +
-        '<input type="text" data-uid="' + esc(r.key) + '" value="' + esc(remarksAll()[r.key] || '') + '" placeholder="备注（留空即清除）" maxlength="24">' +
-        (r.inPool
-          ? '<input type="text" data-guid="' + esc(r.uid) + '" value="' + esc(r.group) + '" placeholder="分组（留空即未分组）" maxlength="24">'
-          : '<input type="text" value="（账号已不在池里）" disabled>') +
+        '<input type="text" data-uid="' + esc(r.uid) + '" value="' + esc(r.remark) + '" placeholder="备注（留空即清除）" maxlength="24">' +
+        '<input type="text" data-guid="' + esc(r.uid) + '" value="' + esc(r.group) + '" placeholder="分组（留空即未分组）" maxlength="24">' +
         '</div>').join('')
-    : '<div class="empty">暂无账号：先在「账号池」加载一次账号列表。</div>';
+    : '<div class="empty">暂无账号：先在「账号池」加载一次账号列表。</div>') +
+    (pending.length
+      ? '<div class="rm-row"><span class="rm-who">本机旧备注</span>' +
+        '<button class="xs" data-rmigrate="1" type="button">把 ' + pending.length + ' 条本机旧备注上传到服务端</button></div>'
+      : '');
+  const mb = box.querySelector('[data-rmigrate]');
+  if (mb) mb.onclick = migrateLocalRemarks;
 }
 function openRemarks(onlyUID) {
   renderRemarkBody(typeof onlyUID === 'string' ? onlyUID : '');
   if ($('remarkVeil')) $('remarkVeil').classList.add('on');
 }
 function closeRemarks() { if ($('remarkVeil')) $('remarkVeil').classList.remove('on'); }
+/* 保存后重拉 overview（备注/分组都在它里面），用量视图再按新数据重渲染。 */
+async function reloadRemarkViews() {
+  try { await loadOverview(true); } catch (e) { /* 拉取失败保持旧画面，保存结果由 toast 报 */ }
+  if (view === 'usage' && usageData) renderUsage(usageData);
+}
+async function postRemarks(pairs) {
+  let ok = 0;
+  const bad = [];
+  for (const [uid, remark] of pairs) {
+    try { await api('accounts/' + encodeURIComponent(uid) + '/remark', { method: 'POST', body: JSON.stringify({ remark }) }); ok++; }
+    catch (e) { bad.push(remarkText(uid, uid.slice(0, 8)) + '：' + e.message); }
+  }
+  return { ok, bad };
+}
+async function migrateLocalRemarks() {
+  const pending = remarkMigrateMap(remarksAll(), (overviewData && overviewData.accounts) || []);
+  if (!pending.length) return;
+  const { ok, bad } = await postRemarks(pending);
+  // 全部成功才清本地键；部分失败保留，重试只会覆盖同值，无副作用。
+  if (!bad.length) {
+    try { localStorage.removeItem(LS_REMARKS); } catch (e) { /* 删不掉就下次再传，幂等 */ }
+    remarksCache = {};
+  }
+  await reloadRemarkViews();
+  renderRemarkBody('');
+  toast(bad.length
+    ? '本机备注已上传 ' + ok + ' 条，失败 ' + bad.length + ' 条（' + bad[0] + '）'
+    : '本机备注已全部上传到服务端（' + ok + ' 条）', bad.length ? 'err' : 'ok');
+}
 async function saveRemarkForm() {
-  // 在现有映射上合并：单账号编辑器里只有一行，整体替换会把其它号的备注全清掉。
-  const map = Object.assign({}, remarksAll());
-  document.querySelectorAll('#remarkBody input[data-uid]').forEach(inp => {
-    const k = inp.getAttribute('data-uid'), v = inp.value.trim();
-    if (v) map[k] = v;
-    else delete map[k];
-  });
-  const saved = storeRemarks(map);
-  // 分组是服务端字段：只提交真正改动过的行，其余账号不发请求。
+  // 备注与分组都是服务端字段：只提交真正改动过的行，其余账号不发请求。
   const changed = [];
+  document.querySelectorAll('#remarkBody input[data-uid]').forEach(inp => {
+    const uid = inp.getAttribute('data-uid'), v = inp.value.trim();
+    if (((remarkOrig[uid] || {}).remark || '') !== v) changed.push([uid, 'remark', { remark: v }]);
+  });
   document.querySelectorAll('#remarkBody input[data-guid]').forEach(inp => {
     const uid = inp.getAttribute('data-guid'), v = inp.value.trim();
-    if ((remarkGroupOrig[uid] || '') !== v) changed.push([uid, v]);
+    if (((remarkOrig[uid] || {}).group || '') !== v) changed.push([uid, 'group', { group: v }]);
   });
   closeRemarks();
   let ok = 0;
   const bad = [];
-  for (const [uid, group] of changed) {
-    try { await api('accounts/' + encodeURIComponent(uid) + '/group', { method: 'POST', body: JSON.stringify({ group }) }); ok++; }
-    catch (e) { bad.push(uid.slice(0, 8) + '：' + e.message); }
+  for (const [uid, kind, body] of changed) {
+    try { await api('accounts/' + encodeURIComponent(uid) + '/' + kind, { method: 'POST', body: JSON.stringify(body) }); ok++; }
+    catch (e) { bad.push(remarkText(uid, uid.slice(0, 8)) + '：' + e.message); }
   }
-  if (view === 'accounts') loadOverview(true);
-  else if (view === 'usage' && usageData) renderUsage(usageData);
-  if (changed.length) {
-    const head = bad.length
-      ? '分组已更新 ' + ok + ' 个，失败 ' + bad.length + ' 个（' + bad[0] + '）'
-      : '分组已更新 ' + ok + ' 个';
-    toast(head + (saved ? '' : '；备注未能写入浏览器存储（隐私模式或空间已满），刷新后会丢失'), bad.length || !saved ? 'err' : 'ok');
-  } else {
-    toast(saved ? '备注已保存（仅本机浏览器）' : '备注未能写入浏览器存储（隐私模式或空间已满），刷新后会丢失', saved ? '' : 'err');
-  }
+  await reloadRemarkViews();
+  if (!changed.length) { toast('没有改动'); return; }
+  const head = bad.length
+    ? '已更新 ' + ok + ' 项，失败 ' + bad.length + ' 项（' + bad[0] + '）'
+    : '已更新 ' + ok + ' 项';
+  toast(head, bad.length ? 'err' : 'ok');
 }
 if ($('btnRemarks')) $('btnRemarks').onclick = () => openRemarks('');
 if ($('btnRemarkClose')) $('btnRemarkClose').onclick = closeRemarks;
-if ($('btnRemarkClear')) $('btnRemarkClear').onclick = () => {
-  if (!storeRemarks({})) toast('清空未能写入浏览器存储，刷新后备注会回来', 'err');
-  renderRemarkBody();
+if ($('btnRemarkClear')) $('btnRemarkClear').onclick = async () => {
+  const rows = ((overviewData && overviewData.accounts) || []).filter(s => s.uid && s.remark);
+  if (!rows.length) { toast('当前没有备注可清空'); return; }
+  const names = rows.slice(0, 5).map(s => remarkText(s.uid, s.nickname || String(s.uid).slice(0, 8))).join('、');
+  if (!confirm('将清空服务端 ' + rows.length + ' 个账号的备注：' + names +
+    (rows.length > 5 ? ' 等' : '') + '。确认？')) return;
+  const { ok, bad } = await postRemarks(rows.map(s => [s.uid, '']));
+  await reloadRemarkViews();
+  renderRemarkBody('');
+  toast(bad.length
+    ? '已清空 ' + ok + ' 个，失败 ' + bad.length + ' 个（' + bad[0] + '）'
+    : '已清空 ' + ok + ' 个账号的备注', bad.length ? 'err' : 'ok');
 };
 if ($('btnRemarkSave')) $('btnRemarkSave').onclick = saveRemarkForm;
 
@@ -5078,6 +5295,621 @@ const BH_COLORS = [
   'var(--accent)', 'var(--bh-1)', 'var(--bh-2)', 'var(--bh-3)',
   'var(--bh-4)', 'var(--bh-5)', 'var(--bh-6)', 'var(--bh-7)',
 ];
+/* 域元数据：cn = 国内（CodeBuddy），global = 国际（WorkBuddy）。
+   两域的积分不同源、不可互换（连上游 base 与模型目录都不同），
+   因此**跨域求和语义不成立** —— 余额趋势与模型页都必须分域展示，
+   不做"国内 + 国际"的全局总计。 */
+const BH_REALMS = [
+  { key: 'cn', label: '国内' },
+  { key: 'global', label: '国际' },
+];
+/* bhRealm 当前选中的域。null = 尚未初始化（首次加载时按数据自动选一个非空域）。 */
+let bhRealm = null;
+/* realmOf 归一化账号域：空/未知归入 'other'（不静默丢弃，让它可见）。 */
+function realmOf(s) {
+  const r = (s && s.realm) || '';
+  return r === 'cn' || r === 'global' ? r : 'other';
+}
+/* pickRealm 选择默认域：优先记住的选择，其次第一个有数据的已知域。 */
+function pickRealm(rows) {
+  const have = {};
+  rows.forEach(s => { have[realmOf(s)] = true; });
+  const remembered = (function () {
+    try { return localStorage.getItem('bhRealm'); } catch (e) { return null; }
+  })();
+  if (remembered && have[remembered]) return remembered;
+  const first = BH_REALMS.find(r => have[r.key]);
+  if (first) return first.key;
+  return have.other ? 'other' : (BH_REALMS[0] && BH_REALMS[0].key) || 'cn';
+}
+/* filterRealm 取当前域的账号行。 */
+function filterRealm(rows, realm) {
+  return rows.filter(s => realmOf(s) === realm);
+}
+/* renderBalanceChart 画多账号余额折线。
+   x 轴按**真实时间比例**排布（30 分钟等间隔），而非数据序号等距——
+   因为"什么时候到账/掉分"本身就是这张图要回答的问题。 */
+function renderBalanceChart(series) {
+  const host = $('bhChart');
+  const rows = (series || []).filter(s => (s.points || []).length >= 1);
+  if (!rows.length) {
+    host.innerHTML = '<div class="us-empty">暂无余额采样。服务每 30 分钟自动记录一点，' +
+      '余额刷新后即出现（也可点上方「刷新」立即采样一次）。</div>';
+    return;
+  }
+  let t0 = Infinity, t1 = -Infinity, lo = Infinity, hi = -Infinity;
+  rows.forEach(s => s.points.forEach(p => {
+    const t = Number(p.t) * 1000;
+    if (t < t0) t0 = t;
+    if (t > t1) t1 = t;
+    const c = Number(p.c);
+    if (c < lo) lo = c;
+    if (c > hi) hi = c;
+  }));
+  if (t1 <= t0) t1 = t0 + 1;                  // 单点：给最小跨度，避免除零
+  if (hi <= lo) hi = lo + 1;                  // 水平线：撑开一点，否则贴边
+  // y 轴下界（20260918 用户反馈"丑"的真实根因）。
+  //
+  // 现象：坐标轴 1854~7499，但两条线都在 2400 以上 —— 底部一大片空白。
+  // 根因：`lo = Math.max(0, lo - pad)` 把下界夹到 0。夹 0 本身是对的
+  //       （§十：余额非负，不能画负刻度），但代价是最低值离 0 很远时底部全空。
+  //
+  // 关键区分（我一开始诊断错了）：所谓"中间空档"实测只有 440/7833 = 5.6%，
+  // 不是问题；真正的浪费是 0 ~ 最低值 这段（30.6%）。
+  //
+  // 修法：下界取 max(0, 最低值-留白)，仅当最低值本身贴近 0（< 轴高 15%）时
+  // 才贴 0（那时更符合"余额从 0 起"的直觉）。
+  // 不违反 §十：下界仍是真实值域下沿，轴标签是真余额，不产出不可能的刻度。
+  const pad = (hi - lo) * 0.12;
+  const rawLo = Math.max(0, lo - pad);
+  const dataLo = lo;
+  hi += pad;
+  const AXIS_ZERO_SNAP = 0.15;
+  lo = (dataLo <= (hi - rawLo) * AXIS_ZERO_SNAP) ? 0 : rawLo;
+
+  // 坐标系 1:1：W 取容器实际宽度，文字/线宽不再被 CSS 缩放（见 measureWidth 注释）。
+  const W = measureWidth(host), H = 200, PL = 52, PR = 12, PT = 12, PB = 26;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  const X = t => PL + iw * ((t - t0) / (t1 - t0));
+  // Y 映射：单段线性（不压缩空档 —— 实测空档仅 5.6%，压缩反而放大它）。
+  const Y = c => PT + ih - ih * ((c - lo) / (hi - lo));
+  let out = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img">';
+  for (let i = 0; i <= 4; i++) {              // y 轴 4 档刻度
+    const v = lo + (hi - lo) * i / 4;
+    const y = Y(v);
+    out += '<line class="gl" x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (W - PR) + '" y2="' + y.toFixed(1) + '"/>';
+    out += '<text class="tk" x="' + (PL - 6) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end">' +
+      fmtNum(Math.round(v)) + '</text>';
+  }
+  out += '<line class="ax" x1="' + PL + '" y1="' + (PT + ih) + '" x2="' + (W - PR) + '" y2="' + (PT + ih) + '"/>';
+
+  // 轴不从 0 起时**必须显式标注**（§十一：口径不标注会被误读）。
+  // 不标的话，读者会把"两线贴得很近/很远"按 0 基线理解，从而**高估相对差距**。
+  // 这里画一个标准的"截断轴"符号（轴左下两道斜杠）+ 文字说明。
+  if (lo > 0) {
+    const yb = PT + ih;
+    out += '<path class="axbreak" d="M' + (PL - 4) + ' ' + (yb - 3) + ' l4 -6 M' + (PL + 1) + ' ' +
+      (yb - 3) + ' l4 -6" fill="none" stroke-width="1.4"/>';
+    out += '<text class="tk" x="' + (PL + 9) + '" y="' + (yb - 4) + '" text-anchor="start">轴不从 0 起</text>';
+  }
+
+  const spanDays = (t1 - t0) / 86400000;      // x 轴标签：首/中/末三点
+  const fmtT = t => {
+    const d = new Date(t);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    if (spanDays <= 2) return mm + '-' + dd + ' ' + String(d.getHours()).padStart(2, '0') + ':00';
+    return mm + '-' + dd;
+  };
+  // x 轴刻度：与下方「每日变化」图**用同一套刻度密度**（都按天数 / 10 取整）。
+  // 为什么必须一致（设计心理学 · 格式塔相似律）：两张图上下排列、共享同一个时间窗，
+  // 读者想回答「10-15 那根大绿柱对应上图的哪一段」时靠的是纵向对齐刻度；
+  // 旧实现上图固定 3 点、下图按天算 8 点，两张图刻度错位，无法对照。
+  const tickCount = Math.max(2, Math.min(10, Math.ceil(spanDays / 3) + 1));
+  for (let i = 0; i < tickCount; i++) {
+    const t = t0 + (t1 - t0) * (tickCount === 1 ? 0 : i / (tickCount - 1));
+    out += '<text class="tk" x="' + X(t).toFixed(1) + '" y="' + (H - 8) +
+      '" text-anchor="' + (i === 0 ? 'start' : i === tickCount - 1 ? 'end' : 'middle') + '">' + esc(fmtT(t)) + '</text>';
+  }
+
+  // 色板序号只按**健康系列**推进：失效号用灰线但不占号，避免健康号换色。
+  let liveIdx = 0;
+  rows.forEach((s, si) => {
+    const dead = bhIsDead(s);
+    const color = bhColorOf(s.uid, dead ? 0 : liveIdx++, dead);
+    const pts = s.points.map(p => ({ x: X(Number(p.t) * 1000), y: Y(Number(p.c)), c: Number(p.c), t: Number(p.t) * 1000, g: p.d }));
+    // 平滑 <path>（monotone，不过冲 —— 见 smoothPath 注释）+ 统一线宽/线帽。
+    // 线宽按**本图系列数**取档，两处折线共用同一函数，风格不会各走各的。
+    out += '<path fill="none" stroke="' + color + '" stroke-width="' + lineWidthFor(rows.length) +
+      '" stroke-linecap="round" stroke-linejoin="round" d="' + smoothPath(pts) + '"/>';
+    // 点标记：**只标"显著变化"**，不是每个点都画圈。
+    //
+    // 为何改（20260918 用户反馈"丑"）：原先 delta !== 0 就画圈，151 个采样点
+    // × 2 账号 ≈ 300 个绿/红圆点。折线本身已表达趋势，圆点是**重复编码**；
+    // 而鲜艳小圆点是人眼**前注意加工**最易捕捉的特征 —— 结果注意力被 300 个点
+    // 抓走，反而看不见"线"（想看的趋势）。且相邻点间距 ~7px、圆点直径 6px，
+    // 已经糊成一条花带，退化为噪音。
+    //
+    // 阈值取该账号**自身跨度**的 3%（而非固定值）：水位 4000 的号与 400 的号，
+    // "显著"的绝对量不同，用相对值才等价可比。跨度极小时保底 1，避免永不标记。
+    const span = Math.max(1, hi - lo);
+    const markMin = Math.max(1, span * 0.03);
+    // 点数自适应：点数 > POINT_MARK_MAX 时不再逐点画实心小圆（见其注释），
+    // 显著变化点仍然标记 —— 两者是不同用途：前者是"采样点"，后者是"事件"。
+    const markAll = shouldMarkPoints(pts.length);
+    pts.forEach((p, i) => {
+      const prev = i > 0 ? pts[i - 1] : null;
+      const delta = prev ? p.c - prev.c : 0;
+      const sig = prev && Math.abs(delta) >= markMin;
+      const up = delta > 0;
+      const when = new Date(p.t).toLocaleString('zh-CN', { hour12: false });
+      const head = remarkText(s.uid, s.name || s.uid.slice(0, 8)) + '  ' + when + (p.g ? '（日粒度）' : '');
+      const tip = head + '\n余额 ' + fmtNum(p.c) +
+        (prev ? '\n较上一点 ' + (delta > 0 ? '+' : '') + fmtNum(delta) : '');
+      if (sig) {
+        // 显著变化：涨=绿、跌=红（唯一允许"借用"语义色的地方 —— 因为它
+        // 表达的**就是**涨跌语义，不是账号身份）。
+        out += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="2.6" ' +
+          'fill="' + (up ? 'var(--ok)' : 'var(--bad)') + '"><title>' + esc(tip) + '</title></circle>';
+      } else if (markAll) {
+        out += drawPointMarker(p.x, p.y, true, color, tip);
+      } else {
+        // 点太密：不画圆点，但**保留透明热区**，悬停仍可查任意点。
+        // 减少的是视觉噪音，不是信息量 —— 这是"降噪"与"减信息"的关键区别。
+        out += drawPointMarker(p.x, p.y, false, color, tip);
+      }
+    });
+    const last = pts[pts.length - 1];          // 末点加大命中圈，便于悬停
+    out += '<circle cx="' + last.x.toFixed(1) + '" cy="' + last.y.toFixed(1) + '" r="9" fill="transparent">' +
+      '<title>' + esc(remarkText(s.uid, s.name || s.uid.slice(0, 8))) + '  当前 ' + fmtNum(last.c) + '</title></circle>';
+  });
+  out += '</svg>';
+  host.innerHTML = out;
+
+  const lg = $('bhLegend');
+  // 账号名加 truncate 包装：超长名（如「汪羽杰（工作相关内容不要发v）」）会挤压卡头，
+  // 按 12em 截断 + 省略号，完整名放 title 悬浮可见（识别优先、完整信息可及）。
+  if (lg) lg.innerHTML = rows.map((s, i) => {
+    const nm = s.name || s.uid.slice(0, 8);
+    return '<i class="sw" style="background:' + BH_COLORS[i % BH_COLORS.length] + '"></i>' +
+      '<span class="lg-name" title="' + esc(remarkText(s.uid, nm)) + '">' + remarkName(s.uid, esc(nm)) + '</span>';
+  }).join(' ');
+}
+/* renderDailyBars 画「每日变化」分组柱状图：x = 日期，每账号一根。
+   与余额折线的区别：折线看"水位随时间"，这里看"每天的净变化量"（涨跌方向 + 幅度）。
+   不完整日（今日 / 服务中途启用那天）用低透明度 + 虚线描边标出 —— 否则
+   「今天只涨了一点」会被误读成「今天赚得少」，其实是当天还没采完。 */
+function renderDailyBars(series) {
+  const host = $('bhDaily');
+  if (!host) return;
+  // 收集所有日期（并集，升序）
+  const daySet = new Set();
+  series.forEach(s => (s.daily || []).forEach(d => daySet.add(d.day)));
+  const days = [...daySet].sort();
+  if (!days.length) {
+    host.innerHTML = '<div class="us-empty">暂无按日数据（需跨过零点后才出现第一天）。</div>';
+    const lg = $('bhDailyLegend');
+    if (lg) lg.innerHTML = '';
+    return;
+  }
+  // 每个账号每天的变化值，以及是否有任一不完整
+  const map = new Map(); // uid -> {day: {change, full}}
+  const fullMap = new Map();
+  series.forEach(s => {
+    const m = {};
+    (s.daily || []).forEach(d => { m[d.day] = d.change; if (!d.full) fullMap.set(s.uid + '|' + d.day, true); });
+    map.set(s.uid, m);
+  });
+  // y 轴范围：正负分开，零轴居中
+  let hi = 0, lo = 0;
+  series.forEach(s => (s.daily || []).forEach(d => {
+    if (d.change > hi) hi = d.change;
+    if (d.change < lo) lo = d.change;
+  }));
+  // ⭐ 离群点裁剪（20261021）：纵轴用 P95 分位而非极值，超出者单独标记。
+  // 为什么：一次 +4414 的到账（如新手礼包）会把轴拉到 ±4414，其余日常 ±500
+  // 的波动被压成 2px 短线 —— 韦伯-费希纳定律：人读的是**比例**，轴被离群值
+  // 撑开后，真正想看的「今天比昨天多赚多少」在视觉上消失，80% 的像素在
+  // 表达「接近零」（数据墨水比极低）。
+  // 做法：把 |change| 排序取 P95 作为轴范围，超出者画成贴顶的三角标记 +
+  // title 标注真实值 —— 既保留离群点的存在感，又让主体数据可读。
+  const absVals = [];
+  series.forEach(sr => (sr.daily || []).forEach(d => {
+    if (!d || typeof d.change !== 'number') return;
+    if (!days.includes(d.day)) return;
+    absVals.push(Math.abs(d.change));
+  }));
+  if (absVals.length >= 8) {
+    absVals.sort((a, b) => a - b);
+    const p95 = absVals[Math.floor(absVals.length * 0.95)];
+    // 只用 P95 收窄「明显比主体大一个量级」的离群点；不无条件裁剪，
+    // 否则数据本身就在高位时会被误裁。判据：极值 > P95 的 3 倍才启用。
+    const curMax = Math.max(Math.abs(hi), Math.abs(lo));
+    if (p95 > 0 && curMax > p95 * 3) {
+      hi = Math.min(hi, p95 * 1.12);
+      lo = Math.max(lo, -p95 * 1.12);
+    }
+  }
+
+  // 上下独立缩放 + 各留 12% 余量（不再强制对称）。
+  // 为什么：强制对称（hi=lo=-span）在"几乎只涨"的数据上会把下半区留成
+  // 5 倍空白（实测 +1998/-393 → 轴 ±1998），视觉上又空又怪，且正柱贴顶。
+  // 独立缩放让柱高比例真实反映数值比例。
+  // 边界断言（§十：不得产出物理上不可能的值）：日变化可正可负，故只在
+  // 该侧确有数据时才外扩；两侧都无数据时兜底 ±1 避免除零。
+  if (hi > 0) hi *= 1.12;
+  if (lo < 0) lo *= 1.12;
+  // 单侧有数据时，给另一侧留一点呼吸空间，否则零轴贴边、柱子像被裁掉。
+  if (hi > 0 && lo === 0) lo = -Math.max(1, hi * 0.15);
+  if (lo < 0 && hi === 0) hi = Math.max(1, -lo * 0.15);
+  if (hi === 0 && lo === 0) { hi = 1; lo = -1; }
+
+  // 坐标系 1:1（同余额折线，见 measureWidth 注释）。
+  const W = measureWidth(host), H = 180, PL = 56, PR = 12, PT = 14, PB = 34;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  const Y = v => PT + ih - ih * ((v - lo) / (hi - lo));
+  const zeroY = Y(0);
+
+  const nAcc = Math.max(1, series.length);
+  const groupW = iw / days.length;
+  const bw = Math.max(2, Math.min(14, (groupW - 8 - Math.max(0, nAcc - 1)) / nAcc));
+
+  let out = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img">';
+  // 网格（4 档）+ 零轴加粗
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4;
+    const y = Y(v);
+    const isZero = Math.abs(v) < Math.max(hi, -lo) / 8;
+    out += '<line class="' + (isZero ? 'ax' : 'gl') + '" x1="' + PL + '" y1="' + y.toFixed(1) +
+      '" x2="' + (W - PR) + '" y2="' + y.toFixed(1) + '"/>';
+    out += '<text class="tk" x="' + (PL - 6) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end">' +
+      (v > 0 ? '+' : '') + fmtNum(Math.round(v)) + '</text>';
+  }
+  // 色板序号只按健康系列推进，与折线同一口径（见 bhColorOf 注释）——
+  // 否则同一账号在两张图上颜色不同。
+  const barColor = new Map();
+  let barLive = 0;
+  series.forEach(s => {
+    const dead = bhIsDead(s);
+    barColor.set(s.uid, bhColorOf(s.uid, dead ? 0 : barLive++, dead));
+  });
+  // 每日一组柱
+  days.forEach((day, di) => {
+    const gx = PL + di * groupW;
+    series.forEach((s, si) => {
+      const v = (map.get(s.uid) || {})[day];
+      if (v === undefined) return;
+      const color = barColor.get(s.uid) || 'var(--ink-3)';
+      // 组内柱之间留 1px 缝：无缝隙时相邻两柱会被知觉成一个整体
+      // （格式塔共边界效应），看不出"两根独立的柱"。
+      const gap = nAcc > 1 ? 1 : 0;
+      const x = gx + (groupW - (bw * nAcc + gap * (nAcc - 1))) / 2 + si * (bw + gap);
+      const y0 = Math.min(zeroY, Y(v)), h = Math.max(1, Math.abs(Y(v) - zeroY));
+      const incomplete = fullMap.get(s.uid + '|' + day);
+      // <title> 必须挂在柱子自己身上：作为 <svg> 根的直接子节点时浏览器把它当整图
+      // 说明，于是**所有柱子共用第一条**（issue #289；token 图同理，见 renderUsageChart）。
+      const tip = '<title>' + esc(remarkText(s.uid, s.name || s.uid.slice(0, 8))) + '  ' + esc(day) + '\n' +
+        (v > 0 ? '+' : '') + fmtNum(v) + (incomplete ? '\n⚠️ 该日采样不完整（当天未结束或中途启用）' : '') + '</title>';
+      // 零值画一条中性底痕（与 buka 规范一致：0 值也要可见）
+      if (v === 0) {
+        out += '<rect x="' + x.toFixed(1) + '" y="' + (zeroY - 1).toFixed(1) + '" width="' + bw.toFixed(1) +
+          '" height="2" fill="var(--line)" rx="1">' + tip + '</rect>';
+      } else {
+        // 离群点（超出裁剪后的轴范围）：柱子贴边 + 顶部三角标记，
+        // 让读者一眼看出「这根比轴还高」，而不是误以为它只有这么高。
+        const clippedHi = v > hi, clippedLo = v < lo;
+        out += '<rect x="' + x.toFixed(1) + '" y="' + y0.toFixed(1) + '" width="' + bw.toFixed(1) +
+          '" height="' + h.toFixed(1) + '" fill="' + (v > 0 ? 'var(--ok)' : 'var(--bad)') + '"' +
+          (incomplete ? ' opacity=".38" stroke="' + color + '" stroke-width="1" stroke-dasharray="2 2"' : '') +
+          ' rx="1.5">' + tip + '</rect>';
+        if (clippedHi || clippedLo) {
+          const ty = clippedHi ? PT : PT + ih;
+          out += '<path d="M' + (x + bw / 2).toFixed(1) + ' ' + (clippedHi ? ty : ty - 5).toFixed(1) +
+            ' l-3.5 ' + (clippedHi ? 5 : -5) + ' h7 z" fill="var(--ink-2)" opacity=".9">' +
+            '<title>超出纵轴范围（已裁剪），实际 ' + (v > 0 ? '+' : '') + fmtNum(v) + '</title></path>';
+        }
+      }
+    });
+    // x 轴日期标签（稀疏）
+    // 与上方「积分水位」图同一口径（天数 / 3 + 1，夹在 2~10 之间），保证可纵向对照。
+    const every = Math.max(1, Math.ceil(days.length / Math.max(2, Math.min(10, Math.ceil(days.length / 3) + 1))));
+    if (di % every === 0) {
+      out += '<text class="tk" x="' + (gx + groupW / 2).toFixed(1) + '" y="' + (H - 12) +
+        '" text-anchor="middle">' + esc(day.slice(5)) + '</text>';
+    }
+  });
+  out += '</svg>';
+  host.innerHTML = out;
+
+  // 图例：柱色表示**涨跌**（绿=净增、红=净减），不表示账号——账号由组内
+  // 左→右的位置区分（与下方表格行序一致）。故这里只说明颜色语义，
+  // 再按位置列出账号顺序，避免"颜色=账号"的错误暗示。
+  const lg = $('bhDailyLegend');
+  if (lg) lg.innerHTML =
+    '<span class="lg-key"><i class="sw" style="background:var(--ok)"></i>净增</span>' +
+    '<span class="lg-key"><i class="sw" style="background:var(--bad)"></i>净减</span>' +
+    '<span class="lg-sep"></span>' +
+    '<span class="lg-order">组内左→右：' +
+    series.map((s, i) => (i + 1) + '. ' + remarkName(s.uid, esc(s.name || s.uid.slice(0, 8)))).join('　') +
+    '</span>';
+}
+/* 取某账号的「今日/昨日」变化（用于表格列）。 */
+function dayChangeOf(s, which) {
+  const d = s.daily || [];
+  if (!d.length) return null;
+  if (which === 'today') return d[d.length - 1];
+  return d.length >= 2 ? d[d.length - 2] : null;
+}
+function fmtChange(v, full) {
+  if (v === null || v === undefined) return '—';
+  const txt = (v > 0 ? '+' : '') + fmtNum(v);
+  const color = v > 0 ? 'var(--ok)' : v < 0 ? 'var(--bad)' : 'inherit';
+  // 不完整日用虚线底 + 提示，避免与完整日直接比较
+  return '<span style="color:' + color + (full ? '' : '; opacity:.6') + '"' +
+    (full ? '' : ' title="该日采样不完整（当天未结束或中途启用），不宜与完整日直接比较"') + '>' + txt + '</span>';
+}
+/* monthFlowOf 取某账号**当月**的消耗/到账合计，以及这份合计是否覆盖了整月。
+   返回 { consumed, gained, covered, firstDay, today }：
+     - consumed/gained：本月已发生部分的下界估计（口径同 Daily，相邻采样差值累加）；
+     - covered=false 表示 s.daily 里没有当月 1 号及更早的点 → 窗口没覆盖整月，
+       此时数值只是「窗口内那几天」的和，必须淡化并标注，否则会被当成整月值；
+     - firstDay 是当月最早有数据的那天，用于标题说明到底从哪天算起。
+
+   为什么不做「全年」：balance 折叠成日粒度后每账号每天只剩 1 个点，虽然
+   折叠时已把当日流量写在点上（Point.Consumed/Gained），但 30 天窗口以外的
+   日仍受 dayKeep 约束，且 balance_history 的 days 被钳在 30（panel.go）。
+   超出窗口的月份这里拿不到数据，故只算本月、且显式标注覆盖范围。 */
+function monthFlowOf(s, now) {
+  const d = s.daily || [];
+  const today = new Date(now || Date.now());
+  const ym = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
+  const firstOfMonth = ym + '-01';
+  let consumed = 0, gained = 0, n = 0, firstDay = null;
+  d.forEach(x => {
+    if (!x || typeof x.day !== 'string' || x.day.slice(0, 7) !== ym) return;
+    if (typeof x.consumed === 'number') consumed += x.consumed;
+    if (typeof x.gained === 'number') gained += x.gained;
+    n++;
+    if (!firstDay || x.day < firstDay) firstDay = x.day;
+  });
+  return {
+    consumed: consumed,
+    gained: gained,
+    covered: !!firstDay && firstDay <= firstOfMonth,
+    firstDay: firstDay,
+    days: n,
+  };
+}
+/* fmtFlow 渲染「消耗/到账」这类恒非负的流量值。
+   与 fmtChange 的区别：这些量不表示方向（消耗恒 >=0），故不用涨跌色，
+   用中性色 + 弱化不完整日。0 显示为 "–"（无变化比 "0" 更易扫读）。 */
+/* fmtFlow 渲染「消耗/到账」单个数值（今日或本月的一行）。
+   「无数据」与「零」必须用**不同符号**（§十一 口径标注）。
+
+   事故：原先零值用 en-dash「–」(U+2013)、无数据用 em-dash「—」(U+2014) ——
+   两者都是一条横线，12px 下仅差 6px 宽，扫视时无法区分（用户看到「今日消耗 –」
+   以为是"没数据"，实际是当天消耗 0）。故：零值显式写 0（灰化），无数据才「—」。
+   dim=true 表示该数口径受限（不完整日 / 本月未覆盖整月），淡化 + title 说明。 */
+function fmtFlow(v, dim, dimTitle) {
+  if (v === null || v === undefined) return '<span class="fl-na">—</span>';
+  const n = Number(v);
+  if (!n) {
+    return '<span class="fl-zero" title="' + (dim ? esc(dimTitle || "该日采样不完整") :
+      "该区间无消耗记录（余额未下降过）") + '">0</span>';
+  }
+  return '<span class="fl-v' + (dim ? ' fl-dim' : '') + '"' +
+    (dim ? ' title="' + esc(dimTitle || "该区间采样不完整，为下界估计") + '"' : '') + '>' +
+    fmtNum(n) + '</span>';
+}
+/* fmtFlowCell 把「今日 / 本月」两行合成一个单元格（方案 A：不增列）。
+   上行 = 今日（完整度口径同「今日」列），下行 = 本月。
+   本月行有两种受限情形，都必须标注而不是静默给数字：
+     - 窗口未覆盖整月（monthFlowOf().covered === false）→ 淡化 + 说明起算日；
+     - bhWindow 选了「近 24 小时」→ 本月合计几乎等于今日，等于没意义，直接说明。 */
+function fmtFlowCell(today, month, key, winDays) {
+  const t = fmtFlow(today && today[key], !!today && !today.full,
+    '该日采样不完整（当天未结束或中途启用），消耗/到账均为下界估计');
+  let m;
+  if (!month || !month.days) {
+    m = fmtFlow(null); // 本月无任何采样
+  } else if (Number(winDays) < 28) {
+    // 窗口短于 28 天时「本月」必然不含全月，数字虽真但会误导 —— 只标下标不显示值。
+    m = '<span class="fl-na" title="当前窗口不足以覆盖整月，切到「近 30 天」才可看本月值">—</span>';
+  } else if (!month.covered) {
+    m = fmtFlow(month[key], true,
+      '窗口只覆盖本月 ' + String(month.firstDay || '').slice(5) + ' 起，本月值为该区间之和（下界）');
+  } else {
+    m = fmtFlow(month[key], false);
+  }
+  return '<td class="num fl" title="上行 今日 / 下行 本月">' +
+    '<span class="fl-row">' + t + '</span>' +
+    '<span class="fl-row fl-sub">' + m + '</span></td>';
+}
+function bhCard(k, v, tone) {
+  return '<div class="st"><span class="k">' + esc(k) + '</span><span class="v' +
+    (tone ? ' ' + tone : '') + '">' + esc(v) + '</span></div>';
+}
+/* renderRealmSeg 画域切换分段控件。只列出**有数据的域**（避免点了空白页），
+   并在按钮上标明账号数，让"这个域有几个号"一眼可见。 */
+function renderRealmSeg(all) {
+  const seg = $('bhRealmSeg');
+  if (!seg) return;
+  const count = {};
+  all.forEach(s => { const r = realmOf(s); count[r] = (count[r] || 0) + 1; });
+  const items = BH_REALMS.filter(r => count[r.key]).concat(
+    count.other ? [{ key: 'other', label: '其他' }] : []);
+  if (!items.length) { seg.innerHTML = ''; return; }
+  seg.innerHTML = items.map(r =>
+    '<button type="button" aria-pressed="' + (r.key === bhRealm ? 'true' : 'false') + '" data-realm="' + esc(r.key) + '">' +
+    esc(r.label) + ' · ' + count[r.key] + '</button>').join('');
+  Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
+    b.onclick = function () {
+      bhRealm = b.getAttribute('data-realm');
+      try { localStorage.setItem('bhRealm', bhRealm); } catch (e) { /* 隐私模式：忽略 */ }
+      loadBalance();
+    };
+  });
+}
+/* renderBalanceFoot 画「按账号」表的合计行（**域内小计**）。
+   口径纪律（§十：不得产出语义错误的数）：
+     - 当前 / 净变化 / 今日 / 昨日 / 采样点 —— 可加，给出合计；
+     - 最低 / 最高 —— **不可加**！各账号的低谷/高峰不在同一时刻，
+       Σ最低 没有任何物理含义（会得出一个从未存在过的水位），故填 "—"。
+   不做跨域总计：cn 与 global 的积分不同源、不可互换（见 BH_REALMS）。 */
+function renderBalanceFoot(rows, now, winDays) {
+  const host = $('bhAccFoot');
+  if (!host) return;
+  if (!rows.length) { host.innerHTML = ''; return; }
+  // 合计行的本月口径与明细行必须**同源**（同一个 now、同一个窗口），
+  // 否则行与合计会在"覆盖了几天"上打架。
+  const footNow = now, footDays = winDays;
+  let cur = 0, chg = 0, pts = 0;
+  let todaySum = 0, todayHas = false, ydaySum = 0, ydayHas = false;
+  let consSum = 0, consHas = false, gainSum = 0, gainHas = false;
+  // 本月合计：逐账号求和（同域绝对量可加），覆盖范围按「是否所有账号都覆盖整月」
+  // 取严 —— 只要有一个账号的本月不全，合计就不全，不能当成整月值展示。
+  let mcSum = 0, mgSum = 0, mHas = false, mCovered = true, mFirstDay = null;
+  rows.forEach(s => {
+    cur += Number(s.current || 0);
+    chg += Number(s.change || 0);
+    pts += (s.points || []).length;
+    const t = dayChangeOf(s, 'today'), y = dayChangeOf(s, 'yesterday');
+    if (t && typeof t.change === 'number') { todaySum += t.change; todayHas = true; }
+    if (y && typeof y.change === 'number') { ydaySum += y.change; ydayHas = true; }
+    // 消耗/到账可跨账号相加（都是同域的绝对量），但**同为下界估计**
+    if (t && typeof t.consumed === 'number') { consSum += t.consumed; consHas = true; }
+    if (t && typeof t.gained === 'number') { gainSum += t.gained; gainHas = true; }
+    const mo = monthFlowOf(s, footNow);
+    if (mo.days) {
+      mHas = true;
+      mcSum += mo.consumed;
+      mgSum += mo.gained;
+      if (!mo.covered) mCovered = false;
+      if (mo.firstDay && (!mFirstDay || mo.firstDay < mFirstDay)) mFirstDay = mo.firstDay;
+    }
+  });
+  const num = (v, has) => has
+    ? '<td class="num" style="color:' + (v > 0 ? 'var(--ok)' : v < 0 ? 'var(--bad)' : 'inherit') + '">' +
+      (v > 0 ? '+' : '') + fmtNum(v) + '</td>'
+    : '<td class="num na">—</td>';
+  // 可用账号数：该域内**当前真正能干活**的账号（未禁用且未暂停）。
+  // 为什么放在合计行：「合计余额」是历史水位之和，可能包含已死号的残留 ——
+  // 只看余额会高估可用资源，必须并排给出「这些钱有几个号在扛」。
+  let usable = 0;
+  rows.forEach(s => {
+    const a = acctStateOf(s.uid);
+    if (!a) { usable += 1; return; } // 无状态记录：按可用计（不无端扣减）
+    if (!a.disabled && !a.paused) usable += 1;
+  });
+  host.innerHTML = '<tr>' +
+    '<td class="mark" aria-hidden="true"></td>' +
+    '<td>合计（' + esc(realmLabel(bhRealm)) + '）' +
+      '<span class="hint" style="margin-left:8px;color:var(--ink-3)">可用 ' + usable + '/' + rows.length + '</span>' +
+    '</td>' +
+    '<td class="num">' + fmtNum(cur) + '</td>' +
+    // 最低/最高不求和——见函数头注释
+    '<td class="num na" title="各账号低谷不在同一时刻，不可相加">—</td>' +
+    '<td class="num na" title="各账号高峰不在同一时刻，不可相加">—</td>' +
+    '<td class="num" style="color:' + (chg > 0 ? 'var(--ok)' : chg < 0 ? 'var(--bad)' : 'inherit') + '">' +
+      (chg > 0 ? '+' : '') + fmtNum(chg) + '</td>' +
+    num(todaySum, todayHas) + num(ydaySum, ydayHas) +
+    fmtFlowCell({ consumed: consSum, gained: gainSum, full: true }, { consumed: mcSum, gained: mgSum, days: mHas ? 1 : 0, covered: mCovered, firstDay: mFirstDay }, 'consumed', footDays) +
+    fmtFlowCell({ consumed: consSum, gained: gainSum, full: true }, { consumed: mcSum, gained: mgSum, days: mHas ? 1 : 0, covered: mCovered, firstDay: mFirstDay }, 'gained', footDays) +
+    '<td class="num">' + fmtNum(pts) + '</td>' +
+    '</tr>';
+}
+async function loadBalance() {
+  const host = $('bhChart');
+  const days = Number(($('bhWindow') || {}).value || 30);
+  try {
+    const d = await api('balance_history?days=' + days);
+    const all = d.series || [];
+    // 首次进入（或记忆的域已无数据）时确定默认域；之后保持用户的显式选择。
+    if (bhRealm === null || !all.some(s => realmOf(s) === bhRealm)) {
+      bhRealm = pickRealm(all);
+    }
+    renderRealmSeg(all);
+    // 失效账号（禁用）**不参与统计**，但保留记录单独列出。
+    //
+    // 为什么分开：禁用号的余额是历史残留（人已不能干活），混进「当前合计 / 净变化 /
+    // 消耗到账」会把死钱算成活钱，运维据此判断容量必然高估。但历史曲线本身有诊断
+    // 价值（能看出「哪天开始不更新」），所以不是删掉，而是移出统计区单独陈列。
+    // 暂停号不受影响：它照常保号、余额仍会更新，只是暂不接流量。
+    const inRealm = filterRealm(all, bhRealm);
+    const isDead = s => { const a = acctStateOf(s.uid); return !!(a && a.disabled); };
+    const rows = inRealm.filter(s => !isDead(s));
+    const deadRows = inRealm.filter(isDead);
+    renderBalanceChart(inRealm);  // 折线画全部：失效号用灰线保留历史轨迹（表格才做统计剔除）
+    renderDailyBars(inRealm);    // 同上：柱子也画全，灰线/灰柱表示已失效
+    // 分域小计：同域内可加（语义成立）；**不做跨域总计**——cn 与 global 的
+    // 积分不同源、不可互换，相加得出的数没有意义（见 BH_REALMS 注释）。
+    let total = 0, delta = 0;
+    rows.forEach(s => { total += Number(s.current || 0); delta += Number(s.change || 0); });
+    // 可用账号数：未禁用且未暂停（口径与合计行一致，两处必须同源）。
+    let usableCount = 0;
+    rows.forEach(s => {
+      const a = acctStateOf(s.uid);
+      if (!a || (!a.disabled && !a.paused)) usableCount += 1;
+    });
+    const st = $('bhStats');
+    if (st) st.innerHTML =
+      bhCard('账号', String(rows.length)) +
+      // 可用数单列：合计余额可能包含已死号的残留，必须并排看「几个号在扛这些分」。
+      bhCard('可用', String(usableCount) + '/' + String(rows.length), usableCount < rows.length ? 'bad' : '') +
+      bhCard('当前合计', fmtNum(total)) +
+      bhCard('窗口净变化', (delta > 0 ? '+' : '') + fmtNum(delta), delta > 0 ? 'ok' : delta < 0 ? 'bad' : '') +
+      bhCard('采样点数', fmtNum(rows.reduce((a, s) => a + (s.points || []).length, 0)));
+    const tb = $('bhAccBody');
+    const renderRow = (s, i, dead) =>
+      '<tr' + (dead ? ' class="bh-dead"' : '') + '><td class="mark"><i class="dot" style="background:' + bhColorOf(s.uid, i, dead) + '"></i></td>' +
+      (() => {
+        const a = acctStateOf(s.uid);
+        // 账号已禁用/暂停：名字后加小标签。曲线仍展示（历史数据有意义），
+        // 但要让读者知道「之后不再更新」的原因，否则会把断更误读成没在用。
+        const mark = !a ? ''
+          : a.disabled ? '<span class="tag bad" style="margin-left:6px">' + esc(disabledKind(a.reason).label) + '</span>'
+          : a.paused ? '<span class="tag warn" style="margin-left:6px">暂停选号</span>'
+          : '';
+        const nm = s.name || s.uid.slice(0, 8);
+        const tip = a && a.reason ? remarkText(s.uid, nm) + ' · ' + a.reason : remarkText(s.uid, nm);
+        return '<td title="' + esc(tip) + '">' + remarkName(s.uid, esc(nm)) + mark + '</td>';
+      })() +
+      '<td class="num">' + fmtNum(s.current) + '</td>' +
+      '<td class="num">' + fmtNum(s.min) + '</td>' +
+      '<td class="num">' + fmtNum(s.max) + '</td>' +
+      '<td class="num" style="color:' + (s.change > 0 ? 'var(--ok)' : s.change < 0 ? 'var(--bad)' : 'inherit') + '">' +
+        (s.change > 0 ? '+' : '') + fmtNum(s.change) + '</td>' +
+      (function () {
+        const t = dayChangeOf(s, 'today'), y = dayChangeOf(s, 'yesterday');
+        // 本月口径：与窗口脱钩判定覆盖范围（见 monthFlowOf 注释）
+        const mo = monthFlowOf(s, d.now);
+        return '<td class="num">' + fmtChange(t && t.change, t && t.full) + '</td>' +
+               '<td class="num">' + fmtChange(y && y.change, y && y.full) + '</td>' +
+               // 消耗/到账：上行今日、下行本月（方案 A，不增列）
+               fmtFlowCell(t, mo, 'consumed', days) +
+               fmtFlowCell(t, mo, 'gained', days);
+      })() +
+      '<td class="num">' + (s.points || []).length + '</td></tr>';
+
+    const deadHtml = deadRows.length
+      ? '<tr class="bh-sep"><td colspan="11">已失效 ' + deadRows.length + ' 个（不计入上方统计，仅保留历史记录）</td></tr>' +
+        deadRows.map((s, i) => renderRow(s, rows.length + i, true)).join('')
+      : '';
+    const liveHtml = rows.map((s, i) => renderRow(s, i, false)).join('');
+    if (tb) tb.innerHTML = (rows.length + deadRows.length) ? (liveHtml + deadHtml)
+      : '<tr><td colspan="11"><div class="empty"><div class="big">该域暂无采样</div>' +
+        '切到其他域，或等待下一次余额刷新</div></td></tr>';
+    renderBalanceFoot(rows, d.now, days);
+    const note = $('bhNote');
+    if (note) note.textContent = '更新于 ' + new Date(d.now).toLocaleTimeString('zh-CN', { hour12: false });
+  } catch (e) {
+    if (host) host.innerHTML = '<div class="us-empty">读取余额趋势失败：' + esc(e.message) + '</div>';
+  }
+}
+/* 窗口选择与「刷新」自己没有事件：切换视图才会重跑 loadBalance，
+   改了窗口或点刷新都没反应，控件形同摆设（issue #186）。 */
+if ($('bhWindow')) $('bhWindow').onchange = loadBalance;
+if ($('btnBalHist')) $('btnBalHist').onclick = loadBalance;
 
 /* ── 图表与域标签工具（迁移遗漏，20261021 补齐）── */
 const CHART_FALLBACK_W = 760;
@@ -5220,6 +6052,10 @@ function drawPointMarker(x, y, marked, color, title) {
 
 /* realmOf 归一化账号域：空/未知归入 'other'（不静默丢弃，让它可见）。 */
 
+function realmLabel(key) {
+  const r = BH_REALMS.find(x => x.key === key);
+  return r ? r.label : '其他';
+}
 
 /* ── 数值格式化（迁移遗漏）── */
 function fmtNum(v) {
@@ -5283,7 +6119,7 @@ function populateEventFilterOptions(list) {
   setHTML(modelSel, mOpt);
 
   let aOpt = '<option value="">全部 (' + accts.size + ')</option>';
-  accts.forEach(a => aOpt += '<option value="' + esc(a) + '"' + (a === currAcct ? ' selected' : '') + '>' + esc(a) + '</option>');
+  accts.forEach(a => aOpt += '<option value="' + esc(a) + '"' + (a === currAcct ? ' selected' : '') + '>' + esc(remarkLabel(a)) + '</option>');
   setHTML(acctSel, aOpt);
 }
 
@@ -5373,7 +6209,7 @@ function renderEventTable() {
 
     return '<tr data-ev="' + i + '"' + (e.context ? ' title="点击查看请求上下文"' : '') + '>' +
       '<td class="time-cell"><div class="t-time">' + esc(tStr) + '</div><div class="t-date">' + esc(dStr) + '</div></td>' +
-      '<td><div class="acct-cell"><span class="acct-icon"></span><span title="' + esc(acctRaw) + '">' + esc(acctClean) + '</span></div></td>' +
+      '<td><div class="acct-cell"><span class="acct-icon"></span><span title="' + esc(remarkLabel(acctRaw)) + '">' + esc(remarkLabel(acctRaw, acctClean)) + '</span></div></td>' +
       '<td class="model-cell"><div class="m-name">' + esc(mName) + realmTag + '</div></td>' +
       '<td>' + eventEffortPill(effort, effortReq, hasEffortReq) + '</td>' +
       '<td>' + resTag + '</td>' +
@@ -6029,7 +6865,7 @@ async function saveAccPick() {
 function openAccRuleDlg(uid) {
   mrAccUid = uid;
   const s = ((overviewData && overviewData.accounts) || []).find(x => x.uid === uid) || {};
-  $('accRuleTitle').textContent = '配置规则 · ' + (s.nickname || String(uid).slice(0, 16));
+  $('accRuleTitle').textContent = '配置规则 · ' + remarkText(uid, s.nickname || String(uid).slice(0, 16));
   $('accRuleVeil').classList.add('on');
   renderAccRulePick();
 }
@@ -6162,6 +6998,16 @@ let mrlTightOnly = false;     // 仅看吃紧
 let mrlManualOnly = false;    // 仅看手动
 let mrlEditing = null;        // 弹窗正在编辑的行（null = 新增）
 let mrlFallback = {};         // GET model_limits 返回的 fallback 路由表
+let mrlEvents = [];           // 最近的真实限流事件快照
+
+// 与 Go 侧 ratelimit.LimitSource* 常量保持同一组 JSON 值；前端只在渲染时映射标签。
+const MRL_EVENT_SOURCE = Object.freeze({
+  upstream6004: 'upstream_6004',
+  upstream429: 'upstream_429',
+  localQuota: 'local_quota',
+  localHold: 'local_hold',
+  poolCredit: 'pool_credit',
+});
 
 
 // >>> modellimits-pure
@@ -6320,6 +7166,8 @@ function limitRowHtml(row) {
       ' · ' + mrlPctRaw(pool.pct).toFixed(1) + '%</div>';
   const routable = Number(r.routable_accounts || 0);
   const limited = Math.min(routable, Number(r.limited_accounts || 0));
+  const upLimited = Math.min(limited, Number(r.upstream_limited_accounts || 0));
+  const localLimited = Math.min(limited, Number(r.local_limited_accounts || 0));
   const avail = Math.max(0, routable - limited);
   const full = routable > 0 && avail === 0;
   const state = observe ? '<span class="tag mute">仅观察</span>'
@@ -6332,6 +7180,9 @@ function limitRowHtml(row) {
   const accCell = '<div class="ml-avail"><b>' + String(avail) + '/' + String(routable) + '</b> 可用' +
       (limited ? ' <span class="tag warn">' + String(limited) + ' 满</span>' : '') + '</div>' +
     '<div class="ml-sub">' + state + '</div>' +
+    ((upLimited || localLimited)
+      ? '<div class="ml-sub">上游 ' + String(upLimited) + ' · 本地 ' + String(localLimited) + '</div>'
+      : '') +
     '<div class="ml-sub">模型限流：' + esc(orderLabel) + '</div>' +
     (qReset ? '<div class="ml-sub">最早滚出 ' + esc(qReset) + '</div>' : '') +
     (retry ? '<div class="ml-sub warn">' + esc(retry) + '</div>' : '');
@@ -6351,6 +7202,20 @@ function limitRowHtml(row) {
   '</tr>';
 }
 
+/* 账号行的限流来源：上游 6004 / 上游 429 / 本地配额，不能都揉成「吃紧」。 */
+function mrlAccountLimitTag(acc) {
+  const a = acc || {};
+  const src = String(a.limit_source || '');
+  const upstream = !!a.upstream_limited || src.indexOf('upstream_') === 0;
+  const local = !!a.local_limited;
+  const out = [];
+  if (upstream) {
+    out.push('<span class="tag bad">' + (src === 'upstream_6004' ? '上游 6004' : '上游 429') + '</span>');
+  }
+  if (local) out.push('<span class="tag warn">本地配额</span>');
+  return out.length ? out.join(' ') : '<span class="tag ok">正常</span>';
+}
+
 /* 展开行：账号明细。超过 8 个默认只给前 8 个，后面点「展开全部」。 */
 function limitDetailHtml(row, showAll) {
   const r = row || {};
@@ -6358,25 +7223,27 @@ function limitDetailHtml(row, showAll) {
   const cut = showAll ? list.length : Math.min(list.length, 8);
   const cells = list.slice(0, cut).map(a => {
     const acc = a || {};
-    const limited = acc.limited ? '<span class="tag warn">吃紧</span>' : '<span class="tag ok">正常</span>';
+    const limited = mrlAccountLimitTag(acc);
     const routable = acc.routable ? '' : ' <span class="tag mute">不可路由</span>';
     const why = acc.reason ? '<div class="ml-why">' + esc(String(acc.reason)) + '</div>' : '';
     const accReset = mrlClockLabel(acc.quota_reset_at);
+    const usedCredit = Number(acc.credit_samples || 0) > 0 ? fmtCredit(acc.credits) : '—';
     return '<tr>' +
-      '<td>' + esc(String(acc.uid || '')) +
-        (acc.nickname ? ' <span class="ml-dim">' + esc(String(acc.nickname)) + '</span>' : '') + routable + '</td>' +
+      '<td>' + remarkName(acc.uid, esc(String(acc.uid || '')) +
+        (acc.nickname ? ' ' + esc(String(acc.nickname)) : '')) + routable + '</td>' +
       '<td class="num">' + esc(formatTokenCount(acc.tokens)) + '</td>' +
       '<td class="num">' + esc(formatTokenCount(acc.remaining_tokens)) + '</td>' +
       '<td class="num">' + mrlPctRaw(acc.pct).toFixed(1) + '%</td>' +
       '<td>' + limited + why + '</td>' +
       '<td>' + esc(mrlUntilLabel(acc.until)) +
         (accReset ? '<div class="ml-sub">额度滚出 ' + esc(accReset) + '</div>' : '') + '</td>' +
+      '<td class="num">' + esc(usedCredit) + '</td>' +
       '<td class="num">' + esc(acc.credits_left == null ? '—' : String(acc.credits_left)) + '</td>' +
     '</tr>';
   }).join('');
   const table = list.length
     ? '<table class="ml-acct"><thead><tr><th>账号</th><th class="num">已用</th><th class="num">剩余</th>' +
-      '<th class="num">占比</th><th>状态</th><th>冷却至</th><th class="num">剩余积分</th></tr></thead><tbody>' +
+      '<th class="num">占比</th><th>状态</th><th>冷却至</th><th class="num">已用积分</th><th class="num">剩余积分</th></tr></thead><tbody>' +
       cells + '</tbody></table>'
     : '<div class="hint">这个模型当前没有账号明细</div>';
   const more = list.length > 8
@@ -6635,6 +7502,87 @@ function renderMrlFoot() {
   box.textContent = parts.join(' · ');
 }
 
+function mrlEventSourceLabel(src) {
+  switch (String(src || '')) {
+    case MRL_EVENT_SOURCE.upstream6004: return '<span class="tag bad">上游 6004</span>';
+    case MRL_EVENT_SOURCE.upstream429: return '<span class="tag bad">上游 429</span>';
+    case MRL_EVENT_SOURCE.localQuota: return '<span class="tag warn">本地配额</span>';
+    case MRL_EVENT_SOURCE.localHold: return '<span class="tag warn">本地拦截</span>';
+    case MRL_EVENT_SOURCE.poolCredit: return '<span class="tag warn">池级积分</span>';
+    default: return '<span class="tag mute">' + esc(String(src || '未知')) + '</span>';
+  }
+}
+
+function mrlEventSuggested(ev) {
+  if (String((ev && ev.source) || '') !== MRL_EVENT_SOURCE.upstream6004) return 0;
+  const tokens = Number((ev && ev.tokens) || 0);
+  return tokens > 0 ? Math.max(1, Math.floor(tokens * 0.95)) : 0;
+}
+
+function renderMrlEvents() {
+  const tb = $('mrlEventBody');
+  if (!tb) return;
+  const list = Array.isArray(mrlEvents) ? mrlEvents.slice(0, 30) : [];
+  const note = $('mrlEventNote');
+  if (note) note.textContent = list.length ? '最近 ' + String(list.length) + ' 条' : '';
+  if (!list.length) {
+    tb.innerHTML = '<tr><td colspan="10"><div class="empty"><div class="big">还没有限流事件</div>' +
+      '真实上游 6004 / 429 或本地 429 触发后会记录在这里</div></td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map(ev => {
+    const e = ev || {};
+    const reset = mrlUntilLabel(e.reset_at);
+    const reason = String(e.reason || '');
+    const shown = reason.length > 120 ? reason.slice(0, 120) + '…' : reason;
+    const sug = mrlEventSuggested(e);
+    const cnt = Math.max(1, Math.floor(Number(e.count || 0)));
+    const tokText = Number(e.tokens || 0) > 0 ? formatTokenCount(e.tokens) : '—';
+    const tokCell = tokText === '—'
+      ? '<span class="ml-dim">—</span>'
+      : (String(e.scope || '') === 'pool' ? '<span class="ml-dim">池</span> ' : '') + esc(tokText);
+    const btn = sug > 0
+      ? '<button class="xs" data-mrl-suggest="1" data-realm="' + esc(String(e.realm || '')) +
+        '" data-model="' + esc(String(e.model || '')) + '" data-uid="' + esc(String(e.uid || '')) +
+        '" data-quota="' + String(sug) + '" title="按触发时已用的 95% 生成单号例外">应用 ' +
+        esc(formatTokenCount(sug)) + '</button>'
+      : '<span class="ml-dim">—</span>';
+    return '<tr>' +
+      '<td>' + esc(mrlUntilLabel(e.at)) + '</td>' +
+      '<td><span class="realm-tag">' + esc(mrlRealmLabel(e.realm)) + '</span></td>' +
+      '<td>' + esc(String(e.model || '')) + '</td>' +
+      '<td>' + esc(String(e.uid || '—')) + '</td>' +
+      '<td>' + mrlEventSourceLabel(e.source) + '</td>' +
+      '<td class="num">' + String(cnt) + '</td>' +
+      '<td class="num">' + tokCell + '</td>' +
+      '<td class="num">' + esc(Number(e.credit_samples || 0) > 0 ? fmtCredit(e.credits) : '—') + '</td>' +
+      '<td>' + esc(reset || '—') + (shown ? '<div class="ml-why" title="' + esc(reason) + '">' + esc(shown) + '</div>' : '') + '</td>' +
+      '<td>' + btn + '</td>' +
+      '</tr>';
+  }).join('');
+}
+
+async function applyMrlSuggestion(btn) {
+  const realm = btn.dataset.realm || '';
+  const model = btn.dataset.model || '';
+  const uid = btn.dataset.uid || '';
+  const quota = Number(btn.dataset.quota || 0);
+  if (!realm || !model || !uid || !(quota > 0)) return;
+  if (!confirm('把 ' + uid + ' 在 ' + model + ' 上的单号配额设为 ' + formatTokenCount(quota) + '？')) return;
+  let d;
+  try {
+    d = await api('model_limits/policy', {
+      method: 'POST',
+      body: JSON.stringify({ op: 'account_quota', realm, model, uid, token_quota: quota }),
+    });
+  } catch (e) {
+    toast('应用建议配额失败：' + e.message, 'err');
+    return;
+  }
+  toast('已写入单号例外：' + uid + ' = ' + formatTokenCount(quota), 'ok');
+  if (d && d.view) applyMrlView(d.view); else loadModelLimits(true);
+}
+
 function applyMrlView(v) {
   mrlView = v || null;
   syncMrlMode();
@@ -6644,6 +7592,7 @@ function applyMrlView(v) {
   renderMrlSummary();
   renderMrlRows();
   renderMrlFoot();
+  renderMrlEvents();
 }
 
 /* 轮询时传 quiet=true：失败保留上一屏数字（闪成空态比过期数字更糟）。 */
@@ -6658,6 +7607,7 @@ async function loadModelLimits(quiet) {
     return;
   }
   mrlFallback = d.fallback || {};
+  mrlEvents = Array.isArray(d.events) ? d.events : [];
   applyMrlView(d.view || null);
 }
 
@@ -7130,6 +8080,11 @@ $('mrlDlgTok90').addEventListener('click', () => {
   }
 });
 
+$('mrlEventBody').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-mrl-suggest]');
+  if (btn) applyMrlSuggestion(btn);
+});
+
 $('mrlPreset').addEventListener('change', async e => {
   const id = String(e.target.value || '');
   if (!id) return;
@@ -7214,7 +8169,8 @@ $('mrlBody').addEventListener('click', e => {
 let qsTimer = null;
 let qsRows = [];
 
-// 状态取自后端 last_kind（Result* 常量），不是前端猜的：
+// 状态取自后端 last_result（Result* 常量），不是前端猜的：
+// 注意 last_kind 是上游原始 code/原因摘要，成功时是空串——读它会恒显「未知」（issue #342）。
 //   ok=可用 / quota=额度满 / busy=上游繁忙(不算满) / transient=网络抖动 / denied=凭据失效
 const QS_KINDS = {
   ok: ['<span class="tag ok">可用</span>', ''],
@@ -7226,7 +8182,7 @@ const QS_KINDS = {
 
 function qsState(row) {
   if (!row.last_try) return ['<span class="tag">未扫过</span>', ''];
-  return QS_KINDS[row.last_kind] || ['<span class="tag">未知</span>', ''];
+  return QS_KINDS[row.last_result] || ['<span class="tag">未知</span>', ''];
 }
 
 function renderQuotaScan(d) {
@@ -7247,8 +8203,8 @@ function renderQuotaScan(d) {
   const st = $('qsStats');
   if (st) {
     const total = qsRows.length;
-    const ok = qsRows.filter(r => r.last_kind === 'ok').length;
-    const blocked = qsRows.filter(r => r.last_kind === 'quota').length;
+    const ok = qsRows.filter(r => r.last_result === 'ok').length;
+    const blocked = qsRows.filter(r => r.last_result === 'quota').length;
     st.innerHTML =
       '<div class="st"><span class="k">配额线</span><b>' + total + '</b></div>' +
       '<div class="st"><span class="k">可用</span><b>' + ok + '</b></div>' +
@@ -7267,7 +8223,7 @@ function renderQuotaScan(d) {
   tb.innerHTML = rows.map(r => {
     const [tag, why] = qsState(r);
     return '<tr>' +
-      '<td><code>' + esc(String(r.uid || '').slice(0, 12)) + '</code></td>' +
+      '<td><code>' + remarkName(r.uid, esc(String(r.uid || '').slice(0, 12))) + '</code></td>' +
       '<td>' + esc(r.model || '') + '</td>' +
       '<td>' + esc(r.realm || '—') + '</td>' +
       '<td>' + tag + '</td>' +
