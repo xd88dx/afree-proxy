@@ -127,7 +127,7 @@ func (m *zenKeyMutator) SetKeyOrder(keys []string) {
 type otherKeyPool struct{}
 
 func (otherKeyPool) Mutate(slug string, fn func(keypool.Mutator) error) error {
-	cur := other.PlatformBySlug(slug)
+	cur := otherPlatformAdmin(slug)
 	if cur == nil {
 		return keypool.ErrPlatformNotFound(slug)
 	}

@@ -8,6 +8,7 @@ package app
 import (
 	"time"
 
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/quotasync"
 
 	wbbridge "github.com/misakano7545/workbuddy2api-panel"
@@ -26,10 +27,10 @@ func workbuddyQuotaSnapshots() []quotasync.Snapshot {
 			Platform:          quotasync.PlatformWorkBuddy,
 			Identity:          quotasync.Identity(quotasync.PlatformWorkBuddy, st.UID),
 			UpdatedAt:         now,
-			Remaining:         int64Ptr(st.Credits),
-			Allowance:         int64Ptr(st.CreditsTotal),
-			Expiring:          int64Ptr(st.CreditsExpiring),
-			EarliestRemaining: int64Ptr(st.CreditsEarliestRemaining),
+			Remaining:         kit.Int64Ptr(st.Credits),
+			Allowance:         kit.Int64Ptr(st.CreditsTotal),
+			Expiring:          kit.Int64Ptr(st.CreditsExpiring),
+			EarliestRemaining: kit.Int64Ptr(st.CreditsEarliestRemaining),
 		}
 		if !st.CreditsEarliestExpiry.IsZero() {
 			snap.EarliestAt = st.CreditsEarliestExpiry.Format(time.RFC3339)
@@ -67,11 +68,11 @@ func applyWorkbuddyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped 
 			continue
 		}
 		cs := wbbridge.PoolCreditsSnapshot{
-			Remain:            int64Or(it.Remaining, 0),
-			Total:             int64Or(it.Allowance, 0),
-			Expiring:          int64Or(it.Expiring, 0),
+			Remain:            kit.Int64Or(it.Remaining, 0),
+			Total:             kit.Int64Or(it.Allowance, 0),
+			Expiring:          kit.Int64Or(it.Expiring, 0),
 			EarliestAt:        parseUnixOrTime(it.EarliestAt, time.Time{}),
-			EarliestRemaining: int64Or(it.EarliestRemaining, 0),
+			EarliestRemaining: kit.Int64Or(it.EarliestRemaining, 0),
 			ExpiryBuckets:     toWorkbuddyBuckets(it.ExpiryBuckets),
 		}
 		sub.Pool.SetCreditsSnapshot(uid, cs)
@@ -113,13 +114,4 @@ func parseUnixOrTime(s string, fallback time.Time) time.Time {
 		return fallback
 	}
 	return t
-}
-
-func int64Ptr(v int64) *int64 { return &v }
-
-func int64Or(in *int64, fallback int64) int64 {
-	if in != nil {
-		return *in
-	}
-	return fallback
 }

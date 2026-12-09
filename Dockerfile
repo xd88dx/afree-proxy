@@ -13,7 +13,7 @@ RUN if [ -n "${GOPROXY_MIRROR:-}" ]; then go env -w GOPROXY="$GOPROXY_MIRROR"; f
 WORKDIR /build
 # vendor 树是独立 Go module（modules/，module 路径同上游，主 go.mod replace
 # 指向本地目录；构建与本地开发一致走 go.work workspace 模式）：预下载需要
-# go.work 与三个 module 的 go.mod 先就位，缺一不可。
+# go.work 与四个 vendor module 的 go.mod 先就位，缺一不可。
 COPY go.work go.work.sum go.mod go.sum ./
 COPY modules/ ./modules/
 RUN go mod download

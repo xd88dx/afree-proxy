@@ -49,7 +49,7 @@ python scripts/sync_workbuddy.py --seal
 
 ## 4. 合并成功后的手工步骤（脚本会打印提醒，但不会代劳）
 
-1. `internal/app/workbuddy.go` + `workbuddy_config.go`：新配置键的装配与热应用、`restartRequired` 清单、`workbuddyVersion` 版本号对齐上游 `appVersion`（脚本会 diff 提醒）。
+1. `internal/app/wb_bridge.go`（`startWorkBuddy` 装配入口）+ `internal/workbuddy/workbuddy_config.go`（配置保存/热应用）：新配置键的装配与热应用、`restartRequired` 清单、`WorkbuddyVersion` 版本号对齐上游 `BuildVersion`（脚本会 diff 提醒）。
 2. 上游新增面板能力若要在集成面板露出，按 add-platform skill 的面板规范接 i18n。
 3. 容器验证（SKILL.md §3），然后 `git add -A && git commit`（信息注明上游版本区间，参照 bef9062 的格式）。
 4. **`modules/workbuddy2api/config.example.json` 是上游根样例的 afree 快照**（2026-11-17 起放 module 根；登记在 vendor 脚本 `EXTRA_ROOT_PRESERVE`，re-vendor 不丢）。上游 `cmd/server/config_test.go` 的 `TestConfigExampleParses` 读 `../../config.example.json`：vendor 后包落在 `modules/workbuddy2api/internal/config/`，该相对路径正好指向 module 根。它与 PRESERVE 的 `config_test.go` **配对**——上游改了样例必须走 sync 三方合并手工吸收，直接 `cp` 上游 HEAD 新样例会让 `TestConfigExampleParses` 失配（2026-11-17 实测）。**不要改上游测试文件绕过**（下次同步会覆盖，且与「不为过测试改上游测试」的既定口径冲突）。

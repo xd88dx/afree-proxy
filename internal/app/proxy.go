@@ -152,7 +152,7 @@ func StartProxy(host string, port int) error {
 	if workbuddySub != nil {
 		// WorkBuddy 面板挂在 /admin/workbuddy/：复用管理会话 Cookie（Path=/admin）
 		// 统一鉴权；面板自身 api_key 置空，避免出现第二套密钥门。
-		mux.Handle("/admin/workbuddy/", panel.AdminAuthMiddleware((*workbuddySub).AdminHandler()))
+		mux.Handle("/admin/workbuddy/", panel.AdminAuthMiddleware(hiddenPanelGate("workbuddy", (*workbuddySub).AdminHandler())))
 		mux.HandleFunc("/admin/api/workbuddy/proxy", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyProxyList)))
 		mux.HandleFunc("/admin/api/workbuddy/proxy/set", panel.AdminCORS(panel.AdminAuthMiddleware(bindingWriteOnly(handleWorkbuddyProxySet))))
 		mux.HandleFunc("/admin/api/workbuddy/proxy/clear", panel.AdminCORS(panel.AdminAuthMiddleware(bindingWriteOnly(handleWorkbuddyProxyClear))))

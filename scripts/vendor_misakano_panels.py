@@ -4,7 +4,7 @@
 2026-11-30 平台基线变更：旧 TraeWork（XCool-603/trae2api vendor 线）随平台
 下线移除，改为接入同作者（misakano7545）三条同族面板线：
 
-  - traework2api-panel  → modules/traework2api   （平台键 trae，前缀 twcn:/twgb:）
+  - traework2api-panel  → modules/traework2api   （平台键 traework，前缀 twcn:/twgb:）
   - xiaohuanxiong2api-panel → modules/xhx2api    （平台键 xhxwork，前缀 stxhx:）
   - loomy2api-panel     → modules/loomy2api      （平台键 loomy，前缀 loomy:）
 
@@ -28,6 +28,7 @@ afree 本地化注入（REWRITES，全部幂等、锚点计数强校验）：
 """
 
 from pathlib import Path
+import re
 import shutil
 import sys
 
@@ -580,30 +581,42 @@ func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
 }
 '''
 
-OBSERVE_LOOP_ANCHOR = (
-    "\t\t\ttried[acct.UID] = true\n"
-    "\t\t\tif tr := traceFrom(r); tr != nil && tr.Account == \"\" {\n"
-    "\t\t\t\ttr.Account = accountLabel(acct.UID, acct.Nickname)\n"
-    "\t\t\t}\n"
-)
-OBSERVE_LOOP_REWRITE = OBSERVE_LOOP_ANCHOR + (
-    "\t\t\tif AfreeAccountObserver != nil {\n"
-    "\t\t\t\tAfreeAccountObserver(r.Context(), acct)\n"
-    "\t\t\t}\n"
+# 选号循环观测注入锚点：tried[acct.UID]=true 与其后 traceFrom 改名块。用正则
+# 捕获缩进——上游 2026-12-08 重构把 xhx 该循环少了一层缩进，写死 \t\t\t 的锚点
+# 在 xhx 树上 count=0 → 注入抛错、re-vendor 中途中止并留下半成品树（2026-12-09
+# 审计实测：config.go 被删、倍率/绑定/观测注入全丢）。按捕获到的缩进回写，
+# 2/3 层缩进都能注入；计数 != 1 仍强校验（上游再改结构就必须显式修锚点）。
+OBSERVE_LOOP_RE = re.compile(
+    r"(?m)^(?P<i>\t+)tried\[acct\.UID\] = true\n"
+    r"(?P=i)if tr := traceFrom\(r\); tr != nil && tr\.Account == \"\" \{\n"
+    r"(?P=i)\ttr\.Account = accountLabel\(acct\.UID, acct\.Nickname\)\n"
+    r"(?P=i)\}\n"
 )
 
 
-def apply_traework_observe(pkg: Path) -> None:
-    """traework 选号观测注入。幂等：活树已注入时 handler 已含 AfreeAccountObserver。"""
+def _inject_observe(pkg: Path, label: str, file_rel: str, content: str) -> None:
+    """选号观测钩子注入（traework / xhx 共用）。幂等：活树已注入即跳过。"""
     hnd = pkg / "server" / "handler.go"
     text = hnd.read_text(encoding="utf-8")
     if "AfreeAccountObserver" in text:
         return
-    (pkg / OBSERVE_TRAE_FILE).write_text(OBSERVE_TRAE_CONTENT, encoding="utf-8", newline=chr(10))
-    if text.count(OBSERVE_LOOP_ANCHOR) != 1:
-        raise RuntimeError("traework handler.go observe anchor not unique")
-    text = text.replace(OBSERVE_LOOP_ANCHOR, OBSERVE_LOOP_REWRITE, 1)
-    hnd.write_text(text, encoding="utf-8", newline=chr(10))
+    matches = list(OBSERVE_LOOP_RE.finditer(text))
+    if len(matches) != 1:
+        raise RuntimeError(f"{label} handler.go observe anchor count = {len(matches)} (want 1)")
+    (pkg / file_rel).write_text(content, encoding="utf-8", newline=chr(10))
+    m = matches[0]
+    indent = m.group("i")
+    inject = (
+        f"{indent}if AfreeAccountObserver != nil {{\n"
+        f"{indent}\tAfreeAccountObserver(r.Context(), acct)\n"
+        f"{indent}}}\n"
+    )
+    hnd.write_text(text[: m.end()] + inject + text[m.end():], encoding="utf-8", newline=chr(10))
+
+
+def apply_traework_observe(pkg: Path) -> None:
+    """traework 选号观测注入。"""
+    _inject_observe(pkg, "traework", OBSERVE_TRAE_FILE, OBSERVE_TRAE_CONTENT)
 
 
 def apply_traework_errseq_race_fix(pkg: Path) -> None:
@@ -685,15 +698,8 @@ func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
 
 
 def apply_xhx_observe(pkg: Path) -> None:
-    hnd = pkg / "server" / "handler.go"
-    text = hnd.read_text(encoding="utf-8")
-    if "AfreeAccountObserver" in text:
-        return
-    (pkg / OBSERVE_XHX_FILE).write_text(OBSERVE_XHX_CONTENT, encoding="utf-8", newline=chr(10))
-    if text.count(OBSERVE_LOOP_ANCHOR) != 1:
-        raise RuntimeError("xhx handler.go observe anchor not unique")
-    text = text.replace(OBSERVE_LOOP_ANCHOR, OBSERVE_LOOP_REWRITE, 1)
-    hnd.write_text(text, encoding="utf-8", newline=chr(10))
+    """xhx 选号观测注入（缩进由 _inject_observe 正则适配）。"""
+    _inject_observe(pkg, "xhx", OBSERVE_XHX_FILE, OBSERVE_XHX_CONTENT)
 
 
 OBSERVE_LOOMY_FILE = "server/afree_observe.go"
@@ -1556,21 +1562,14 @@ TRAE_RATE_POOL_APPLY_REWRITE = (
 )
 
 
-def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
-    pkg = target_root / "modules" / name / "internal"
+def _vendor_into_module(
+    name: str, source_root: Path, module_dir: Path, root_preserved: dict[str, bytes]
+) -> int:
+    pkg = module_dir / "internal"
     missing = [p for p in PACKAGES if not (source_root / "internal" / p).is_dir()]
     if len(missing) == len(PACKAGES):
         print(f"[{name}] missing source packages: " + ", ".join(missing), file=sys.stderr)
         return 1
-
-    preserved: dict[Path, bytes] = {}
-    root_preserved: dict[str, bytes] = {}
-    if pkg.exists():
-        # re-vendor：活树根层 afree 自有文件先读出来
-        for rel_name in EXTRA_ROOT_PRESERVE:
-            src = pkg.parent / rel_name
-            if src.is_file():
-                root_preserved[rel_name] = src.read_bytes()
 
     if pkg.exists():
         shutil.rmtree(pkg)
@@ -1739,8 +1738,43 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
                 break
         (pkg.parent / fname).write_text("".join(lines), encoding="utf-8", newline="\n")
 
-    print(f"[{name}] copied {copied} files into {pkg} ({rewritten} rewritten)")
+    print(f"[{name}] copied {copied} files into modules/{name} ({rewritten} rewritten)")
     return 0
+
+
+def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
+    """整树重建。先写 staging 目录，成功后才与活树原子换位——注入锚点
+    失配等任何失败都不再破坏活树（旧实现 rmtree 后中途 return 1 会留下
+    半成品，2026-12-09 审计实测 xhx 树被删掉 config.go）。"""
+    modules = target_root / "modules"
+    live = modules / name
+    staging = modules / (name + ".staging")
+    backup = modules / (name + ".old")
+    root_preserved: dict[str, bytes] = {}
+    for rel_name in EXTRA_ROOT_PRESERVE:
+        src = live / rel_name
+        if src.is_file():
+            root_preserved[rel_name] = src.read_bytes()
+    if staging.exists():
+        shutil.rmtree(staging)
+    try:
+        rc = _vendor_into_module(name, source_root, staging, root_preserved)
+        if rc != 0:
+            return rc
+        if backup.exists():
+            shutil.rmtree(backup)
+        if live.exists():
+            live.rename(backup)
+        try:
+            staging.rename(live)
+        except Exception:
+            if not live.exists() and backup.exists():
+                backup.rename(live)  # 换位失败：把活树搬回去
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+        return 0
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 

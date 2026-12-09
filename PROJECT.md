@@ -19,8 +19,9 @@
 | loomy          | `modules/loomy2api/`（vendor 独立 module，**misakano7545/loomy2api-panel**，零依赖）+ 根门面；域 `internal/loomy/`，桥接同上；面板 `internal/loomy/panel_*.html` | `loomy*`；对外前缀 `loomy:`（模型名原样透传上游，含 imodel/ provider 前缀） |
 | WorkBuddy      | `modules/workbuddy2api/`（vendor 独立 module）+ 其根门面 `afree_bridge.go`；域 `internal/workbuddy/`，桥接 `internal/app/wb_bridge.go`、面板 `internal/app/wb_handlers.go` | `wb*`               |
 | FreePI         | `internal/freepi/`（key 池四件套，单平台形态）；桥接 `internal/app/freepi.go`、网关 `internal/gateway/freepi_serve.go` | `freepi*`           |
+| Other          | `internal/other/`（用户自定义子平台，8 件套：config/kinds/models/state/tokens/pool/handlers/panel）；桥接 `internal/app/other.go`、网关前缀由 `ReservedPrefixes` 排除内置前缀后按配置放行 | 用户自定义前缀（`other:<slug>` 管理键） |
 
-**vendor 独立 module 化（2026-11-17）**：两树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，trae=`trae2api`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-07 核对为 25 个（B3 新增 internal/xconfig），随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
+**vendor 独立 module 化（2026-11-17，2026-11-30 扩至四条线）**：四棵树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，traework=`traework2api`，xhx=`github.com/misakano7545/xiaohuanxiong2api-panel`，loomy=`github.com/misakano7545/loomy2api-panel`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-09 核对为 27 个（B3 新增 internal/xconfig、独享/额度同步新增 exclusive/quotasync），随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
 
 管理面板前端 **P5 拆分**：共享骨架（head/CSS/导航骨架/共享 tab/JS）在 `internal/panel/html.go`；**平台导航项与 tab 片段在 `internal/<x>/panel_nav.html` / `panel_tab.html`**（各平台包 embed，panel 按拆分前顺序拼装，产物与拆分前字节一致——切分时机器验证）。`oc*` 属于 OpenCode 而不是 Cline。改平台 UI 片段去平台包，改共享 UI 去panel/html.go。
 
@@ -51,9 +52,9 @@ go test $GOALL -count=1            # 除下述既有失败外应全绿
 
 **已知失败，不要修**：
 
-- ~~`internal/workbuddy/server` 的 `TestChatStreamPassthrough`~~（2026-11-05 移除：上游 d596fa7 的 66e5344「客户端断开只按请求 ctx 判定」顺带修复了该 flaky，全量测试已稳定通过，历史根因记录见 MERGE.md WorkBuddy 节）。
-- ~~`internal/workbuddy/panel` 的 `TestLogStoreBackfillNewestFirst`~~（2026-11-16 修复：时间炸弹测试——logstore_test.go 写死 2026-11-08/09 日历日期，cleanup 按 now-7 保留期清理，日期过期后重新打开的构造函数把 fixture 文件当「过期日志」删掉。修复改为相对时钟日期 dayTSRel/relDay，同文件四处写死日期一并除雷；d06cacd 引入的该失败与 vendor 同步无关，是上游测试自身的疏忽）。
-- **已知失败：无（afree 自有代码）**（2026-11-09 复核）。`internal/workbuddy/updater` 的 `TestInstallReplacesRestartsAndRecovers` 在 Windows 上由 `t.Skip("native self-update unavailable on this deployment")` 短路（`CanInstall()` 为 false），不再失败；该包不 import 任何 `afree-proxy/internal/*`，与业务改动无因果关系。同日 `go test ./... -count=1` 全绿。
+- ~~`internal/workbuddy/server`（现 `modules/workbuddy2api/internal/server`）的 `TestChatStreamPassthrough`~~（2026-11-05 移除：上游 d596fa7 的 66e5344「客户端断开只按请求 ctx 判定」顺带修复了该 flaky，全量测试已稳定通过，历史根因记录见 MERGE.md WorkBuddy 节）。
+- ~~`internal/workbuddy/panel`（现 `modules/workbuddy2api/internal/panel`）的 `TestLogStoreBackfillNewestFirst`~~（2026-11-16 修复：时间炸弹测试——logstore_test.go 写死 2026-11-08/09 日历日期，cleanup 按 now-7 保留期清理，日期过期后重新打开的构造函数把 fixture 文件当「过期日志」删掉。修复改为相对时钟日期 dayTSRel/relDay，同文件四处写死日期一并除雷；d06cacd 引入的该失败与 vendor 同步无关，是上游测试自身的疏忽）。
+- **已知失败：无（afree 自有代码）**（2026-11-09 复核）。`internal/workbuddy/updater`（现 `modules/workbuddy2api/internal/updater`）的 `TestInstallReplacesRestartsAndRecovers` 在 Windows 上由 `t.Skip("native self-update unavailable on this deployment")` 短路（`CanInstall()` 为 false），不再失败；该包不 import 任何 `afree-proxy/internal/*`，与业务改动无因果关系。同日 `go test ./... -count=1` 全绿。
 
 换行：行尾由 `.gitattributes` + `.editorconfig` 强制统一为 LF（规则与判据见 `AGENTS.md` §3）。`gofmt` 是原生程序，不认 MSYS 路径——传 `$(cygpath -w <路径>)`，且**不要**把 `gofmt` 的 stderr 一起重定向进结果文件（会写坏源文件）。
 

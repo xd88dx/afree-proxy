@@ -114,7 +114,7 @@ docker run -d --name afree-proxy \
 | `BACKUP_NODE`                            | `false`       | 备用实例开关（多实例部署用）。`false`（默认）：本实例是独享实例，「独享平台」列表里的平台正常接入；`true`：备用实例——列表内平台完全不存在（`/v1/models` 不列、请求 404、面板无页签、目录/维护任务零上游调用），用于平台只允许单实例在线、避免多实例互踢。列表在面板「网关设置 → 独享平台」维护（`afree-config.json` 的 `exclusivePlatforms`），保存实时生效；运行期新隐藏的 vendor 平台后台会立即停止，重新启用需重启进程 |
 | `ALLOW_BANNED`                           | `false`       | 封禁放行开关（调试/灰度用）。`true`：被封禁的平台/模型**仅从 `/v1/models` 目录摘除**（客户端看不到），但请求这些模型 ID 时仍照常路由——用于排查"封禁是否误伤"或灰度观察；日志/统计对这类请求照常记录。`false`（默认）：封禁同时拒绝请求（平台 503 / 模型 404），维持"封禁 = 不再对外服务"的语义。面板各平台页的模型目录不受本开关影响（管理员始终可见） |
 
-以上四个风控开关（`UNABLE_FORCE` / `DISABLE_DIRECT` / `ONLY_ROUTER` / `BACKUP_NODE`）与 `ALLOW_BANNED` 解析同一套布尔值：`1` / `true` / `yes` / `on`（大小写不敏感）为真，`0` / `false` / `no` / `off` 为假；无法识别的值打 WARNING 后按默认 false 处理（kit.EnvBool）；实时读取，改容器 env 重启即生效。
+以上四个风控开关（`UNABLE_FORCE` / `DISABLE_DIRECT` / `ONLY_ROUTER` / `BACKUP_NODE`）与 `ALLOW_BANNED` 都实时读取（改容器 env 重启即生效），但解析入口分两套：前四个走 `kit.envBool`，大小写不敏感，`1`/`true`/`yes`/`y`/`on` 为真、`0`/`false`/`no`/`off` 为假，无法识别的值打 WARNING 后按 false；`ALLOW_BANNED` 走 `kit.EnvBool`，集合相同但不接受 `y`。两套都不缓存。
 
 **跨实例额度同步**：`ONLY_ROUTER=true` 的副本默认不跑额度刷新，额度会停在启动时的快照。配置同一个 `QUOTA_SYNC_TOKEN` 后，主实例可导出、副本可导入 FreePI / Loomy / WorkBuddy / TraeWork / XhxWork 的额度快照：`GET/POST /admin/api/sync/quota`，只写本地池状态，不触发任何上游请求，也不同步凭据/token/绑定/冷却。`scripts/quota_sync_push.py` 是 iStore 侧推送脚本，建议由 tksync 每 10 分钟调用一次。
 
@@ -269,7 +269,8 @@ WorkBuddy 引擎的入站 IP 黑名单（`security.ip_blacklist`）取客户端 
 ## 开发
 
 ```bash
-go build ./... && go vet ./...
+GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...'
+go build $GOALL && go vet $GOALL   # workspace 模式 ./... 不穿透 modules/，必须显式列 4 个 vendor module
 ./afree-proxy -host 127.0.0.1 -port 3457   # 或: go run .
 docker compose up -d --build               # 源码构建（PROXY_PORT 换端口；需先在同目录建 .env 提供 API_KEY/ADMIN_PASSWORD，compose 以 ${VAR:?} 强制）
 ```

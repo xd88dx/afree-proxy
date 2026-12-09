@@ -69,7 +69,7 @@
       </div>
       <div class="wb-config-group">
         <h3>Picking and pool</h3>
-        <div class="wb-field"><label for="lmMaxInflight">Max in-flight / account</label><input id="lmMaxInflight" data-lm-path="max_inflight_per_account" data-mk-type="number" min="0" placeholder="0 = unlimited"></div>
+        <div class="wb-field"><label for="lmMaxInflight">Max in-flight / account</label><input id="lmMaxInflight" data-lm-path="max_inflight_per_account" data-mk-type="number" min="0" placeholder="0 = unlimited" data-i18n-placeholder="zero_equals_unlimited"></div>
         <div class="wb-field"><label for="lmStrategy">Pick strategy</label>
           <select id="lmStrategy" data-lm-path="strategy">
             <option value="weighted">weighted</option>
@@ -79,7 +79,7 @@
           </select>
         </div>
         <div class="wb-field"><label for="lmPickTopN">Weighted shortlist size</label><input id="lmPickTopN" data-lm-path="pick_top_n" data-mk-type="number" min="1" placeholder="5"></div>
-        <div class="wb-field"><label for="lmBalanceFloor">Points floor</label><input id="lmBalanceFloor" data-lm-path="balance_floor" data-mk-type="number" min="0" placeholder="0 = off"></div>
+        <div class="wb-field"><label for="lmBalanceFloor">Points floor</label><input id="lmBalanceFloor" data-lm-path="balance_floor" data-mk-type="number" min="0" placeholder="0 = off" data-i18n-placeholder="zero_equals_off"></div>
         <div class="wb-switch"><input type="checkbox" id="lmPreferDaily" data-lm-path="prefer_daily_quota"><label for="lmPreferDaily">Prefer daily bonus quota</label></div>
         <div class="wb-switch"><input type="checkbox" id="lmStrictModel" data-lm-path="strict_model_check"><label for="lmStrictModel">Strict model check (404 unknown)</label></div>
         <div class="wb-field"><label for="lmDeadTTL">Dead-model TTL (days)</label><input id="lmDeadTTL" data-lm-path="dead_model_ttl_days" data-mk-type="number" min="0" placeholder="30"></div>

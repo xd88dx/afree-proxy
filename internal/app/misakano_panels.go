@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/loomy"
@@ -49,20 +50,34 @@ func initMisakanoPanels() {
 
 // MountMisakanoPanels 把三块源面板挂到指定 mux（proxy.go 装配点调用）。
 func MountMisakanoPanels(mux *http.ServeMux) {
-	mux.Handle("/admin/traework/", panel.AdminAuthMiddleware(traeworkAdminHandler()))
-	mux.Handle("/admin/xhxwork/", panel.AdminAuthMiddleware(xhxworkAdminHandler()))
-	mux.Handle("/admin/loomy/", panel.AdminAuthMiddleware(loomyAdminHandler()))
+	mux.Handle("/admin/traework/", panel.AdminAuthMiddleware(hiddenPanelGate("traework", traeworkAdminHandler())))
+	mux.Handle("/admin/xhxwork/", panel.AdminAuthMiddleware(hiddenPanelGate("xhxwork", xhxworkAdminHandler())))
+	mux.Handle("/admin/loomy/", panel.AdminAuthMiddleware(hiddenPanelGate("loomy", loomyAdminHandler())))
 	// xhxwork 浏览器 OAuth 回调：官方授权页只认 127.0.0.1:<port>/auth/callback
 	// 这个精确根路径；/admin/xhxwork/ 的前缀重写够不到 vendor 的根路由，必须
 	// 单独暴露（2026-12-02）。state 随机一次性，vendor 设计为无会话鉴权。
-	mux.HandleFunc("/auth/callback", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/auth/callback", hiddenPanelGate("xhxwork", func(w http.ResponseWriter, r *http.Request) {
 		s := xhxwork.Current()
 		if s == nil {
 			http.NotFound(w, r)
 			return
 		}
 		s.ServeAuthCallback(w, r)
-	})
+	}))
+}
+
+// hiddenPanelGate 备用实例上独享平台的「原版面板 / OAuth 回调」闸（2026-12-09
+// 审计）：/admin/api/* 已由 adminHiddenGuard 覆盖，但 /admin/<x>/ 源面板与
+// /auth/callback 是直接挂载、不经过那层；源面板里的 Test/签到/刷新全是真
+// 上游请求，隐藏平台必须在这里就按未接入 404，保证三节点独享的零上游承诺。
+func hiddenPanelGate(kind string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if exclusive.IsHidden(kind) {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	}
 }
 
 // 面板 handler 按请求取 Current()：配置导入会停/起子系统，挂载时捕获旧
@@ -217,8 +232,12 @@ func misakanoTraeworkAdapter() *misakanoPlatform {
 		setEnabled: func(id string, enabled bool) bool {
 			s := traework.Current()
 			if enabled {
-				// 上游 2026-12-08 起 Enable 返回 (bool, error)。
-				ok, _ := s.Pool.Enable(id)
+				// 上游 2026-12-08 起 Enable 返回 (bool, error)：error 是落盘失败，
+				// 内存已启用但 state.json 可能没写成功——照实记日志，别静默吞掉。
+				ok, err := s.Pool.Enable(id)
+				if err != nil {
+					log.Printf("traework enable %s: state save failed: %v", id, err)
+				}
 				return ok
 			}
 			if _, ok := s.Pool.Status(id); !ok {
@@ -242,8 +261,13 @@ func misakanoTraeworkAdapter() *misakanoPlatform {
 		},
 		deleteAcct: func(id string) bool {
 			s := traework.Current()
-			// 上游 2026-12-08 起 Remove 返回 (auth, bool, error)。
-			if _, ok, _ := s.Pool.Remove(id); !ok {
+			// 上游 2026-12-08 起 Remove 返回 (auth, bool, error)：error 是落盘
+			// 失败（内存已删但 state.json 可能留旧号），记日志但按内存结果返回。
+			_, ok, err := s.Pool.Remove(id)
+			if err != nil {
+				log.Printf("traework remove %s: state save failed: %v", id, err)
+			}
+			if !ok {
 				return false
 			}
 			_ = traework.SetTraeworkProxyBinding(id, "", "")

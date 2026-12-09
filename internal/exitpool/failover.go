@@ -496,8 +496,8 @@ func CloneStamps(stamps map[string]string) map[string]string {
 	return out
 }
 
-// witnessExists 旁证：从池尾往前找最多 failoverWitnessMax 个健康其他出口，
-// 对目标实时探测，任一探测成功即成立。verifyBody 决定探测口径：
+// witnessExists 旁证：在池内等距取最多 failoverWitnessMax 个健康其他出口
+// （含池头与池尾），对目标实时探测，任一探测成功即成立。verifyBody 决定探测口径：
 //   - false → probeURL（收到任何 HTTP 响应即成立）：用于 ① 分支的**测速目标**
 //     交叉——测速目标本身可能是 HTML 测试页（用户实测配置即 apple
 //     success.html），验体判定会把健康出口的正常 HTML 响应判成"拦截页"，
@@ -509,17 +509,28 @@ func CloneStamps(stamps map[string]string) map[string]string {
 // kind = 触发平台的冷却 kind，平台级冷却的出口同样不当旁证（2026-11-25 R1）。
 func witnessExists(ctx context.Context, kind, failedURL, targetURL string, verifyBody bool) bool {
 	cfg := GetPool()
-	// 旁证采样必须**跨池分散**而不是只取池尾：出口池按新增序追加，池尾往往
-	// 是最新一批节点——它们同时因同一上游服务器故障而死时，"尾 3 个旁证全挂"
-	// 会被误判成"目标站挂了"从而永久跳过改绑（2026-12-07 生产实证：mihomo
-	// zz-altare 段 11141+ 全死、池头 101xx 全活，wb 账号绑定悬在死段上持续
-	// 503）。跨池等距采样保证任一健康区段都有机会成为旁证。
+	// 旁证采样必须**跨池分散**且覆盖池头与池尾：出口池按新增序追加，池尾
+	// 往往是最新一批节点——它们同时因同一上游服务器故障而死时，"尾 3 个旁证
+	// 全挂"会被误判成"目标站挂了"从而永久跳过改绑（2026-12-07 生产实证：
+	// mihomo zz-altare 段 11141+ 全死、池头 101xx 全活）。旧实现按 len/max
+	// 步进只取 29/19/9 这类点，池头 0..8 永远采不到；这里在 [0,len-1] 上
+	// 等距取 max 个点（含首尾），任一健康区段都有机会成为旁证。
 	tried := 0
-	step := len(cfg.Proxies) / failoverWitnessMax
-	if step < 1 {
-		step = 1
+	n := len(cfg.Proxies)
+	if n == 0 {
+		return false
 	}
-	for i := len(cfg.Proxies) - 1; i >= 0 && tried < failoverWitnessMax; i -= step {
+	for j := 0; j < failoverWitnessMax && tried < failoverWitnessMax; j++ {
+		i := 0
+		if failoverWitnessMax > 1 {
+			i = j * (n - 1) / (failoverWitnessMax - 1)
+		}
+		if j > 0 {
+			prev := (j - 1) * (n - 1) / (failoverWitnessMax - 1)
+			if i == prev {
+				continue // 池小于采样数时避免重复探同一出口
+			}
+		}
 		p := cfg.Proxies[i]
 		if SameAlias(p, failedURL) {
 			continue

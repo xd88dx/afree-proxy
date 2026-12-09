@@ -773,7 +773,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <th style="text-align:center" title="Transport-layer success rate since the pool was last edited (upstream 4xx/5xx still counts as the proxy being online)" data-i18n="Online rate">Online rate</th>
         <th style="text-align:center" title="Success rate over the last 50 attempts; red below 80% (min 10 samples)." data-i18n="Recent online rate">Recent online rate</th>
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppHsSortToggle()" title="Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.">Avg handshake<span id="ppHsSortMark"></span></th>
-        <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort." data-i18n="test_latency">Test latency<span id="ppTestSortMark"></span></th>
+        <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort.">Test latency<span id="ppTestSortMark"></span></th>
         <th style="text-align:center" data-i18n="Last OK">Last OK</th>
         <th style="text-align:center" data-i18n="pp_zone_col">CN prefer</th>
         <th style="text-align:center" data-i18n="cooldown_1">Cooldown</th>
@@ -2836,12 +2836,12 @@ async function loadProxyListCache() {
     proxyListCache = (d.data.proxies || []).slice();
     ppZones = d.data.proxyZones || {};
     zoneRealms = normalizeZoneRealms(d.data.zoneRealms || []);
-    zoneRealmsStaged = new Set(zoneRealms);
+    // 只刷新落盘态；暂存（zoneRealmsStaged/ppBulkSel）由代理池页 loadProxyPool
+    // 或显式 Discard 重置——本函数被 Other/FreePI/misakano 页的绑定列复用，
+    // 在这里重置会把用户在代理池页尚未保存的勾选静默清空（2026-12-09 审计）。
     backupProxyOn = d.data.backupProxyEnabled === true;
     proxyExclusions = d.data.proxyExclusions || {};
     proxyExclusionsAll = d.data.proxyExclusionsAll || [];
-    ppBulkSel.clear();
-    proxyExclusionsAll.forEach(p => ppBulkSel.add(ppAliasOf(p) || p));
     proxyBindCaps = d.data.proxyBindCaps || {};
     reorderKeepSecCfg = Number(d.data.reorderKeepSec) > 0 ? Number(d.data.reorderKeepSec) : 8;
     const af = _('ppAutoFailover'); if (af) af.checked = d.data.proxyAutoFailover === true;
@@ -3486,24 +3486,26 @@ async function testAllCredentialPlatforms() {
       safe(loadFreepiConfig()),
     ]);
     const steps = [
-      ['Cline', batchTestAccounts],
-      ['OpenCode', batchTestKeys],
-      ['WorkBuddy', batchTestWorkbuddyAccounts],
-      ['TraeWork', () => batchTestMisakanoAccounts('traework')],
-      ['xhxwork', () => batchTestMisakanoAccounts('xhxwork')],
-      ['loomy', () => batchTestMisakanoAccounts('loomy')],
-    ];
-    const others = (otherConfig && otherConfig.platforms) || [];
-    const hasFreepi = !!_('freepiKeysBody');
+      { key: 'cline', label: 'Cline', fn: batchTestAccounts },
+      { key: 'zen', label: 'OpenCode', fn: batchTestKeys },
+      { key: 'workbuddy', label: 'WorkBuddy', fn: batchTestWorkbuddyAccounts },
+      { key: 'traework', label: 'TraeWork', fn: () => batchTestMisakanoAccounts('traework') },
+      { key: 'xhxwork', label: 'xhxwork', fn: () => batchTestMisakanoAccounts('xhxwork') },
+      { key: 'loomy', label: 'loomy', fn: () => batchTestMisakanoAccounts('loomy') },
+    ].filter(st => !platformKeyHidden(st.key));
+    // 备用实例：独享（隐藏）子平台不参与全量测试——否则这里的批量探测会
+    // 直接打上游，违背「隐藏平台零上游调用」。
+    const others = ((otherConfig && otherConfig.platforms) || []).filter(p => !platformKeyHidden('other:' + p.slug));
+    const hasFreepi = !!_('freepiKeysBody') && !platformKeyHidden('freepi');
     const total = steps.length + others.length + (hasFreepi ? 1 : 0);
     let done = 0;
     const tick = name => { if (btn) btn.innerHTML = '<span class="loading"></span>' + name + ' ' + (done + 1) + '/' + total; };
     for (const st of steps) {
-      tick(st[0]);
+      tick(st.label);
       try {
-        const r = await st[1]();
-        if (r && r.tested === 0) (r.banned ? banned.push(st[0]) : skipped.push(st[0]));
-      } catch (e) { failed.push(st[0]); }
+        const r = await st.fn();
+        if (r && r.tested === 0) (r.banned ? banned.push(st.label) : skipped.push(st.label));
+      } catch (e) { failed.push(st.label); }
       done++;
     }
     // Other 逐个子平台（与 reorderOtherAll 同手法）
@@ -3525,7 +3527,7 @@ async function testAllCredentialPlatforms() {
     if (sel) sel.value = prevSlug;
     await safe(loadOtherConfig());
     // FreePI（单平台 key 池）
-    if (_('freepiKeysBody')) {
+    if (hasFreepi) {
       await safe(loadFreepiConfig());
       tick('FreePI');
       try {
@@ -5039,12 +5041,14 @@ window.addEventListener('scroll', ev => {
   if (t instanceof Element && t.closest('.pb-menu')) return; // 菜单自身滚动不关
   pbMenuHide(_('platformBanMenu'));
   pbMenuHide(_('exclusiveMenu'));
+  pbMenuHide(_('zoneRealmMenu'));
   pbMenuHide(_('ppBulkMenu'));
   pbMenuHide(_('trPlatMenu'));
 }, true);
 window.addEventListener('resize', () => {
   pbMenuHide(_('platformBanMenu'));
   pbMenuHide(_('exclusiveMenu'));
+  pbMenuHide(_('zoneRealmMenu'));
   pbMenuHide(_('ppBulkMenu'));
   pbMenuHide(_('trPlatMenu'));
 });
@@ -6659,25 +6663,27 @@ async function loadOtherConfig() {
   catch (e) { d = { data: { platforms: [], useProxies: null } }; }
   otherConfig = d.data || { platforms: [], useProxies: null };
   const ps = otherConfig.platforms || [];
+  // 备用实例上独享的 other:<slug> 不进入下拉：既不能看配置，也不能被 Test 选中。
+  const visiblePs = ps.filter(p => !platformKeyHidden('other:' + p.slug));
   const sel = _('otherPlatformSelect');
   const prev = currentOtherSlug;
   // 初始态：value="" 是纯提示项，不对应任何子平台，因此不自动选中第一个。
-  sel.innerHTML = ps.length
+  sel.innerHTML = visiblePs.length
     ? '<option value="">' + T('select_a_sub_platform_to_view_details') + '</option>' +
-      ps.map(p => '<option value="' + esc(p.slug) + '">' + esc(p.name || p.slug) + ' (' + esc(p.prefix) + ')</option>').join('')
+      visiblePs.map(p => '<option value="' + esc(p.slug) + '">' + esc(p.name || p.slug) + ' (' + esc(p.prefix) + ')</option>').join('')
     : '<option value="">' + T('no_sub_platform_yet_click_new_sub_platform_to_ad') + '</option>';
-  if (ps.length && prev && ps.some(p => p.slug === prev)) currentOtherSlug = prev;
+  if (visiblePs.length && prev && visiblePs.some(p => p.slug === prev)) currentOtherSlug = prev;
   else currentOtherSlug = '';
   sel.value = currentOtherSlug;
   const p = currentOtherPlatform();
   _('otherPlatformBody').style.display = p ? 'block' : 'none';
   if (!p) {
-    _('otherSummary').textContent = ps.length
+    _('otherSummary').textContent = visiblePs.length
       ? T('select_a_sub_platform_on_the_left')
       : T('no_sub_platform_yet_click_new_sub_platform_to_ad_1');
     return;
   }
-  _('otherSummary').textContent = ps.length + T(' sub-platform(s). Models are exposed as <prefix>:<model-id>');
+  _('otherSummary').textContent = visiblePs.length + T(' sub-platform(s). Models are exposed as <prefix>:<model-id>');
   _('otherName').value = p.name || '';
   _('otherPrefix').value = p.prefix || '';
   _('otherBaseURL').value = p.baseURL || '';
@@ -7136,7 +7142,7 @@ function closeOtherManageDialog() { _('otherManageDialog').close(); }
 function renderOtherManageList() {
   const box = _('otherManageList');
   if (!box) return;
-  const ps = (otherConfig && otherConfig.platforms) || [];
+  const ps = ((otherConfig && otherConfig.platforms) || []).filter(p => !platformKeyHidden('other:' + p.slug));
   if (!ps.length) { box.innerHTML = '<div class="mg-empty">' + esc(T('no_sub_platform_yet_click_new_sub_platform_to_ad_1')) + '</div>'; return; }
   box.innerHTML = ps.map(p =>
     '<div class="mg-row" draggable="true" data-slug="' + esc(p.slug) + '">' +

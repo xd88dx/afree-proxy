@@ -4,6 +4,7 @@ import (
 	"afree-proxy/internal/panel"
 	"afree-proxy/internal/reqlog"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
@@ -27,6 +28,22 @@ import (
 
 // otherConfigPath Other 配置文件路径（DATA_DIR/other-config.json）。
 func otherConfigPath() string { return kit.ResolveDataPath("other-config.json") }
+
+// otherSlugHidden 备用实例上独享平台 other:<slug> 的「完全不存在」判定
+// （2026-12-09 审计）：目录/请求/目录刷新已按子平台判定，管理 API 此前仍
+// 可按 slug 操作隐藏子平台（Test/刷新/取明文 key 全是真上游或凭据泄漏面）。
+func otherSlugHidden(slug string) bool {
+	return slug != "" && exclusive.IsHidden("other:"+slug)
+}
+
+// otherPlatformAdmin 管理 API 的 slug 解析：隐藏子平台按不存在返回 nil，
+// 调用方现有的 nil → 404 分支即可覆盖，无需逐 handler 写新错误文案。
+func otherPlatformAdmin(slug string) *other.Platform {
+	if otherSlugHidden(slug) {
+		return nil
+	}
+	return other.PlatformBySlug(slug)
+}
 
 // initOther 加载配置 + 注入 HTTP client 工厂 + 启动周期同步。StartProxy 早期调用一次。
 func initOther() {
@@ -174,7 +191,7 @@ func handleOtherConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusOK, apiResponse{Success: true, Message: "Other config saved"})
 		return
 	}
-	cur := other.PlatformBySlug(patch.Slug)
+	cur := otherPlatformAdmin(patch.Slug)
 	if cur == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + patch.Slug})
 		return
@@ -505,7 +522,7 @@ func handleOtherKeysUpdate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON: " + err.Error()})
 		return
 	}
-	cur := other.PlatformBySlug(req.Slug)
+	cur := otherPlatformAdmin(req.Slug)
 	if cur == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
 		return
@@ -595,7 +612,7 @@ func handleOtherKeyGet(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
 		return
 	}
-	cur := other.PlatformBySlug(req.Slug)
+	cur := otherPlatformAdmin(req.Slug)
 	if cur == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
 		return
@@ -676,7 +693,7 @@ func handleOtherModelsRefresh(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
 		return
 	}
-	p := other.PlatformBySlug(req.Slug)
+	p := otherPlatformAdmin(req.Slug)
 	if p == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
 		return
@@ -694,7 +711,7 @@ func handleOtherModelsRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// TrySync 可能内部换掉服务商条目，按 slug 重取活对象再统计。
-	live := other.PlatformBySlug(req.Slug)
+	live := otherPlatformAdmin(req.Slug)
 	if live == nil {
 		live = p
 	}
@@ -726,7 +743,7 @@ func handleOtherModelsManualAdd(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "model id is required"})
 		return
 	}
-	cur := other.PlatformBySlug(req.Slug)
+	cur := otherPlatformAdmin(req.Slug)
 	if cur == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
 		return
@@ -758,7 +775,7 @@ func handleOtherModelsManualDelete(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
 		return
 	}
-	cur := other.PlatformBySlug(req.Slug)
+	cur := otherPlatformAdmin(req.Slug)
 	if cur == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
 		return
@@ -797,7 +814,7 @@ func handleOtherModelsSelected(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON: " + err.Error()})
 		return
 	}
-	cur := other.PlatformBySlug(req.Slug)
+	cur := otherPlatformAdmin(req.Slug)
 	if cur == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
 		return
@@ -843,7 +860,7 @@ func otherReplacePlatform(p *other.Platform) {
 // 真实 2xx = 成功并清除冷却；401/403 = key 失效；429 = 限流。
 func otherTestKey(slug string, index int, modelID string) (map[string]any, string) {
 	result := map[string]any{"slug": slug, "index": index}
-	p := other.PlatformBySlug(slug)
+	p := otherPlatformAdmin(slug)
 	if p == nil {
 		result["reason"] = "platform not found"
 		return result, "error"
@@ -933,7 +950,14 @@ func otherTestKey(slug string, index int, modelID string) (map[string]any, strin
 func clearOtherKeysForDataDelete() int {
 	_, next := otherCloneConfig()
 	n := 0
+	var cleared []string
 	for i := range next.Platforms {
+		slug := next.Platforms[i].Slug
+		if otherSlugHidden(slug) {
+			// 备用实例：独享子平台「数据保留且完全不碰」（含痕迹，见裁决口径）。
+			continue
+		}
+		cleared = append(cleared, slug)
 		n += len(next.Platforms[i].Keys)
 		next.Platforms[i].Keys = nil
 		next.Platforms[i].KeyBindings = map[string]other.Binding{}
@@ -943,7 +967,11 @@ func clearOtherKeysForDataDelete() int {
 		next.Platforms[i].KeyNicknames = map[string]string{}
 	}
 	other.Set(next)
-	other.ClearAllUsage()
+	// 痕迹按可见子平台逐个清：不能用 ClearAllUsage（会把隐藏子平台的
+	// keyTokens/冷却一并抹掉）。
+	for _, slug := range cleared {
+		other.PrunePlatform(slug)
+	}
 	return n
 }
 
@@ -974,7 +1002,7 @@ func handleOtherLiveRequest(w http.ResponseWriter, r *http.Request) {
 // otherLiveRequest 执行一次真实会话并写回 JSON。三类前置条件缺失各自返回
 // 明确 code，供面板给出对应中文提示（而不是笼统的失败）。
 func otherLiveRequest(w http.ResponseWriter, slug, modelID, prompt string) {
-	p := other.PlatformBySlug(slug)
+	p := otherPlatformAdmin(slug)
 	if p == nil {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + slug, Data: map[string]any{"code": "no_platform"}})
 		return

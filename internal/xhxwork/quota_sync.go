@@ -7,6 +7,7 @@ package xhxwork
 import (
 	"time"
 
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/quotasync"
 
 	xhbridge "github.com/misakano7545/xiaohuanxiong2api-panel"
@@ -25,13 +26,13 @@ func QuotaSyncSnapshots() []quotasync.Snapshot {
 			Platform:      quotasync.PlatformXhxWork,
 			Identity:      quotasync.Identity(quotasync.PlatformXhxWork, st.UID),
 			UpdatedAt:     now,
-			Remaining:     int64Ptr(st.Credits),
-			Allowance:     int64Ptr(st.CreditsTotal),
+			Remaining:     kit.Int64Ptr(st.Credits),
+			Allowance:     kit.Int64Ptr(st.CreditsTotal),
 			Unit:          st.CreditUnit,
-			Expire:        int64PtrNonZero(st.Expire),
-			ExpireCredits: int64PtrNonZero(st.ExpireCredits),
-			UsedUSD:       float64Ptr(st.UsedUSD),
-			LimitUSD:      float64Ptr(st.LimitUSD),
+			Expire:        kit.Int64PtrNonZero(st.Expire),
+			ExpireCredits: kit.Int64PtrNonZero(st.ExpireCredits),
+			UsedUSD:       kit.Float64Ptr(st.UsedUSD),
+			LimitUSD:      kit.Float64Ptr(st.LimitUSD),
 		})
 	}
 	return out
@@ -58,47 +59,15 @@ func ApplyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped int, appl
 			continue
 		}
 		s.Pool.SetBalance(uid, xhbridge.XHXBalance{
-			Unit:     strOr(it.Unit, st.CreditUnit),
-			Remain:   int64Or(it.Remaining, 0),
-			Total:    int64Or(it.Allowance, 0),
-			UsedUSD:  float64Or(it.UsedUSD, 0),
-			LimitUSD: float64Or(it.LimitUSD, 0),
-		}, int64Or(it.Expire, 0))
-		s.Pool.SetExpireCredits(uid, int64Or(it.ExpireCredits, 0))
+			Unit:     kit.StrOr(it.Unit, st.CreditUnit),
+			Remain:   kit.Int64Or(it.Remaining, 0),
+			Total:    kit.Int64Or(it.Allowance, 0),
+			UsedUSD:  kit.Float64Or(it.UsedUSD, 0),
+			LimitUSD: kit.Float64Or(it.LimitUSD, 0),
+		}, kit.Int64Or(it.Expire, 0))
+		s.Pool.SetExpireCredits(uid, kit.Int64Or(it.ExpireCredits, 0))
 		appliedIDs = append(appliedIDs, it.Identity)
 		applied++
 	}
 	return applied, skipped, appliedIDs
-}
-
-func int64Ptr(v int64) *int64 { return &v }
-
-func int64PtrNonZero(v int64) *int64 {
-	if v == 0 {
-		return nil
-	}
-	return &v
-}
-
-func float64Ptr(v float64) *float64 { return &v }
-
-func int64Or(in *int64, fallback int64) int64 {
-	if in != nil {
-		return *in
-	}
-	return fallback
-}
-
-func float64Or(in *float64, fallback float64) float64 {
-	if in != nil {
-		return *in
-	}
-	return fallback
-}
-
-func strOr(in, fallback string) string {
-	if in != "" {
-		return in
-	}
-	return fallback
 }

@@ -6,13 +6,18 @@ import (
 	"strings"
 )
 
-// envBool 环境变量布尔解析：1/true/yes/y/on（大小写不敏感）为真，其余
-// （含未设置/空白）为假。
+// envBool 环境变量布尔解析：1/true/yes/y/on（大小写不敏感）为真，
+// 0/false/no/off 为假；未设置按默认 false，无法识别的值打 WARNING 后按
+// false 处理（与 EnvBool 一致，仅多接受 y）。
 func envBool(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	switch v {
 	case "1", "true", "yes", "y", "on":
 		return true
+	case "", "0", "false", "no", "off":
+		return false
 	}
+	fmt.Printf("  WARNING: unrecognized boolean %q for %s, using default\n", v, name)
 	return false
 }
 

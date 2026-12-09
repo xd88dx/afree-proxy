@@ -349,8 +349,6 @@ func zenRecordDeprecation(id, replacement string) { zen.ZenRecordDeprecation(id,
 
 func zenModelDead(id string) bool { return zen.ZenModelDead(id) }
 
-var zenDeadModels = &zen.ZenDeadModels
-
 const zenDeadTTL = zen.ZenDeadTTL
 
 func zenSessionLive(key string) bool { return zen.ZenSessionLive(key) }
