@@ -198,12 +198,19 @@ EGRESS_REWRITES = {
         ('k := strings.Index(s, markupClose)',
          'k := strings.Index(s, markupCloseFor(r.inBlockOpen))', (1, 1)),
         # 两处（超长未闭合回吐 + rejected 原文回吐）统一改为当前块形态回吐。
+        # 上游 2026-12-09（dsml 残片修复）把这两处改走 emitVerbatim 交还 pending
+        # 半行。同一份 REWRITES 要同时喂 base（旧上游）与 theirs（新上游），
+        # 两代锚点各按 (0,N) 放行，命中哪代就改哪代。
         ('emit.WriteString(markupOpen)',
-         'emit.WriteString(r.inBlockOpen)', (2, 2)),
+         'emit.WriteString(r.inBlockOpen)', (0, 2)),
+        ('emit.WriteString(markupClose)',
+         'emit.WriteString(markupCloseFor(r.inBlockOpen))', (0, 1)),
+        ('r.emitVerbatim(&emit, markupOpen+s)',
+         'r.emitVerbatim(&emit, r.inBlockOpen+s)', (0, 1)),
+        ('r.emitVerbatim(&emit, markupOpen+inner+markupClose)',
+         'r.emitVerbatim(&emit, r.inBlockOpen+inner+markupCloseFor(r.inBlockOpen))', (0, 1)),
         ('s = s[k+len(markupClose):]',
          's = s[k+len(markupCloseFor(r.inBlockOpen)):]', (1, 1)),
-        ('emit.WriteString(markupClose)',
-         'emit.WriteString(markupCloseFor(r.inBlockOpen))', (1, 1)),
         ('out = markupOpen + r.hold',
          'out = r.inBlockOpen + r.hold', (1, 1)),
         ('// markupStartCandidate 返回 s 中最早的「可能是 markupOpen 起点」的下标：该位置之后\n'

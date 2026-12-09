@@ -8191,6 +8191,16 @@ async function loadFreepiConfig() {
     cv.value = freepiConfig.clientVersion || '';
     cv.placeholder = freepiConfig.clientVersionDefault || '';
   }
+  // 生效值提示（2026-12-09）：覆盖值与默认值取最大后可能不同于输入框。
+  // 仅在「填了覆盖值但不是实际生效值」（即旧覆盖值被新默认顶掉）时显示，
+  // 否则保持空 pill，不给正常配置添噪音。
+  const cvInfo = document.querySelector('[data-freepi-cv-info]');
+  if (cvInfo) {
+    const raw = freepiConfig.clientVersion || '';
+    const eff = freepiConfig.clientVersionEffective || '';
+    cvInfo.textContent = (raw && eff && eff !== raw) ? T('freepi_client_version_effective') + ' ' + eff : '';
+    cvInfo.title = cvInfo.textContent ? T('freepi_client_version_effective_hint') : '';
+  }
   await syncModelBlacklist();
   renderFreepiModels(freepiKnownModels);
   renderFreepiKeys(ks);

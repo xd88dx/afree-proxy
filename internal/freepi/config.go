@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,15 +21,15 @@ import (
 // 不打对话额度）。上游三道闸门（ads_required / concurrent_session /
 // concurrent）的处理在 client.go——这是与普通 key 池的本质差异。
 
-// 平台常量：上游端点与 CLI 版本指纹，对齐 free-pi CLI 0.6.33（参考
+// 平台常量：上游端点与 CLI 版本指纹，对齐 free-pi CLI 0.6.34（参考
 // pingmike2/freepi-magpie-plugin——上游服务端有最低版本闸，版本随参考
-// 插件的 CLIENT_VERSION 推进；0.6.31/0.6.32/0.6.33 均纯版本 bump）。
+// 插件的 CLIENT_VERSION 推进；0.6.31–0.6.34 均纯版本 bump）。
 // 上游只有一个，BaseURL 不做成配置
 // （死配置判据：没有理由改它；真门禁与出口都在网关层）。
 const (
 	APIOrigin     = "https://api.freepi.ai"
 	APIBase       = APIOrigin + "/v1"
-	ClientVersion = "0.6.33"
+	ClientVersion = "0.6.34"
 	// ModelPrefix 对外模型前缀：对外模型 ID 形如 "freepi:<model-id>"。
 	ModelPrefix = "freepi"
 )
@@ -365,15 +366,44 @@ func (c *Config) StickyEnabled() bool {
 	return c.SessionSticky == nil || *c.SessionSticky
 }
 
-// EffectiveClientVersion x-client-version 头的生效值：面板覆盖值优先
-// （freepi-config.json clientVersion），空/缺 = 包级默认常量。每次调用读
-// 当前快照——面板热改即下一次请求生效，无需重启。格式合法性由面板保存入口
-// 校验；这里不做二次校验（写进去什么发什么，与「凭据是运营者意志」同口径）。
+// EffectiveClientVersion x-client-version 头的生效值：面板覆盖值与包级默认
+// 常量取**较大者**（2026-12-09 用户定，原为「覆盖值优先」）。原因：覆盖值
+// 一旦落盘，上游同步推进 ClientVersion 常量后若面板忘改框里的值，旧覆盖值
+// 会压住新默认值，最低版本闸继续按旧版本判定——「代码同步了却没生效」。
+// 取最大值后默认值推进即自动顶上；主动想回退只能改常量，符合「默认值随
+// 参考插件推进」的口径。空/缺 = 直接用默认。非 x.y.z 形状的覆盖值（仅可能
+// 来自手工改文件，面板保存有形状闸）按 0 参与比较，不放大畸形值的权重。
+// 每次调用读当前快照——面板热改即下一次请求生效，无需重启。
 func (c *Config) EffectiveClientVersion() string {
-	if c.ClientVersion != "" {
+	if c.ClientVersion == "" {
+		return ClientVersion
+	}
+	if compareVersion(c.ClientVersion, ClientVersion) > 0 {
 		return c.ClientVersion
 	}
 	return ClientVersion
+}
+
+// compareVersion 逐段数值比较 x.y.z 形状的版本号：a<b 返回 -1，a==b 返回 0，
+// a>b 返回 1。任一侧某段不是纯数字时该段按 0 计（不解析即不可比，按最小处理）。
+func compareVersion(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < 3; i++ {
+		av, bv := 0, 0
+		if i < len(as) {
+			av, _ = strconv.Atoi(as[i])
+		}
+		if i < len(bs) {
+			bv, _ = strconv.Atoi(bs[i])
+		}
+		if av != bv {
+			if av < bv {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 // ModelRouted 模型是否对外路由（2026-11-24 用户定）：白名单空/缺 = 目录全部

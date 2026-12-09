@@ -41,6 +41,13 @@ type Snapshot struct {
 	Remaining *int64 `json:"remaining,omitempty"`
 	Allowance *int64 `json:"allowance,omitempty"`
 	RefillAt  string `json:"refillAt,omitempty"`
+	// FreePI 上游降级惩罚（slow_tier）三态同步（2026-12-09）：
+	//   nil   = 未知（旧主实例或未查询过）→ 副本保留本地状态；
+	//   false = 主实例 /me 已确认解除 → 副本清除本地惩罚；
+	//   true  = 仍在惩罚期 → 副本按 Until/Notice 设置。
+	SlowActive *bool  `json:"slowActive,omitempty"`
+	SlowUntil  string `json:"slowUntil,omitempty"`
+	SlowNotice string `json:"slowNotice,omitempty"`
 
 	// Loomy quota（points/records + first-login）。
 	Balance    *int64 `json:"balance,omitempty"`

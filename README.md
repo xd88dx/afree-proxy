@@ -110,13 +110,18 @@ docker run -d --name afree-proxy \
 | `UNABLE_FORCE`                           | `false`       | 全冷却兜底开关（全平台统一）。`false`（默认）：平台凭据**全部冷却**时一律拒绝（冷却凭据绝不参与路由），拒绝消息统一为 `no <platform> ... routable` 模板；`true`：全平台统一从冷却中的凭据里选**最早到期者**顶班，保持请求流动。禁用/暂停/session 失效/额度耗尽的凭据绝不参与兜底。 |
 | `DISABLE_DIRECT`                         | `false`       | 直连禁用开关（全平台统一，含 Loomy 登录/短信等账号服务）。`true`：出口为直连的凭据全部失效——绑定直连哨兵的凭据在隔离过滤阶段剔除；未绑定凭据在面板直连模式或代理池空兜底下同样失效，请求报 `no ... exit ... DISABLE_DIRECT`。`false`（默认）与既有行为相同 |
 | `ONLY_ROUTER`                            | `false`       | 仅会话路由开关（全平台统一）。`true`：所有平台只保留 chat 请求及其必要支撑（token 续期、模型目录同步、倍率预热）；WorkBuddy 签到/保活/余额巡检/补领清扫、TraeWork/XhxWork 签到/保活/余额刷新、Loomy 额度刷新、FreePI credits 刷新等维护任务一律不启动，源面板的手动触发同样拒绝——面板顶部显示常驻提示条。维护性写操作同样关闭：凭据→出口绑定只读（定时重排不启动、出口故障只冷却不改绑/不写排除表、面板绑定写接口 409），绑定以主实例的同步快照为准。`false`（默认）按各自配置照常运行 |
-| `QUOTA_SYNC_TOKEN`                       | 空            | 跨实例额度快照同步令牌（2026-12-07）。非空时启用 `/admin/api/sync/quota`：主实例 `GET` 导出 FreePI / Loomy / WorkBuddy / TraeWork / XhxWork 额度快照；`ONLY_ROUTER=true` 副本 `POST` 导入并写回本地池状态。只同步额度快照，不同步凭据/token/绑定/冷却/启用状态，导入零上游请求；请求头 `X-Quota-Sync-Token` 常量时间比较。为空时端点 404。推送侧见 `scripts/quota_sync_push.py` |
+| `QUOTA_SYNC_TOKEN`                       | 空            | 跨实例额度快照同步令牌（2026-12-07）。非空时启用 `/admin/api/sync/quota`：主实例 `GET` 导出 FreePI / Loomy / WorkBuddy / TraeWork / XhxWork 额度快照；`ONLY_ROUTER=true` 副本 `POST` 导入并写回本地池状态。FreePI 快照另含 `slow_tier` 降级惩罚三态（有惩罚 / 已解除 / 未知），WB 快照含到期批次（`expiryBuckets`）。只同步额度与 FreePI 惩罚状态，不同步凭据/token/绑定/冷却/启用状态，也不同步 WB 的 `account_share` 权重（各实例本地计算），导入零上游请求；请求头 `X-Quota-Sync-Token` 常量时间比较。为空时端点 404。推送侧见 `scripts/quota_sync_push.py` |
 | `BACKUP_NODE`                            | `false`       | 备用实例开关（多实例部署用）。`false`（默认）：本实例是独享实例，「独享平台」列表里的平台正常接入；`true`：备用实例——列表内平台完全不存在（`/v1/models` 不列、请求 404、面板无页签、目录/维护任务零上游调用），用于平台只允许单实例在线、避免多实例互踢。列表在面板「网关设置 → 独享平台」维护（`afree-config.json` 的 `exclusivePlatforms`），保存实时生效；运行期新隐藏的 vendor 平台后台会立即停止，重新启用需重启进程 |
 | `ALLOW_BANNED`                           | `false`       | 封禁放行开关（调试/灰度用）。`true`：被封禁的平台/模型**仅从 `/v1/models` 目录摘除**（客户端看不到），但请求这些模型 ID 时仍照常路由——用于排查"封禁是否误伤"或灰度观察；日志/统计对这类请求照常记录。`false`（默认）：封禁同时拒绝请求（平台 503 / 模型 404），维持"封禁 = 不再对外服务"的语义。面板各平台页的模型目录不受本开关影响（管理员始终可见） |
 
 以上四个风控开关（`UNABLE_FORCE` / `DISABLE_DIRECT` / `ONLY_ROUTER` / `BACKUP_NODE`）与 `ALLOW_BANNED` 解析同一套布尔值：`1` / `true` / `yes` / `on`（大小写不敏感）为真，`0` / `false` / `no` / `off` 为假；无法识别的值打 WARNING 后按默认 false 处理（kit.EnvBool）；实时读取，改容器 env 重启即生效。
 
 **跨实例额度同步**：`ONLY_ROUTER=true` 的副本默认不跑额度刷新，额度会停在启动时的快照。配置同一个 `QUOTA_SYNC_TOKEN` 后，主实例可导出、副本可导入 FreePI / Loomy / WorkBuddy / TraeWork / XhxWork 的额度快照：`GET/POST /admin/api/sync/quota`，只写本地池状态，不触发任何上游请求，也不同步凭据/token/绑定/冷却。`scripts/quota_sync_push.py` 是 iStore 侧推送脚本，建议由 tksync 每 10 分钟调用一次。
+
+数据链：**主实例的维护任务更新额度**（WB 余额巡检、FreePI/Loomy 额度刷新等）→ `Pool.SetCreditsSnapshot` 写本地池 → 导出为 `quotasync.Snapshot` → 副本导入写回本地池（WB 含 `expiryBuckets`，FreePI 含 `slow_tier` 三态）。以下两点需要区分：
+
+- **副本的 WB 权重（`account_share`）是各实例本地计算的**：WB 权重优化 cron 用本地池的余额与到期批次跑 `ComputeShareSuggestions`，结果写本地 vendor 配置并热应用；share 表**不随 quota sync 下发**。副本的余额/批次来自同步、计算逻辑与主实例同源，因此分流偏差通常很小、属可接受范围；不要误以为 share 表被同步。
+- **FreePI `slow_tier` 三态**：快照里 `slowActive` 缺省 = 未知（保留副本本地状态，兼容旧主实例）；`false` = 主实例 `/me` 已确认解除，副本清除本地惩罚；`true` = 仍在惩罚期，副本按 `slowUntil/slowNotice` 设置。副本因此无需自己调 `/me` 也能正确显示降级徽章并按冷却排除该 key。
 
 Fail-closed 启动：绑定非环回地址时，未设 `API_KEY` **或**未设 `ADMIN_PASSWORD`（且未设 `REQUIRE_ADMIN_AUTH=false` 豁免）都拒绝启动。
 

@@ -125,6 +125,8 @@ var (
 	UpNew                          = upstream.New
 	UpNewDNSDialer                 = upstream.NewDNSDialer
 	UpSetModelCatalogPath          = upstream.SetModelCatalogPath
+	// UpstreamSplitRealmPrefix 拆 realm 前缀（2026-12-09 统计层别名归并装配用）。
+	UpstreamSplitRealmPrefix = upstream.SplitRealmPrefix
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

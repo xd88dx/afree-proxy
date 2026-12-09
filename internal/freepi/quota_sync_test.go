@@ -84,3 +84,67 @@ func TestQuotaSyncFreePISkipsUnknown(t *testing.T) {
 		t.Fatalf("apply=%d skipped=%d ids=%v", applied, skipped, ids)
 	}
 }
+
+// TestQuotaSyncFreePISlowTier 降级惩罚三态：true 设置、false 清除、缺省保留。
+func TestQuotaSyncFreePISlowTier(t *testing.T) {
+	const key = "sk-slow-tier"
+	withQuotaSyncTestState(t, key)
+	SetCredits(key, CreditStats{
+		Remaining: 1333,
+		Allowance: 1333,
+		Slow:      &SlowTier{Until: "2026-12-15T17:53:55Z", Notice: "slow tier line"},
+		MeAt:      time.Unix(1765000000, 0),
+	})
+	snaps := QuotaSyncSnapshots()
+	if len(snaps) != 1 || snaps[0].SlowActive == nil || !*snaps[0].SlowActive {
+		t.Fatalf("export must mark active penalty: %+v", snaps)
+	}
+	if snaps[0].SlowUntil != "2026-12-15T17:53:55Z" || snaps[0].SlowNotice != "slow tier line" {
+		t.Fatalf("penalty fields lost: %+v", snaps[0])
+	}
+
+	// 副本：true → 设置并生效（路由按冷却跳过）。
+	keyMu.Lock()
+	usage = &usageData{Credits: map[string]CreditStats{key: {Handle: "local"}}}
+	keyMu.Unlock()
+	if applied, _, _ := ApplyQuotaSnapshots(snaps); applied != 1 {
+		t.Fatalf("apply=%d want 1", applied)
+	}
+	if !SlowPenaltyActive(key) {
+		t.Fatal("replica must apply the penalty")
+	}
+	keyMu.Lock()
+	got := usage.Credits[key]
+	keyMu.Unlock()
+	if got.Slow == nil || got.Slow.Notice != "slow tier line" || got.Handle != "local" {
+		t.Fatalf("penalty merge wrong: %+v", got)
+	}
+
+	// 缺省（旧主实例）= 未知：保留本地惩罚。
+	noState := []quotasync.Snapshot{{
+		Platform:  quotasync.PlatformFreePI,
+		Identity:  quotasync.Identity(quotasync.PlatformFreePI, key),
+		UpdatedAt: 1765000100,
+	}}
+	if applied, _, _ := ApplyQuotaSnapshots(noState); applied != 1 {
+		t.Fatalf("apply=%d want 1", applied)
+	}
+	if !SlowPenaltyActive(key) {
+		t.Fatal("absent slowActive must preserve the local penalty")
+	}
+
+	// false = 主实例确认解除：清除本地惩罚。
+	cleared := false
+	noPenalty := []quotasync.Snapshot{{
+		Platform:   quotasync.PlatformFreePI,
+		Identity:   quotasync.Identity(quotasync.PlatformFreePI, key),
+		UpdatedAt:  1765000200,
+		SlowActive: &cleared,
+	}}
+	if applied, _, _ := ApplyQuotaSnapshots(noPenalty); applied != 1 {
+		t.Fatalf("apply=%d want 1", applied)
+	}
+	if SlowPenaltyActive(key) {
+		t.Fatal("slowActive=false must clear the replica penalty")
+	}
+}

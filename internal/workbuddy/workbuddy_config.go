@@ -106,6 +106,8 @@ func SaveWorkbuddyConfig(
 		IPBlacklist: wbbridge.LivecfgNormalizeIPBlacklist(newCfg.Security.IPBlacklist),
 		// 裸名域偏好热应用（同启动装配点，漏填=面板设置静默失效）。
 		BareRealm: newCfg.Models.BareRealm,
+		// 统计层模型别名归并开关（上游 2026-12-09）：聚合时读快照，保存即生效。
+		MergeAliasesInUsage: newCfg.Models.MergeAliasesInUsage,
 	})
 	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
 	up.SanitizeBrandScope.Store(newCfg.Features.SanitizeBrandScope)

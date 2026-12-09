@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 0bd4cff8（2026-12-03 同步）。
-const WorkbuddyVersion = "2026.12.07-misakano+afree"
+// 与同步日期；基线 misakano/main 72685464（2026-12-09 同步）。
+const WorkbuddyVersion = "2026.12.09-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -371,12 +371,33 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// bareRealmRoute 走 loadLive().BareRealm——漏填则面板设置静默失效
 		//（2026-12-07 审计：cn/global/auto 下拉会保存但恒按 cn 路由）。
 		BareRealm: cfg.Models.BareRealm,
+		// 统计层模型别名归并（上游 models.merge_aliases_in_usage，默认关）：
+		// 聚合时才读快照，开关与 aliases 改动都热生效。漏填=面板开关静默失效。
+		MergeAliasesInUsage: cfg.Models.MergeAliasesInUsage,
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
 	// vendor 子目录 workbuddy/usage.json 到 data 根，与 trae2api/tokens.json 同（README 曾误记 trae-state.json，2026-11-27 勘误）
 	// 命名铁律——afree 层状态不落 vendor 目录）。
 	rec := wbbridge.UsageNew(kit.ResolveDataPath("wkbd-state.json"))
 	rec.Start()
+	// 统计层模型别名归并（上游 models.merge_aliases_in_usage，默认关）：聚合时
+	// 才读快照，开关与 aliases 的改动都热生效。只做一跳——A→B、B→C 时报表
+	// 显示 B（别名表本身一跳语义，不做传递闭包，免得报表链路与路由链路口径分叉）。
+	rec.SetAliasMerge(func(realm, model string) string {
+		s := live.Load()
+		if !s.MergeAliasesInUsage || s.ModelAliases == nil {
+			return ""
+		}
+		k := strings.ToLower(strings.TrimSpace(model))
+		dst, ok := s.ModelAliases[realm+":"+k]
+		if !ok {
+			if dst, ok = s.ModelAliases[k]; !ok {
+				return ""
+			}
+		}
+		_, bare := wbbridge.UpstreamSplitRealmPrefix(dst)
+		return bare
+	})
 
 	// 请求指标与脱敏 JSONL 归档（落 state.json 同级 request-logs/）。开关关闭时
 	// 仍保留内存指标（面板摘要可用），只是不落盘；归档配置改动需重启生效。
@@ -432,6 +453,15 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 同语义：改动在重启后生效。
 		PollIntervalSec: cfg.Panel.PollIntervalSec,
 		Live:            live,
+		// 面板「立即解除」11140 风控连坐暂停（上游 2026-12-09）：gate 在
+		// server.Handler 里，面板只拿闭包；h 在 PanelNew 之后构造，走 gwRef。
+		// 不填 = 面板按钮 501（可见但无效的控件，违反死配置判据）。
+		ReleaseRestriction: func() map[string]string {
+			if gwRef == nil {
+				return nil
+			}
+			return gwRef.ReleaseRestriction()
+		},
 		// 模型限流映射 tracker（上游 PR #300，与网关共用同一实例）。
 		ModelLimits: modelLimits,
 		// 模型降级路由表（上游 cmd/server/main.go 同款装配，2026-12-06 审计 W3）：
@@ -500,6 +530,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		BudgetLimit:      cfg.Budget.DailyCreditLimit,
 		BurstCreditLimit: cfg.Budget.BurstCreditLimit,
 		CacheLowRate:     cfg.Budget.CacheLowRate,
+		// 11140 风控连坐的全池暂停时长（upstream.restriction_hold_seconds，
+		// 缺省 1800s；0 = 关闭该闸）。此前漏填 → 该保护在 afree 恒不生效，
+		// 面板设置成死配置（2026-12-09 连同「一键解除」端点一并接线）。
+		RestrictionHold: time.Duration(cfg.Upstream.RestrictionHoldSeconds) * time.Second,
 	})
 	gwRef = h
 

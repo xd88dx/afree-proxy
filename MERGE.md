@@ -15,6 +15,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 本次未涉及上游同步（2026-10-28 核对：`foxy1402/cline-proxy` main 仍为 `571f9b9`，与 2026-10-27 同步基线一致，无新提交；`571f9b9` 的改动全部属于 OpenCode 线，见文末 OpenCode 节。2026-10-29 复核：仍为 `571f9b9`，无新提交。2026-10-30 复核：上游推进到 `b8a1be0`，但区间内 4 提交全部落在 zen/OpenCode 侧（`git diff 571f9b9 b8a1be0` 无 Cline 侧文件），Cline 线本次零吸收，详见 OpenCode 节。2026-10-31 复核：仍为 `b8a1be0`，无新提交，本次未涉及。2026-10-31 二次复核：上游推进到 `a41f1756`，但区间内 1 提交全部落在 zen/OpenCode 侧（`git diff b8a1be0 a41f1756 --name-only` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节。2026-11-02 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-05 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-07 复核：上游推进到 `c6b3c45`，区间 3 提交全部落在 zen/OpenCode 侧（zen system prompt 换位/429 请求抓包/真实计费 tokens），Cline 线零吸收，详见 OpenCode 节。2026-11-14 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-19 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-21 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-23 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-27 复核：上游推进到 `ecee2d04`，区间 2 提交全 zen/OpenCode 侧（jsonwire 字节形状对齐 + toolFilter 判死删除；`git diff --name-only 4f12cd2 ecee2d04` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节）。
 
+### 2026-12-09（二次）— 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- `foxy1402/cline-proxy` main 仍为 `ecee2d04`（2026-12-07 基线），自基线零新提交；Cline 与 OpenCode 两线本次均无动作。
+
 ### 2026-12-09 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - `foxy1402/cline-proxy` main 仍为 `ecee2d04`（与 2026-12-07 基线一致），无新提交；Cline 与 OpenCode 两线均无动作。
@@ -52,6 +56,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-09（二次）— 64de0c0 → 47cde36（13 提交，Windows 系统托盘；vendor 重建零漂移）
+
+- 上游 `misakano7545/traework2api-panel`：`64de0c0` → `47cde36`（上游合入 leonsong09 fork 的 Windows 托盘 12 提交 + waitDone 测试加强）。
+- 变更面（8 文件 +1332/-11）：`cmd/server/desktop*.go` 托盘实现/测试/图标（仅上游独立部署的 `cmd/server` 使用，afree 无该入口、vendor 树不含 cmd/server）+ `internal/usage/usage.go` 新增 `SnapshotAt(now,...)`（托盘统计对齐同一时钟；`Snapshot` 行为不变）+ `go.mod`（`golang.org/x/sys` 提为直接依赖，**无新增模块**）。
+- 方式：`scripts/vendor_misakano_panels.py traework2api` 整树重建（253 文件）；活树 diff 仅 `internal/usage/usage.go` 与 `go.mod`，本地补丁（`RoutingAllowed`/`AccountAddedHook`/lane-cap 测试夹具等）全部保留。
+- 丢弃项：无（托盘属上游独立部署形态，不移植）。
+- 验证：`go build/vet traework2api/...` 绿；`traework2api/internal/{usage,pool}` 测试通过；全量 GOALL 测试绿（含 -race internal/app）。
 
 ### 2026-12-09（补）— 车道上限测试泵竞态修复（vendor 测试夹具补丁，上游未修）
 
@@ -276,6 +288,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-09（二次）— 上游核对（0a13c1a 无新提交，零动作）
+
+- 上游 `misakano7545/xiaohuanxiong2api-panel` HEAD 仍 `0a13c1a`（2026-12-07 同步基线），零新提交；本次未重建。
+
 ### 2026-12-09 — 上游核对（0a13c1a 无新提交，零动作）
 
 - 上游 `misakano7545/xiaohuanxiong2api-panel`：HEAD 仍为 `0a13c1a`（2026-12-07 同步基线），无新提交；本次未重建。
@@ -346,6 +362,21 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-09（二次）— 5aa4b063 → 72685464（5 提交；DSML 残片剪除 + 统计层别名归并 + 连坐解除）
+
+- 上游 `misakano7545/workbuddy2api-panel`：`5aa4b063` → `72685464`（5 提交，27 文件 +749/-35）。
+- 吸收：
+  - `bea4d53` DSML 无包裹闭标签残片剪除：`upstream/dsml.go` 重构出 `emitVerbatim`/`stripResidueLines`/`pending` 半行缓冲（整行只有闭标签才剪，正文引述不动），handler 增加 `Residue()` 指标与 WARN 日志；本地「单竖线漂移」补丁随新结构重锚（`emitVerbatim` 两处回吐改用 `r.inBlockOpen`/`markupCloseFor`）。`dsml_test.go` 冲突按并集解决（上游残片测试 + 本地单竖线测试全部保留）。
+  - `9f2939a`：严格客户端（agents 不带 tool 字段）兼容纯 usage 帧；统计层模型别名归并 `models.merge_aliases_in_usage`（默认**关**，聚合时读 livecfg 快照热生效）；11140 连坐暂停一键解除（`server.ReleaseRestriction` + `panel /panel/api/restriction/release`）。
+  - `7268546`：面板余额趋势 7 天色板 `--bh-1..7`（纯 CSS）。
+- afree 装配接线（上游 `cmd/server/main.go` 无本仓入口，漏接即死配置）：
+  - `rec.SetAliasMerge(...)`：报表口径按 livecfg 快照把客户端别名并到真实模型（**一跳**，不做传递闭包）。
+  - `livecfg.Snapshot.MergeAliasesInUsage` 双装配点（启动 + `SaveWorkbuddyConfig` 热更新）。
+  - `PanelConfig.ReleaseRestriction`（gwRef 闭包）+ `ServerConfig.RestrictionHold`（`upstream.restriction_hold_seconds`，缺省 1800s）——此前该保护在 afree 恒不生效、面板设置是死配置，本次一并接通。
+  - vendor 脚本 `scripts/vendor_workbuddy.py` 的 `upstream/dsml.go` REWRITES：旧 `emit.WriteString` 与新 `emitVerbatim` 两代锚点并存（各按 (0,N) 放行，base/theirs 同规则可命中）。
+- 版本号：`WorkbuddyVersion` → `2026.12.09-misakano+afree`；seal 基线 `72685464`。
+- 验证：GOALL build/vet 绿；WB `upstream`/`server`/`usage` 包测试通过；全量 `go test $GOALL -count=1` 绿（含 -race internal/app）。
 
 ### 2026-12-09（补）— 原版入口恢复上游面板全量 UI；积分历史/余额趋势后端装配
 
@@ -817,6 +848,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-09（二次）— 上游核对（609d437 无新提交，零动作）
+
+- 上游 `misakano7545/loomy2api-panel` HEAD 仍 `609d437`（2026-12-07 同步基线），零新提交；本次未重建。
+
 ### 2026-12-09 — 上游核对（609d437 无新提交，零动作）
 
 - 上游 `misakano7545/loomy2api-panel`：HEAD 仍为 `609d437`（2026-12-07 同步基线），无新提交；本次未重建。
@@ -892,6 +927,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-09（二次）— 上游核对（cline-proxy 零新增；副线 opencode2api 零新增）
+
+- OpenCode 主线（`foxy1402/cline-proxy`，与 Cline 同一上游）：仍 `ecee2d04`，零新提交，本次无动作。
+- 副线（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增。
 
 ### 2026-12-09 — 上游核对（cline-proxy ecee2d04 无新提交，零动作）
 
@@ -1139,6 +1179,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-09（二次）— e4116153（0.6.33）→ 2264b415（0.6.34）（纯版本推进）+ 客户端版本取最大
+
+- 上游 `pingmike2/freepi-magpie-plugin`：`e4116153` → `2264b415`，`index.mjs` diff 仅 `CLIENT_VERSION` 0.6.33→0.6.34（**无逻辑变更**）。
+- 吸收：`internal/freepi/config.go` 的 `ClientVersion` 0.6.33 → 0.6.34（注释同步）。
+- 本地行为变更（同日用户定，非上游）：`EffectiveClientVersion()` 由「覆盖值优先」改为**覆盖值与包级默认常量取较大者**——覆盖值一旦落盘，上游同步推进默认常量后旧覆盖值不再压住新默认值（防「面板忘改导致仍发旧版指纹」）。面板在「覆盖值低于默认值」时显示生效值 pill 与提示；`compareVersion` 逐段数值比较，非 x.y.z 形态按 0 处理（面板保存入口已有形状闸）。
+- 验证：`go test ./internal/freepi -count=1` 通过（`TestEffectiveClientVersion` 新增旧覆盖值/畸形覆盖两例）；全量 GOALL 绿。
+
 ### 2026-12-09（补）— 账号轮换根因修复：续轮绝不换 key；拒绝文案识别兼容新品牌拼写
 
 - 根因：续轮粘住的 key 长冷却（>5m）时旧逻辑迁移换 key；上游把「同会话换 Bearer」
@@ -1230,6 +1277,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-09（二次）— 副线复核（opencode2api 零新增；magpie 129 提交零吸纳）
+
+- opencode2api（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增。
+- magpie（`yetone/magpie`，纯参考）：`aa200a7d`（12-08）→ `31a18537`（12-09），129 提交。主体是 magpie 自有面（plugin host/GUI 测试/routing 组/sessions/PII/redact/内存与分配优化、Codex config.toml 缓存）——与本仓「面板 + 网关」形态不同，**零吸纳**。
+  - 唯一与协议相邻：`383bc23a`「上游 vendor 的 `custom_tool_call` 经 translated reply 到达 Codex」。那是 magpie 自有 Responses 编码器面（把上游 `custom_tool_call` 译回 Codex 的 `custom_tool_call`，其余 item kind 给运行/拒绝 fate）。本仓 `/v1/responses` 只做前缀平台分发，traework vendored `server/responses.go` 已自带 `custom_tool_call` 解析与回写，无移植面。
+- 基线推进：magpie 记到 `31a18537`（2026-12-09）。
 
 ### 2026-12-09 — 副线复核（opencode2api 零新增；magpie 300 提交零吸纳，2 条 zen/出口证据入账）
 

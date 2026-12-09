@@ -261,9 +261,10 @@ func TestPickKeyWeightToggle(t *testing.T) {
 	}
 }
 
-// TestEffectiveClientVersion 版本覆盖取值（2026-11-27 面板覆盖化）：
-// 覆盖值非空走覆盖（上游 bump 闸后不等代码同步的恢复路径），空/缺回落
-// 包级默认常量（随参考插件同步推进）。
+// TestEffectiveClientVersion 版本覆盖取值（2026-11-27 面板覆盖化；
+// 2026-12-09 改为与默认值取最大）：覆盖值更高走覆盖（上游 bump 闸后不等
+// 代码同步的恢复路径），更低则默认值顶上（防面板旧覆盖值压住新默认），
+// 空/缺回落包级默认常量（随参考插件同步推进）。
 func TestEffectiveClientVersion(t *testing.T) {
 	c := &Config{}
 	if got := c.EffectiveClientVersion(); got != ClientVersion {
@@ -271,7 +272,17 @@ func TestEffectiveClientVersion(t *testing.T) {
 	}
 	c.ClientVersion = "9.9.9"
 	if got := c.EffectiveClientVersion(); got != "9.9.9" {
-		t.Fatalf("override must win: got %q", got)
+		t.Fatalf("newer override must win: got %q", got)
+	}
+	// 旧覆盖值不得压住新默认值（用户 2026-12-09 场景：同步后默认值改了，
+	// 面板里留着的旧值仍然被发出去）。
+	c.ClientVersion = "0.6.1"
+	if got := c.EffectiveClientVersion(); got != ClientVersion {
+		t.Fatalf("stale override must not downgrade below default: got %q want %q", got, ClientVersion)
+	}
+	c.ClientVersion = "not-a-version"
+	if got := c.EffectiveClientVersion(); got != ClientVersion {
+		t.Fatalf("unparseable override must not shadow default: got %q", got)
 	}
 	c.ClientVersion = "   "
 	c.normalize()

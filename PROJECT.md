@@ -580,3 +580,11 @@ $0.1（=1333 credits，标准 4000）、30 次/小时、首字节 ≥30s；`/me`
 **验证**：`go build ./...`、`go vet` 绿；`go test ./internal/freepi ./internal/app
 ./internal/panel -count=1` 通过（新增 4 条：解析/选号跳过/Uncool 不清惩罚/KeyStatus）；
 `i18n_audit.py`、`i18n_reverse_audit.py`、`endpoint_audit.py` 全部 0 缺口。
+
+**2026-12-09（补）跨实例降级同步**：`quotasync.Snapshot` 增 `slowActive/slowUntil/
+slowNotice` 三态——主实例有 `/me` 快照即明确表态（true/false），副本
+`ApplyQuotaSnapshots` 据此设置或清除本地惩罚；缺省 = 未知（保留本地，兼容旧主实例）。
+副本因此无需自调 `/me` 也能显示降级徽章并按冷却排除该 key（ONLY_ROUTER 下唯一的自愈
+入口原本只有单 key Test）。验证：`TestQuotaSyncFreePISlowTier`（导出字段 + 设置/清除/
+缺省保留三态）。README 同步补「数据链」段：额度由主实例维护任务更新、quota sync 只搬运；
+WB 的 `account_share` 权重由各实例本地计算、不随同步下发（偏差可接受，2026-12-09 用户确认）。
