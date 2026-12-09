@@ -334,6 +334,7 @@ const i18nJS = `const I18N = {
   'pick_exclusive_platforms': { en: 'Click to pick exclusive platforms…', zh: '点击选择独享平台…' },
   'exclusive_primary_state': { en: 'This instance is the exclusive node: exclusive platforms are served.', zh: '本实例为独享实例：独享平台正常接入。' },
   'exclusive_backup_state': { en: 'This instance is a BACKUP node: exclusive platforms are hidden.', zh: '本实例为备用实例：独享平台已隐藏。' },
+  'exclusive_state_unknown': { en: 'Exclusive-platform list unavailable: state unknown (hiding unchanged; retry later).', zh: '独享平台列表读取失败：状态未知（隐藏状态保持不变，请稍后重试）。' },
   'Banned automatically (upstream refuses them for this account type, e.g. code 11158) or manually — hidden from /v1/models. Test sends a real request with the first enabled credential; Unblock only removes the entry, the same upstream error bans it again.': { en: 'Banned automatically (upstream refuses them for this account type, e.g. code 11158) or manually — hidden from /v1/models. Test sends a real request with the first enabled credential; Unblock only removes the entry, the same upstream error bans it again.', zh: '自动封禁（上游按账号类型拒绝，如 code 11158）或手动封禁；已从 /v1/models 移除。Test 用该平台第一个启用的凭据发真实请求验证；「解禁」只移出名单，同样的上游错误会再次封禁。' },
   // 封禁平台暂存 + 确认按钮（勾选/去选只改暂存，「确认」差集统一下发落盘）
   'staged_click_save_to_save': { en: 'Staged — click Save to save', zh: '已暂存，点「保存」后落盘' },

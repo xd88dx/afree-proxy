@@ -5100,15 +5100,17 @@ const EXCLUSIVE_TAB = Object.fromEntries(PLATFORM_SPECS.map(s => [s.ban || s.kin
 let exclusivePlatforms = new Set();
 let exclusiveStaged = new Set();
 let backupNode = false;
+let exclusiveLoaded = false; // 是否成功拿到过服务端列表（失败时状态行显示「未知」，不冒充独享实例）
 async function loadExclusivePlatforms() {
   try {
     const d = await api('GET', '/platforms/exclusive');
     const data = d.data || {};
     exclusivePlatforms = new Set(data.items || []);
     backupNode = !!data.backupNode;
+    exclusiveLoaded = true;
   } catch (e) {
-    exclusivePlatforms = new Set();
-    backupNode = false;
+    // fail-closed：保留上一次成功值；首次失败保持空集并显示「未知」，绝不把
+    // 隐藏平台重新放出来（2026-12-10 审计）。
   }
   exclusiveStaged = new Set(exclusivePlatforms);
   if (!otherConfig) {
@@ -5143,7 +5145,7 @@ function renderExclusivePlatforms() {
     pInput.indeterminate = on > 0 && on < kids.length;
   }
   const st = _('exclusiveNodeState');
-  if (st) st.textContent = backupNode ? T('exclusive_backup_state') : T('exclusive_primary_state');
+  if (st) st.textContent = !exclusiveLoaded ? T('exclusive_state_unknown') : (backupNode ? T('exclusive_backup_state') : T('exclusive_primary_state'));
 }
 function toggleExclusiveGroup(on) {
   exclusiveOptions().forEach(o => {
@@ -5180,6 +5182,12 @@ async function applyExclusivePlatforms() {
 function applyPlatformVisibility() {
   hiddenPlatforms = new Set();
   if (backupNode) exclusivePlatforms.forEach(k => hiddenPlatforms.add(k));
+  // Other 子平台全部隐藏时，Other 页签/卡片整体视为「未接入」——独享键空间
+  // 允许 other:<slug>，而 EXCLUSIVE_TAB 只有顶层键（2026-12-10 审计）。
+  if (backupNode && otherConfig) {
+    const subs = (otherConfig.platforms || []).map(p => 'other:' + p.slug);
+    if (subs.length && subs.every(k => hiddenPlatforms.has(k))) hiddenPlatforms.add('other');
+  }
   Object.entries(EXCLUSIVE_TAB).forEach(([kind, tab]) => {
     const hidden = hiddenPlatforms.has(kind);
     document.querySelectorAll('.nav-item[data-tab="' + tab + '"]').forEach(el => { el.style.display = hidden ? 'none' : ''; });

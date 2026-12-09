@@ -78,6 +78,8 @@ type (
 	// 视图；afree 自己的面板不展示，但原版入口必须完整可用）
 	BalanceRecorder  = balance.Recorder
 	CredithistLedger = credithist.Ledger
+	// quotascan/taskhist 存储类型（Stop 时显式关闭后台写盘）
+	TaskhistStore = taskhist.Store
 	// redisstore 域
 	RedisStore = redisstore.Store
 	RedisNoop  = redisstore.Noop

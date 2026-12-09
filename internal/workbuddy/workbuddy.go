@@ -48,6 +48,13 @@ type WorkbuddySubsystem struct {
 	Live       *wbbridge.LivecfgHolder
 	Store      wbbridge.RedisStore
 
+	// 原版面板观测记录器（2026-12-10 审计）：Balance 有后台采样 goroutine，
+	// TaskHist/QuotaScan 有缓冲写盘——Stop 必须显式关闭，否则运行期隐藏
+	// 平台后它们仍在写本地文件。CreditHistory 是纯被动 Observe，无后台。
+	Balance   *wbbridge.BalanceRecorder
+	TaskHist  *wbbridge.TaskhistStore
+	QuotaScan *wbbridge.QuotascanRecorder
+
 	// ModelLimits 模型限流映射 tracker（上游 PR #300）；ModelLimitsPath 是其
 	// 落盘策略文件（与 state.json 同目录）。备份导出/导入读它（model_limits.json
 	// 属配置态，导出 = 容器全部数据）。
@@ -578,6 +585,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		Session:    sess,
 		Live:       live,
 		Store:      store,
+		Balance:    bal,
+		TaskHist:   taskHist,
+		QuotaScan:  quotaScan,
 		Cancel:     cancel,
 		// 模型限流映射 tracker 与其落盘路径（备份段读）。
 		ModelLimits:     modelLimits,
@@ -673,6 +683,17 @@ func (w *WorkbuddySubsystem) Stop() {
 	}
 	if w.RequestLog != nil {
 		w.RequestLog.Close()
+	}
+	// 原版面板观测记录器（2026-12-10 审计）：余额采样 goroutine / 任务历史
+	// 与额度扫描的缓冲写盘必须随子系统停止，否则隐藏平台后仍在写本地文件。
+	if w.Balance != nil {
+		w.Balance.Stop()
+	}
+	if w.TaskHist != nil {
+		_ = w.TaskHist.Close()
+	}
+	if w.QuotaScan != nil {
+		w.QuotaScan.Close()
 	}
 	if w.Store != nil {
 		_ = w.Store.Close()
