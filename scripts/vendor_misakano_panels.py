@@ -628,6 +628,38 @@ def apply_traework_errseq_race_fix(pkg: Path) -> None:
     path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+def apply_traework_lane_cap_test_fix(pkg: Path) -> None:
+    """queue_lane_cap_test.go 的「调小后仍拒绝」断言与租约泵竞态：释放 a 后泵
+    可能立刻把 b 晋升为活跃租约，此时车道队列为空、按语义允许入队，-race 下
+    偶发 5s 超时（2026-12-09 CI 失败 + 本地 11/40 复现）。断言前移到释放 a
+    之前（a 占着车道、b 在队，状态确定）。纯测试夹具，语义不变；上游未修。"""
+    path = pkg / "pool" / "queue_lane_cap_test.go"
+    text = path.read_text(encoding="utf-8")
+    if "aLease := awaitLease(t, a)" in text:
+        return
+    old = (
+        "\tp.ReleaseLease(held)\n"
+        "\tp.ReleaseLease(awaitLease(t, a))\n"
+        "\t// a 出队后车道上限仍是 1：b 在队（1 个等待者 = 上限），新请求依旧被拒。\n"
+    )
+    new = (
+        "\tp.ReleaseLease(held)\n"
+        "\taLease := awaitLease(t, a)\n"
+        "\t// a 晋升后仍占着车道、b 在队（1 个等待者 = 上限）：新请求依旧被拒。\n"
+        "\t// 断言必须在释放 a 之前——释放后泵可能立刻把 b 晋升为活跃租约，那时\n"
+        "\t// 车道队列为空、按语义允许入队（旧断言与泵竞态，-race 下偶发 5s 超时）。\n"
+    )
+    if text.count(old) != 1:
+        raise RuntimeError("traework lane-cap test fix anchor not unique")
+    text = text.replace(old, new, 1)
+    old2 = "\tp.ReleaseLease(awaitLease(t, b))\n"
+    new2 = "\tp.ReleaseLease(aLease)\n\tp.ReleaseLease(awaitLease(t, b))\n"
+    if text.count(old2) != 1:
+        raise RuntimeError("traework lane-cap test fix release anchor not unique")
+    text = text.replace(old2, new2, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 OBSERVE_XHX_FILE = "server/afree_observe.go"
 OBSERVE_XHX_CONTENT = '''package server
 
@@ -1655,6 +1687,8 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         apply_traework_observe(pkg)
         # 异步落盘测试夹具的 -race 竞争修复（上游 12-08 引入）。
         apply_traework_errseq_race_fix(pkg)
+        # 车道上限测试的泵竞态修复（2026-12-09 CI flake，上游未修）。
+        apply_traework_lane_cap_test_fix(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,

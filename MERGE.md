@@ -53,6 +53,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-09（补）— 车道上限测试泵竞态修复（vendor 测试夹具补丁，上游未修）
+
+- 现象：CI run 48240828537（commit `d8acc9f`）的 `Test (race)` 失败：`TestQueueLaneCapShrinkDoesNotEvict`（`pool/queue_lane_cap_test.go:183`）报 `小上限持续生效时新请求仍应被拒，got pool: queue wait timeout`（5.01s）。同代码的下一次运行（`44f3183`）全绿。
+- 根因：测试断言与租约泵竞态。`p.ReleaseLease(held)` 后 `a` 晋升、`awaitLease(a)` 返回并立即释放 `a`，泵可能在 `Waiters()==2` 检查之后立刻把 `b` 晋升为活跃租约；此时该车道等待者归零，按 `QueueLaneCap` 语义（按等待者计，不按活跃租约计）新请求允许入队，等 5s 后 `ErrQueueTimeout`。**产品语义正确，是上游测试的时序假设不稳定**。
+- 修复：把「新请求仍被拒」的断言前移到释放 `a` 之前（`a` 占着车道、`b` 在队，状态确定）。纯测试夹具，运行时代码零改动。
+- 脚本登记：`scripts/vendor_misakano_panels.py` 新增 `apply_traework_lane_cap_test_fix`（幂等、锚点唯一校验），re-vendor 不丢；上游 `main` 同文件仍为旧版（未修）。
+- 验证：本地 `-race -count=40` 修复前复现 11 次（同一行同一错误）；修复后 `-count=100` 全绿；`traework2api/internal/pool` 包全量 `-race -count=3` 绿。
+
 ### 2026-12-09 — 57eb6d9 → 64de0c0（113 提交，含 leonsong09 fork 合并 96 提交；vendor 整树重建 + 锚点适配）
 
 - CI 口径（2026-12-09 补）：`.github/workflows/docker-publish.yml` 的 shuffled 步骤收窄到主仓库 `./...`。原因：本树 vendor 的上游测试自身带顺序依赖（seed=1 实测 `TestApplyRuntimeSwapsAPIKey` 空缓存+无 Upstream 时 nil 解引用 panic；`TestChatStreamRotatesOnFirstFrameError` 依赖前序测试的缓存状态）。vendor 行为覆盖仍由 -race 步骤承担（本地全量 -race 绿）。

@@ -174,14 +174,17 @@ func TestQueueLaneCapShrinkDoesNotEvict(t *testing.T) {
 
 	// 上限保持 1 不变，排空队列：调小只拦新来的，不饿死在队的。
 	p.ReleaseLease(held)
-	p.ReleaseLease(awaitLease(t, a))
-	// a 出队后车道上限仍是 1：b 在队（1 个等待者 = 上限），新请求依旧被拒。
+	aLease := awaitLease(t, a)
+	// a 晋升后仍占着车道、b 在队（1 个等待者 = 上限）：新请求依旧被拒。
+	// 断言必须在释放 a 之前——释放后泵可能立刻把 b 晋升为活跃租约，那时
+	// 车道队列为空、按语义允许入队（旧断言与泵竞态，-race 下偶发 5s 超时）。
 	if n := p.Waiters(); n != 2 { // b + c
 		t.Fatalf("a 拿到租约后应剩 2 个等待者（b、c），got %d", n)
 	}
 	if _, err := p.AcquireLease(context.Background(), AcquireRequest{Model: "m1"}); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("小上限持续生效时新请求仍应被拒，got %v", err)
 	}
+	p.ReleaseLease(aLease)
 	p.ReleaseLease(awaitLease(t, b))
 	p.ReleaseLease(awaitLease(t, c))
 	waitFor(t, 2*time.Second, func() bool { return p.Waiters() == 0 })
