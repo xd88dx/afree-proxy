@@ -457,17 +457,10 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	}
 	cfg := Get()
 	stickyOn := cfg.StickyEnabled() && pin == ""
+	rotateOnCompact := stickyOn && cfg.RotateOnCompactEnabled()
 	convKey := ""
 	if stickyOn {
 		convKey = ConversationKey(ctx, params, "")
-	}
-	body := BuildBody(params, modelID, stream)
-	if stickyOn && convKey != "" {
-		injectTaskMarker(body, convKey)
-	}
-	bodyJSON, err := json.Marshal(body)
-	if err != nil {
-		return nil, 0, fmt.Errorf("marshal body: %w", err)
 	}
 	endpoint := APIBase + "/chat/completions"
 	// 并发上限：拿到槽位才进入重试循环（槽位持有到本次调用返回，other 同口径）
@@ -491,11 +484,22 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 
 	// 会话粘性（2026-11-25，线程粒度 2026-12-02）：同一线程（会话+模型）
 	// 多轮锁定同一把 key。pin（面板 Test 固定 key）不走粘性。
+	// 压缩后换 key（2026-12-10，默认关）：检测到客户端压缩/重写上下文时，
+	// 把线程迁到另一把 key 并递增任务标记代次；普通续轮仍绝不换 key。
 	thread := ""
 	if stickyOn {
 		thread = threadKey(convKey, modelID)
 	}
+	epoch := 0
 	stuckKey := ""
+	rotating := false
+	rotateBlocked := false
+	var rotateFrom string
+	var rotateOld StickyEntry
+	var prevEnt StickyEntry
+	var hasPrev bool
+	var anchorIn string
+	var msgCount int
 	if thread != "" {
 		valid := map[string]bool{}
 		for _, k := range cfg.Keys {
@@ -503,42 +507,81 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 				valid[k] = true
 			}
 		}
-		// 锁优先：迁移被迟到拒绝后回滚上锁，owner 冷却期间快速失败；owner
-		// 解冻后锁自动释放（Uncool 清理，此处再兜一次惰性清理）。
-		if owner, locked := stickyLockOwner(thread); locked {
-			if until, cooling := CooldownUntil(owner); cooling && time.Now().Before(until) {
-				return nil, rateLimited, fmt.Errorf("freepi sticky thread locked to key#%d cooling until %s; fail fast without switching key", KeyIndex(owner), until.Format(time.RFC3339))
-			}
-			stickyClearLock(thread)
-		}
-		stuckKey = stickyLookup(thread, valid)
-		if stuckKey != "" {
-			if until, cooling := CooldownUntil(stuckKey); cooling && time.Now().Before(until) {
-				// 已绑定的线程绝不换 key（2026-12-09 用户定，根因修复）：
-				// 上游按「同一会话换 Bearer」判账号共享，换 key 后即使迁移成功，
-				// 返回的也是 HTTP 200 + 拒绝正文——客户端把它当正常回答，会话
-				// 中途断掉。这里 fail-fast 成可重试 429（绑定保持，key 解冻后
-				// 同线程自动续上），宁可让客户端稍后重试，也不让轮换触发拒绝。
-				// 首轮（尚无 assistant 轮）没有可迁移的会话历史，仍允许解绑重抽。
-				if !hasAssistantTurn(params) {
+		anchorIn, msgCount = sessionProgress(params)
+		if e, ok := stickyEntry(thread, valid); ok {
+			prevEnt, hasPrev = e, true
+			epoch = e.Epoch
+			stuckKey = e.Key
+			// 同一锚点被拒过就不再换（换过去仍会被上游判共享），等锚点变化。
+			if rotateOnCompact && e.RotateRefused != anchorIn && compactedSince(e, anchorIn, msgCount) {
+				if next := PickKeyExcluding(strategy, boundRoutable, e.Key); next != "" {
+					rotateOld = e
+					beginMigration(thread, e, anchorIn, msgCount)
 					stickyUnbind(thread)
+					rotating = true
+					rotateFrom = e.Key
 					stuckKey = ""
+					epoch = e.Epoch + 1
+					log.Printf("  freepi compact rotate: thread=%q key#%d -> epoch %d (msgs %d->%d)",
+						thread, KeyIndex(e.Key), epoch, e.MsgCount, msgCount)
 				} else {
-					remaining := time.Until(until)
-					log.Printf("  freepi sticky pinned: thread=%q key#%d cooling until %s (retryable 429, no key switch)",
-						thread, KeyIndex(stuckKey), until.Format(time.RFC3339))
-					return nil, rateLimited, &HTTPError{
-						Status:      429,
-						RateLimited: true,
-						RetryAfter:  remaining,
-						Body: fmt.Sprintf("freepi session is pinned to key#%d which is cooling until %s; retry after %s (switching keys would be rejected by upstream as account sharing)",
-							KeyIndex(stuckKey), until.Format(time.RFC3339), remaining.Round(time.Second)),
+					// 没有第二把可用 key：保留旧绑定，基线不更新，下轮再试。
+					rotateBlocked = true
+				}
+			}
+		}
+		if !rotating {
+			// 锁优先：迁移被迟到拒绝后回滚上锁，owner 冷却期间快速失败；owner
+			// 解冻后锁自动释放（Uncool 清理，此处再兜一次惰性清理）。
+			if owner, locked := stickyLockOwner(thread); locked {
+				if until, cooling := CooldownUntil(owner); cooling && time.Now().Before(until) {
+					return nil, rateLimited, fmt.Errorf("freepi sticky thread locked to key#%d cooling until %s; fail fast without switching key", KeyIndex(owner), until.Format(time.RFC3339))
+				}
+				stickyClearLock(thread)
+			}
+			if stuckKey != "" {
+				if until, cooling := CooldownUntil(stuckKey); cooling && time.Now().Before(until) {
+					// 已绑定的线程绝不换 key（2026-12-09 用户定，根因修复）：
+					// 上游按「同一会话换 Bearer」判账号共享，换 key 后即使迁移成功，
+					// 返回的也是 HTTP 200 + 拒绝正文——客户端把它当正常回答，会话
+					// 中途断掉。这里 fail-fast 成可重试 429（绑定保持，key 解冻后
+					// 同线程自动续上），宁可让客户端稍后重试，也不让轮换触发拒绝。
+					// 首轮（尚无 assistant 轮）没有可迁移的会话历史，仍允许解绑重抽。
+					if !hasAssistantTurn(params) {
+						stickyUnbind(thread)
+						stuckKey = ""
+					} else {
+						remaining := time.Until(until)
+						log.Printf("  freepi sticky pinned: thread=%q key#%d cooling until %s (retryable 429, no key switch)",
+							thread, KeyIndex(stuckKey), until.Format(time.RFC3339))
+						return nil, rateLimited, &HTTPError{
+							Status:      429,
+							RateLimited: true,
+							RetryAfter:  remaining,
+							Body: fmt.Sprintf("freepi session is pinned to key#%d which is cooling until %s; retry after %s (switching keys would be rejected by upstream as account sharing)",
+								KeyIndex(stuckKey), until.Format(time.RFC3339), remaining.Round(time.Second)),
+						}
 					}
 				}
 			}
 		}
 	}
 	stickyLocked := stuckKey != ""
+	body := BuildBody(params, modelID, stream)
+	if stickyOn && convKey != "" {
+		injectTaskMarker(body, convKey, epoch)
+	}
+	bodyJSON, err := json.Marshal(body)
+	if err != nil {
+		return nil, 0, fmt.Errorf("marshal body: %w", err)
+	}
+
+	pick := func() string {
+		if rotating {
+			return PickKeyExcluding(strategy, boundRoutable, rotateFrom)
+		}
+		return PickKey(strategy, boundRoutable)
+	}
 
 	for attempt := 0; ; attempt++ {
 		var key string
@@ -548,9 +591,16 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		case pin != "":
 			key = pin
 		default:
-			key = PickKey(strategy, boundRoutable)
+			key = pick()
 		}
 		if key == "" {
+			if rotating {
+				// 换号中无号可抽：恢复旧绑定（基线一并回退），下轮再试。
+				stickyPut(thread, rotateOld)
+				clearMigration(thread)
+				log.Printf("  freepi compact rotate aborted: thread=%q restored key#%d (no alternative routable)",
+					thread, KeyIndex(rotateFrom))
+			}
 			return nil, rateLimited, fmt.Errorf("no freepi key routable: all configured keys are cooling, routing-disabled or bound-exit-blocked")
 		}
 		if key != held {
@@ -579,8 +629,21 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		if gerr == nil {
 			resp.Header.Set("X-Afree-Used-Key", key)
 			if stickyOn && thread != "" {
-				stickyBind(thread, key) // 首轮绑定 / 后续刷新 LastSeen
-				clearMigration(thread)  // 陈旧链不跨成功请求生效
+				if rotating {
+					// 换号成功：绑定新 key + 本次压缩基线；标记已按新 epoch 发出。
+					// 换代链保留给网关出口守卫：首个 200 若其实是拒绝正文，
+					// 守卫回滚并记 refused；守卫确认正常时再清（ClearRotationMark）。
+					stickyPut(thread, StickyEntry{Key: key, Anchor: anchorIn, MsgCount: msgCount, Epoch: epoch})
+				} else if rotateBlocked {
+					stickyBind(thread, key) // 无替代 key：保留旧基线，下轮继续尝试换号
+				} else {
+					ent := StickyEntry{Key: key, Anchor: anchorIn, MsgCount: msgCount, Epoch: epoch}
+					if hasPrev {
+						ent.RotateRefused = prevEnt.RotateRefused
+					}
+					stickyPut(thread, ent)
+					clearMigration(thread) // 普通续轮：陈旧链不跨成功请求生效
+				}
 			}
 			return resp, rateLimited, nil
 		}
@@ -620,7 +683,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			if stickyLocked {
 				return nil, rateLimited, apiErr // 冷却让其他会话避开，本会话不换 key
 			}
-			if next := PickKey(strategy, boundRoutable); next != "" && next != key {
+			if next := pick(); next != "" && next != key {
 				continue
 			}
 			if attempt < retries {
@@ -645,7 +708,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 				return nil, rateLimited, apiErr
 			}
 			// 换一个未冷却的 key 立即重试（不睡眠）
-			if next := PickKey(strategy, boundRoutable); next != "" && next != key {
+			if next := pick(); next != "" && next != key {
 				continue
 			}
 			if attempt < retries {
@@ -670,7 +733,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			if stickyLocked {
 				return nil, rateLimited, apiErr
 			}
-			if next := PickKey(strategy, boundRoutable); next != "" && next != key {
+			if next := pick(); next != "" && next != key {
 				continue
 			}
 			return nil, rateLimited, apiErr

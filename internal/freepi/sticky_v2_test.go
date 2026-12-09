@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -137,7 +138,7 @@ func TestInjectTaskMarkerPrefersSystemAndKeepsParams(t *testing.T) {
 		map[string]any{"role": "user", "content": "task"},
 	}}
 	body := BuildBody(params, "glm-5.3-flash", false)
-	injectTaskMarker(body, "fp:abc123")
+	injectTaskMarker(body, "fp:abc123", 0)
 	msgs := body["messages"].([]any)
 	sys := msgs[0].(map[string]any)["content"].(string)
 	if !strings.HasPrefix(sys, "[afree-task:") || !strings.Contains(sys, "system text") {
@@ -148,7 +149,7 @@ func TestInjectTaskMarkerPrefersSystemAndKeepsParams(t *testing.T) {
 	}
 	// 标记按会话键稳定派生，不同会话不同标记。
 	body2 := BuildBody(params, "glm-5.3-flash", false)
-	injectTaskMarker(body2, "fp:def456")
+	injectTaskMarker(body2, "fp:def456", 0)
 	sys2 := body2["messages"].([]any)[0].(map[string]any)["content"].(string)
 	if sys2 == sys {
 		t.Fatal("different conversation keys must get different markers")
@@ -157,7 +158,7 @@ func TestInjectTaskMarkerPrefersSystemAndKeepsParams(t *testing.T) {
 	// 无 system 时退到首条 user 前缀。
 	noSys := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
 	b3 := BuildBody(noSys, "glm-5.3-flash", false)
-	injectTaskMarker(b3, "id:s1")
+	injectTaskMarker(b3, "id:s1", 0)
 	if got := b3["messages"].([]any)[0].(map[string]any)["content"].(string); !strings.HasPrefix(got, "[afree-task:") {
 		t.Fatalf("user fallback must carry marker, got %q", got)
 	}
@@ -257,7 +258,7 @@ func TestStickyRevertExpiredChainNoop(t *testing.T) {
 	usage = &usageData{}
 	resetStickyRuntime()
 	tk := threadKey("id:expired", "m")
-	beginMigration(tk, "k1")
+	beginMigration(tk, StickyEntry{Key: "k1"}, "anchor-test", 5)
 	keyMu.Lock()
 	m := stickyMigrations[tk]
 	m.At = time.Now().Add(-2 * stickyMigrationTTL)
@@ -323,7 +324,7 @@ func TestClearStickySessions(t *testing.T) {
 	resetStickyRuntime()
 	tk := threadKey("id:clear", "m")
 	stickyBind(tk, "k1")
-	beginMigration(tk, "k1")
+	beginMigration(tk, StickyEntry{Key: "k1"}, "anchor-test", 5)
 	keyMu.Lock()
 	stickyLocks[tk] = lockMark{Owner: "k1", At: time.Now()}
 	keyMu.Unlock()
@@ -358,5 +359,216 @@ func TestIsSharingRejectionBody(t *testing.T) {
 	// 只命中一句不算拒绝（保持收窄判据，避免正文讨论误报）。
 	if IsSharingRejectionText("this conversation belongs to another freepi account") {
 		t.Fatal("single marker must not match")
+	}
+}
+
+// ============ 压缩后换 key（2026-12-10）============
+//
+// 覆盖：检测两判据边界、标记代次、Chat 换号成功、上游拒绝后回滚且同锚点
+// 不再重试、无替代 key 保留旧基线、开关默认关不换号。
+
+func TestCompactedSince(t *testing.T) {
+	prev := StickyEntry{Anchor: "a", MsgCount: 20}
+	if compactedSince(prev, "a", 21) {
+		t.Fatal("history growth must not count as compaction")
+	}
+	if !compactedSince(prev, "a", 10) {
+		t.Fatal("20 -> 10 (50%) must count as compaction")
+	}
+	if compactedSince(prev, "a", 15) {
+		t.Fatal("20 -> 15 (25%) is below the ratio threshold")
+	}
+	if !compactedSince(prev, "b", 20) {
+		t.Fatal("rewritten opening message must count even with equal count")
+	}
+	if compactedSince(StickyEntry{}, "b", 1) {
+		t.Fatal("missing baseline (legacy entry) must not count")
+	}
+	if compactedSince(StickyEntry{Anchor: "a", MsgCount: 3}, "a", 1) {
+		t.Fatal("absolute drop smaller than 4 messages must not count")
+	}
+}
+
+func TestTaskMarkerEpoch(t *testing.T) {
+	base := taskMarker("id:s", 0)
+	sum := sha256.Sum256([]byte("afree-task\x00id:s"))
+	if base != hex.EncodeToString(sum[:4]) {
+		t.Fatalf("epoch 0 must keep the legacy marker, got %q", base)
+	}
+	if taskMarker("id:s", 1) == base {
+		t.Fatal("epoch bump must change the marker")
+	}
+	if taskMarker("id:s", 1) == taskMarker("id:s", 2) {
+		t.Fatal("different epochs must yield different markers")
+	}
+}
+
+// rotFixture 构造压缩测试的配置与上游：记录每次上游调用的 key 与请求体。
+func rotFixture(t *testing.T, keys []string, rotate bool, status int, body string) (*[]string, *[]string) {
+	t.Helper()
+	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	t.Cleanup(func() {
+		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		resetStickyRuntime()
+	})
+	UsagePath = ""
+	usage = &usageData{}
+	resetStickyRuntime()
+	off := false
+	cfg = &Config{Keys: keys, MaxConcurrency: 8, WeightOptimize: &off, RotateOnCompact: &rotate}
+	var seenKeys, seenBodies []string
+	clientProvider = func(string) *http.Client {
+		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
+			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+				return stickyResp(200, "{}"), nil
+			}
+			seenKeys = append(seenKeys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			raw, _ := io.ReadAll(r.Body)
+			seenBodies = append(seenBodies, string(raw))
+			return stickyResp(status, body), nil
+		})}
+	}
+	return &seenKeys, &seenBodies
+}
+
+// rotFirst / rotCompacted：10 条历史 -> 压缩成 3 条，开场任务消息不变
+// （只测条数骤降判据；锚点变化判据由 TestCompactedSince 覆盖）。
+func rotFirst() map[string]any {
+	msgs := []any{map[string]any{"role": "user", "content": "opening task"}}
+	for i := 0; i < 9; i++ {
+		role := "user"
+		if i%2 == 0 {
+			role = "assistant"
+		}
+		msgs = append(msgs, map[string]any{"role": role, "content": "turn"})
+	}
+	return map[string]any{"messages": msgs}
+}
+
+func rotCompacted() map[string]any {
+	return map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "opening task"},
+		map[string]any{"role": "assistant", "content": "summary"},
+		map[string]any{"role": "user", "content": "continue"},
+	}}
+}
+
+func TestChatCompactRotatesKey(t *testing.T) {
+	keys, bodies := rotFixture(t, []string{"k1", "k2"}, true, 200, `{"choices":[]}`)
+	first := rotFirst()
+	anchor, n := sessionProgress(first)
+	tk := threadKey("id:rot-run", "glm-5.3-flash")
+	stickyPut(tk, StickyEntry{Key: "k1", Anchor: anchor, MsgCount: n})
+
+	ctx := WithStickySession(context.Background(), "rot-run")
+	resp, _, err := Chat(ctx, rotCompacted(), "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("compacted chat: %v", err)
+	}
+	resp.Body.Close()
+
+	if len(*keys) != 1 || (*keys)[0] != "k2" {
+		t.Fatalf("compaction must move the thread to another key, got %v", *keys)
+	}
+	if !strings.Contains((*bodies)[0], "[afree-task:"+taskMarker("id:rot-run", 1)+"]") {
+		t.Fatalf("rotated request must carry the epoch-1 marker, body=%s", (*bodies)[0])
+	}
+	e, ok := stickyEntry(tk, map[string]bool{"k1": true, "k2": true})
+	if !ok || e.Key != "k2" || e.Epoch != 1 {
+		t.Fatalf("binding must be k2/epoch 1, got %+v ok=%v", e, ok)
+	}
+	if e.MsgCount != 3 || e.Anchor == "" {
+		t.Fatalf("baseline must be the compacted history, got %+v", e)
+	}
+	if got := PickKeyExcluding("fill", nil, "k1"); got != "k2" {
+		t.Fatalf("exclusion must skip the old key, got %q", got)
+	}
+}
+
+func TestChatCompactRefusedRollsBackAndStops(t *testing.T) {
+	rejection := `{"choices":[{"message":{"content":"This conversation belongs to another Freepi account. Sharing or rotating accounts isn't allowed."}}]}`
+	keys, _ := rotFixture(t, []string{"k1", "k2"}, true, 200, rejection)
+	first := rotFirst()
+	anchor, n := sessionProgress(first)
+	tk := threadKey("id:rot-refused", "glm-5.3-flash")
+	stickyPut(tk, StickyEntry{Key: "k1", Anchor: anchor, MsgCount: n})
+
+	ctx := WithStickySession(context.Background(), "rot-refused")
+	resp, _, err := Chat(ctx, rotCompacted(), "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("rotated chat: %v", err)
+	}
+	resp.Body.Close()
+	if len(*keys) != 1 || (*keys)[0] != "k2" {
+		t.Fatalf("first compacted turn must try k2, got %v", *keys)
+	}
+
+	// 网关守卫看到拒绝正文后调用回滚（与 freepi_error.go 同一原语）。
+	if !StickyRevertOnRejection(tk) {
+		t.Fatal("rejection after rotation must roll back")
+	}
+	e, ok := stickyEntry(tk, map[string]bool{"k1": true, "k2": true})
+	if !ok || e.Key != "k1" || e.Epoch != 0 {
+		t.Fatalf("rollback must restore k1/epoch 0, got %+v ok=%v", e, ok)
+	}
+	if e.RotateRefused == "" || e.RotateRefused != e.Anchor {
+		t.Fatalf("rollback must remember the refused anchor, got %+v", e)
+	}
+
+	// 同一锚点再来一轮：不再换号，仍走 k1。
+	resp, _, err = Chat(ctx, rotCompacted(), "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("post-rollback chat: %v", err)
+	}
+	resp.Body.Close()
+	if len(*keys) != 2 || (*keys)[1] != "k1" {
+		t.Fatalf("refused anchor must not rotate again, got %v", *keys)
+	}
+}
+
+func TestChatCompactNoAlternativeKeepsBaseline(t *testing.T) {
+	keys, _ := rotFixture(t, []string{"k1"}, true, 200, `{"choices":[]}`)
+	first := rotFirst()
+	anchor, n := sessionProgress(first)
+	tk := threadKey("id:rot-solo", "glm-5.3-flash")
+	stickyPut(tk, StickyEntry{Key: "k1", Anchor: anchor, MsgCount: n})
+
+	ctx := WithStickySession(context.Background(), "rot-solo")
+	resp, _, err := Chat(ctx, rotCompacted(), "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("solo chat: %v", err)
+	}
+	resp.Body.Close()
+	if len(*keys) != 1 || (*keys)[0] != "k1" {
+		t.Fatalf("single-key pool must stay on k1, got %v", *keys)
+	}
+	e, ok := stickyEntry(tk, map[string]bool{"k1": true})
+	if !ok || e.Key != "k1" || e.Epoch != 0 {
+		t.Fatalf("binding must stay k1/epoch 0, got %+v ok=%v", e, ok)
+	}
+	if e.MsgCount != n {
+		t.Fatalf("blocked rotation must keep the old baseline for a later retry, got %d want %d", e.MsgCount, n)
+	}
+}
+
+func TestChatCompactSwitchOffNoRotation(t *testing.T) {
+	keys, _ := rotFixture(t, []string{"k1", "k2"}, false, 200, `{"choices":[]}`)
+	first := rotFirst()
+	anchor, n := sessionProgress(first)
+	tk := threadKey("id:rot-off", "glm-5.3-flash")
+	stickyPut(tk, StickyEntry{Key: "k1", Anchor: anchor, MsgCount: n})
+
+	ctx := WithStickySession(context.Background(), "rot-off")
+	resp, _, err := Chat(ctx, rotCompacted(), "glm-5.3-flash", false, "fill", nil, nil)
+	if err != nil || resp == nil {
+		t.Fatalf("switch-off chat: %v", err)
+	}
+	resp.Body.Close()
+	if len(*keys) != 1 || (*keys)[0] != "k1" {
+		t.Fatalf("switch off must never rotate, got %v", *keys)
+	}
+	e, _ := stickyEntry(tk, map[string]bool{"k1": true, "k2": true})
+	if e.Epoch != 0 {
+		t.Fatalf("epoch must stay 0 when the switch is off, got %d", e.Epoch)
 	}
 }

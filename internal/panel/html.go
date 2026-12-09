@@ -8199,6 +8199,8 @@ async function loadFreepiConfig() {
   _('freepiWeightOpt').checked = !!freepiConfig.weightOptimize;
   _('freepiWeightInterval').value = freepiConfig.weightInterval || 30;
   _('freepiStickyOpt').checked = freepiConfig.sessionSticky !== false; // 缺省 = 开
+  _('freepiRotateCompactOpt').checked = !!freepiConfig.rotateOnCompact; // 缺省 = 关
+  syncFreepiRotateSwitch(); // 粘性关时置灰（没有线程身份就无从换号）
   // 版本覆盖（2026-11-27）：输入框填覆盖值（空=未覆盖），placeholder 提示默认值
   const cv = _('freepiClientVersion');
   if (cv) {
@@ -8400,6 +8402,12 @@ async function saveFreepiRateLimit() {
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
 
+// 压缩后换号依赖会话粘性（没有线程身份就无从换号）：粘性关时置灰。
+function syncFreepiRotateSwitch() {
+  const s = _('freepiStickyOpt'), r = _('freepiRotateCompactOpt');
+  if (r) r.disabled = !(s && s.checked);
+}
+
 async function saveFreepiWeightConfig() {
   // 同一按钮保存权重优化、会话粘性与版本覆盖（都在 FreePI configuration 区）。
   const iv = parseInt(_('freepiWeightInterval').value, 10);
@@ -8411,7 +8419,8 @@ async function saveFreepiWeightConfig() {
   try {
     await api('POST', '/freepi/config/update', {
       weightOptimize: _('freepiWeightOpt').checked, weightInterval: iv,
-      sessionSticky: _('freepiStickyOpt').checked, clientVersion: cv
+      sessionSticky: _('freepiStickyOpt').checked,
+      rotateOnCompact: _('freepiRotateCompactOpt').checked, clientVersion: cv
     });
     toast(T('saved'), 'success');
     loadFreepiConfig();

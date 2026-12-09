@@ -69,6 +69,19 @@ func inFlightOf(key string) int {
 // Locked，剩余额度越多概率越高，各 key 日额度消耗趋平）；关 = 网关全局
 // 策略原语义（round_robin 游标 / random / fill）。
 func PickKey(strategy string, boundRoutable func(key string) bool) string {
+	return pickKey(strategy, boundRoutable, "")
+}
+
+// PickKeyExcluding 同 PickKey，但排除一把 key（压缩后换号的旧 key）；池内
+// 只剩被排除的那把时返回空串（换号不可能，调用方回退旧绑定，不做无谓迁移）。
+func PickKeyExcluding(strategy string, boundRoutable func(key string) bool, exclude string) string {
+	if exclude == "" {
+		return PickKey(strategy, boundRoutable)
+	}
+	return pickKey(strategy, boundRoutable, exclude)
+}
+
+func pickKey(strategy string, boundRoutable func(key string) bool, exclude string) string {
 	c := Get()
 	keys := c.Keys
 	if len(keys) == 0 {
@@ -106,7 +119,7 @@ func PickKey(strategy string, boundRoutable func(key string) bool) string {
 		var out []string
 		for i := 0; i < len(keys); i++ {
 			k := keys[(start+i)%len(keys)]
-			if blocked[k] || routingOff[k] {
+			if k == exclude || blocked[k] || routingOff[k] {
 				continue
 			}
 			if !ignoreCooling {

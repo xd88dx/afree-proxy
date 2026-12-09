@@ -144,6 +144,7 @@ func handleFreepiConfig(w http.ResponseWriter, r *http.Request) {
 		"weightOptimize":         c.WeightOptimizeEnabled(),
 		"weightInterval":         c.WeightInterval(),
 		"sessionSticky":          c.StickyEnabled(),
+		"rotateOnCompact":        c.RotateOnCompactEnabled(),
 		"clientVersion":          c.ClientVersion,
 		"clientVersionEffective": c.EffectiveClientVersion(),
 		"clientVersionDefault":   freepi.ClientVersion,
@@ -173,6 +174,8 @@ func handleFreepiConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		WeightInterval *int  `json:"weightInterval"`
 		// 会话粘性（2026-11-25）：nil = 未提交。
 		SessionSticky *bool `json:"sessionSticky"`
+		// 压缩后换 key（2026-12-10）：nil = 未提交。
+		RotateOnCompact *bool `json:"rotateOnCompact"`
 		// 路由白名单（2026-11-24）：nil = 未提交；非 nil = 整表替换（空表 =
 		// 全部路由）。指针区分语义与面板"即点即存"一致。
 		RoutedModels *[]string `json:"routedModels"`
@@ -198,7 +201,7 @@ func handleFreepiConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.MaxConcurrency != nil || patch.Retries != nil ||
 		patch.WeightOptimize != nil || patch.WeightInterval != nil ||
-		patch.SessionSticky != nil || patch.RoutedModels != nil ||
+		patch.SessionSticky != nil || patch.RotateOnCompact != nil || patch.RoutedModels != nil ||
 		patch.ClientVersion != nil {
 		freepiSetNext(func(next *freepi.Config) {
 			if patch.MaxConcurrency != nil && *patch.MaxConcurrency > 0 {
@@ -216,6 +219,9 @@ func handleFreepiConfigUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if patch.SessionSticky != nil {
 				next.SessionSticky = patch.SessionSticky
+			}
+			if patch.RotateOnCompact != nil {
+				next.RotateOnCompact = patch.RotateOnCompact
 			}
 			// 白名单整表替换（trim/去重在 normalize），空表 = 全部路由
 			if patch.RoutedModels != nil {

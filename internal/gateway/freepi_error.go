@@ -50,14 +50,16 @@ func guardFreepiRejectionChat(ctx context.Context, chat map[string]any, params m
 		return ""
 	}
 	msg, _ := getNested(chat, "choices", 0, "message").(map[string]any)
-	if msg == nil {
-		return ""
+	text := ""
+	if msg != nil {
+		text, _ = msg["content"].(string)
 	}
-	text, _ := msg["content"].(string)
 	if isFreepiAccountSharingRejection(text) {
 		revertFreepiSticky(ctx, params)
 		return "上游 freepi 拒绝：账号共享/轮转（conversation belongs to another free-pi account）"
 	}
+	// 正常 200：清掉压缩换号的换代链（无链时 no-op）。
+	freepi.ClearRotationMark(freepi.StickyThreadKey(ctx, params))
 	return ""
 }
 
@@ -101,5 +103,7 @@ func guardFreepiRejectionSSE(ctx context.Context, lines []string, params map[str
 		revertFreepiSticky(ctx, params)
 		return "上游 freepi 拒绝：账号共享/轮转（conversation belongs to another free-pi account）"
 	}
+	// 正常 200：清掉压缩换号的换代链（无链时 no-op）。
+	freepi.ClearRotationMark(freepi.StickyThreadKey(ctx, params))
 	return ""
 }

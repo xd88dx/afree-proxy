@@ -109,6 +109,30 @@ func TestAccountTableRendererUnified(t *testing.T) {
 
 }
 
+// 压缩后换 key 的开关必须三段齐备：面板控件、加载回填、保存提交。
+// 只加控件不接线 = 撒谎的开关（AGENTS §8 死配置判据）。
+func TestFreepiRotateCompactSwitchWired(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "freepi", "panel_tab.html"))
+	if err != nil {
+		t.Fatalf("read freepi panel_tab.html: %v", err)
+	}
+	if !strings.Contains(string(body), `id="freepiRotateCompactOpt"`) {
+		t.Fatal("freepi panel_tab.html must ship the rotate-on-compact checkbox")
+	}
+	js := strings.Join(panelScriptBlocks(t), "\n")
+	if !strings.Contains(js, "freepiConfig.rotateOnCompact") {
+		t.Fatal("panel must load rotateOnCompact into the checkbox")
+	}
+	if !strings.Contains(js, "rotateOnCompact: _('freepiRotateCompactOpt').checked") {
+		t.Fatal("panel must submit the rotate-on-compact switch")
+	}
+	// 粘性关时该开关无从生效：置灰逻辑必须存在，避免撒谎的控件。
+	if !strings.Contains(js, "function syncFreepiRotateSwitch(") ||
+		!strings.Contains(string(body), `onchange="syncFreepiRotateSwitch()"`) {
+		t.Fatal("rotate-on-compact must be disabled while session sticky is off")
+	}
+}
+
 // 三张 key 表（zen/other/freepi）的批量路由/清代理/保存必须共用一份实现：
 // 此前各写一份（相似度 0.87~0.94），改一处漏两处。这里断言共享实现存在、
 // 且三个平台入口只是薄壳。

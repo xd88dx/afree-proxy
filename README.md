@@ -54,10 +54,10 @@ FreePI 上游按**线程**（会话标识, 模型）执法「账号共享/轮转
 - 会话标识次序：`x-freepi-session` 头（经 newapi 透传已验证）> body `session_id` > `conversation_id` > `user` > **开场任务消息指纹**（最早 assistant 之前的最后一条 user；无 assistant 取最后一条 user）。**恒定 `user` 值会把所有会话熔成一条线程**，只在按会话变化时使用。
 - 指纹取材的根因（2026-12-02 抓包实锤）：zcode 每轮请求是 157KB 跨任务逐字节相同的脚手架（system + 7 条 user），只有尾部一条任务文本不同。旧规则「首条 user」对全部 zcode 任务恒同，导致所有任务融合成一条会话、串行共用一把 key——这是「总是紧着一个凭据用」的真正根因。改为开场任务消息后：第 1 轮尾条任务文本出生即区分，第 2 轮起历史只追加、跨轮稳定；经典单 user 客户端新旧规则同值。zcode 不发会话头也自动获得任务级会话。
 - **上游前缀扰动**（R2-C）：freepi 对共享脚手架仍按前缀式会话执法，仅 afree 分键会被判账号共享。sticky 开启时在出站 system 内容最前注入 `[afree-task:<8位哈希>]`（无 system 时注入首条 user），标记由会话键稳定派生、不泄露原始内容；同一线程跨轮不变，不同任务不同。这样上游看到的是不同会话，任务级分键才真正生效。代价是 system 前缀多一行标签，属于有意的出站内容指纹变更。
-- 压缩改写历史时，afree 会话键与 freepi 归属判定都是内容派生、同生同灭，换 key 是对齐路径而非风险路径；仅 freepi 弱匹配（最近 N 轮/前缀式）时可能一次被拒，由迁移嗅探回滚兜底。
+- 压缩改写历史时，afree 会话键与 freepi 归属判定都是内容派生，但**上游对「同一会话换 Bearer」仍按账号共享执法**——所以续轮不主动换 key；只有开启「压缩后换 key」时，才在压缩边界主动迁移（见下）。
 - 分配级摊开：新线程/迁移线程选号时避让最近 10 分钟有活跃绑定的 key；线程内部紧着自己的 key 用到死。全忙时回退完整候选，不引入失败路径。会话键修复后 zcode 任务成为独立会话，本避让层对其生效——容量从「串行一把 key 的 4000/日」变为全池分摊。
-- 续轮粘住 key 冷却 ≤5 分钟快速失败（等一等可续上）；>5 分钟自动迁移换 key。首轮无所有权，任意冷却都可解绑重抽。
-- 迁移后的首个 200 仍是拒绝文案时，回滚到旧 key 并上锁；旧 key 解冻（Uncool/Test 成功）后锁自动释放。守卫层（chat/messages/responses 共 5 处）对迟到拒绝执行同一回滚。
+- 续轮粘住的 key 冷却时**不换 key**（2026-12-09）：保持绑定并回可重试 429（Retry-After=剩余冷却），key 解冻后同一线程自动续上；首轮无所有权，任意冷却都可解绑重抽。面板另有独立开关 **Rotate key after context compaction**（默认关）：检测到客户端压缩/重写上下文（消息条数骤降 ≥4 条且 ≤70%，或开场任务消息变化）时，把线程迁到另一把 key 并递增 `[afree-task:…]` 标记代次，让上游按新任务归属执法；换号后仍被拒则回滚旧 key，并在该锚点上不再重试。一个账号日额度（4000 credits）不够长会话用时，压缩是唯一被上游认可的可换号边界。
+- 换号后的首个 200 仍是拒绝文案时，回滚到旧 key 并上锁；旧 key 解冻（Uncool/Test 成功）后锁自动释放。守卫层（chat/messages/responses 共 5 处）对迟到拒绝执行同一回滚。
 - 面板 FreePI 页新增「活跃会话」列与「清空会话绑定」按钮（`POST /admin/api/freepi/sticky/clear`），用于清掉 probe/指纹撞车污染条目；迁移链与线程锁是运行态，不落盘。
 - **升级注意**：会话键语义换代，`loadUsage` 首次加载会清空全部旧粘性绑定（版本号 `stickyKeyVersion=2`）。生产升级后仍须在面板再清空一次——清除运行期重建的 `fp:77c2` 等超绑定；清空会使进行中会话换 key，建议低峰执行。
 - **风险与校准**：zcode 若升级改请求结构，任务文本位置变化会让会话键漂移、任务重新融合；症状是面板「活跃会话」列重新出现多任务共享 key。校准手段：本机回显代理（监听 127.0.0.1、转发本服务、body 落盘 diff）抓一次请求即可重定位取材字段；极端情况可回退旧「首条 user」规则恢复串行行为。
@@ -191,7 +191,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `other-config.json`                                                                                      | 其余各子平台账号/key 池、启用状态、代理绑定、平台专属开关                                                               |
 | `trae-config.json` / `xhx-config.json` / `loomy-config.json`（顶层，命名口径 cline/zen/freepi/wkbd/trae/xhx/loomy）                | misakano 三平台 afree 增量（平台意志文件）：走池开关、反代路由开关表（2026-12-02 L1 迁顶层，启动时自动搬旧子目录文件） |
 | `wkbd-config.json`                                                                                       | WorkBuddy afree 增量：出口绑定、账号意志（反代开关/账号总开关/昵称锁）、权重优化定时任务、走池开关                      |
-| `freepi-config.json`                                                                                    | FreePI key 池与配置：模型路由白名单 routedModels、权重优化开关/间隔、会话粘性、并发/重试（2026-11-20 接入） |
+| `freepi-config.json`                                                                                    | FreePI key 池与配置：模型路由白名单 routedModels、权重优化开关/间隔、会话粘性、压缩后换 key、并发/重试（2026-11-20 接入） |
 | `traework/config.json` + `auths/`、`xhxwork/config.json` + `auths/`、`loomy/config.json` + `auths/`（各平台子目录） / `workbuddy/config.json` + `workbuddy/auths/` + `workbuddy/model_limits.json` | vendor 子系统自管：misakano 三平台引擎配置与凭据（JWT 自动轮换）、WorkBuddy 部署配置与授权凭据（纯凭据）、模型限流映射策略（预算/命中动作/降级链）     |
 
 | 状态态（`*-state.json`，随请求/后台任务高频变化——外部监测配置变更时忽略这批文件）                        | 内容                                                                                                                    |

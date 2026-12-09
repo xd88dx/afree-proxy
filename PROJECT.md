@@ -589,3 +589,40 @@ slowNotice` 三态——主实例有 `/me` 快照即明确表态（true/false）
 入口原本只有单 key Test）。验证：`TestQuotaSyncFreePISlowTier`（导出字段 + 设置/清除/
 缺省保留三态）。README 同步补「数据链」段：额度由主实例维护任务更新、quota sync 只搬运；
 WB 的 `account_share` 权重由各实例本地计算、不随同步下发（偏差可接受，2026-12-09 用户确认）。
+
+## 16. 2026-12-10 FreePI 压缩后换 key（面板开关，默认关）
+
+**需求（用户定）**：FreePI 单账号日额度 4000 credits 不够长会话用；客户端压缩上下文后
+上游本就把它视为新会话（用户实测），希望此时把线程迁到另一把 key，跨账号摊额度。
+默认关，普通续轮仍保持「绝不换 key」（2026-12-09 定）。
+
+**实现**：
+- 配置 `freepi-config.json` 新增 `rotateOnCompact`（nil/缺省 = 关），面板 FreePI 配置区
+  复选框「压缩上下文后更换凭据」；`RotateOnCompactEnabled()` 访问器。粘性关闭时该框
+  置灰（没有线程身份就无从换号，避免撒谎的控件）。
+- 压缩判据（`sticky.go` `compactedSince`）：同一显式会话 ID 下，消息条数比上次绑定少
+  ≥4 条且 ≤70%，或开场任务消息指纹变化。旧条目无基线时不判（升级不误迁移）。
+- 换号流程（`client.go` Chat）：检出压缩 → `beginMigration` 记旧绑定 → 解绑 →
+  `PickKeyExcluding(旧 key)` → `Epoch+1`（`[afree-task:hash(convKey,epoch)]` 标记随之
+  变化）。**换 key 与换标记必须成对**，否则上游仍按旧任务判共享。
+- 兜底：换号后首个 200 若仍是拒绝正文，网关守卫（5 处出口）调 `StickyRevertOnRejection`
+  回滚旧绑定（恢复旧 Epoch）并把该锚点记入 `StickyEntry.RotateRefused`；同锚点不再重试
+  （该字段随 state 落盘，重启仍生效）。守卫确认非拒绝时调 `ClearRotationMark` 清链。
+- 无第二把可用 key：保留旧绑定与旧基线（下轮再试），不产生半迁移状态。
+
+**判据/风险**：只在压缩边界换号；普通续轮、冷却等待路径不变。压缩后换号会使上游
+prompt 缓存清零（历史重新计费），换来跨账号摊额度——用户已知悉并接受。
+
+**验证**：`go build ./...`、`go vet ./...` 绿；`go test ./... -count=1` 全绿（新增
+`TestCompactedSince` / `TestTaskMarkerEpoch` / `TestChatCompactRotatesKey` /
+`TestChatCompactRefusedRollsBackAndStops` / `TestChatCompactNoAlternativeKeepsBaseline` /
+`TestChatCompactSwitchOffNoRotation` / 面板接线断言 `TestFreepiRotateCompactSwitchWired`）；
+三审计脚本 0 缺口。
+
+**端到端验证（2026-12-10 本机测试容器 test-20261210-0341）**：`x-freepi-session=
+afree-rot-test-…` 发 10 条消息（线程绑定 key#1）→ 面板 API 开 `rotateOnCompact` →
+同一会话缩到 4 条再发。结果：日志 `freepi compact rotate: ... key#1 -> epoch 1
+(msgs 10->4)`；`freepi-state.json` 该线程绑定落到 key#8（排除旧 key 生效）、
+`epoch=1`、`msgCount=4`、`anchor` 已写、`rotateRefused` 空；无拒绝/回滚日志。
+测后开关已关回 false。注意 `X-Afree-Used-Key` 是网关刻意剥除的内部头
+（`gateway/proxy.go` `takeUsedKey`），端到端判据看日志与 state 绑定，不看响应头。

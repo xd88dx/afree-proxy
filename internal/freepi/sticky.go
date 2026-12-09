@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,8 +40,17 @@ import (
 //     会话中途断掉。这里保持绑定并返回可重试 429（Retry-After=剩余冷却），
 //     key 解冻后同一线程自动续上；宁可让客户端稍后重试，也不让轮换触发拒绝。
 //
-// 迁移链与锁是旧版（≤2026-12-08）的运行态机制：现在不再发起迁移，但保留
-// 回滚原语供网关守卫处理历史迟到拒绝（无迁移链时 no-op）。不落盘；重启清空。
+// 唯一例外：**压缩后换 key**（2026-12-10 用户定，面板开关 rotateOnCompact，
+// 默认关）。客户端压缩上下文会重写历史，上游按内容归属判定天然把它算作新
+// 会话；此时把线程迁到另一把 key 并递增任务标记代次（Epoch），让上游看到
+// 一致的「新任务」——一个账号的日额度（4000 credits）不够长会话用，压缩是
+// 唯一被上游认可的可换号边界。标记换代与换 key 必须成对，否则上游仍按旧
+// 任务归属判共享。
+//
+// 迁移链与锁：旧版（≤2026-12-08）冷却迁移的原语保留，现在只服务压缩换号：
+// 换号后的首个 200 若仍是拒绝文案，回滚旧 key 并把该锚点记为「拒绝换号」，
+// 同一锚点不再重试。迁移链/锁是内存态（重启清空）；「拒绝换号」记在
+// StickyEntry 里随 state 落盘，重启后同一锚点仍不会再试。
 //
 // 映射落盘在 freepi-state.json 的 stickySessions 段，与 Cool/KeyTokens 同域
 // （keyMu 保护），重启沿用。条数上限 500 LRU（按 LastSeen 最旧淘汰）。
@@ -63,16 +73,28 @@ const (
 
 // StickyEntry 一条会话映射（落盘形态）。Key 为 key 明文，与 Cool/KeyTokens
 // 同口径（明文存 state；面板展示另走掩码）。
+//
+// 后三字段（2026-12-10）只服务「压缩后换 key」：Anchor=开场任务消息指纹，
+// MsgCount=上次绑定时的消息条数，Epoch=任务标记代次。都是追加字段，旧条目
+// 读出零值 = 尚未记录基线，不触发压缩判定、标记沿用旧形态（Epoch 0）。
 type StickyEntry struct {
 	Key      string    `json:"key"`
 	LastSeen time.Time `json:"lastSeen"`
+	Anchor   string    `json:"anchor,omitempty"`
+	MsgCount int       `json:"msgCount,omitempty"`
+	Epoch    int       `json:"epoch,omitempty"`
+	// RotateRefused 上次尝试换号却被上游判共享的锚点：同一锚点不再重试。
+	RotateRefused string `json:"rotateRefused,omitempty"`
 }
 
-// migrationMark 迁移链（内存态，不落盘）：解绑前记下旧 key，迁移后的首个
-// 200 若仍是拒绝文案，则回滚到旧 key 并上锁。
+// migrationMark 换号链（内存态，不落盘）：解绑前记下旧绑定与本次请求的
+// 压缩后基线，换号后的首个 200 若仍是拒绝文案，则回滚到旧 key 并上锁。
 type migrationMark struct {
-	OldKey string
-	At     time.Time
+	OldKey   string
+	OldEpoch int
+	Anchor   string
+	MsgCount int
+	At       time.Time
 }
 
 // lockMark 锁 owner + 建锁时刻：错误路径不清锁，靠容量上限 + TTL 兜底
@@ -139,9 +161,16 @@ func threadKey(convKey, modelID string) string {
 	return convKey + "\x00" + modelID
 }
 
-// taskMarker 由会话键派生 8 位短标记：稳定、不可逆，不泄露原始会话 ID/内容。
-func taskMarker(convKey string) string {
-	sum := sha256.Sum256([]byte("afree-task\x00" + convKey))
+// taskMarker 由会话键 + 代次派生 8 位短标记：稳定、不可逆，不泄露原始会话
+// ID/内容。epoch=0 与旧形态逐字一致（存量会话不因升级被换标记）；压缩换号
+// 时 epoch 递增，标记随之变化——换 key 与换标记必须成对，否则上游仍按旧任务
+// 归属判账号共享。
+func taskMarker(convKey string, epoch int) string {
+	seed := "afree-task\x00" + convKey
+	if epoch > 0 {
+		seed += "\x00" + strconv.Itoa(epoch)
+	}
+	sum := sha256.Sum256([]byte(seed))
 	return hex.EncodeToString(sum[:4])
 }
 
@@ -149,7 +178,7 @@ func taskMarker(convKey string) string {
 // 把共享脚手架的不同任务视为不同会话（2026-12-02 R2-C 实证：system 前缀
 // 变化即可解除前缀式归属匹配）。没有 system 时退到首条 user 前缀。只改
 // body 的浅拷贝与目标消息的副本，绝不就地修改调用方 params。
-func injectTaskMarker(body map[string]any, convKey string) {
+func injectTaskMarker(body map[string]any, convKey string, epoch int) {
 	if body == nil || convKey == "" {
 		return
 	}
@@ -157,7 +186,7 @@ func injectTaskMarker(body map[string]any, convKey string) {
 	if !ok || len(msgs) == 0 {
 		return
 	}
-	marker := "[afree-task:" + taskMarker(convKey) + "]"
+	marker := "[afree-task:" + taskMarker(convKey, epoch) + "]"
 	cp := append([]any(nil), msgs...)
 	// 优先 system/developer，其次首条 user。
 	for _, want := range []string{"system", "developer"} {
@@ -263,6 +292,17 @@ func ConversationKey(ctx context.Context, params map[string]any, apiKey string) 
 	if id := strField(params, "user"); id != "" {
 		return "id:" + id
 	}
+	content, ok := openingMessage(params)
+	if !ok {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(apiKey + "\x00" + content))
+	return "fp:" + hex.EncodeToString(sum[:16])
+}
+
+// openingMessage 取开场任务消息正文（最早 assistant 之前的最后一条 user；
+// 无 assistant 取最后一条 user）。多模态 content 按 JSON 序列化（顺序稳定）。
+func openingMessage(params map[string]any) (string, bool) {
 	msgs, _ := params["messages"].([]any)
 	// 最早 assistant 的下标：只在其之前找 user；没有 assistant 则扫全量。
 	end := len(msgs)
@@ -272,8 +312,6 @@ func ConversationKey(ctx context.Context, params map[string]any, apiKey string) 
 			break
 		}
 	}
-	var content string
-	found := false
 	for i := end - 1; i >= 0; i-- {
 		mm, ok := msgs[i].(map[string]any)
 		if !ok || mm["role"] != "user" {
@@ -281,56 +319,98 @@ func ConversationKey(ctx context.Context, params map[string]any, apiKey string) 
 		}
 		switch c := mm["content"].(type) {
 		case string:
-			content = c
+			return c, true
 		default:
 			b, _ := json.Marshal(c)
-			content = string(b)
+			return string(b), true
 		}
-		found = true
-		break
 	}
-	if !found {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(apiKey + "\x00" + content))
-	return "fp:" + hex.EncodeToString(sum[:16])
+	return "", false
 }
 
-// stickyLookup 查映射：key 仍在池内 → 返回 key，并刷新 LastSeen 写回
-// （值拷贝必须写回，否则刷新无效；LastSeen 供 LRU 淘汰排序与 busy 判定）。
-// 已失效的条目（key 不在池内）顺手删除。不再按空闲时长淘汰。
-// 自持 keyMu——调用方不要持锁。
-func stickyLookup(thread string, keys map[string]bool) string {
+// sessionProgress 取本次请求的压缩基线：开场消息指纹（本地短哈希）+ 消息
+// 条数。指纹为空（没有可用 user 条）时返回空锚点，调用方不做压缩判定。
+func sessionProgress(params map[string]any) (anchor string, msgCount int) {
+	msgs, _ := params["messages"].([]any)
+	msgCount = len(msgs)
+	content, ok := openingMessage(params)
+	if !ok {
+		return "", msgCount
+	}
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:16]), msgCount
+}
+
+// compactedSince 判断客户端是否压缩/重写了上下文：条数骤降（少 ≥4 条且
+// ≤70%）或开场任务消息变化。两种形态分别对应「摘要替换历史」与「摘要插入
+// 到开头」。prev 无基线（旧条目/首次绑定）时不判，避免升级即误迁移。
+func compactedSince(prev StickyEntry, anchor string, msgCount int) bool {
+	if prev.MsgCount <= 0 {
+		return false
+	}
+	if msgCount >= 0 && prev.MsgCount-msgCount >= 4 && msgCount*100 <= prev.MsgCount*70 {
+		return true
+	}
+	return prev.Anchor != "" && anchor != "" && prev.Anchor != anchor
+}
+
+// stickyEntry 读一条映射并刷新 LastSeen（值拷贝必须写回）。key 已不在池内
+// 时顺手删除并返回 false。自持 keyMu——调用方不要持锁。
+func stickyEntry(thread string, keys map[string]bool) (StickyEntry, bool) {
 	if thread == "" {
-		return ""
+		return StickyEntry{}, false
 	}
 	keyMu.Lock()
 	defer keyMu.Unlock()
 	e, ok := usage.StickySessions[thread]
 	if !ok {
-		return ""
+		return StickyEntry{}, false
 	}
 	if !keys[e.Key] {
 		delete(usage.StickySessions, thread)
-		return ""
+		return StickyEntry{}, false
 	}
 	e.LastSeen = time.Now()
 	usage.StickySessions[thread] = e
+	return e, true
+}
+
+// stickyLookup 查映射：key 仍在池内 → 返回 key（并刷新 LastSeen）。
+// 现仅测试使用——Chat 走 stickyEntry 取完整条目（含压缩基线字段）。
+func stickyLookup(thread string, keys map[string]bool) string {
+	e, ok := stickyEntry(thread, keys)
+	if !ok {
+		return ""
+	}
 	return e.Key
 }
 
-// stickyBind 写映射并刷新 LastSeen；超出上限按 LastSeen 最旧淘汰（LRU）。
-// 自持 keyMu——调用方不要持锁。无论是否触发淘汰都标记落盘（修复绑定
-// 滞后几个刷盘周期的问题，2026-12-02 实证）。
+// stickyBind 写映射并刷新 LastSeen，保留既有压缩基线（Anchor/MsgCount/
+// Epoch/refused）。自持 keyMu——调用方不要持锁。
 func stickyBind(thread, key string) {
 	if thread == "" || key == "" {
 		return
 	}
 	keyMu.Lock()
+	e := usage.StickySessions[thread]
+	e.Key = key
+	keyMu.Unlock()
+	stickyPut(thread, e)
+}
+
+// stickyPut 整体写入一条映射（LastSeen 由本函数刷新）；超出上限按 LastSeen
+// 最旧淘汰（LRU）。自持 keyMu——调用方不要持锁。无论是否触发淘汰都标记落盘
+// （修复绑定滞后几个刷盘周期的问题，2026-12-02 实证）。
+func stickyPut(thread string, e StickyEntry) {
+	if thread == "" || e.Key == "" {
+		return
+	}
+	e.LastSeen = time.Now()
+	keyMu.Lock()
 	if usage.StickySessions == nil {
 		usage.StickySessions = map[string]StickyEntry{}
 	}
-	usage.StickySessions[thread] = StickyEntry{Key: key, LastSeen: time.Now()}
+	usage.StickySessions[thread] = e
 	if len(usage.StickySessions) > stickyMaxEntries {
 		// LRU：按 LastSeen 升序淘汰最旧的若干条。
 		type kv struct {
@@ -338,8 +418,8 @@ func stickyBind(thread, key string) {
 			t time.Time
 		}
 		list := make([]kv, 0, len(usage.StickySessions))
-		for k, e := range usage.StickySessions {
-			list = append(list, kv{k, e.LastSeen})
+		for k, ent := range usage.StickySessions {
+			list = append(list, kv{k, ent.LastSeen})
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].t.Before(list[j].t) })
 		for _, item := range list[:len(list)-stickyMaxEntries] {
@@ -510,18 +590,21 @@ func stickyClearLock(thread string) {
 	keyMu.Unlock()
 }
 
-// beginMigration 记录迁移链（解绑前调用）：迁移后的首个 200 若仍被拒，
-// StickyRevertOnRejection 据此回滚到旧 key。同时清掉旧锁（线程正在离开
-// 旧 key，锁不再成立）。
-func beginMigration(thread, oldKey string) {
-	if thread == "" || oldKey == "" {
+// beginMigration 记录换号链（解绑前调用）：迁移后的首个 200 若仍被拒，
+// StickyRevertOnRejection 据此回滚到旧绑定。old 是换号前的完整条目（回滚要
+// 恢复旧 Epoch，否则旧 key 会看到换过的任务标记）；anchor/msgCount 是本次
+// 压缩后的基线，回滚后写回并记为该锚点已拒绝换号。同时清掉旧锁。
+func beginMigration(thread string, old StickyEntry, anchor string, msgCount int) {
+	if thread == "" || old.Key == "" {
 		return
 	}
 	keyMu.Lock()
 	if stickyMigrations == nil {
 		stickyMigrations = map[string]migrationMark{}
 	}
-	stickyMigrations[thread] = migrationMark{OldKey: oldKey, At: time.Now()}
+	stickyMigrations[thread] = migrationMark{
+		OldKey: old.Key, OldEpoch: old.Epoch, Anchor: anchor, MsgCount: msgCount, At: time.Now(),
+	}
 	delete(stickyLocks, thread)
 	stickySweepLocked()
 	keyMu.Unlock()
@@ -535,6 +618,12 @@ func clearMigration(thread string) {
 	keyMu.Lock()
 	delete(stickyMigrations, thread)
 	keyMu.Unlock()
+}
+
+// ClearRotationMark 网关出口守卫确认本轮 200 不是拒绝正文时调用：清掉压缩
+// 换号的换代链（否则陈旧链会在后续任意一次拒绝时误回滚）。无链时 no-op。
+func ClearRotationMark(thread string) {
+	clearMigration(thread)
 }
 
 // StickyRevertOnRejection 迁移后的 200 仍是拒绝文案时调用：链新鲜则把绑定
@@ -558,7 +647,11 @@ func StickyRevertOnRejection(thread string) bool {
 	if usage.StickySessions == nil {
 		usage.StickySessions = map[string]StickyEntry{}
 	}
-	usage.StickySessions[thread] = StickyEntry{Key: m.OldKey, LastSeen: time.Now()}
+	usage.StickySessions[thread] = StickyEntry{
+		Key: m.OldKey, LastSeen: time.Now(),
+		Anchor: m.Anchor, MsgCount: m.MsgCount, Epoch: m.OldEpoch,
+		RotateRefused: m.Anchor,
+	}
 	stickyLocks[thread] = lockMark{Owner: m.OldKey, At: time.Now()}
 	stickySweepLocked()
 	keyMu.Unlock()

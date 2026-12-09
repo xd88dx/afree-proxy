@@ -66,6 +66,11 @@ type Config struct {
 	// 会话标识优先取请求显式 ID（x-freepi-session / session_id），回退首条
 	// user 消息指纹。粘住的 key 不可用时快速失败，绝不换 key 重试。
 	SessionSticky *bool `json:"sessionSticky,omitempty"`
+	// RotateOnCompact 压缩后换 key（2026-12-10 用户定）：检测到客户端压缩/
+	// 重写上下文（消息条数骤降或开场任务消息变化）时，把该线程迁到另一把
+	// key，并递增任务标记代次让上游把它视为新会话。nil/缺省 = 关——默认
+	// 保持「续轮绝不换 key」；开启后只在压缩边界换号，普通续轮不受影响。
+	RotateOnCompact *bool `json:"rotateOnCompact,omitempty"`
 	// Models 模型目录状态（/client-version 拉取结果整体替换；静态兜底表在
 	// models.go）。目录本身始终是上游真值全量展示；对外路由由 RoutedModels
 	// 白名单门控（2026-11-24 用户定，取代此前"全量暴露"口径）。
@@ -364,6 +369,11 @@ func (c *Config) WeightInterval() int {
 // StickyEnabled 会话粘性开关（nil/缺省 = 启用——默认开，2026-11-25 用户定）。
 func (c *Config) StickyEnabled() bool {
 	return c.SessionSticky == nil || *c.SessionSticky
+}
+
+// RotateOnCompactEnabled 压缩后换 key 开关（nil/缺省 = 关，2026-12-10 用户定）。
+func (c *Config) RotateOnCompactEnabled() bool {
+	return c.RotateOnCompact != nil && *c.RotateOnCompact
 }
 
 // EffectiveClientVersion x-client-version 头的生效值：面板覆盖值与包级默认
