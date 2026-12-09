@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-08T19:16:57Z",
+  "updated_at": "2026-12-09T06:27:30Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -71,9 +71,9 @@
     },
     ".github/workflows/docker-publish.yml": {
       "role": "index",
-      "sha256": "e8db7c8a550bd7c0707957fb5ddec75387fe102edd4fa9c268d30af636d8b1e4",
-      "size": 4354,
-      "normalized_sha256": "e8db7c8a550bd7c0707957fb5ddec75387fe102edd4fa9c268d30af636d8b1e4"
+      "sha256": "49ad28b0e8f212c8c3575903c6a7c9e41bf00d7f27666782313e8fe73151fe1e",
+      "size": 4789,
+      "normalized_sha256": "49ad28b0e8f212c8c3575903c6a7c9e41bf00d7f27666782313e8fe73151fe1e"
     },
     ".gitignore": {
       "role": "index",
@@ -107,15 +107,15 @@
     },
     "PROJECT.md": {
       "role": "index",
-      "sha256": "102355779fe28ae201cadca1e8982ee9fc258e060ac978bec18e994defffb999",
-      "size": 85375,
-      "normalized_sha256": "102355779fe28ae201cadca1e8982ee9fc258e060ac978bec18e994defffb999"
+      "sha256": "068299cc50b02c81b17d1319903084287d4aaecce640d2057104b8ed7ff73eb6",
+      "size": 87222,
+      "normalized_sha256": "068299cc50b02c81b17d1319903084287d4aaecce640d2057104b8ed7ff73eb6"
     },
     "README.md": {
       "role": "index",
-      "sha256": "42eb71c8ee93a037fc97194f0ad007a8d635094baa2a04236428e1fb40784f9c",
-      "size": 54984,
-      "normalized_sha256": "42eb71c8ee93a037fc97194f0ad007a8d635094baa2a04236428e1fb40784f9c"
+      "sha256": "41e7650ac1f274a4ee282fa8c1efd2a86207057e21881a31f2f81bb1c51613a5",
+      "size": 55066,
+      "normalized_sha256": "41e7650ac1f274a4ee282fa8c1efd2a86207057e21881a31f2f81bb1c51613a5"
     },
     "TODO.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "f4590905e62164df1225b6d6eb68990099565321377d42469903e6a63d9c1ef9",
-      "size": 394300,
-      "normalized_sha256": "f4590905e62164df1225b6d6eb68990099565321377d42469903e6a63d9c1ef9"
+      "sha256": "83a40b3cf31f96bd13e5fa284fa8b4e2aa01469ebc2f9c77581335b7146fdc69",
+      "size": 395084,
+      "normalized_sha256": "83a40b3cf31f96bd13e5fa284fa8b4e2aa01469ebc2f9c77581335b7146fdc69"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -633,10 +633,10 @@
     },
     "internal/app/freepi.go": {
       "role": "index",
-      "sha256": "90edd7f179cadd30415ae1473f4f7cadc17582b15dc6ec54f9163d79863ff272",
-      "size": 27757,
-      "normalized_sha256": "90edd7f179cadd30415ae1473f4f7cadc17582b15dc6ec54f9163d79863ff272",
-      "format_sha256": "90edd7f179cadd30415ae1473f4f7cadc17582b15dc6ec54f9163d79863ff272",
+      "sha256": "d0a974edd909eb940e7581dac1cad5215c6c5244883b9ab24e08f7a7cb08c51b",
+      "size": 28947,
+      "normalized_sha256": "d0a974edd909eb940e7581dac1cad5215c6c5244883b9ab24e08f7a7cb08c51b",
+      "format_sha256": "d0a974edd909eb940e7581dac1cad5215c6c5244883b9ab24e08f7a7cb08c51b",
       "format_kind": "gofmt"
     },
     "internal/app/gateway_bridge.go": {
@@ -1945,18 +1945,18 @@
     },
     "internal/freepi/client.go": {
       "role": "index",
-      "sha256": "bb0756eacfd14bdc1583e499f38be26dcf222c9760a3bebf3a77fcc0b2f8266f",
-      "size": 25177,
-      "normalized_sha256": "bb0756eacfd14bdc1583e499f38be26dcf222c9760a3bebf3a77fcc0b2f8266f",
-      "format_sha256": "bb0756eacfd14bdc1583e499f38be26dcf222c9760a3bebf3a77fcc0b2f8266f",
+      "sha256": "bff4b1ad4f6b9211b70134e30a0a20f54576610caa4ed1a8dd70fb47ae7867eb",
+      "size": 26066,
+      "normalized_sha256": "bff4b1ad4f6b9211b70134e30a0a20f54576610caa4ed1a8dd70fb47ae7867eb",
+      "format_sha256": "bff4b1ad4f6b9211b70134e30a0a20f54576610caa4ed1a8dd70fb47ae7867eb",
       "format_kind": "gofmt"
     },
     "internal/freepi/config.go": {
       "role": "index",
-      "sha256": "7f474962553574a87fddf4999119d4ce17fbb08a6a3e77d5f64eb40dae2001dd",
-      "size": 21067,
-      "normalized_sha256": "7f474962553574a87fddf4999119d4ce17fbb08a6a3e77d5f64eb40dae2001dd",
-      "format_sha256": "7f474962553574a87fddf4999119d4ce17fbb08a6a3e77d5f64eb40dae2001dd",
+      "sha256": "ff99c917cd21afd26313af35f9d297449aa2335531e9624ebea6c1ea3f6ccd1e",
+      "size": 21582,
+      "normalized_sha256": "ff99c917cd21afd26313af35f9d297449aa2335531e9624ebea6c1ea3f6ccd1e",
+      "format_sha256": "ff99c917cd21afd26313af35f9d297449aa2335531e9624ebea6c1ea3f6ccd1e",
       "format_kind": "gofmt"
     },
     "internal/freepi/device.go": {
@@ -2021,10 +2021,10 @@
     },
     "internal/freepi/pool.go": {
       "role": "index",
-      "sha256": "e6c542a384fa2f30b78a558b0197be02a00172dbcc95606d551c450abf67347a",
-      "size": 10102,
-      "normalized_sha256": "e6c542a384fa2f30b78a558b0197be02a00172dbcc95606d551c450abf67347a",
-      "format_sha256": "e6c542a384fa2f30b78a558b0197be02a00172dbcc95606d551c450abf67347a",
+      "sha256": "1d33a5d1e936a3ef7935d9db95819e863113be00489eb1ec2bed314aa20370ef",
+      "size": 11910,
+      "normalized_sha256": "1d33a5d1e936a3ef7935d9db95819e863113be00489eb1ec2bed314aa20370ef",
+      "format_sha256": "1d33a5d1e936a3ef7935d9db95819e863113be00489eb1ec2bed314aa20370ef",
       "format_kind": "gofmt"
     },
     "internal/freepi/quota_sync.go": {
@@ -2049,6 +2049,14 @@
       "size": 3327,
       "normalized_sha256": "78eb92a27686ef1e2baeaf5feb4c7b66da70e4c23390e4742a9f28a5cf3f4ef2",
       "format_sha256": "78eb92a27686ef1e2baeaf5feb4c7b66da70e4c23390e4742a9f28a5cf3f4ef2",
+      "format_kind": "gofmt"
+    },
+    "internal/freepi/slow_tier_test.go": {
+      "role": "observe",
+      "sha256": "be0e9bcdc1a0106bb955570b8aadbd5dcdbf1d103adcffee41a306048c5088e4",
+      "size": 4293,
+      "normalized_sha256": "be0e9bcdc1a0106bb955570b8aadbd5dcdbf1d103adcffee41a306048c5088e4",
+      "format_sha256": "be0e9bcdc1a0106bb955570b8aadbd5dcdbf1d103adcffee41a306048c5088e4",
       "format_kind": "gofmt"
     },
     "internal/freepi/sticky.go": {
@@ -2077,10 +2085,10 @@
     },
     "internal/freepi/usage.go": {
       "role": "index",
-      "sha256": "413edbd137dae1505b680285f7b3a50c8953d8eb343d1882a47ce11ea4f625e6",
-      "size": 7536,
-      "normalized_sha256": "413edbd137dae1505b680285f7b3a50c8953d8eb343d1882a47ce11ea4f625e6",
-      "format_sha256": "413edbd137dae1505b680285f7b3a50c8953d8eb343d1882a47ce11ea4f625e6",
+      "sha256": "5b61644abc9174f0ffc3e04816cdc22aaffe47b5133d7f7879c6f2db2837fee1",
+      "size": 8258,
+      "normalized_sha256": "5b61644abc9174f0ffc3e04816cdc22aaffe47b5133d7f7879c6f2db2837fee1",
+      "format_sha256": "5b61644abc9174f0ffc3e04816cdc22aaffe47b5133d7f7879c6f2db2837fee1",
       "format_kind": "gofmt"
     },
     "internal/gateway/anthropic_thinking_test.go": {
@@ -2829,18 +2837,18 @@
     },
     "internal/panel/html.go": {
       "role": "index",
-      "sha256": "4ac684419cc70ea734183e6b51cf2a096e4d55b4d816d3ae1464d1e7508c8648",
-      "size": 474466,
-      "normalized_sha256": "4ac684419cc70ea734183e6b51cf2a096e4d55b4d816d3ae1464d1e7508c8648",
-      "format_sha256": "4ac684419cc70ea734183e6b51cf2a096e4d55b4d816d3ae1464d1e7508c8648",
+      "sha256": "13e6906e8b8dc3ca02dcc2560211919af769a3027fb118677f2ddc9bae62c12f",
+      "size": 475620,
+      "normalized_sha256": "13e6906e8b8dc3ca02dcc2560211919af769a3027fb118677f2ddc9bae62c12f",
+      "format_sha256": "13e6906e8b8dc3ca02dcc2560211919af769a3027fb118677f2ddc9bae62c12f",
       "format_kind": "gofmt"
     },
     "internal/panel/i18n.go": {
       "role": "index",
-      "sha256": "b4223727106df07fd6f69a1fe8b76f3a3e58a06424b7b954a4f8988cc3126674",
-      "size": 122616,
-      "normalized_sha256": "b4223727106df07fd6f69a1fe8b76f3a3e58a06424b7b954a4f8988cc3126674",
-      "format_sha256": "b4223727106df07fd6f69a1fe8b76f3a3e58a06424b7b954a4f8988cc3126674",
+      "sha256": "1be5e29d42f105d1a79774499a42a88641f85dcd6ebb2dd9560bf0c88aea0961",
+      "size": 122748,
+      "normalized_sha256": "1be5e29d42f105d1a79774499a42a88641f85dcd6ebb2dd9560bf0c88aea0961",
+      "format_sha256": "1be5e29d42f105d1a79774499a42a88641f85dcd6ebb2dd9560bf0c88aea0961",
       "format_kind": "gofmt"
     },
     "internal/panel/models_refresh.go": {
