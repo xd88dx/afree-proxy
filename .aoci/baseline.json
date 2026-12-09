@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-09T14:42:00Z",
+  "updated_at": "2026-12-09T14:52:17Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "b69bb1f8665e79e4fbd22deec39f728e176f2ae238b8b26601e92df3b64b93c6",
+      "sha256": "5d1bb0149c8a6881efddd06b7abba49e9cc1ee73d8d73ff9adb939b01206d6d9",
       "size": 388380,
-      "normalized_sha256": "b69bb1f8665e79e4fbd22deec39f728e176f2ae238b8b26601e92df3b64b93c6"
+      "normalized_sha256": "5d1bb0149c8a6881efddd06b7abba49e9cc1ee73d8d73ff9adb939b01206d6d9"
     },
     "aoci.meta.txt": {
       "role": "index",
