@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-09T14:52:17Z",
+  "updated_at": "2026-12-09T16:37:39Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -113,9 +113,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "f3c9b33bde036de037f723fcc504cf44b37782b3be39493e48a2915d90b5b094",
-      "size": 56711,
-      "normalized_sha256": "f3c9b33bde036de037f723fcc504cf44b37782b3be39493e48a2915d90b5b094"
+      "sha256": "19a004365fe38b6bfbc9910f01ceee706f452ffe46fcc1a6aab4ccd7e216877e",
+      "size": 57018,
+      "normalized_sha256": "19a004365fe38b6bfbc9910f01ceee706f452ffe46fcc1a6aab4ccd7e216877e"
     },
     "TODO.md": {
       "role": "index",
@@ -125,9 +125,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "5d1bb0149c8a6881efddd06b7abba49e9cc1ee73d8d73ff9adb939b01206d6d9",
-      "size": 388380,
-      "normalized_sha256": "5d1bb0149c8a6881efddd06b7abba49e9cc1ee73d8d73ff9adb939b01206d6d9"
+      "sha256": "c91652c0e7472a7bc668952c020e6758dc12b5cf547496e23e2af701e2d62f64",
+      "size": 388828,
+      "normalized_sha256": "c91652c0e7472a7bc668952c020e6758dc12b5cf547496e23e2af701e2d62f64"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -2845,18 +2845,18 @@
     },
     "internal/panel/html.go": {
       "role": "index",
-      "sha256": "25106ea94db111a8663574218eba3a07b6defa49d8a1096366379050f7519bd2",
-      "size": 477239,
-      "normalized_sha256": "25106ea94db111a8663574218eba3a07b6defa49d8a1096366379050f7519bd2",
-      "format_sha256": "25106ea94db111a8663574218eba3a07b6defa49d8a1096366379050f7519bd2",
+      "sha256": "a34b5482bd267571b9f0e30a9eb1b0326f66da16c09253fa07d3addd0f50b894",
+      "size": 477963,
+      "normalized_sha256": "a34b5482bd267571b9f0e30a9eb1b0326f66da16c09253fa07d3addd0f50b894",
+      "format_sha256": "a34b5482bd267571b9f0e30a9eb1b0326f66da16c09253fa07d3addd0f50b894",
       "format_kind": "gofmt"
     },
     "internal/panel/i18n.go": {
       "role": "index",
-      "sha256": "18a5f5d40f59d59b272de7459946efac58f33b406994e263c28f2a8ebf08c06c",
-      "size": 122475,
-      "normalized_sha256": "18a5f5d40f59d59b272de7459946efac58f33b406994e263c28f2a8ebf08c06c",
-      "format_sha256": "18a5f5d40f59d59b272de7459946efac58f33b406994e263c28f2a8ebf08c06c",
+      "sha256": "ed50222c54ebbe60ad9fa31594a0eebdd80d59d2592b1ae274b8b59c8541d0de",
+      "size": 122703,
+      "normalized_sha256": "ed50222c54ebbe60ad9fa31594a0eebdd80d59d2592b1ae274b8b59c8541d0de",
+      "format_sha256": "ed50222c54ebbe60ad9fa31594a0eebdd80d59d2592b1ae274b8b59c8541d0de",
       "format_kind": "gofmt"
     },
     "internal/panel/models_refresh.go": {
@@ -5185,10 +5185,10 @@
     },
     "internal/workbuddy/workbuddy.go": {
       "role": "index",
-      "sha256": "29d677c4f88fa50aa58b3d1dd3cc10421b1b4e8a7d4761b8cafb5b92432614f6",
-      "size": 43036,
-      "normalized_sha256": "29d677c4f88fa50aa58b3d1dd3cc10421b1b4e8a7d4761b8cafb5b92432614f6",
-      "format_sha256": "29d677c4f88fa50aa58b3d1dd3cc10421b1b4e8a7d4761b8cafb5b92432614f6",
+      "sha256": "ae5c24497b4230394328843e0fd5dd230dff820121a9b219c314a5de2dc4d4ef",
+      "size": 43844,
+      "normalized_sha256": "ae5c24497b4230394328843e0fd5dd230dff820121a9b219c314a5de2dc4d4ef",
+      "format_sha256": "ae5c24497b4230394328843e0fd5dd230dff820121a9b219c314a5de2dc4d4ef",
       "format_kind": "gofmt"
     },
     "internal/workbuddy/workbuddy_config.go": {
@@ -8595,10 +8595,10 @@
     },
     "modules/workbuddy2api/afree_bridge.go": {
       "role": "index",
-      "sha256": "c183d4b95936acebc1fe7b34b18757974b56d850cb4a419314850896c1f0af38",
-      "size": 8094,
-      "normalized_sha256": "c183d4b95936acebc1fe7b34b18757974b56d850cb4a419314850896c1f0af38",
-      "format_sha256": "c183d4b95936acebc1fe7b34b18757974b56d850cb4a419314850896c1f0af38",
+      "sha256": "b7a1e6220adef17141cdfb857a303ff690f6b2fd0c36d8a9d518db896445b0e2",
+      "size": 8200,
+      "normalized_sha256": "b7a1e6220adef17141cdfb857a303ff690f6b2fd0c36d8a9d518db896445b0e2",
+      "format_sha256": "b7a1e6220adef17141cdfb857a303ff690f6b2fd0c36d8a9d518db896445b0e2",
       "format_kind": "gofmt"
     },
     "modules/workbuddy2api/config.example.json": {
