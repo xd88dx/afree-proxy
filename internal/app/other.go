@@ -411,6 +411,11 @@ func handleOtherPlatformDelete(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
 		return
 	}
+	if otherSlugHidden(req.Slug) {
+		// 备用实例：独享子平台完全不存在，删除同样 404（数据保留且不碰）。
+		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found: " + req.Slug})
+		return
+	}
 	cur, next := otherCloneConfig()
 	idx := -1
 	for i := range cur.Platforms {
