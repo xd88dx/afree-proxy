@@ -1,7 +1,7 @@
 #AOCI-ROOT-MANIFEST: 1
 #Format-Version: cognition-volumes/v1
 #Locale: zh-CN
-#Project: afree-proxy
-#Global-Invariants: -
+#Project: 单一 Go 二进制反代网关：把 8 个上游平台（Cline/OpenCode/TraeWork/XhxWork/Loomy/WorkBuddy/FreePI/Other）统一成 OpenAI 兼容入口，含账号池轮转、代理出口隔离与内嵌管理面板。
+#Global-Invariants: 改动须用 GOALL 显式列 4 个 vendor module 跑 build/vet/test;平台改动必须同步 vendor 脚本与三审计(i18n 正/反+端点闭合);代理隔离与 DISABLE_DIRECT 恒 fail-closed,绝不回退直连;界面文案必进 i18n 词条;不新增无路由入口的开关;行尾由 .gitattributes 强制 LF。
 #Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
 #Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled
