@@ -273,6 +273,10 @@ type MeInfo struct {
 	Remaining int64
 	Allowance int64
 	RefillAt  string
+	// Lane 上游 lane（standard / slow 等），排查用。
+	Lane string
+	// Slow 上游降级惩罚（slow_tier）：非 nil = 当前处于惩罚期。
+	Slow *SlowTier
 }
 
 // Me 查询账号信息与今日 credits（Test 验证与刷新额度共用）。token 无效时
@@ -295,21 +299,43 @@ func Me(ctx context.Context, client *http.Client, token string) (*MeInfo, error)
 	if resp.StatusCode != http.StatusOK {
 		return nil, &HTTPError{Status: resp.StatusCode, Body: truncate(string(body), 300)}
 	}
+	return decodeMe(body)
+}
+
+// decodeMe 解析 /me 响应体（拆出来便于白盒测试 slow_tier 解析）。
+func decodeMe(body []byte) (*MeInfo, error) {
 	var payload struct {
 		Handle                string `json:"handle"`
 		RemainingCreditsToday int64  `json:"remaining_credits_today"`
 		AllowanceCredits      int64  `json:"allowance_credits"`
 		RefillAt              string `json:"refill_at"`
+		Lane                  string `json:"lane"`
+		Notice                string `json:"notice"`
+		// slow_tier 只在降级惩罚期出现（2026-12-09 生产实测：until 截止 +
+		// line 说明，notice 为同文副本）。
+		SlowTier *struct {
+			Until string `json:"until"`
+			Line  string `json:"line"`
+		} `json:"slow_tier"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("freepi /me decode: %w", err)
 	}
-	return &MeInfo{
+	info := &MeInfo{
 		Handle:    payload.Handle,
 		Remaining: payload.RemainingCreditsToday,
 		Allowance: payload.AllowanceCredits,
 		RefillAt:  payload.RefillAt,
-	}, nil
+		Lane:      payload.Lane,
+	}
+	if payload.SlowTier != nil {
+		notice := payload.SlowTier.Line
+		if notice == "" {
+			notice = payload.Notice
+		}
+		info.Slow = &SlowTier{Until: payload.SlowTier.Until, Notice: notice}
+	}
+	return info, nil
 }
 
 // resetWaits 会话闸重试间隔（对齐 plugin RESET_WAITS，总预算约 9s；超出

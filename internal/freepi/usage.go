@@ -28,6 +28,20 @@ type CreditStats struct {
 	RefillAt  string    `json:"refillAt,omitempty"`
 	Handle    string    `json:"handle,omitempty"`
 	MeAt      time.Time `json:"meAt,omitempty"`
+	// Slow 上游降级惩罚（Slow tier）快照：非 nil = 最近一次 /me 仍返回
+	// slow_tier。惩罚期内该 key 按冷却处理（2026-12-09 用户定）；解除只认
+	// /me 不再返回该字段，本地时钟到期不自动解除。
+	Slow *SlowTier `json:"slow,omitempty"`
+	// Lane 上游 lane 字段（standard / slow 等），排查用。
+	Lane string `json:"lane,omitempty"`
+}
+
+// SlowTier 上游降级惩罚（/me 的 slow_tier 字段）：Until 为上游给的截止时刻
+// 原文（RFC3339），Notice 为上游说明原文（如 30 次/小时、30s 起步、$0.1/天、
+// 申诉指引）。
+type SlowTier struct {
+	Until  string `json:"until,omitempty"`
+	Notice string `json:"notice,omitempty"`
 }
 
 // usageData 即落盘形态（单平台，无分键维度）。

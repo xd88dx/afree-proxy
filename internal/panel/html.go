@@ -8278,7 +8278,18 @@ function renderFreepiKeys(ks) {
           ? '<div style="font-size:11px;margin-top:2px;color:' + (k.jwtExpired ? 'var(--danger)' : 'var(--accent2)') + '">' +
             (k.jwtExpired ? T('token_expired') + ' ' : '') + esc(fmtShort(k.jwtExpiresAt)) + '</div>'
           : '';
-        return '<td style="text-align:center">' + credCooldownCell(k.cooling, k.cooldownUntil) + jwtState + '</td>';
+        // 上游降级惩罚徽章（WB 签到徽章同款竖排样式）：惩罚期内该 key 按冷却
+        // 处理（状态列显示冷却），右侧竖排「降级」，悬浮看截止时间与上游原文。
+        let slowV = '';
+        if (k.slowPenalty) {
+          const slowTitle = T('slow_tier') +
+            (k.cooldownUntil ? ' · ' + T('recovers') + fmtWhen(k.cooldownUntil) : '') +
+            (k.slowNotice ? ' — ' + k.slowNotice : '');
+          slowV = '<div class="status cooldown" title="' + esc(slowTitle) + '" style="writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:10px;padding:5px 2px;border-radius:8px;align-self:stretch;display:flex;align-items:center;justify-content:center">' + esc(T('slow_tier_badge')) + '</div>';
+        }
+        return '<td><div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
+          '<div style="display:flex;flex-direction:column;gap:2px;min-width:0;align-items:center">' +
+          credCooldownCell(k.cooling, k.cooldownUntil) + jwtState + '</div>' + slowV + '</div></td>';
       } },
     { cell: k => (k.creditsLeft != null)
       ? '<td style="text-align:center;white-space:nowrap" title="' +
@@ -8404,7 +8415,7 @@ async function testFreepiKey(id, btn) {
     const r = (d.data && d.data) || {};
     const ok = d.success === true;
     const msg = ok
-      ? T('test_passed') + (r.latencyMs != null ? ' (' + r.latencyMs + 'ms)' : '') + (r.creditsLeft != null ? ' · ' + fmtNum(r.creditsLeft) + '/' + fmtNum(r.creditsAllowance) : '')
+      ? T('test_passed') + (r.latencyMs != null ? ' (' + r.latencyMs + 'ms)' : '') + (r.creditsLeft != null ? ' · ' + fmtNum(r.creditsLeft) + '/' + fmtNum(r.creditsAllowance) : '') + (r.slowPenalty ? ' · ' + T('slow_tier') : '')
       : T('test_failed') + (r.reason || r.error || '');
     toast(msg, ok ? 'success' : 'error', 6000);
   } catch (e) {
@@ -8456,9 +8467,10 @@ async function batchTestFreepiKeys() {
 // 批量刷新每日 credits（串行 /me，免费；testAllCredentialPlatforms 复用同函数）
 async function batchFreepiCredits() {
   const btn = _('freepiCreditsBtn');
+  // 全量刷新（含反代开关关闭的行）：反代开关只管反代，不参与额度刷新判定；
+  // 上游降级惩罚的解除也只认 /me，必须让被停用的 key 也能被查到（2026-12-09）。
   const all = Object.keys(freepiKeySnapshot);
-  const ids = all.filter(id => freepiKeySnapshot[id] && freepiKeySnapshot[id].routing !== false);
-  if (!ids.length) { toast(T('no_routable_credentials'), 'info'); return; }
+  if (!all.length) { toast(T('add_a_credential_first'), 'info'); return; }
   const original = btn ? btn.innerHTML : '';
   if (btn) btn.disabled = true;
   let ok = 0, err = 0;
@@ -8466,7 +8478,7 @@ async function batchFreepiCredits() {
     const d = await api('POST', '/freepi/credits/refresh', {});
     ok = (d.data && d.data.refreshed) || 0;
     err = (d.data && d.data.failed) || 0;
-  } catch (e) { err = ids.length; }
+  } catch (e) { err = all.length; }
   finally {
     if (btn) { btn.disabled = false; btn.innerHTML = original; }
   }

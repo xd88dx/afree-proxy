@@ -82,7 +82,10 @@ func freepiAttemptObserver(ctx context.Context, key, proxyURL string) {
 // 保鲜——日常消耗不更新快照，陈旧权重会让差异化额度（邀请加成号）的趋平
 // 退化。间隔热改在当前周期结束后生效。ONLY_ROUTER=true 时不启动（维护
 // 流量与其余平台同口径停用）；手动刷新按钮也同口径拒绝。
-// 2026-11-25 用户定：未勾选「启用权重优化」时不再后台刷新（权重列表保持冻结）。
+// 2026-11-25 用户定：未勾选「启用权重优化」时不再后台刷新（权重列表保持
+// 冻结）；2026-12-09 修正：冻结只针对权重数据，带上游降级惩罚标记的 key
+// 仍要每轮查 /me——惩罚解除只认上游确认，否则两个无关开关会把 key 永久
+// 钉在冷却里。
 func startFreepiCreditsRefresher() {
 	time.Sleep(time.Duration(kit.RandIntn(freepi.Get().WeightInterval()*60)) * time.Second) // 启动抖动：错开其他周期任务节拍
 	for {
@@ -91,11 +94,12 @@ func startFreepiCreditsRefresher() {
 		if exclusive.IsHidden("freepi") {
 			continue
 		}
-		if !freepi.Get().WeightOptimizeEnabled() {
-			continue
-		}
 		if len(freepi.Get().Keys) > 0 {
-			if refreshed, failed := freepiRefreshEnabledCredits(); failed > 0 {
+			full := freepi.Get().WeightOptimizeEnabled()
+			refreshed, failed := freepiRefreshEnabledCredits(func(_ int, key string) bool {
+				return full || freepi.SlowPenaltyActive(key)
+			})
+			if failed > 0 {
 				log.Printf("freepi credits auto-refresh: %d ok, %d failed", refreshed, failed)
 			}
 		}
@@ -475,6 +479,8 @@ func freepiTestKey(index int) (map[string]any, string) {
 		RefillAt:  info.RefillAt,
 		Handle:    info.Handle,
 		MeAt:      time.Now(),
+		Slow:      info.Slow,
+		Lane:      info.Lane,
 	})
 	result["reason"] = "ok"
 	if info.Handle != "" {
@@ -482,6 +488,17 @@ func freepiTestKey(index int) (map[string]any, string) {
 	}
 	result["creditsLeft"] = info.Remaining
 	result["creditsAllowance"] = info.Allowance
+	// 降级惩罚照实回报：凭据本身有效（active），但惩罚期内按冷却处理，
+	// 面板据此在状态列右侧显示降级徽章。
+	if info.Slow != nil {
+		result["slowPenalty"] = true
+		if info.Slow.Until != "" {
+			result["slowUntil"] = info.Slow.Until
+		}
+		if info.Slow.Notice != "" {
+			result["slowNotice"] = info.Slow.Notice
+		}
+	}
 	return result, "active"
 }
 
@@ -518,14 +535,16 @@ func handleFreepiModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	panel.WriteCatalogResult(w, platFreepi, added, total)
 }
 
-// freepiRefreshEnabledCredits 串行刷新全部启用 key 的 /me 余额快照（免费；
-// 账号间不并发，防同一上游瞬时连查——trae「刷新余额」节奏）。返回 (成功, 失败)。
-// 额度刷新端点与权重优化端点共用。
-func freepiRefreshEnabledCredits() (int, int) {
+// freepiRefreshEnabledCredits 串行刷新 /me 余额快照（免费；账号间不并发，
+// 防同一上游瞬时连查——trae「刷新余额」节奏）。pick 决定本轮范围：反代开关
+// 只影响反代，不参与刷新判定（2026-12-09 修正——此前用 RoutingEnabled 过滤，
+// 关掉反代的 key 拿不到 /me，上游降级惩罚就永远等不到解除确认）。pick=nil
+// 表示全部 key。返回 (成功, 失败)。
+func freepiRefreshEnabledCredits(pick func(i int, key string) bool) (int, int) {
 	c := freepi.Get()
 	refreshed, failed := 0, 0
 	for i, key := range c.Keys {
-		if !c.RoutingEnabled(key) {
+		if pick != nil && !pick(i, key) {
 			continue
 		}
 		exitURL, ok := gateway.FreepiExitFn()(key)
@@ -548,6 +567,8 @@ func freepiRefreshEnabledCredits() (int, int) {
 			RefillAt:  info.RefillAt,
 			Handle:    info.Handle,
 			MeAt:      time.Now(),
+			Slow:      info.Slow,
+			Lane:      info.Lane,
 		})
 		refreshed++
 	}
@@ -569,7 +590,9 @@ func handleFreepiCreditsRefresh(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusNotFound, apiResponse{Error: "platform not found"})
 		return
 	}
-	refreshed, failed := freepiRefreshEnabledCredits()
+	// 手动刷新=全部 key（面板文案「Refresh every account's daily credit
+	// balance」同口径）；反代开关不参与过滤（2026-12-09）。
+	refreshed, failed := freepiRefreshEnabledCredits(nil)
 	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"refreshed": refreshed, "failed": failed}})
 }
 
@@ -709,6 +732,8 @@ func handleFreepiDevicePoll(w http.ResponseWriter, r *http.Request) {
 			RefillAt:  info.RefillAt,
 			Handle:    info.Handle,
 			MeAt:      time.Now(),
+			Slow:      info.Slow,
+			Lane:      info.Lane,
 		})
 	}
 	// 入池：与 handleFreepiKeysUpdate 添加路径同款（去重 + ReconcileRouting）。

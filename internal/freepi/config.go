@@ -446,6 +446,16 @@ func KeyStatus() []map[string]any {
 				if cr.Handle != "" {
 					st["handle"] = cr.Handle
 				}
+				// 上游降级惩罚（slow_tier）：面板状态列右侧徽章 + 悬浮详情。
+				if cr.Slow != nil {
+					st["slowPenalty"] = true
+					if cr.Slow.Until != "" {
+						st["slowUntil"] = cr.Slow.Until
+					}
+					if cr.Slow.Notice != "" {
+						st["slowNotice"] = cr.Slow.Notice
+					}
+				}
 			}
 		}
 		if b, ok := c.KeyBindings[k]; ok && (b.Main != "" || b.Backup != "") {
@@ -453,9 +463,13 @@ func KeyStatus() []map[string]any {
 			st["proxyBackup"] = b.Backup
 		}
 		if u != nil {
-			if until, ok := u.Cool[k]; ok && now.Before(until) {
+			// 常规冷却与降级惩罚同一判定（coolingUntilLocked）：惩罚期内状态
+			// 列显示冷却，右侧另有降级徽章；Until 不可解析时只置冷却标记。
+			if until, ok := coolingUntilLocked(k, now); ok {
 				st["cooling"] = true
-				st["cooldownUntil"] = until.Format(time.RFC3339)
+				if !until.IsZero() {
+					st["cooldownUntil"] = until.Format(time.RFC3339)
+				}
 			} else {
 				st["cooling"] = false
 			}

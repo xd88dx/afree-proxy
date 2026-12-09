@@ -926,6 +926,8 @@ const i18nJS = `const I18N = {
   'Refresh balances': { en: 'Refresh balances', zh: '刷新余额' },
   'Auto check-in': { en: 'Auto check-in', zh: '自动签到' },
   'token_expired': { en: 'Token expired', zh: 'token 已过期' },
+  'slow_tier': { en: 'Upstream slow tier (penalty)', zh: '上游降级惩罚' },
+  'slow_tier_badge': { en: 'Slow', zh: '降级' },
   'checked_in': { en: 'Checked in', zh: '签到成功' },
   'check_in_failed': { en: 'Check-in failed', zh: '签到失败' },
   'check_in_done': { en: 'Check-in done: ', zh: '签到完成：' },

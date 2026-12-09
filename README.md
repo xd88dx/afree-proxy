@@ -197,7 +197,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `other-state.json`                                                                | 各 key 池的 key 级 token 记账 + 冷却表（other 按子平台分键）                                                            |
 | `proxy-state.json`                                                                                       | 代理出口在线率统计（60s 合批，编辑池清零）                                                                              |
 | `wkbd-state.json`                                                                                        | WorkBuddy 实测台账（按模型扣费/charge_variants，2026-11-17 迁出 vendor 子目录 usage.json）                              |
-| `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额快照与线程粘性绑定（stickySessions；迁移链/锁不落盘） |
+| `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额与上游 slow_tier 降级惩罚快照、线程粘性绑定（stickySessions；迁移链/锁不落盘） |
 | `workbuddy/state.json`、`workbuddy/request-logs/`                                                        | WorkBuddy vendor 运行态/请求日志（vendor 目录结构）                                                                     |
 
 **`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/(子目录显式登记)与顶层意志文件 trae/xhx/loomy-config.json(glob 自动收,2026-12-02 L1 审计纳管)；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
@@ -288,7 +288,7 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── loomy/               Loomy 域（misakano loomy2api）：引擎装配、loomy: 前缀剥壳、loomy-config
 │   ├── workbuddy/           WorkBuddy 域：子系统装配、wbcn:/wbgb: 域、wkbd-config
 │   ├── other/               Other 多子平台 key 池协议栈
-│   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额
+│   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额快照、上游 slow_tier 降级惩罚视同冷却
 │   ├── exitpool/            代理域：出口池/隔离绑定/健康/探测（proxy-config/proxy-state）
 │   ├── blacklist/           模型黑名单 + 平台封禁（存储与判定）
 │   ├── panel/               管理面板：认证、html.go 共享骨架（约 8600 行，I18N 词典已迁 i18n.go）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语

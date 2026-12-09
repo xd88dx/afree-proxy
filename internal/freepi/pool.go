@@ -110,7 +110,8 @@ func PickKey(strategy string, boundRoutable func(key string) bool) string {
 				continue
 			}
 			if !ignoreCooling {
-				if _, cooling := usage.Cool[k]; cooling {
+				// 常规冷却与上游降级惩罚同口径：惩罚期内该 key 不参与选号。
+				if _, cooling := coolingUntilLocked(k, now); cooling {
 					continue
 				}
 			}
@@ -136,13 +137,15 @@ func PickKey(strategy string, boundRoutable func(key string) bool) string {
 		return ""
 	}
 	if fallback {
-		// 全平台统一的顶班语义：选最早解冻的 key。Cool 缺项返回零值 time 会
-		// 恒早于真实冷却——安全性依赖「能走到兜底 ⇒ 候选全为冷却 key」这一
-		// 上游推导；若未来在兜底前增加候选来源，须先对缺项 key 显式处理。
+		// 全平台统一的顶班语义：选最早解冻的 key（常规冷却与降级惩罚同一
+		// 判定；惩罚 Until 不可解析时按零值时间视作最早解冻，仍会被选中，
+		// 上限由上游 429/403 自行裁决）。安全性依赖「能走到兜底 ⇒ 候选全为
+		// 冷却 key」这一上游推导；若未来在兜底前增加候选来源，须先处理缺项。
 		picked := candidates[0]
+		pickedUntil, _ := coolingUntilLocked(picked, now)
 		for _, k := range candidates[1:] {
-			if usage.Cool[k].Before(usage.Cool[picked]) {
-				picked = k
+			if until, _ := coolingUntilLocked(k, now); until.Before(pickedUntil) {
+				picked, pickedUntil = k, until
 			}
 		}
 		return picked
@@ -292,12 +295,56 @@ func Uncool(key string) {
 	saveUsage() // 解除冷却同步落盘
 }
 
-// CooldownUntil 只读查询冷却截止时刻。
+// CooldownUntil 只读查询 key 生效中的冷却截止时刻：常规冷却与上游降级惩罚
+// （slow_tier）取较晚者。惩罚无可用截止时刻时返回零值时间 + true。路由、
+// 粘性线程与面板状态都走同一判定。
 func CooldownUntil(key string) (time.Time, bool) {
 	keyMu.Lock()
 	defer keyMu.Unlock()
-	until, ok := usage.Cool[key]
-	return until, ok
+	return coolingUntilLocked(key, time.Now())
+}
+
+// SlowPenaltyActive key 是否处于上游降级惩罚期（最近一次 /me 仍返回
+// slow_tier）。解除只认 /me 不再返回该字段（2026-12-09 用户定），本地时钟
+// 到期不自动解除。
+func SlowPenaltyActive(key string) bool {
+	if key == "" {
+		return false
+	}
+	keyMu.Lock()
+	defer keyMu.Unlock()
+	cr, ok := usage.Credits[key]
+	return ok && cr.Slow != nil
+}
+
+// coolingUntilLocked 冷却判定单一事实源（调用方必须已持 keyMu）：常规冷却
+// 与降级惩罚取较晚者。惩罚只认快照存在性，Until 解析失败时返回零值时间但
+// cooling=true（照常拦截，只是没有可展示的截止时刻）。
+func coolingUntilLocked(key string, now time.Time) (time.Time, bool) {
+	var until time.Time
+	found := false
+	if u, ok := usage.Cool[key]; ok && now.Before(u) {
+		until, found = u, true
+	}
+	if cr, ok := usage.Credits[key]; ok && cr.Slow != nil {
+		slow := parseSlowUntil(cr.Slow.Until)
+		if !found || slow.After(until) {
+			until, found = slow, true
+		}
+	}
+	return until, found
+}
+
+// parseSlowUntil 解析上游 slow_tier.until 原文；空/非法返回零值时间。
+func parseSlowUntil(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // SetCredits 落一份 /me 查询结果（Test 与刷新额度共用）。key 必须在池内

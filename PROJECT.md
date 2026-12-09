@@ -556,3 +556,27 @@ afree 自有文件，整文件常量重放）——重放 vendor 不丢修复。
 **审计修复（P1×2 + P2×9 + 死代码）**：①鉴权移到模型闸外层（匿名请求不再触发 32MB 缓冲/目录聚合/上游同步）；②跨端点缓冲 usage 估算兜底（S5 第 6 处）；③cline/exitpool random 改 `kit.RandIntn`（Windows 粗时钟退化，同 zen）；④messages 流式 error 帧后不再补发 message_delta/stop；⑤emitToolBlock 返回 bool，无名跳过不再误报 tool_use；⑥缓冲路径统一 `readBodyBounded(sseBufferLimit)` + captureResponse 64MB 上限；⑦refreshFlight panic 摘表（防 err=nil 毒化）；⑧freepi stickyMigrations/stickyLocks 容量兜底（lockMark 结构 + stickySweepLocked，512 上限）；⑨CONNECT 先读错误体再关连接；⑩HandleModels 注释对齐 7+2 别名实况。死代码：cline 三零引用导出、zen.MaxInt（内建 max）。XSS：html.go 9 处内联 JS 事件改 dataset 范式（esc() 对 JS 字符串上下文无效，backup 导入可注入）。
 
 **文档/工具**：U1-U11 全修（compose 路径 tokenapp/、L7 行为勘正、布尔值删 y、i18n.go 归属、vendor 四个、25 包、trae-config 文件名、SKILL 引用）；`i18n_audit.py` 双扫描修复（html.go 全文版从 _paths[1:] 排除——96 条假阳性清零、退出码恢复语义）+ GBK 兜底；`egress_probe.py` TARGETS 补 xhx/loomy/freepi；`smoke_probe.go` 标记更新（platformBanApplyBtn/ppSubUpdateBtn）；wb vendor 脚本补 `_gofmt_tree` 收尾 + credit_frontend_adversarial_test.go 进 PRESERVE_RELATIVE（S18 负向守卫不回灌）。遗留建议（未修）：servedModelGate 全平台聚合缓存、reqlog/blacklist 双读 body 合并、gwconfig_bridge 九别名与 zen_bridge 测试包装死代码、23 个门面零消费导出、反向审计孤儿 233 条再甄别。
+
+## 15. 2026-12-09 FreePI 降级惩罚徽章 + 额度刷新范围修正
+
+**背景**：生产 `facaisvs` 被上游 Slow tier 处罚到 2026-12-16 01:53（北京）：日额度压到
+$0.1（=1333 credits，标准 4000）、30 次/小时、首字节 ≥30s；`/me` 的 `slow_tier` /
+`notice` 原文即处罚说明。此前面板只显示裸的 1333/1333，无法解释。
+
+**实现**（本地定制，非上游同步）：
+- `Me()` 解析 `slow_tier.until/line`、`notice`、`lane` → `CreditStats.Slow/Lane`（随
+  `freepi-state.json` 落盘/备份；`Slow != nil` = 惩罚生效）。
+- 惩罚按**普通冷却**同口径（2026-12-09 用户定）：不写 `usage.Cool`（`Cooldown()` 有
+  24h 上限、Test 成功的 `Uncool()` 会误清），统一由 `coolingUntilLocked` 合并判定；
+  `PickKey` 候选过滤、粘性线程 429、`CooldownUntil`、`KeyStatus` 全走它。
+- 解除只认上游确认：`/me` 不再返回 `slow_tier` 才清除（本地 until 到期不自动恢复）。
+- 面板：FreePI 状态列右侧竖排「降级」徽章（WB 签到徽章同款竖排样式），悬浮显示
+  截止时间 + 上游 notice 原文；Test 成功提示附带降级标记。
+- **刷新范围修正**：反代开关只影响反代，不再决定 `/me` 刷新（此前
+  `freepiRefreshEnabledCredits` 用 `RoutingEnabled` 过滤，关反代的 key 永远拿不到
+  `/me`，惩罚无法解除）。手动「Refresh credits」= 全部 key；后台权重优化开 = 全部，
+  关 = 仅惩罚中的 key（保留 2026-11-25「权重列表冻结」语义）。
+
+**验证**：`go build ./...`、`go vet` 绿；`go test ./internal/freepi ./internal/app
+./internal/panel -count=1` 通过（新增 4 条：解析/选号跳过/Uncool 不清惩罚/KeyStatus）；
+`i18n_audit.py`、`i18n_reverse_audit.py`、`endpoint_audit.py` 全部 0 缺口。
