@@ -10,6 +10,8 @@ import (
 	"log"
 	mathrand "math/rand"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +157,66 @@ func httpClientFor(proxyURL string) *http.Client {
 // 响应头阶段由 client 工厂的 ResponseHeaderTimeout 管，两者不重叠）。
 var streamIdleTimeout = 300 * time.Second
 
+// freepiUserAgent 出站 User-Agent：真实 CLI（本机 free-pi-cli 0.6.35 实测）
+// 不设 UA，Node fetch 默认发 "node"。Go 不设会发 Go-http-client/1.1，故显式
+// 对齐成 "node"。这是 CLI 身份仿真的一部分（上游按客户端身份决定免费层是否
+// 追加推广尾注/广告），兜底仍由 promo.go 在出口剥尾注。
+const freepiUserAgent = "node"
+
+// applyUserAgent 给 freepi 上游请求统一打 CLI 的默认 UA（所有请求都带）。
+func applyUserAgent(req *http.Request) {
+	req.Header.Set("User-Agent", freepiUserAgent)
+}
+
+// clientOS / clientArch 把 Go 运行平台映射成 CLI（Node process.platform /
+// arch()）的取值。
+func clientOS() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "win32"
+	case "darwin":
+		return "darwin"
+	default:
+		return "linux"
+	}
+}
+
+func clientArch() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "x64"
+	case "386":
+		return "ia32"
+	case "arm64":
+		return "arm64"
+	default:
+		return runtime.GOARCH
+	}
+}
+
+// clientLocale / clientTimezone 对齐 CLI 的 Intl 解析结果：locale 取 LANG/
+// LC_ALL（zh_CN.UTF-8 → zh-CN），时区取 TZ（IANA 名），缺省 en-US / UTC。
+func clientLocale() string {
+	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		v := strings.TrimSpace(os.Getenv(k))
+		if v == "" || v == "C" || v == "POSIX" {
+			continue
+		}
+		if i := strings.IndexByte(v, '.'); i >= 0 {
+			v = v[:i]
+		}
+		return strings.ReplaceAll(v, "_", "-")
+	}
+	return "en-US"
+}
+
+func clientTimezone() string {
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		return tz
+	}
+	return "UTC"
+}
+
 // uuid4 铸 RFC 4122 v4 随机 UUID（session/turn 标识，对齐 plugin 的
 // crypto.randomUUID）。
 func uuid4() string {
@@ -167,24 +229,26 @@ func uuid4() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// fingerprintHeaders 广告请求的 CLI 指纹头（plugin 原样：os/arch 固定
-// linux/x64——真 CLI 即 linux 容器形态，locale/timezone 取宿主）。
-// 只有 /ads/next 携带它们。
-func fingerprintHeaders(extra map[string]string) map[string]string {
-	tz, locale := "UTC", "en-US"
-	if zone, _ := time.Now().Zone(); zone != "" {
-		tz = zone
+// adsNextHeaders /ads/next 的完整头集（2026-12-11 用本机 free-pi-cli 0.6.35
+// 对本地 mock 实抓对齐）：authorization + session/turn + client-version +
+// os/arch/locale/timezone + x-ad-context: none + x-ad-trigger + x-ad-layout。
+// 其余端点不带这些身份头（/me、/client-version 只有 authorization）。
+func adsNextHeaders(token, sessionID, turnID string) map[string]string {
+	return map[string]string{
+		"authorization":     "Bearer " + token,
+		"content-type":      "application/json",
+		"user-agent":        freepiUserAgent,
+		"x-session-id":      sessionID,
+		"x-turn-id":         turnID,
+		"x-client-version":  Get().EffectiveClientVersion(),
+		"x-client-os":       clientOS(),
+		"x-client-arch":     clientArch(),
+		"x-client-locale":   clientLocale(),
+		"x-client-timezone": clientTimezone(),
+		"x-ad-context":      "none",
+		"x-ad-trigger":      "user_message",
+		"x-ad-layout":       "2",
 	}
-	h := map[string]string{
-		"x-client-os":       "linux",
-		"x-client-arch":     "x64",
-		"x-client-locale":   locale,
-		"x-client-timezone": tz,
-	}
-	for k, v := range extra {
-		h[k] = v
-	}
-	return h
 }
 
 // warmAds 打一次广告曝光对（CLI 每次前台 chat 前的 banner 广告，保持账号
@@ -203,11 +267,7 @@ func warmAds(client *http.Client, token, sessionID, turnID string) {
 	if err != nil {
 		return
 	}
-	for k, v := range fingerprintHeaders(map[string]string{
-		"authorization": "Bearer " + token,
-		"x-session-id":  sessionID,
-		"x-turn-id":     turnID,
-	}) {
+	for k, v := range adsNextHeaders(token, sessionID, turnID) {
 		req.Header.Set(k, v)
 	}
 	resp, err := client.Do(req)
@@ -243,6 +303,7 @@ func warmAds(client *http.Client, token, sessionID, turnID string) {
 	ireq.Header.Set("Authorization", "Bearer "+token)
 	ireq.Header.Set("Content-Type", "application/json")
 	ireq.Header.Set("x-session-id", sessionID)
+	applyUserAgent(ireq)
 	if iresp, err := client.Do(ireq); err == nil {
 		iresp.Body.Close()
 	}
@@ -262,6 +323,7 @@ func resetSessions(client *http.Client, token string) {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	applyUserAgent(req)
 	if resp, err := client.Do(req); err == nil {
 		resp.Body.Close()
 	}
@@ -290,6 +352,7 @@ func Me(ctx context.Context, client *http.Client, token string) (*MeInfo, error)
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	applyUserAgent(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -381,6 +444,7 @@ func sendChat(ctx context.Context, client *http.Client, endpoint string, bodyJSO
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-session-id", sessionID)
+	applyUserAgent(req)
 	req.Header.Set("x-client-version", Get().EffectiveClientVersion())
 	req.Header.Set("x-turn-id", turnID)
 	resp, err := client.Do(req)

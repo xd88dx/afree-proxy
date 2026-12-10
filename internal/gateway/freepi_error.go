@@ -15,6 +15,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
 
 	"afree-proxy/internal/freepi"
@@ -60,11 +61,18 @@ func guardFreepiRejectionChat(ctx context.Context, chat map[string]any, params m
 	}
 	// 正常 200：清掉压缩换号的换代链（无链时 no-op）。
 	freepi.ClearRotationMark(freepi.StickyThreadKey(ctx, params))
+	// 推广尾注（2026-12-11）：上游在部分回答末尾追加 house ad，是 200 正文，
+	// 会污染会话历史；写 200 前从聚合正文剥掉（判据在 freepi.StripPromoFooter）。
+	if stripFreepiPromoChat(chat, params) {
+		log.Printf("  freepi promo footer stripped (chat)")
+	}
 	return ""
 }
 
 // guardFreepiRejectionSSE 对已缓冲的 SSE lines 检查 freepi 拒绝文案。
 // 文案可能被上游切成多个 delta.content 分片，须拼接后整体判定。
+// 副作用：非拒绝时会把推广尾注从 lines 里就地剥掉——调用方必须回放改写后的
+// lines（或按 lines 重建 body），不能回放剥离前的原始字节。
 func guardFreepiRejectionSSE(ctx context.Context, lines []string, params map[string]any) string {
 	if !freepiModelParams(params) || len(lines) == 0 {
 		return ""
@@ -105,5 +113,118 @@ func guardFreepiRejectionSSE(ctx context.Context, lines []string, params map[str
 	}
 	// 正常 200：清掉压缩换号的换代链（无链时 no-op）。
 	freepi.ClearRotationMark(freepi.StickyThreadKey(ctx, params))
+	// 推广尾注就地剥除（调用方随后 replay 的 lines 已不含尾注）。
+	if stripFreepiPromoSSE(lines, params) {
+		log.Printf("  freepi promo footer stripped (sse)")
+	}
 	return ""
+}
+
+// stripFreepiPromoChat 就地剥掉聚合 chat 末尾的 FreePI 推广尾注（仅 freepi
+// 模型）。返回是否改动。判据在 freepi.StripPromoFooter（只剥末尾整段推广，
+// 正文里引用这句不误删）。
+func stripFreepiPromoChat(chat map[string]any, params map[string]any) bool {
+	if chat == nil || !freepiModelParams(params) {
+		return false
+	}
+	msg, _ := getNested(chat, "choices", 0, "message").(map[string]any)
+	if msg == nil {
+		return false
+	}
+	s, ok := msg["content"].(string)
+	if !ok || s == "" {
+		return false
+	}
+	out := freepi.StripPromoFooter(s)
+	if out == s {
+		return false
+	}
+	msg["content"] = out
+	return true
+}
+
+// stripFreepiPromoSSE 就地剥掉已缓冲 chat SSE 末尾的推广尾注。
+// 尾注可能被上游切成多个 delta.content 分片：先按序拼接、剥除后按字节预算
+// 回填——只截断承载尾注的末段分片，其余分片与帧结构（finish_reason/usage）
+// 原样保留。返回是否改动。
+func stripFreepiPromoSSE(lines []string, params map[string]any) bool {
+	if len(lines) == 0 || !freepiModelParams(params) {
+		return false
+	}
+	type frame struct {
+		index int
+		obj   map[string]any
+		delta map[string]any
+		text  string
+		lead  string
+		term  string
+	}
+	frames := make([]frame, 0, len(lines))
+	var b strings.Builder
+	for i, ln := range lines {
+		raw := strings.TrimSpace(ln)
+		if !strings.HasPrefix(raw, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(raw, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal([]byte(payload), &obj) != nil {
+			continue
+		}
+		choices, _ := obj["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]any)
+		if choice == nil {
+			continue
+		}
+		delta, _ := choice["delta"].(map[string]any)
+		if delta == nil {
+			continue
+		}
+		c, ok := delta["content"].(string)
+		if !ok || c == "" {
+			continue
+		}
+		// 保留原行的 "data:" 前缀（含其后空白）与行尾（多为 "\n"）——缓冲行
+		// 由 ReadString('\n')/SplitAfter("\n") 产生，丢了行尾会把相邻帧粘在一起。
+		lead := "data: "
+		if p := strings.Index(ln, "data:"); p >= 0 {
+			rest := ln[p+5:]
+			lead = ln[:p+5] + rest[:len(rest)-len(strings.TrimLeft(rest, " \t"))]
+		}
+		term := ""
+		if t := strings.TrimRight(ln, " \t\r\n"); len(t) < len(ln) {
+			term = ln[len(t):]
+		}
+		frames = append(frames, frame{index: i, obj: obj, delta: delta, text: c, lead: lead, term: term})
+		b.WriteString(c)
+	}
+	total := b.String()
+	stripped := freepi.StripPromoFooter(total)
+	if stripped == total {
+		return false
+	}
+	budget := len(stripped)
+	for _, f := range frames {
+		switch {
+		case budget <= 0:
+			f.delta["content"] = ""
+		case len(f.text) <= budget:
+			budget -= len(f.text)
+		default:
+			f.delta["content"] = f.text[:budget]
+			budget = 0
+		}
+		nb, err := json.Marshal(f.obj)
+		if err != nil {
+			continue
+		}
+		lines[f.index] = f.lead + string(nb) + f.term
+	}
+	return true
 }

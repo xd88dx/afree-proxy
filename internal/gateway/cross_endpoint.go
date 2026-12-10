@@ -120,6 +120,9 @@ func bufferedStreamCaller(caller platformChatCall) platformChatCall {
 		if !stream || !StreamBuffered() {
 			// 真流式模式（STREAM_ATTEMPT 为空）：直通上游响应，交给下游
 			// chatStreamToResponses / handleAnthropicStreamWithUsage 逐帧转换。
+			// 注意：该模式不做 freepi 推广尾注剥离（剥离点都在缓冲后）；默认
+			// 部署开缓冲，/v1/chat 的 freepi 流式更是强制缓冲，故仅显式关掉
+			// STREAM_ATTEMPT 时跨端点会漏。
 			return caller(ctx, params, stream)
 		}
 		var lastBrk error
@@ -208,9 +211,11 @@ func guardBufferedChatSSE(ctx context.Context, w http.ResponseWriter, resp *http
 	bad := guardBadToolCalls(lines, params, nil) // 前缀平台 params 已就地改名
 	if bad == "" {
 		// freepi 账号共享/轮转拒绝是 200 SSE 正文，结构性检测抓不到；
-		// 复用已缓冲的 lines 按文案判一次。
+		// 复用已缓冲的 lines 按文案判一次。同一调用还会就地剥掉推广尾注，
+		// 故下面无条件按 lines 重建 body（未改动时 SplitAfter+Join 等价原文）。
 		bad = guardFreepiRejectionSSE(ctx, lines, params)
 	}
+	resp.Body = io.NopCloser(strings.NewReader(strings.Join(lines, "")))
 	if bad == "" {
 		return false
 	}

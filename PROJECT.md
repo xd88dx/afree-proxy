@@ -626,3 +626,60 @@ afree-rot-test-…` 发 10 条消息（线程绑定 key#1）→ 面板 API 开 `
 `epoch=1`、`msgCount=4`、`anchor` 已写、`rotateRefused` 空；无拒绝/回滚日志。
 测后开关已关回 false。注意 `X-Afree-Used-Key` 是网关刻意剥除的内部头
 （`gateway/proxy.go` `takeUsedKey`），端到端判据看日志与 state 绑定，不看响应头。
+
+## 17. 2026-12-11 FreePI 推广尾注剥离 + 出站身份头（按真实 CLI 实测对齐）
+
+**问题（用户报告）**：ZCode 会话（23:50 那条，走 newapi `afree/deepseek` → 生产
+afree → `freepi:deepseek-v4.1-flash`）的回答正文末尾多出 FreePI 广告
+「Using free-pi from another tool? Get your own API key at …」。
+
+**取证**：该文案不在本仓代码里；直接对 `api.freepi.ai` 复现，同一 key/头/body
+多次重放**时有时无**（未带 `x-client-version`/`x-session-id`/`x-turn-id` 的一次命中，
+之后带全套 CLI 身份头的多次为 clean，但经 afree 的生产/本机路径仍偶发命中，且与
+账号、model、tools、stream 无关）——结论：是**服务端按比例/窗口采样的 200 正文
+注入**，客户端补头只能降低概率、不能根治。身份头不做猜测：把本机
+`free-pi-cli`（已从 0.6.26 升到最新 0.6.35）的 `FREEPI_BASE_URL` 指向本地 mock、
+隔离 home 启动 TUI 实抓，逐端点对齐（见下表）。
+
+**实测的出站头（free-pi-cli 0.6.35）**：
+- 所有请求：`User-Agent: node`（CLI 不设 UA，Node fetch 默认值）。
+- `GET /client-version`、`GET /me`、`GET /tools/video/enabled`：只 `authorization`；
+  `/client-version` 另带 `x-freepi-cost-exp: <服务端分配的实验臂>`。
+- `GET /ads/next?slot=banner`：`authorization`、`content-type`、`x-session-id`、
+  `x-turn-id`、`x-client-version: 0.6.35`、`x-client-os`（process.platform）、
+  `x-client-arch`、`x-client-timezone`（IANA）、`x-client-locale`、
+  `x-ad-context: none`、`x-ad-trigger`、`x-ad-layout: 2`。
+- `POST /ads/impression`：`authorization`、`content-type`、`x-session-id`。
+- `POST /v1/chat/completions`：`authorization`、`content-type`、`x-session-id`、
+  `x-client-version`、`x-turn-id`（每轮一个 UUID；源码 `before_provider_headers` 注入）。
+- 与 0.6.26 相比 0.6.35 只多了 `x-ad-layout: 2` 和启动期 `/tools/video/enabled`。
+
+**实现**：
+- `internal/freepi/promo.go`：`StripPromoFooter(text)`——校验文本**最后一行**是
+  广告锚点（`Using free-pi from another tool?` + `freepi.ai/dashboard/api`
+  + `inference.freepi.ai/api/v1`，两个 URL 必须在同一行内），且锚点之后除
+  空白/零宽字符外没有正文；命中才连带前导空行与尾部不可见字符一并剥掉。正文中段
+  引用该句、或锚点漂移（上游改 URL）时不剥——宁可漏剥不可误删。
+- 出口接线（7 处调用点）：`gateway/proxy.go`（非流式 1407 / 缓冲 SSE 856）、
+  `cross_endpoint.go`（/v1/messages、/v1/responses 非流式两处 + `guardBufferedChatSSE`
+  一条覆盖两端点流式）、`stream_mode.go`、`misakano_serve.go`，全部复用既有 freepi
+  拒绝守卫入口、**只对 freepi 模型**生效；非流式改 `choices[0].message.content`，
+  流式按拼接后的正文重算字节预算、逐帧回填 delta（finish_reason/usage/[DONE] 保真）。
+  `guardBufferedChatSSE` 会按改写后的 lines 重建 `resp.Body`（此前只还原原始字节）。
+  真流式（显式清空 `STREAM_ATTEMPT`）跨端点不剥，已在 `bufferedStreamCaller` 注释说明。
+- 身份头（`freepi/client.go`）：`freepiUserAgent = "node"` + `applyUserAgent` 给所有
+  请求；chat 只加 `x-session-id`/`x-client-version`/`x-turn-id`；`adsNextHeaders`
+  给 `/ads/next` 按上表补齐（`x-ad-context: none`、`x-ad-trigger: user_message`、
+  `x-ad-layout: 2`）；`/me`、`/session/reset`、`/client-version`、设备码只带
+  `authorization`（body 时加 `content-type`）。os/arch 按 `runtime.GOOS/GOARCH`
+  映射（容器内 `linux`/`x64`），locale 取 `LANG/LC_ALL`（转 `zh-CN` 形态），时区取
+  `TZ`（IANA，缺省 UTC）。`x-freepi-cost-exp` 是服务端实验臂，无从得知，不发。
+  刻意不发 `x-freepi-client`（那是 DSH 插件身份，CLI 契约里没有）。
+- session 生命周期（每次 attempt 新铸 session/turn）本轮不动，后续单独评估
+  （CLI/参考插件都是「一实例固定 session、每轮新 turn」，现实现会造成 session 槽快速累积）。
+
+**验证**：`go build ./...`、`go vet ./...`、GOALL 四 vendor 模块全量 `go test -count=1`
+绿；新增 `TestStripPromoFooter`（14 例：切片/跨行/品牌拼写/锚点漂移/整条即尾注/
+零宽后缀/正文引用不误伤）、`TestGuardFreepiStripsPromoChat/SSE`（含非 freepi 不误伤、
+[DONE] 与 finish/usage 帧保真）、`TestSendChatClientIdentityHeaders`（UA=node）、
+`TestAdsNextHeadersMatchCLI`（13 头逐项）、`TestPlainRequestOnlyUserAgent`。

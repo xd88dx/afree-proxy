@@ -65,6 +65,7 @@ func devicePost(client *http.Client, path string, payload any) (int, []byte, err
 		return 0, nil, err
 	}
 	req.Header.Set("content-type", "application/json")
+	applyUserAgent(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

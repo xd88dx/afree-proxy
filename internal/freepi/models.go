@@ -103,6 +103,7 @@ func FetchModels() ([]Model, error) {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+authKey)
+	applyUserAgent(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
