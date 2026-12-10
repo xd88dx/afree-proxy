@@ -32,6 +32,12 @@ import (
 // Version vendored 引擎版本（与上游 go.mod / 面板 Version 字段对应）。
 const Version = "traework2api-panel"
 
+// EgressLimitTransport 聚合出站速率闸包装（2026-12-11 上游同步）。
+// afree 整体替换了 upstream.HTTP/StreamHTTP/BalanceCli 与发现客户端，
+// 引擎自建的 egresslimit.Transport 会被绕开；出站接管处须用本类型再包一层，
+// 取令牌才真正发生（Base 为 afree 的出口 RoundTripper）。
+type EgressLimitTransport = twbridge.EgressLimitTransport
+
 // DataDir 子系统目录：DATA_DIR/traework/。
 func DataDir() string { return kit.ResolveDataPath("traework") }
 
@@ -507,6 +513,10 @@ func applyLimits(p *twbridge.Pool, c *twbridge.TWConfig) {
 		// 倍率筛选阈值（2026-12-01 afree 集成）：分域热改，wb pool.model_rate_filter_* 同款。
 		ModelRateFilterCN:     c.Pool.ModelRateFilterCN,
 		ModelRateFilterGlobal: c.Pool.ModelRateFilterGlobal,
+		// 账号池限流（2026-12-11 上游同步）：两项都是「>= 0 覆盖」语义，
+		// 必须如实传原值（含 0），不能省——省了就是面板开关在 afree 恒关闭。
+		MaxActiveAccounts: c.Pool.MaxActiveAccounts,
+		AccountRPM:        c.Pool.AccountRPM,
 	})
 }
 
@@ -519,6 +529,10 @@ func applyUpstream(up *twbridge.UpClient, c *twbridge.TWConfig) {
 	)
 	twbridge.UpSetIdentity(c.Upstream.UserAgent, c.Upstream.ClientVersion)
 	twbridge.UpSetDevice(c.Upstream.DeviceBrand, c.Upstream.OsVersion)
+	// 聚合出站速率闸（2026-12-11 上游同步）：limiter 由 upstream.New 一次建好，
+	// 这里只热改速率；afree 替换了 HTTP/StreamHTTP/BalanceCli，故实际取令牌
+	// 由 internal/app/traework_egress.go 外包一层 egresslimit.Transport 完成。
+	up.SetEgressRate(c.Pool.EgressRPM, c.Pool.EgressBurst)
 }
 
 // SaveConfigPatch 管理API（/admin/api/traework/config/update）保存引擎配置

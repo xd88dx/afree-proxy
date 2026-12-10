@@ -139,14 +139,29 @@ func applyTraeworkEgress() {
 	if short <= 0 {
 		short = egressShortTimeout
 	}
-	s.Up.HTTP = &http.Client{Timeout: short, Transport: egressRoundTripper{kind: exitpool.KindTraework}}
-	s.Up.StreamHTTP = &http.Client{Transport: egressRoundTripper{kind: exitpool.KindTraework}}
-	if s.Up.BalanceCli != nil {
-		s.Up.BalanceCli.Transport = egressRoundTripper{kind: exitpool.KindTraework}
+	// 聚合出站速率闸（2026-12-11 上游同步）：afree 整体替换了 HTTP/StreamHTTP/
+	// BalanceCli，引擎自建的 egresslimit.Transport 被绕开——这里把 afree 的
+	// 出口 RT 再包一层，egress_rpm/egress_burst 才不是死配置。limiter 由
+	// upstream.New 一次建好，热改只改速率，包装层无需重建。
+	base := egressRoundTripper{kind: exitpool.KindTraework}
+	rt := http.RoundTripper(base)
+	if s.Up.EgressLimiter != nil {
+		rt = &traework.EgressLimitTransport{Base: base, Limiter: s.Up.EgressLimiter}
 	}
-	// host 发现客户端同样接管（vendor 注入钩子）。
+	s.Up.HTTP = &http.Client{Timeout: short, Transport: rt}
+	s.Up.StreamHTTP = &http.Client{Transport: rt}
+	if s.Up.BalanceCli != nil {
+		s.Up.BalanceCli.Transport = rt
+	}
+	// host 发现客户端同样接管（vendor 注入钩子），并同样过出口闸（与上游
+	// discoveryHTTP 的语义一致：发现流量也算真实出站）。
 	traework.SetDiscoveryHTTP(func() *http.Client {
-		return &http.Client{Timeout: egressDiscoveryTimeout, Transport: egressRoundTripper{kind: exitpool.KindTraework}}
+		dbase := egressRoundTripper{kind: exitpool.KindTraework}
+		drt := http.RoundTripper(dbase)
+		if s.Up.EgressLimiter != nil {
+			drt = &traework.EgressLimitTransport{Base: dbase, Limiter: s.Up.EgressLimiter}
+		}
+		return &http.Client{Timeout: egressDiscoveryTimeout, Transport: drt}
 	})
 }
 

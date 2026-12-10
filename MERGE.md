@@ -61,6 +61,24 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-11（二次）— 47cde36 → 6f32acf（13 提交；面板 UI 升级 + 账号池/出站限流；vendor 整树重建）
+
+- 上游 `misakano7545/traework2api-panel`：`47cde36` → `6f32acf`（含 leonsong09 fork 的面板 UI 升级 + 一套限流：keyed 渲染/行详情/配置生效徽标/日志级别筛选、聚合出站速率闸、账号池活动账号数与单账号 RPM、idle_ttl 热项修正、时序图刻度）。
+- 方式：`python scripts/vendor_misakano_panels.py traework2api` 整树重建（262 文件）；`PACKAGES` 新增 `egresslimit`。
+- **吸收项（全部上游能力）**：
+  - 新包 `internal/egresslimit`：按出口分桶的令牌桶 + `Transport` 包装（`ErrLimited` 哨兵单独上抛，不被当账号故障/SessionDead 计罚）。
+  - pool：`Limits.MaxActiveAccounts`（活动账号数上限）与 `Limits.AccountRPM`（单账号滚动 60s 上限）+ `limit_policy.go` 实施与回归测试。
+  - config：`pool.egress_rpm/egress_burst/max_active_accounts/account_rpm`（0 = 关闭，默认与旧行为一致）。
+  - server：被本机出口闸拦住时回 429 + Retry-After，不罚号不换号。
+  - panel：账号表 keyed 渲染 + 7 列主表 + 行详情 + 配置生效徽标 + 日志筛选；配置页新增「限流与排队」区块。
+  - upstream/domains：发现客户端也过出口闸（与「配置值 == 真实出站量」口径一致）。
+- **本地补丁重锚（re-vendor 不丢）**：
+  - `apply_traework_dojsonfor` 的 `doJSON` 锚点随上游新增 `errors.Is(err, egresslimit.ErrLimited)` 翻译块重写；注入的 `doJSONFor` 同步保留该哨兵翻译（否则本机出口闸会被当账号故障记罚）。
+  - 新增 `apply_traework_panel_config_test_path`：上游新测试 `config_effect_badge_test.go` 读 `../../cmd/server/config.go`，vendor 树不拷 `cmd/server` → 改读 `internal/config/config.go` 拷贝件（纯测试夹具，断言不变）。
+  - afree 装配补线：`applyLimits` 如实传 `MaxActiveAccounts/AccountRPM`；`applyUpstream` 调 `up.SetEgressRate`；`internal/app/traework_egress.go` 用 `traework.EgressLimitTransport` 把 afree 出口 RT 再包一层（afree 整体替换了 HTTP/StreamHTTP/BalanceCli 与发现客户端，不包就是死配置）；门面新增 `EgressLimitTransport` 别名。
+- **丢弃项**：无。上游删除 `panel/weight_polling_guard_test.go`，跟随删除。
+- **验证**：GOALL `go build/vet` 绿；`go test $GOALL -count=1` 85 包全绿；本机镜像 `afree-proxy:test-20261211-0452` 实测面板七页（账号池/模型/用量/积分构成/配置/请求事件/运行日志）全可用、配置页出现「限流与排队」、`request_logs` 200；twcn 上游 429（账号级限流，非本仓）与 opcd 200 对照组证明网关链路正常。
+
 ### 2026-12-11 — 本地修复：原版入口整页无数据（前端 API 基址注入静默失效）
 
 - 现象（用户报）：`/admin/traework/` 打开有页面骨架但无任何数据。

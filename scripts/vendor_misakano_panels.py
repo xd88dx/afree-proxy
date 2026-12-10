@@ -45,6 +45,7 @@ PACKAGES = (
     "auth",
     "billing",
     "deviceproof",
+    "egresslimit",
     "httpauth",
     "keyquota",
     "panel",
@@ -692,6 +693,24 @@ def apply_traework_lane_cap_test_fix(pkg: Path) -> None:
     if text.count(old2) != 1:
         raise RuntimeError("traework lane-cap test fix release anchor not unique")
     text = text.replace(old2, new2, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+def apply_traework_panel_config_test_path(pkg: Path) -> None:
+    """config_effect_badge_test.go 从 `../../cmd/server/config.go` 读
+    RestartFields；vendor 树不拷 cmd/server，该文件已被拷为 internal/config/
+    config.go。把测试的读取路径指向拷贝件（纯测试夹具，断言不变）。"""
+    path = pkg / "panel" / "config_effect_badge_test.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    new = 'filepath.Join("..", "config", "config.go")'
+    if new in text:
+        return
+    old = 'filepath.Join("..", "..", "cmd", "server", "config.go")'
+    if text.count(old) != 1:
+        raise RuntimeError("traework config badge test path anchor not unique")
+    text = text.replace(old, new, 1)
     path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
@@ -1741,6 +1760,8 @@ def _vendor_into_module(
         apply_traework_errseq_race_fix(pkg)
         # 车道上限测试的泵竞态修复（2026-12-09 CI flake，上游未修）。
         apply_traework_lane_cap_test_fix(pkg)
+        # 配置徽标测试读 cmd/server（vendor 树未拷）→ 改读 internal/config 拷贝件。
+        apply_traework_panel_config_test_path(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,
@@ -2115,6 +2136,13 @@ def apply_traework_dojsonfor(pkg):
         "\tresp, err := c.HTTP.Do(req)\n"
         "\tc.timeoutMu.RUnlock()\n"
         "\tif err != nil {\n"
+        "\t\t// 出口闸的 ErrLimited 必须在**唯一的短请求出口**这里统一翻译成哨兵。\n"
+        "\t\t// 只在 ChatStream 翻译是不够的：refresh/模型目录/签到/积分全走 doJSON，\n"
+        "\t\t// 它们的调用方（handler 的 token 刷新分支、调度器）分不出「自己限速」\n"
+        "\t\t// 与「账号坏了」，会把健康号记进 NoteError（三轮复审指出的正是这条）。\n"
+        "\t\tif errors.Is(err, egresslimit.ErrLimited) {\n"
+        "\t\t\treturn nil, ErrEgressLimited\n"
+        "\t\t}\n"
         "\t\treturn nil, err\n"
         "\t}\n"
     )
@@ -2145,6 +2173,9 @@ def apply_traework_dojsonfor(pkg):
         "\t}\n"
         "\tresp, err := hc.Do(req)\n"
         "\tif err != nil {\n"
+        "\t\tif errors.Is(err, egresslimit.ErrLimited) {\n"
+        "\t\t\treturn nil, ErrEgressLimited\n"
+        "\t\t}\n"
         "\t\treturn nil, err\n"
         "\t}\n"
     )

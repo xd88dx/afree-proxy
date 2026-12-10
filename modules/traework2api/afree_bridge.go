@@ -18,6 +18,7 @@ import (
 
 	"traework2api/internal/auth"
 	"traework2api/internal/config"
+	"traework2api/internal/egresslimit"
 	"traework2api/internal/panel"
 	"traework2api/internal/pool"
 	"traework2api/internal/reqlog"
@@ -51,6 +52,9 @@ type (
 	TWRuntime     = server.Runtime
 	TWLimit       = pool.Limits
 	TWBalance     = pool.Balance
+	// EgressLimitTransport 聚合出站速率闸的 RoundTripper 包装：afree 替换
+	// HTTP/StreamHTTP/BalanceCli 后须自行包一层，否则面板 egress_rpm 是死配置。
+	EgressLimitTransport = egresslimit.Transport
 )
 
 // ---- 函数（var 别名保持签名逐字节精确）----
