@@ -109,6 +109,7 @@ python scripts/vendor_misakano_panels.py traework2api # 只重建单树
   （上游重构漂移在编译期暴露），再改桥接层。
 
 - **改写锚点随上游漂移时**：vendor 脚本对计数不匹配直接 RuntimeError 报锚点失效——misakano 线修 `scripts/vendor_misakano_panels.py` 的对应锚点常量（写法参照其 TRAE_RATE_* / TRAE_TEST_FIXTURE_* 系列），WorkBuddy 线修 `scripts/vendor_workbuddy.py` 的 REWRITES。
+- 上游新增 `internal/<pkg>` 必须扩 `PACKAGES`（漏加即 build 报 does not contain package；2026-12-11 `egresslimit` 实证）。vendor 树不拷 `cmd/server`：上游测试若按相对路径读它（如 `config_effect_badge_test.go`），登记测试夹具补丁改读 `internal/config` 拷贝件（`apply_traework_panel_config_test_path`）。
 - 源树 WIP 白名单：`internal/server/{chat,server}.go` 修改 + `textcall{,_test}.go` 新增是**合法**（与补丁同源）；`internal/` 下出现清单外未提交内容会被拒绝同步。
 - 上游若自行合并了 textcall 修复：补丁 `git apply --check` 失败 → 从 vendor 脚本移除补丁引用并记录台账。
 - 版本号：上游（workbuddy 线）`modules/workbuddy2api/internal/server/mcp.go` 的 `BuildVersion` var ↔ 本地 `internal/workbuddy/workbuddy.go` 的 `WorkbuddyVersion`，sync 尾部会提醒对齐；misakano 三线版本常量在各自域包 `internal/{traework,xhxwork,loomy}/*.go` 的 `Version`。

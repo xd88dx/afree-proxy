@@ -2,6 +2,7 @@ package pool
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -14,10 +15,24 @@ import (
 //  3. 旁路不能绕过（粘性 / 显式取号 / 显式取号带模型）
 
 // fixedClock 让 now() 可控，避免测试里睡 60 秒等 RPM 窗口滑出。
-type fixedClock struct{ t time.Time }
+// fixedClock 让 now() 可控；mu 串行 advance 与后台取号 goroutine 的
+// now()，否则 -race 报 DATA RACE（advance 写、AcquireLease 读）。
+type fixedClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
 
-func (c *fixedClock) now() time.Time          { return c.t }
-func (c *fixedClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+func (c *fixedClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fixedClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
 
 func newClockPool(uids ...string) (*Pool, *fixedClock) {
 	p := newTestPool(uids...)

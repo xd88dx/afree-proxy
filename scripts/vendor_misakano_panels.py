@@ -714,6 +714,51 @@ def apply_traework_panel_config_test_path(pkg: Path) -> None:
     path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+def apply_traework_fixed_clock_race_fix(pkg: Path) -> None:
+    """limit_policy_test.go 的 fixedClock 无锁：后台取号 goroutine 读 now()
+    与主 goroutine advance() 写同一字段，-race 报 DATA RACE（2026-12-11
+    CI Test (race) 实证）。加 mutex 串行（纯测试夹具，语义不变；上游未修）。"""
+    path = pkg / "pool" / "limit_policy_test.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "c.mu.Lock()" in text:
+        return
+    old_imports = 'import (\n\t"context"\n\t"testing"\n\t"time"\n)'
+    new_imports = 'import (\n\t"context"\n\t"sync"\n\t"testing"\n\t"time"\n)'
+    old_clock = (
+        "type fixedClock struct{ t time.Time }\n"
+        "\n"
+        "func (c *fixedClock) now() time.Time          { return c.t }\n"
+        "func (c *fixedClock) advance(d time.Duration) { c.t = c.t.Add(d) }\n"
+    )
+    new_clock = (
+        "// fixedClock 让 now() 可控；mu 串行 advance 与后台取号 goroutine 的\n"
+        "// now()，否则 -race 报 DATA RACE（advance 写、AcquireLease 读）。\n"
+        "type fixedClock struct {\n"
+        "\tmu sync.Mutex\n"
+        "\tt  time.Time\n"
+        "}\n"
+        "\n"
+        "func (c *fixedClock) now() time.Time {\n"
+        "\tc.mu.Lock()\n"
+        "\tdefer c.mu.Unlock()\n"
+        "\treturn c.t\n"
+        "}\n"
+        "\n"
+        "func (c *fixedClock) advance(d time.Duration) {\n"
+        "\tc.mu.Lock()\n"
+        "\tdefer c.mu.Unlock()\n"
+        "\tc.t = c.t.Add(d)\n"
+        "}\n"
+    )
+    if text.count(old_imports) != 1 or text.count(old_clock) != 1:
+        raise RuntimeError("traework fixedClock race fix anchors not unique")
+    text = text.replace(old_imports, new_imports, 1)
+    text = text.replace(old_clock, new_clock, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 OBSERVE_XHX_FILE = "server/afree_observe.go"
 OBSERVE_XHX_CONTENT = '''package server
 
@@ -1762,6 +1807,8 @@ def _vendor_into_module(
         apply_traework_lane_cap_test_fix(pkg)
         # 配置徽标测试读 cmd/server（vendor 树未拷）→ 改读 internal/config 拷贝件。
         apply_traework_panel_config_test_path(pkg)
+        # 限流测试 fixture 的无锁 fixedClock（-race DATA RACE，上游未修）。
+        apply_traework_fixed_clock_race_fix(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,

@@ -75,6 +75,7 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **本地补丁重锚（re-vendor 不丢）**：
   - `apply_traework_dojsonfor` 的 `doJSON` 锚点随上游新增 `errors.Is(err, egresslimit.ErrLimited)` 翻译块重写；注入的 `doJSONFor` 同步保留该哨兵翻译（否则本机出口闸会被当账号故障记罚）。
   - 新增 `apply_traework_panel_config_test_path`：上游新测试 `config_effect_badge_test.go` 读 `../../cmd/server/config.go`，vendor 树不拷 `cmd/server` → 改读 `internal/config/config.go` 拷贝件（纯测试夹具，断言不变）。
+  - 新增 `apply_traework_fixed_clock_race_fix`：上游新测试 `limit_policy_test.go` 的 `fixedClock` 无锁（`advance` 写、后台取号 goroutine `now()` 读），CI `-race` 报 DATA RACE → 加 mutex 串行（纯测试夹具，语义不变；上游未修）。
   - afree 装配补线：`applyLimits` 如实传 `MaxActiveAccounts/AccountRPM`；`applyUpstream` 调 `up.SetEgressRate`；`internal/app/traework_egress.go` 用 `traework.EgressLimitTransport` 把 afree 出口 RT 再包一层（afree 整体替换了 HTTP/StreamHTTP/BalanceCli 与发现客户端，不包就是死配置）；门面新增 `EgressLimitTransport` 别名。
 - **丢弃项**：无。上游删除 `panel/weight_polling_guard_test.go`，跟随删除。
 - **验证**：GOALL `go build/vet` 绿；`go test $GOALL -count=1` 85 包全绿；本机镜像 `afree-proxy:test-20261211-0452` 实测面板七页（账号池/模型/用量/积分构成/配置/请求事件/运行日志）全可用、配置页出现「限流与排队」、`request_logs` 200；twcn 上游 429（账号级限流，非本仓）与 opcd 200 对照组证明网关链路正常。
