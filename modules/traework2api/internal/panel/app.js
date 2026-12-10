@@ -113,7 +113,7 @@ function overviewShapeOk(d) {
 async function api(path, opts = {}) {
   const sent = storedKey();               // 本次实际发出的密钥（快照）
   return API.request(path, Object.assign({}, opts, {
-    basePath: '/panel/api/',
+    basePath: 'api/',
     timeoutMs: apiTimeoutFor(path),
     token: sent,
     onUnauthorized: () => { if (sent === storedKey()) openKey(); },

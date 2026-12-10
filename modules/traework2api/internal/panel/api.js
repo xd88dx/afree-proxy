@@ -21,7 +21,7 @@
   'use strict';
 
   var DEFAULT_TIMEOUT_MS = 15000;
-  var DEFAULT_BASE_PATH = '/panel/api/';
+  var DEFAULT_BASE_PATH = 'api/';
 
   // 传输层自己的字段：拼 URL/密钥/超时/去重/401 回调/外部取消开关。它们不属于
   // RequestInit，绝不能漏进 fetch 的第二个参数（浏览器会忽略未知键，但「拦截面」

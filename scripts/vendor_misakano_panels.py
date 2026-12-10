@@ -73,6 +73,28 @@ EXTRA_ROOT_PRESERVE = ("afree_bridge.go",)
 # afree 挂到 /admin/<x>/ 经路径重写转发，前端改相对路径。
 PANEL_FETCH_REWRITE = ("fetch('/panel/api/", "fetch('api/")
 
+# 2026-12-11 上游把 fetch 收进 api.js、app.js 改为显式 basePath 选项后，上面的
+# fetch 锚点不再出现 → 注入静默失效，/admin/traework/ 下所有请求打到根路径
+# /panel/api/*（afree 无此路由）→ 原版入口整页无数据。补 basePath 改写，并在
+# 改写后断言无残留的绝对 /panel/api/（锚点再次漂移时 fail-closed，不做静默坏产物）。
+PANEL_BASE_PATH_ANCHOR = "basePath: '/panel/api/',"
+PANEL_BASE_PATH_REWRITE = "basePath: 'api/',"
+PANEL_DEFAULT_BASE_ANCHOR = "var DEFAULT_BASE_PATH = '/panel/api/';"
+PANEL_DEFAULT_BASE_REWRITE = "var DEFAULT_BASE_PATH = 'api/';"
+_PANEL_ABS_API_RE = re.compile(r"(?:basePath\s*:\s*|fetch\()\s*['\"]/panel/api/")
+
+
+def _replace_anchor_at_most_once(text: str, old: str, new: str, where: str) -> tuple[str, int]:
+    """按锚点替换至多一次，返回 (新文本, 命中数)。
+
+    命中 >1 = 上游出现歧义形态（不敢猜哪一处），直接失败；命中 0 = 上游已无
+    该形态（可能又换了写法），由调用方的形态后置断言判定，绝不静默跳过。
+    """
+    count = text.count(old)
+    if count > 1:
+        raise RuntimeError(f"{where}: anchor appears {count} times (want <=1): {old[:80]!r}")
+    return text.replace(old, new, 1), count
+
 # xhx2api 扫码登录：服务端返回 /panel/api/login/qr.png 绝对路径，前端 fetch 时
 # 会打到 afree 根路径 404（面板实际挂在 /admin/xhxwork/ 下）。改成相对页面的
 # 「api/...」——独立部署与 afree 挂载都成立。
@@ -1589,12 +1611,40 @@ def _vendor_into_module(
             target_file.parent.mkdir(parents=True, exist_ok=True)
             text = source_file.read_text(encoding="utf-8")
             new_text = text
-            # 1) panel app.js fetch 基址
-            if package == "panel" and source_file.name == "app.js":
-                new_text = new_text.replace(*PANEL_FETCH_REWRITE)
+            # 1) panel 前端 API 基址（旧 fetch 形态 + 2026-12-11 起 api.js/basePath 形态）
+            if package == "panel" and source_file.name in ("app.js", "api.js"):
+                where = f"{name}/panel/{source_file.name}"
+                new_text, _ = _replace_anchor_at_most_once(
+                    new_text, *PANEL_FETCH_REWRITE, where=where
+                )
+                new_text, _ = _replace_anchor_at_most_once(
+                    new_text, PANEL_BASE_PATH_ANCHOR, PANEL_BASE_PATH_REWRITE, where
+                )
+                new_text, _ = _replace_anchor_at_most_once(
+                    new_text, PANEL_DEFAULT_BASE_ANCHOR, PANEL_DEFAULT_BASE_REWRITE, where
+                )
+                # 已知形态必须命中：traework 上游用 api.js/basePath，xhx/loomy 用
+                # 直接 fetch。全不命中说明上游又换了基址写法——失败而不是产出
+                # 一个整页 404 的前端。
+                if name == "traework2api":
+                    want = (
+                        "basePath: 'api/'," if source_file.name == "app.js"
+                        else "DEFAULT_BASE_PATH = 'api/'"
+                    )
+                else:
+                    want = "fetch('api/"
+                if source_file.name == "app.js" or name == "traework2api":
+                    if want not in new_text:
+                        raise RuntimeError(f"{where}: expected rewritten base marker not found: {want!r}")
                 # xhx2api 扫码图相对化（幂等：已改写文本不再含锚点）
-                if name == "xhx2api" and XHX_QR_FETCH_ANCHOR in new_text:
+                if name == "xhx2api" and source_file.name == "app.js" and XHX_QR_FETCH_ANCHOR in new_text:
                     new_text = new_text.replace(XHX_QR_FETCH_ANCHOR, XHX_QR_FETCH_REWRITE, 1)
+                if _PANEL_ABS_API_RE.search(new_text):
+                    print(
+                        f"[{name}] panel/{source_file.name}: absolute /panel/api/ base survived rewrite (anchor drift?)",
+                        file=sys.stderr,
+                    )
+                    return 1
             # 2) traework discovery 钩子（幂等：活树已注入时文本已含钩子变量）
             if name == "traework2api" and package == "upstream" and source_file.name == "domains.go":
                 if DISCOVERY_HOOK_VAR.strip() not in new_text:
@@ -1667,6 +1717,9 @@ def _vendor_into_module(
             if not cfg_src.is_file():
                 continue
             cfg_text = cfg_src.read_text(encoding="utf-8")
+            if cfg_text.count("package main") != 1:
+                print(f"[{name}] {cfg_name}: package main anchor count != 1", file=sys.stderr)
+                return 1
             cfg_text = cfg_text.replace("package main", "package config", 1)
             (cfg_dir / cfg_name).write_text(cfg_text, encoding="utf-8", newline=chr(10))
             copied += 1
@@ -1710,6 +1763,9 @@ def _vendor_into_module(
         cfg_dir.mkdir(parents=True, exist_ok=True)
         cfg_src = source_root / "cmd" / "server" / "config.go"
         cfg_text = cfg_src.read_text(encoding="utf-8")
+        if cfg_text.count("package main") != 1:
+            print(f"[{name}] config.go: package main anchor count != 1", file=sys.stderr)
+            return 1
         cfg_text = cfg_text.replace("package main", "package config", 1)
         (cfg_dir / "config.go").write_text(cfg_text, encoding="utf-8", newline=chr(10))
         copied += 1

@@ -622,6 +622,15 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
             text = source_file.read_text(encoding="utf-8")
             new_text = text
             if package == "panel" and source_file.name == "app.js":
+                hits = new_text.count("fetch('/panel/api/")
+                if hits == 0:
+                    # 上游把前端基址改了写法（如 api.js/basePath）时这里会命中 0；
+                    # 旧行为是静默 no-op，面板整页 404。宁可失败也不产出坏前端。
+                    print(
+                        "panel/app.js: no fetch('/panel/api/ anchor found (upstream base rewrite drift)",
+                        file=sys.stderr,
+                    )
+                    return 1
                 new_text = new_text.replace("fetch('/panel/api/", "fetch('api/")
             if new_text != text:
                 rewritten += 1
@@ -648,8 +657,14 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
                       + _t + "proxyTransports map[string]*http.Transport" + _n + _n
                       + _conn + _t + "// HeaderTimeout")
         if PROXY_FIELD_ANCHOR in client_text:
+            if client_text.count(PROXY_FIELD_ANCHOR) != 1:
+                print("upstream.Client PROXY_FIELD_ANCHOR is not unique", file=sys.stderr)
+                return 1
             client_text = client_text.replace(PROXY_FIELD_ANCHOR, PROXY_FIELD_BLOCK, 1)
         elif _anchor_new in client_text:
+            if client_text.count(_anchor_new) != 1:
+                print("upstream.Client connpool-shape anchor is not unique", file=sys.stderr)
+                return 1
             client_text = client_text.replace(_anchor_new, _block_new, 1)
         else:
             print("cannot locate upstream.Client ChatHTTP anchor (both shapes)", file=sys.stderr)
@@ -684,6 +699,9 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
         print("note: config/config.go preserved from live tree, upstream copy skipped")
     else:
         text = source_config.read_text(encoding="utf-8")
+        if text.count("package main") != 1:
+            print("cmd/server/config.go: package main anchor count != 1", file=sys.stderr)
+            return 1
         text = text.replace("package main", "package config", 1)
         (target_config_dir / "config.go").write_text(text, encoding="utf-8", newline="\n")
         copied += 1
@@ -691,6 +709,9 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
     source_config_test = src_root / "cmd" / "server" / "config_test.go"
     if source_config_test.is_file() and not config_test_preserved:
         text = source_config_test.read_text(encoding="utf-8")
+        if text.count("package main") != 1:
+            print("cmd/server/config_test.go: package main anchor count != 1", file=sys.stderr)
+            return 1
         text = text.replace("package main", "package config", 1)
         (target_config_dir / "config_test.go").write_text(text, encoding="utf-8", newline="\n")
         copied += 1

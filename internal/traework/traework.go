@@ -47,6 +47,7 @@ type Subsystem struct {
 	Srv    *twbridge.Handler
 	Pnl    *twbridge.Panel
 	Usage  *twbridge.UsageRec
+	Rlog   *twbridge.ReqlogRec
 	Cancel context.CancelFunc
 }
 
@@ -316,6 +317,9 @@ func Stop() {
 	if old.Usage != nil {
 		old.Usage.Stop()
 	}
+	if old.Rlog != nil {
+		old.Rlog.Close()
+	}
 }
 
 // RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
@@ -395,16 +399,32 @@ func Start() (*Subsystem, error) {
 	usageRec := twbridge.UsageNew(filepath.Join(dir, "usage.jsonl"))
 	usageRec.Start()
 
+	// 请求记录（原版面板「运行日志 / 请求事件」两页的取数源）：上游 main
+	// 同款装配。归档目录缺省与 state.json 同级；未开归档时仍记进程内最近
+	// 100 条——否则两页恒 501，看起来像功能没做。
+	archiveDir := cfg.Logging.RequestArchiveDir
+	if archiveDir == "" {
+		archiveDir = filepath.Join(filepath.Dir(stateFile), "requests")
+	}
+	rlog := twbridge.ReqlogNew(twbridge.ReqlogCfg{
+		Dir:           archiveDir,
+		Enabled:       cfg.Logging.RequestArchiveEnabled,
+		RetentionDays: cfg.Logging.RequestArchiveRetentionDays,
+		MaxBytes:      int64(cfg.Logging.RequestArchiveMaxMB) << 20,
+	})
+
 	srv := twbridge.ServerNewHandler(twbridge.ServerCfg{
-		Pool:         p,
-		Upstream:     up,
-		APIKey:       "",
-		DefaultModel: cfg.DefaultModel,
-		PromptMode:   cfg.Prompt.Mode,
-		PromptText:   cfg.PromptText,
-		MaxFunction:  cfg.Upstream.MaxFunction,
-		Session:      sess,
-		Usage:        usageRec,
+		Pool:              p,
+		Upstream:          up,
+		APIKey:            "",
+		DefaultModel:      cfg.DefaultModel,
+		PromptMode:        cfg.Prompt.Mode,
+		PromptText:        cfg.PromptText,
+		MaxFunction:       cfg.Upstream.MaxFunction,
+		Session:           sess,
+		Usage:             usageRec,
+		RequestLog:        rlog,
+		RequestClientInfo: cfg.Logging.RequestClientInfo,
 	})
 
 	sch := twbridge.SchedNew(twbridge.SchedCfg{
@@ -429,7 +449,7 @@ func Start() (*Subsystem, error) {
 		Logs:       logs,
 		Models:     srv.Models,
 		Usage:      usageRec,
-		RequestLog: nil,
+		RequestLog: rlog,
 		ConfigPath: cfgPath,
 		LoadConfig: func() (any, error) {
 			subMu.Lock()
@@ -463,7 +483,7 @@ func Start() (*Subsystem, error) {
 		go sch.Run(ctx)
 	}
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Cancel: cancel}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Rlog: rlog, Cancel: cancel}
 	sub = s
 	return s, nil
 }

@@ -61,6 +61,28 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-11 — 本地修复：原版入口整页无数据（前端 API 基址注入静默失效）
+
+- 现象（用户报）：`/admin/traework/` 打开有页面骨架但无任何数据。
+- 根因：上游 2026-12-08 起把 fetch 收进独立的 `internal/panel/api.js`，`app.js` 只保留
+  薄封装并显式传 `basePath: '/panel/api/'`（`api.js` 另有同值 `DEFAULT_BASE_PATH`）。
+  本仓 vendor 注入 `PANEL_FETCH_REWRITE`（`fetch('/panel/api/` → `fetch('api/`）的锚点在
+  app.js 中已不存在，`str.replace` 无匹配不报错 → **注入静默失效**；afree 挂载点在
+  `/admin/traework/`（无 `/panel/api/` 路由），浏览器请求根路径 `/panel/api/*` 全部 404。
+  （对照 xhxwork/loomy：上游未重构，仍是 `fetch('api/' + path)`，注入照常生效——故只有
+  TraeWork 表现异常。）
+- 修复（`scripts/vendor_misakano_panels.py`）：panel 前端基址改写扩到 app.js 与 api.js
+  两种形态（`basePath: '/panel/api/'` → `'api/'`、`DEFAULT_BASE_PATH` 同改），并在改写后
+  对两个文件断言不存在残留 `basePath:`/`fetch(` 形式的绝对 `/panel/api/`——锚点再漂移即
+  `return 1` fail-closed，不再产出静默坏前端（教训：只做无校验的字符串 replace 会在上游
+  重构后悄悄失效）。
+- 方式：`python scripts/vendor_misakano_panels.py traework2api` 整树重建（253 文件，3 处
+  改写），活树 diff 仅 `panel/app.js`、`panel/api.js` 各一行。
+- 验证：`go build/vet` 全 GOALL 绿；`go test $GOALL -count=1` 84 包全绿（含
+  `traework2api/internal/panel`）；本机容器（`afree-proxy:test-20261211-0326`）登录后
+  实测 `GET /admin/traework/api/overview` 返回账号列表、下发 app.js 为 `basePath: 'api/'`。
+- 同步纪律补充：`.agents/skills/sync-upstream/SKILL.md` 的前端基址注入条目已同步更新。
+
 ### 2026-12-10 — 上游核对（47cde36 零新增，零动作）
 
 - 上游 `misakano7545/traework2api-panel` HEAD 仍 `47cde36`（2026-12-09 二次同步基线），零新提交；本次未重建。

@@ -98,7 +98,10 @@ python scripts/vendor_misakano_panels.py traework2api # 只重建单树
 ```
 
 - 机制：整树拷贝 `internal/` 到 `modules/<x>/internal/`（独立 module，module 路径与上游
-  一致 import 零改写）+ 幂等注入（panel app.js fetch 基址 `/panel/api/`→`api/`、
+  一致 import 零改写）+ 幂等注入（panel 前端 API 基址 `/panel/api/`→`api/`，覆盖
+  fetch 与 api.js/app.js 的 `basePath` 两种形态——2026-12-11 上游把 fetch 收进
+  api.js 后旧锚点静默失效，面板整页无数据；脚本现对改写过的前端断言无残留绝对
+  `/panel/api/`、锚点漂移即 fail-closed、
   pool `RoutingAllowed`/`AccountAddedHook` 钩子、traework 的 upstream discovery 钩子）+
   根门面 `afree_bridge.go` 由 EXTRA_ROOT_PRESERVE 保留。cmd/server/config.go 按 wb 同款
   拷为 `internal/config` 库包（package main → package config）。
