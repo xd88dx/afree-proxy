@@ -15,6 +15,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 本次未涉及上游同步（2026-10-28 核对：`foxy1402/cline-proxy` main 仍为 `571f9b9`，与 2026-10-27 同步基线一致，无新提交；`571f9b9` 的改动全部属于 OpenCode 线，见文末 OpenCode 节。2026-10-29 复核：仍为 `571f9b9`，无新提交。2026-10-30 复核：上游推进到 `b8a1be0`，但区间内 4 提交全部落在 zen/OpenCode 侧（`git diff 571f9b9 b8a1be0` 无 Cline 侧文件），Cline 线本次零吸收，详见 OpenCode 节。2026-10-31 复核：仍为 `b8a1be0`，无新提交，本次未涉及。2026-10-31 二次复核：上游推进到 `a41f1756`，但区间内 1 提交全部落在 zen/OpenCode 侧（`git diff b8a1be0 a41f1756 --name-only` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节。2026-11-02 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-05 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-07 复核：上游推进到 `c6b3c45`，区间 3 提交全部落在 zen/OpenCode 侧（zen system prompt 换位/429 请求抓包/真实计费 tokens），Cline 线零吸收，详见 OpenCode 节。2026-11-14 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-19 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-21 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-23 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-27 复核：上游推进到 `ecee2d04`，区间 2 提交全 zen/OpenCode 侧（jsonwire 字节形状对齐 + toolFilter 判死删除；`git diff --name-only 4f12cd2 ecee2d04` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节）。
 
+### 2026-12-10 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- `foxy1402/cline-proxy` main 仍为 `ecee2d04`（2026-12-07 基线），零新提交；Cline 与 OpenCode 两线本次均无动作。
+
 ### 2026-12-09（二次）— 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - `foxy1402/cline-proxy` main 仍为 `ecee2d04`（2026-12-07 基线），自基线零新提交；Cline 与 OpenCode 两线本次均无动作。
@@ -56,6 +60,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-10 — 上游核对（47cde36 零新增，零动作）
+
+- 上游 `misakano7545/traework2api-panel` HEAD 仍 `47cde36`（2026-12-09 二次同步基线），零新提交；本次未重建。
 
 ### 2026-12-09（二次）— 64de0c0 → 47cde36（13 提交，Windows 系统托盘；vendor 重建零漂移）
 
@@ -288,6 +296,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-10 — 上游核对（0a13c1a 无新提交，零动作）
+
+- 上游 `misakano7545/xiaohuanxiong2api-panel` HEAD 仍 `0a13c1a`（2026-12-07 同步基线），零新提交；本次未重建。
+
 ### 2026-12-09（二次）— 上游核对（0a13c1a 无新提交，零动作）
 
 - 上游 `misakano7545/xiaohuanxiong2api-panel` HEAD 仍 `0a13c1a`（2026-12-07 同步基线），零新提交；本次未重建。
@@ -362,6 +374,29 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-10 — 72685464 → eab03247（1 提交；renew_dead 登录取证 + 死法分类）
+
+- 上游 `misakano7545/workbuddy2api-panel`：`72685464` → `eab03247`（1 提交，2 文件 +95/-30）。
+- 吸收：`eab0324`「重登换了新凭证就撤掉 renew_dead；补 renew_dead_kind 区分死法」
+  （#370）。`renewDead` 原先只在 refresh 成功时清，而两条重登路径不清：面板 OAuth
+  重登（`saveLoginAuth` → `Pool.Add`，对已在池的号只换 `e.a`）与目录投放新
+  `auths/*.json`（`Reconcile` → `AdoptNewer` 搬令牌）。两种路都补 `ClearSessionDead`
+  （内存态 `renewDead` + 落盘的 `sessionDeadFails` 一起清），否则号已拿到可用新 RT
+  却仍挂「不可续期」，还可能被保活排除、永远等不到能清它的那次 refresh。
+- 顺带把死法透出为 `renew_dead_kind`（revoked / expired / invalid_grant / 12153 /
+  gateway401 / unknown，取自三处调用点已在算的 `upstream.RefreshDeadKind`），面板
+  标签显示「不可续期 · revoked」，运维据此区分「等窗口过了重登就行」与「号彻底废了」。
+  该字段与 `renewDead` 同生命周期、同样不持久化。
+- afree 侧：`ClearSessionDead`/状态归零逻辑随 vendor 整体吸收；本仓面板不消费
+  `renew_dead_kind`（只在上游原版面板 `/admin/workbuddy/` 显示），afree 自己的 WB
+  页无需改动。
+- 版本号：`WorkbuddyVersion` → `2026.12.10-misakano+afree`；seal 基线 `eab03247`。
+- 方式：`scripts/sync_workbuddy.py` 三方合并，干净 61 / 冲突 0 / 上游新增 1
+  （`panel/login_renew_dead_test.go`）；改动面 12 文件（pool 4 + scheduler 2 + server 1
+  + panel 3 + 两个测试文件），本地补丁全部保留。
+- 验证：`go build $GOALL`、`go vet $GOALL` 全绿；`go test $GOALL -count=1` 无失败；
+  `go test -race ./internal/app/` 通过（45s）。
 
 ### 2026-12-09（二次）— 5aa4b063 → 72685464（5 提交；DSML 残片剪除 + 统计层别名归并 + 连坐解除）
 
@@ -848,6 +883,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-10 — 上游核对（609d437 无新提交，零动作）
+
+- 上游 `misakano7545/loomy2api-panel` HEAD 仍 `609d437`（2026-12-07 同步基线），零新提交；本次未重建。
+
 ### 2026-12-09（二次）— 上游核对（609d437 无新提交，零动作）
 
 - 上游 `misakano7545/loomy2api-panel` HEAD 仍 `609d437`（2026-12-07 同步基线），零新提交；本次未重建。
@@ -1179,6 +1218,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-10 — 上游核对（freepi 0.6.34 已同步；OpenCode 零新增）
+
+- freepi-magpie-plugin（`pingmike2/freepi-magpie-plugin`）：本地克隆 HEAD 仍 `2264b415`（0.6.34，2026-12-09 二次同步基线），零新提交；`ClientVersion` 已是 0.6.34，本次无动作。
+- OpenCode 主线（`foxy1402/cline-proxy`）：仍 `ecee2d04`，零新提交，详见 Cline 节。
+
 ### 2026-12-09（二次）— e4116153（0.6.33）→ 2264b415（0.6.34）（纯版本推进）+ 客户端版本取最大
 
 - 上游 `pingmike2/freepi-magpie-plugin`：`e4116153` → `2264b415`，`index.mjs` diff 仅 `CLIENT_VERSION` 0.6.33→0.6.34（**无逻辑变更**）。
@@ -1277,6 +1321,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-10 — 副线复核（opencode2api 零新增；magpie 256 提交零吸纳）
+
+- opencode2api（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增。
+- magpie（`yetone/magpie`，纯参考）：`31a18537`（12-09）→ `fe124658`（12-10），compare 报 256 提交（列表 250，API 上限），主体仍是 magpie 自有面（provider/catalog/routing/sessions/GUI 测试与性能优化）。按平台关键词全量扫提交正文与改动文件后，**零吸纳**，候选逐条结论：
+  - `eae1366db7`「OpenCode's gzip turns go on the socket」——magpie 自己的 Codex WebSocket 体解码（只认 zstd，补 gzip）与 socket 复用键 `x-opencode-session-id`；本仓 zen 走 plain body + `opencode/latest/2.2.7/cli`，无 socket 面，不适用。
+  - `fdc3171e18`「a WorkBuddy switch keeps the app's file mode under any umask」——magpie 自有 provider 回写 WorkBuddy 桌面端登录文件（`SwitchAppSignIn`）的 umask 修正；本仓不写桌面端登录文件，不适用。
+  - `0b6743c2eb`（relayed 429 在 last try 记账）、`1ad2682b59`（Codex 单账号 overload 跨轮 rest）、`cf66a84f5b`（Anthropic 回复的 `server_tool_use.web_search_requests`）——均为 magpie 自有网关的 usage/记账与多账号 rest 语义；本仓 429 透传、缓冲重试与 reqlog 状态码记录口径不同，无移植面。
+  - `397c07571b`（SearchFetch 下 DeepSeek 原生 web tools）、`0e10cea432`（embedding/rerank 与 Select none）——magpie 客户端抓页与自有模型选择面；本仓无对应路由（wb `/v1/embeddings` 未挂主 mux），不适用。
+- 基线推进：magpie 记到 `fe124658`（2026-12-10）。
 
 ### 2026-12-09（二次）— 副线复核（opencode2api 零新增；magpie 129 提交零吸纳）
 
