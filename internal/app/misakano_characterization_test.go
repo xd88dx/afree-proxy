@@ -439,6 +439,87 @@ func TestMisakanoPlatformCompleteness(t *testing.T) {
 	}
 }
 
+// TestMisakanoReorderHandlerAndListOrder（2026-12-12 拖拽排序补齐）：三平台
+// 共用同一重排 handler 与列表排序契约——用假差异表锁定：①重排落盘请求序；
+// ②列表按 displayOrder 渲染，未列出账号保持原序附后；③空/重复/非字符串拒收。
+func TestMisakanoReorderHandlerAndListOrder(t *testing.T) {
+	var saved []string
+	rows := func() []misakanoAccountRow {
+		return []misakanoAccountRow{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	}
+	p := &misakanoPlatform{
+		display: "Test", idJSON: "uid",
+		sub:           func() bool { return true },
+		listRows:      func() ([]misakanoAccountRow, int) { return rows(), 0 },
+		displayOrder:  func() []string { return saved },
+		setDisplayOdr: func(ids []string) { saved = append([]string(nil), ids...) },
+	}
+	reorder := misakanoReorderHandler(p)
+	accounts := misakanoAccountsHandler(p)
+
+	// POST 重排：去重 + trim 后落盘。
+	req := httptest.NewRequest(http.MethodPost, "/probe",
+		strings.NewReader(`{"order":["c"," a ","c","b"]}`))
+	rec := httptest.NewRecorder()
+	reorder(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if len(saved) != 3 || saved[0] != "c" || saved[1] != "a" || saved[2] != "b" {
+		t.Fatalf("saved order = %v, want [c a b]", saved)
+	}
+
+	// GET 列表按 displayOrder 渲染。
+	greq := httptest.NewRequest(http.MethodGet, "/probe", nil)
+	grec := httptest.NewRecorder()
+	accounts(grec, greq)
+	if grec.Code != http.StatusOK {
+		t.Fatalf("accounts status = %d, body=%s", grec.Code, grec.Body.String())
+	}
+	env := charDecode(t, grec)
+	ids := make([]string, 0, 3)
+	// accountsData 是 accounts 端在 Data 下的原始形态：直接按行取 id。
+	accData, _ := env.Data["accounts"].([]any)
+	for _, v := range accData {
+		if m, ok := v.(map[string]any); ok {
+			if id, _ := m["id"].(string); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) != 3 {
+		t.Fatalf("decode accounts: got %d ids %v (body=%s)", len(ids), ids, grec.Body.String())
+	}
+	if len(ids) != 3 || ids[0] != "c" || ids[1] != "a" || ids[2] != "b" {
+		t.Fatalf("list order = %v, want [c a b]", ids)
+	}
+
+	// 未列出账号：只有 b 在顺序内，其余保持引擎原序附后。
+	saved = []string{"b"}
+	grec2 := httptest.NewRecorder()
+	accounts(grec2, httptest.NewRequest(http.MethodGet, "/probe", nil))
+	env2 := charDecode(t, grec2)
+	ids2 := make([]string, 0, 3)
+	accData2, _ := env2.Data["accounts"].([]any)
+	for _, v := range accData2 {
+		if m, ok := v.(map[string]any); ok {
+			if id, _ := m["id"].(string); id != "" {
+				ids2 = append(ids2, id)
+			}
+		}
+	}
+	if len(ids2) != 3 || ids2[0] != "b" || ids2[1] != "a" || ids2[2] != "c" {
+		t.Fatalf("partial list order = %v, want [b a c]", ids2)
+	}
+
+	// 空顺序拒收。
+	bad := httptest.NewRecorder()
+	reorder(bad, httptest.NewRequest(http.MethodPost, "/probe", strings.NewReader(`{"order":[]}`)))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("empty reorder status = %d, want 400", bad.Code)
+	}
+}
+
 // TestMisakanoQuickKeysAlignment（2026-12-12 Fix4）：xhx 适配器由 trae 复制，
 // quickKeys 必须同步收窄为单键——否则 xhx 的 maxOnly 会被 strip 摘走且无人
 // 接住（静默丢弃），而 trae 的双键语义保留。

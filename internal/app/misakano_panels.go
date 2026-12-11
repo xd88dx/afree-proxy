@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -162,6 +163,10 @@ type misakanoPlatform struct {
 	setNickname   func(id, nick string) bool
 	setProxy      func(id, main, backup string) error
 	deleteAcct    func(id string) bool
+	// displayOrder 账号显示顺序意志（2026-12-12 拖拽排序补齐）：get 读副本供
+	// 列表按拖拽序渲染，set 为重排端点唯一写入口（落顶层 -config.json）。
+	displayOrder  func() []string
+	setDisplayOdr func(ids []string)
 	configData    func() map[string]any
 	savePatch     func(raw []byte) ([]string, error)
 	setUseProxies func(v *bool)
@@ -203,6 +208,8 @@ func misakanoTraeworkAdapter() *misakanoPlatform {
 		setRoutingAll: traework.SetRoutingAll,
 		setUseProxies: traework.SetUseProxies,
 		setMaxOnly:    traework.SetMaxOnly,
+		displayOrder:  traework.DisplayOrder,
+		setDisplayOdr: traework.SetDisplayOrder,
 		listRows: func() ([]misakanoAccountRow, int) {
 			s := traework.Current()
 			bindings := traework.TraeworkProxyBindingsSnapshot()
@@ -304,6 +311,8 @@ func misakanoXhxworkAdapter() *misakanoPlatform {
 	a.setRouting = xhxwork.SetRoutingEnabled
 	a.setRoutingAll = xhxwork.SetRoutingAll
 	a.setUseProxies = xhxwork.SetUseProxies
+	a.displayOrder = xhxwork.DisplayOrder
+	a.setDisplayOdr = xhxwork.SetDisplayOrder
 	a.listRows = func() ([]misakanoAccountRow, int) {
 		s := xhxwork.Current()
 		bindings := xhxwork.XhxworkProxyBindingsSnapshot()
@@ -386,6 +395,8 @@ func misakanoLoomyAdapter() *misakanoPlatform {
 		setRouting:      loomy.SetRoutingEnabled,
 		setRoutingAll:   loomy.SetRoutingAll,
 		setUseProxies:   loomy.SetUseProxies,
+		displayOrder:    loomy.DisplayOrder,
+		setDisplayOdr:   loomy.SetDisplayOrder,
 		listRows: func() ([]misakanoAccountRow, int) {
 			s := loomy.Current()
 			bindings := loomy.LoomyProxyBindingsSnapshot()
@@ -496,7 +507,82 @@ func misakanoAccountsHandler(p *misakanoPlatform) http.HandlerFunc {
 			return
 		}
 		rows, routable := p.listRows()
+		// 显示顺序（2026-12-12 拖拽排序）：按 displayOrder 意志稳定排序——
+		// 顺序内 id 按拖拽序优先，未列出的（新增账号/意志残缺）保持引擎原序
+		// 附后。仅影响面板展示，不参与选号路由。
+		if order := p.displayOrder(); len(order) > 0 {
+			rank := make(map[string]int, len(order))
+			for i, id := range order {
+				if _, dup := rank[id]; !dup {
+					rank[id] = i
+				}
+			}
+			prev := make(map[string]int, len(rows))
+			for i, row := range rows {
+				prev[row.ID] = i
+			}
+			sort.SliceStable(rows, func(i, j int) bool {
+				ri, oki := rank[rows[i].ID]
+				rj, okj := rank[rows[j].ID]
+				switch {
+				case oki && okj:
+					return ri < rj
+				case oki:
+					return true
+				case okj:
+					return false
+				default:
+					return prev[rows[i].ID] < prev[rows[j].ID]
+				}
+			})
+		}
 		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"accounts": rows, "routable": routable}})
+	}
+}
+
+// misakanoReorderHandler 凭据列表拖拽排序落盘（POST accounts/reorder）。
+// body: { order: [id,...] }（id 字段随平台：uid/name，与列表 data-drag-id 同值）。
+// 校验：非空、去重、trim 后非空；未知 id 忽略（池已删/前端旧快照），不伪造。
+func misakanoReorderHandler(p *misakanoPlatform) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !misakanoRequireSub(w, p) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
+		var body map[string]any
+		if err := readJSONBody(r, &body); err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
+			return
+		}
+		raw, _ := body["order"].([]any)
+		if len(raw) == 0 {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "order is required"})
+			return
+		}
+		seen := make(map[string]bool, len(raw))
+		order := make([]string, 0, len(raw))
+		for _, v := range raw {
+			id, ok := v.(string)
+			if !ok {
+				writeAPI(w, http.StatusBadRequest, apiResponse{Error: "order entries must be strings"})
+				return
+			}
+			id = strings.TrimSpace(id)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			order = append(order, id)
+		}
+		if len(order) == 0 {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "order is required"})
+			return
+		}
+		p.setDisplayOdr(order)
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ordered": len(order)}})
 	}
 }
 
@@ -699,6 +785,9 @@ var (
 	handleLoomyDelete             = misakanoDeleteHandler(misakanoFamily["loomy"])
 	handleLoomyConfig             = misakanoConfigHandler(misakanoFamily["loomy"])
 	handleLoomyConfigUpdate       = misakanoConfigUpdateHandler(misakanoFamily["loomy"])
+	handleTraeworkReorder         = misakanoReorderHandler(misakanoFamily["traework"])
+	handleXhxworkReorder          = misakanoReorderHandler(misakanoFamily["xhxwork"])
+	handleLoomyReorder            = misakanoReorderHandler(misakanoFamily["loomy"])
 )
 
 // handleMisakanoModels 平台段模型目录：与 /v1/models 同口径（平台段 + 封禁/

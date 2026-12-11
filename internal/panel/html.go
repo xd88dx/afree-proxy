@@ -8824,6 +8824,13 @@ enableRowDragReorder('otherKeysBody', ids => {
 }, loadOtherConfig);
 enableRowDragReorder('freepiKeysBody', ids => api('POST', '/freepi/keys/reorder', { order: ids.map(Number) }), loadFreepiConfig);
 enableRowDragReorder('wbAccountsBody', ids => api('POST', '/workbuddy/reorder', { uids: ids }), loadWorkbuddyAccounts);
+// misakano 三平台拖拽排序（2026-12-12 补齐）：行已带 draggable/data-drag-id，此前
+// 未注册 enableRowDragReorder 且无重排端点——拖了不落库、reload 按 UID 序回滚。
+for (const mkP of ['traework', 'xhxwork', 'loomy']) {
+  enableRowDragReorder(MK_PLATFORMS[mkP].tbody,
+    ids => api('POST', MK_PLATFORMS[mkP].api + '/accounts/reorder', { order: ids }),
+    () => loadMisakanoAccounts(mkP));
+}
 // 平台概览只在仪表盘可见时轮询（loadStats 现在打三个接口，隐藏页轮询纯浪费）
 setInterval(() => { if (_('tab-dashboard').style.display !== 'none') loadStats(); }, 10000);
 setInterval(() => { if (logsAuto && _('tab-logs').style.display !== 'none') loadLogs(); }, 8000);

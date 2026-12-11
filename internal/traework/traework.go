@@ -156,6 +156,10 @@ type twConfigData struct {
 	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
 	// 键 = uid;读写经 egress_binding.go 的绑定层(exitpool.BindingStore)。
 	Bindings map[string]TraeworkProxyBinding `json:"bindings,omitempty"`
+	// DisplayOrder 账号显示顺序（uid 列表，2026-12-12 补齐拖拽排序）：
+	// 与 wkbd-config.json displayOrder 同构——仅影响面板列表展示顺序，
+	// 不参与选号路由。空 = 跟随引擎池 List() 的 UID 排序原序。
+	DisplayOrder []string `json:"displayOrder,omitempty"`
 }
 
 // twStore 平台意志文件机（2026-12-06 抽象重构 B3 收敛，xhx/loomy 同源）：
@@ -210,6 +214,31 @@ func ResetRoutingForDataDelete() {
 	twStore.Mutate(func(c *twConfigData) {
 		c.Routing = map[string]bool{}
 		c.Bindings = nil
+		c.DisplayOrder = nil
+	})
+}
+
+// DisplayOrder 账号显示顺序副本（2026-12-12 拖拽排序）；nil/空 = 未记录 =
+// 跟随引擎 List() 的 UID 排序原序。
+func DisplayOrder() []string {
+	var out []string
+	twStore.Use(func(c *twConfigData) {
+		if len(c.DisplayOrder) > 0 {
+			out = append([]string(nil), c.DisplayOrder...)
+		}
+	})
+	return out
+}
+
+// SetDisplayOrder 整体替换账号显示顺序并落盘（面板拖拽重排唯一写入口）。
+// 仅影响面板列表展示顺序，不参与选号路由。空列表 = 清除自定义顺序。
+func SetDisplayOrder(ids []string) {
+	twStore.Mutate(func(c *twConfigData) {
+		if len(ids) == 0 {
+			c.DisplayOrder = nil
+		} else {
+			c.DisplayOrder = append([]string(nil), ids...)
+		}
 	})
 }
 

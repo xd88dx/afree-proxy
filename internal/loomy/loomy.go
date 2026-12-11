@@ -126,6 +126,9 @@ type lmConfigData struct {
 	// Bindings per-账号出口绑定(2026-12-02 L2,wb wkbd-config.json bindings 同款)。
 	// 键 = 账号名;读写经 egress_binding.go 的绑定层(exitpool.BindingStore)。
 	Bindings map[string]LoomyProxyBinding `json:"bindings,omitempty"`
+	// DisplayOrder 账号显示顺序（账号名列表，2026-12-12 补齐拖拽排序，与 trae 同构）：
+	// 仅影响面板列表展示顺序，不参与选号路由。空 = 跟随引擎 order 原序。
+	DisplayOrder []string `json:"displayOrder,omitempty"`
 }
 
 // lmStore 平台意志文件机（2026-12-06 抽象重构 B3 收敛，traework/
@@ -165,6 +168,31 @@ func ResetRoutingForDataDelete() {
 	lmStore.Mutate(func(c *lmConfigData) {
 		c.Routing = map[string]bool{}
 		c.Bindings = nil
+		c.DisplayOrder = nil
+	})
+}
+
+// DisplayOrder 账号显示顺序副本（2026-12-12 拖拽排序）；nil/空 = 未记录 =
+// 跟随引擎 order 原序。
+func DisplayOrder() []string {
+	var out []string
+	lmStore.Use(func(c *lmConfigData) {
+		if len(c.DisplayOrder) > 0 {
+			out = append([]string(nil), c.DisplayOrder...)
+		}
+	})
+	return out
+}
+
+// SetDisplayOrder 整体替换账号显示顺序并落盘（面板拖拽重排唯一写入口）。
+// 仅影响面板列表展示顺序，不参与选号路由。空列表 = 清除自定义顺序。
+func SetDisplayOrder(ids []string) {
+	lmStore.Mutate(func(c *lmConfigData) {
+		if len(ids) == 0 {
+			c.DisplayOrder = nil
+		} else {
+			c.DisplayOrder = append([]string(nil), ids...)
+		}
 	})
 }
 
