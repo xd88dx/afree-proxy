@@ -199,11 +199,16 @@ func clientArch() string {
 func clientLocale() string {
 	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		v := strings.TrimSpace(os.Getenv(k))
-		if v == "" || v == "C" || v == "POSIX" {
+		if v == "" {
 			continue
 		}
+		// 先剥编码后缀再判 C/POSIX（I1）：C.UTF-8 是常见容器默认，
+		// 旧序会返回字面 "C" 作为 locale，与真实 CLI 不符。
 		if i := strings.IndexByte(v, '.'); i >= 0 {
 			v = v[:i]
+		}
+		if v == "" || v == "C" || v == "POSIX" {
+			continue
 		}
 		return strings.ReplaceAll(v, "_", "-")
 	}
@@ -540,9 +545,26 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	delay := time.Second
 	rateLimited := 0
 	held := ""
+	// S2 兜底状态须在 defer 之前声明（闭包捕获同一变量）。
+	var rotateFrom string
+	var rotateOld StickyEntry
+	rotating := false
+	rotateCommitted := false
+	thread := ""
 	defer func() {
 		if held != "" {
 			ReleaseKey(held)
+		}
+	}()
+	// S2 换号失败兜底：beginMigration 已解绑旧绑定；若本次 Chat 未成功
+	// 换号（上游失败/取消/无号），defer 恢复旧绑定并清链，消除 30 分钟
+	// 孤儿链与 epoch 跳变。成功时 stickyPut 后置 rotateCommitted=true，
+	// 此兜底不再动作。
+	defer func() {
+		if rotating && !rotateCommitted {
+			stickyPut(thread, rotateOld)
+			clearMigration(thread)
+			log.Printf("  freepi compact rotate rolled back: thread=%q restored key#%d (upstream failed)", thread, KeyIndex(rotateFrom))
 		}
 	}()
 
@@ -550,16 +572,12 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	// 多轮锁定同一把 key。pin（面板 Test 固定 key）不走粘性。
 	// 压缩后换 key（2026-12-10，默认关）：检测到客户端压缩/重写上下文时，
 	// 把线程迁到另一把 key 并递增任务标记代次；普通续轮仍绝不换 key。
-	thread := ""
 	if stickyOn {
 		thread = threadKey(convKey, modelID)
 	}
 	epoch := 0
 	stuckKey := ""
-	rotating := false
 	rotateBlocked := false
-	var rotateFrom string
-	var rotateOld StickyEntry
 	var prevEnt StickyEntry
 	var hasPrev bool
 	var anchorIn string
@@ -576,8 +594,8 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			prevEnt, hasPrev = e, true
 			epoch = e.Epoch
 			stuckKey = e.Key
-			// 同一锚点被拒过就不再换（换过去仍会被上游判共享），等锚点变化。
-			if rotateOnCompact && e.RotateRefused != anchorIn && compactedSince(e, anchorIn, msgCount) {
+			// 同锚同条数被拒过就不再换（S4 复合键，条数再降可重试）。
+			if rotateOnCompact && !rotateRefusedMatches(e.RotateRefused, anchorIn, msgCount) && compactedSince(e, anchorIn, msgCount) {
 				if next := PickKeyExcluding(strategy, boundRoutable, e.Key); next != "" {
 					rotateOld = e
 					beginMigration(thread, e, anchorIn, msgCount)
@@ -694,16 +712,26 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			resp.Header.Set("X-Afree-Used-Key", key)
 			if stickyOn && thread != "" {
 				if rotating {
-					// 换号成功：绑定新 key + 本次压缩基线；标记已按新 epoch 发出。
-					// 换代链保留给网关出口守卫：首个 200 若其实是拒绝正文，
-					// 守卫回滚并记 refused；守卫确认正常时再清（ClearRotationMark）。
-					stickyPut(thread, StickyEntry{Key: key, Anchor: anchorIn, MsgCount: msgCount, Epoch: epoch})
+					// 换号成功：绑定新 key + 本次压缩基线（峰值重置）；
+					// 标记已按新 epoch 发出。换代链保留给网关出口守卫：
+					// 首个 200 若其实是拒绝正文，守卫回滚并记 refused；
+					// 守卫确认正常时再清（ClearRotationMark）。
+					ent := StickyEntry{Key: key, Anchor: anchorIn, MsgCount: msgCount, Epoch: epoch}
+					stickyPut(thread, ent)
+					rotateCommitted = true
 				} else if rotateBlocked {
 					stickyBind(thread, key) // 无替代 key：保留旧基线，下轮继续尝试换号
 				} else {
 					ent := StickyEntry{Key: key, Anchor: anchorIn, MsgCount: msgCount, Epoch: epoch}
 					if hasPrev {
 						ent.RotateRefused = prevEnt.RotateRefused
+						// S5 峰值只增不减：渐进裁剪相对峰值累计检出。
+						ent.PeakMsgCount = compactionBaseline(prevEnt)
+						if msgCount > ent.PeakMsgCount {
+							ent.PeakMsgCount = msgCount
+						}
+					} else {
+						ent.PeakMsgCount = msgCount
 					}
 					stickyPut(thread, ent)
 					clearMigration(thread) // 普通续轮：陈旧链不跨成功请求生效

@@ -98,6 +98,20 @@ type dsmlRepair struct {
 	converted    int
 }
 
+// canonicalToolName 三形态共用归一查找（2026-12-11 审计 G8）：精确命中
+// 优先，其次大小写不敏感回落到声明名，与 textcall.lookup 同口径。
+func canonicalToolName(allowed map[string]bool, name string) (string, bool) {
+	if allowed[name] {
+		return name, true
+	}
+	for n := range allowed {
+		if strings.EqualFold(n, name) {
+			return n, true
+		}
+	}
+	return "", false
+}
+
 func newDSMLRepair(allowed map[string]bool, allowUnknown bool) *dsmlRepair {
 	return &dsmlRepair{allowed: allowed, allowUnknown: allowUnknown}
 }
@@ -259,9 +273,11 @@ func parseDSMLBlock(inner string, allowed map[string]bool, allowUnknown bool) ([
 			return nil, false
 		}
 		if strict {
-			if !allowed[name] {
+			canon, ok := canonicalToolName(allowed, name)
+			if !ok {
 				return nil, false // 工具名不在声明的 tools 里
 			}
+			name = canon // 统一规范为声明名（与 textcall 同口径）
 		} else if !allowUnknown || !dsmlToolNameRe.MatchString(name) {
 			return nil, false
 		}

@@ -954,7 +954,6 @@ const i18nJS = `const I18N = {
   // 2026-11-03 代理测试按钮（proxy_probe 方案一：中性目标 3 采样取最小值，
   // 样本计入在线率/握手统计但不触发冷却）。「Test」复用既有词条，
   // 勿在此重复添加；测试中态复用既有「Testing」词条 + .loading 转圈样式。
-  'Test latency': { en: 'Test latency', zh: '代理测试' },
   'latency_test_finished': { en: 'Latency test finished', zh: '代理测试完成' },
   'proxy_test_failed': { en: 'Proxy test failed: ', zh: '代理测试失败：' },
   'Send up to 3 HTTPS probes per exit to the target in the input box (default www.gstatic.com/generate_204) through the same dial stack as real traffic; shows the min latency of successful samples and feeds the online-rate and handshake stats. Never touches routing or cooldowns.': { en: 'Send up to 3 HTTPS probes per exit to the target in the input box (default www.gstatic.com/generate_204) through the same dial stack as real traffic; shows the min latency of successful samples and feeds the online-rate and handshake stats. Never touches routing or cooldowns.', zh: '每条出口对测速目标发最多 3 次 HTTPS 探测，根据结果更新在线率与测试列数据，路由与冷却不受影响。' },
@@ -1064,6 +1063,28 @@ const i18nJS = `const I18N = {
   'test_all': { en: 'Test all', zh: '全部测试' },
   'test_all_credentials': { en: 'Test all credentials', zh: '全量测试' },
   'test_latency': { en: 'Test latency', zh: '测试延迟' },
+  // 2026-12-11 审计 H1/H2/H3/H4 补录：上游自由文本标签补已知枚举词条，
+  // 未知值原样显示（语言随上游）；裸字面量改显式 T() 后新增 slug 词条。
+  'workbuddy_account_added': { en: 'WorkBuddy account added', zh: 'WorkBuddy 账号已添加' },
+  'account_deleted': { en: 'Account deleted', zh: '账号已删除' },
+  'key_generated': { en: 'Key generated', zh: '密钥已生成' },
+  'key_deleted': { en: 'Key deleted', zh: '密钥已删除' },
+  'rows_with_value_no_key_ignored': { en: 'Rows with a value but no key were ignored', zh: '有值但无密钥的行已忽略' },
+  'enter_alias_id': { en: 'Enter an alias ID', zh: '请输入别名 ID' },
+  'select_target_model': { en: 'Select a target model', zh: '请选择目标模型' },
+  'combo_deleted': { en: 'Combo deleted', zh: '别名已删除' },
+  'choose_realm_request_auth_link': { en: 'Choose a realm and request an authorization link.', zh: '请选择区域并申请授权链接。' },
+  'requesting_auth_link': { en: 'Requesting authorization link...', zh: '正在申请授权链接…' },
+  'open_link_complete_login': { en: 'Open the link and complete the browser login.', zh: '打开链接并完成浏览器登录。' },
+  'auth_session_created': { en: 'Authorization session created.', zh: '授权会话已创建。' },
+  'get_auth_link': { en: 'Get authorization link', zh: '获取授权链接' },
+  'resume': { en: 'Resume', zh: '继续' },
+  'auto_refreshing': { en: 'Auto-refreshing', zh: '自动刷新中' },
+  'paused': { en: 'Paused', zh: '已暂停' },
+  'park_probes_suffix': { en: ' · {n} probe(s)', zh: ' · {n} 次探测' },
+  'failed_to_load_accounts': { en: 'Failed to load accounts: ', zh: '加载账号失败：' },
+  '错峰使用': { en: 'Off-peak usage', zh: '错峰使用' },
+  '夜间折扣': { en: 'Night discount', zh: '夜间折扣' },
   'unblock_selected': { en: 'Unblock selected', zh: '批量解禁' },
   'update_now': { en: 'Update now', zh: '立即更新' },
   'copy': { en: 'Copy', zh: '复制' },

@@ -7,9 +7,9 @@ package gateway
 // 全部真流式，上游逐帧直写客户端，不缓冲、不重试、不做写 200 前的守卫
 //（守卫依赖缓冲，二者不可兼得，见 gwconfig.StreamBuffered）。
 //
-// 本文件只放两件通用工具，供各平台/端点接线：
-//   - liveForwardSSE：把上游 SSE 逐帧写向客户端（真流式路径复用）；
+// 本文件只放一件通用工具，供各平台/端点接线：
 //   - captureResponse：捕获一个 handler 的完整输出，供缓冲模式的守卫/回放。
+//     （逐帧直转由各端点既有转发循环承担，此处不再保留无调用的转发器。）
 
 import (
 	"bufio"
@@ -125,33 +125,7 @@ func scanLiveSSELine(line string, usage *map[string]any, served *string, errMsg 
 	}
 }
 
-// liveForwardSSE 把上游 SSE 响应逐帧写向客户端（真流式，不缓冲）。
-// 非 200 时按普通错误体转发状态与内容（上游错误信封是 JSON，不是 SSE）。
-// 每写一块即 Flush，保证客户端尽快收到首帧。
-func liveForwardSSE(w http.ResponseWriter, resp *http.Response) {
-	if resp.StatusCode != http.StatusOK {
-		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-		return
-	}
-	flusher := beginSSE(w)
-	buf := make([]byte, 16<<10)
-	for {
-		n, err := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
-			}
-			if flusher != nil {
-				flusher.Flush()
-			}
-		}
-		if err != nil {
-			return
-		}
-	}
-}
+// (liveForwardSSE 已删除：无生产调用方，真流式逐帧转发由各端点既有循环承担。)
 
 // serveWorkBuddyChat 的缓冲模式出口：把 vendor 引擎的 SSE 写进捕获 writer，
 // 完整拿到 finish/[DONE] 才过守卫回放，断流整单重试（STREAM_ATTEMPT 次）。

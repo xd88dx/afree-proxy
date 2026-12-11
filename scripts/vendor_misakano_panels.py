@@ -156,7 +156,15 @@ def apply_traework_proxyfor(pkg: Path) -> None:
     """ProxyFor 绑定钩子注入(2026-12-02 L2)。幂等:活树已注入时不再含原锚点。"""
     cl = pkg / "upstream" / "client.go"
     text = cl.read_text(encoding="utf-8")
+    # 组不变式（2026-12-11 审计 V3）：标记在场不等于整组就位——三段改写形态
+    # 任一缺失、或原锚点残留，即视为半补丁并失败，绝不单探针静默放行。
     if "ProxyFor func(a *auth.Auth)" in text:
+        group = (TRAE_PROXYFOR_STRUCT_REWRITE, TRAE_PROXYFOR_CHAT_REWRITE,
+                 TRAE_PROXYFOR_ERRVAR_REWRITE)
+        anchors = (TRAE_PROXYFOR_STRUCT_ANCHOR, TRAE_PROXYFOR_CHAT_ANCHOR,
+                   TRAE_PROXYFOR_ERRVAR_ANCHOR)
+        if any(text.count(r) != 1 for r in group) or any(text.count(a) != 0 for a in anchors):
+            raise RuntimeError("traework client.go ProxyFor half-patched (group invariant violated)")
         return
     if (text.count(TRAE_PROXYFOR_STRUCT_ANCHOR) != 1
             or text.count(TRAE_PROXYFOR_CHAT_ANCHOR) != 1
@@ -284,6 +292,9 @@ def apply_traework_models_refresh(pkg: Path) -> None:
     hnd = pkg / "server" / "handler.go"
     text = hnd.read_text(encoding="utf-8")
     if "func (h *Handler) RefreshModels()" in text:
+        # 组不变式（V3）：方法在场须同时验 TTL 已改写，否则为半补丁。
+        if text.count(TRAE_MODELS_TTL_REWRITE) != 1 or text.count(TRAE_MODELS_TTL_ANCHOR) != 0:
+            raise RuntimeError("traework handler.go model refresh half-patched (TTL rewrite missing)")
         return
     if text.count(TRAE_MODELS_TTL_ANCHOR) != 1 or text.count(TRAE_MODELS_METHOD_ANCHOR) != 1:
         raise RuntimeError("traework handler.go model refresh anchors not unique")
@@ -436,6 +447,13 @@ def apply_traework_stale_catalog(pkg: Path) -> None:
     hnd = pkg / "server" / "handler.go"
     text = hnd.read_text(encoding="utf-8")
     if "modelsServeStaleMax" in text:
+        # 组不变式（V3）：标记在场须同时验三段改写形态齐全且原锚点零残留。
+        group = (TRAE_STALE_COOLDOWN_REWRITE, TRAE_STALE_HEAD_REWRITE,
+                 TRAE_STALE_FAIL_REWRITE)
+        anchors = (TRAE_STALE_COOLDOWN_ANCHOR, TRAE_STALE_HEAD_ANCHOR,
+                   TRAE_STALE_FAIL_ANCHOR)
+        if any(text.count(r) != 1 for r in group) or any(text.count(a) != 0 for a in anchors):
+            raise RuntimeError("traework handler.go stale-catalog half-patched (group invariant violated)")
         return
     for anchor in (TRAE_STALE_COOLDOWN_ANCHOR, TRAE_STALE_HEAD_ANCHOR, TRAE_STALE_FAIL_ANCHOR):
         if text.count(anchor) != 1:

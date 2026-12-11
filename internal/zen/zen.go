@@ -967,6 +967,12 @@ func zenClientToolNameList(params map[string]any) []string {
 	return names
 }
 
+// ZenRenameCandidates 网关侧改名候选导出：与域包出站改名同源（排除 gate
+// 占位名），供文本层与守卫映射共用同一范围（2026-12-11 审计 G1）。
+func ZenRenameCandidates(params map[string]any) []string {
+	return zenRenameCandidateNames(params)
+}
+
 // zenRenameCandidateNames 改名候选 = 客户端工具名 − gate 占位名。客户端与
 // gate 同名时（ZenMergeTools 客户端优先），同名工具改名会让出站 tools 缺失
 // gate 名、FreeTier 直接 403——同名工具保持真名出站，闸与还原两侧同时自洽

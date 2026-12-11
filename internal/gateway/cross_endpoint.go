@@ -239,7 +239,9 @@ func handleResponsesViaChat(w http.ResponseWriter, r *http.Request, chat map[str
 	}
 	defer resp.Body.Close()
 	if isStream {
-		if StreamBuffered() {
+		// freepi 模型强制过守卫（2026-12-11 审计）：拒绝句/推广尾注只有缓冲
+		// 后才能检出，真流式直通会漏；其余平台仍按全局缓冲开关。
+		if StreamBuffered() || freepiModelParams(chat) {
 			if guardBufferedChatSSE(r.Context(), w, resp, chat) {
 				return
 			}
@@ -286,7 +288,7 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 			return
 		}
 		defer resp.Body.Close()
-		if StreamBuffered() {
+		if StreamBuffered() || freepiModelParams(openAIReq) {
 			if guardBufferedChatSSE(r.Context(), w, resp, openAIReq) {
 				return
 			}

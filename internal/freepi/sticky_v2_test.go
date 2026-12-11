@@ -511,8 +511,8 @@ func TestChatCompactRefusedRollsBackAndStops(t *testing.T) {
 	if !ok || e.Key != "k1" || e.Epoch != 0 {
 		t.Fatalf("rollback must restore k1/epoch 0, got %+v ok=%v", e, ok)
 	}
-	if e.RotateRefused == "" || e.RotateRefused != e.Anchor {
-		t.Fatalf("rollback must remember the refused anchor, got %+v", e)
+	if e.RotateRefused == "" || e.RotateRefused != rotateRefusedKey(e.Anchor, e.MsgCount) {
+		t.Fatalf("rollback must remember the refused key, got %+v", e)
 	}
 
 	// 同一锚点再来一轮：不再换号，仍走 k1。

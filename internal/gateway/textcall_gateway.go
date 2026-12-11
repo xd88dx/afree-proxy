@@ -81,12 +81,17 @@ type textCallGW struct {
 }
 
 // newTextCallGateway 包装引擎可见的 ResponseWriter。names 为请求声明的工具名
-// 清单；为空时调用方应直接跳过包装（零开销）。
-func newTextCallGateway(w http.ResponseWriter, names []string, model string) *textCallGW {
+// 清单；为空时调用方应直接跳过包装（零开销）。m 为本次请求出站改名映射
+// （可 nil）：假名只认 m 中真正发出的范围，与 Build/FakeMap 同源
+// （2026-12-11 审计 G1）；zen 须传域包出站用的候选映射（排除 gate 名）。
+func newTextCallGateway(w http.ResponseWriter, names []string, model string, m *toolrename.Mapping) *textCallGW {
 	// 工具改名后，出站 tools 用的是假名（zen 在域包改、其余平台入口改）。模型
 	// 若把调用写成正文标签，名字会是假名；允许清单必须同时收真名与假名，转换
 	// 出的 tool_calls 再还原成真名（2026-12-11 ZCode 会话中断）。
-	fakeToReal := toolrename.FakeMap(names)
+	var fakeToReal map[string]string
+	if m != nil {
+		fakeToReal = m.FakeToReal
+	}
 	matchNames := names
 	if len(fakeToReal) > 0 {
 		matchNames = make([]string, 0, len(names)+len(fakeToReal))
@@ -169,6 +174,13 @@ func (g *textCallGW) Write(p []byte) (int, error) {
 			evt := g.sseBuf[:i+2]
 			g.sseBuf = g.sseBuf[i+2:]
 			g.handleSSEEvent(evt)
+		}
+		// 病态长帧兜底（2026-12-11 审计 G9）：始终拼不出事件分隔符时原样
+		// 放行并停转换，与 JSON 路径 16MB 闸同口径——不吞字节、不无限涨。
+		if len(g.sseBuf) > sseBufferLimit {
+			_, _ = g.ResponseWriter.Write(g.sseBuf)
+			g.sseBuf = g.sseBuf[:0]
+			g.mode = "raw"
 		}
 		return len(p), nil
 	case "json":

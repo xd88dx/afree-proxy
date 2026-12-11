@@ -115,8 +115,6 @@ func zenSessionRefreshedRecently(key string, now time.Time) bool {
 	return zen.ZenSessionRefreshedRecently(key, now)
 }
 
-func refreshZenSession(key string) { zen.RefreshZenSession(key) }
-
 var zenDepMu = zen.ZenDepMuPtr()
 
 var zenDepAliases = zen.ZenDepAliasesPtr()
@@ -344,8 +342,6 @@ func zenKeyParked(key string) (time.Time, bool) { return zen.ZenKeyParked(key) }
 func zenAllParkedUntil() (time.Time, bool) { return zen.ZenAllParkedUntil() }
 
 func zenDeprecatedReplacement(id string) string { return zen.ZenDeprecatedReplacement(id) }
-
-func zenRecordDeprecation(id, replacement string) { zen.ZenRecordDeprecation(id, replacement) }
 
 func zenModelDead(id string) bool { return zen.ZenModelDead(id) }
 

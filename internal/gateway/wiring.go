@@ -14,6 +14,7 @@ import (
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/toolrename"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/zen"
 )
@@ -227,8 +228,16 @@ func WriteUpstreamAPIError(w http.ResponseWriter, model string, err error, fallb
 	writeUpstreamAPIError(w, model, err, fallbackStatus)
 }
 
-func NewTextCallGateway(w http.ResponseWriter, names []string, model string) *TextCallGW {
-	return newTextCallGateway(w, names, model)
+// FinishRestoreWriter 流终局冲刷还原出口扣留字节（G3 终局契约）；
+// 非 restoreWriter 时 no-op。
+func FinishRestoreWriter(w http.ResponseWriter) {
+	if f, ok := w.(interface{ Finish() }); ok {
+		f.Finish()
+	}
+}
+
+func NewTextCallGateway(w http.ResponseWriter, names []string, model string, m *toolrename.Mapping) *TextCallGW {
+	return newTextCallGateway(w, names, model, m)
 }
 
 func ValidateCombo(id, platform, target string) error { return validateCombo(id, platform, target) }

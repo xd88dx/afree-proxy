@@ -32,9 +32,32 @@ type BindingStore struct {
 	saveFn      func(map[string]Binding)
 	globalFn    func() (string, bool)
 	recordFn    func(kind, url string, ok bool, err error, hsMs int64)
+	// egressWrap 出站速率闸注入点（traework 绑定路径专用，2026-12-11 审计）：
+	// EgressRT 返回前统一外包聚合限流，与平台级路径共用同一 Limiter 实例——
+	// 计量点收敛到唯一出站收口。nil = 不限（其余平台不接，上游无此闸）。
+	egressWrap func(tr http.RoundTripper) http.RoundTripper
 	// realmFn per-凭据域钩子（traework 双域 cn/intl 经 auth.Realm 查询；nil =
 	// 平台级 DeclaredRealm(kind,"")，即 xhx/loomy 的无凭据域形态）。
 	realmFn func(id string) string
+}
+
+// SetEgressWrap 注入出站限流包装（仅 traework 绑定 store 调用，app 装配期
+// 在拿到 Limiter 后接线；wrap 每次 EgressRT 调用现套，Limiter 热改速率
+// 经实例共享即生效，无需重建包装层）。
+func (s *BindingStore) SetEgressWrap(wrap func(tr http.RoundTripper) http.RoundTripper) {
+	s.mu.Lock()
+	s.egressWrap = wrap
+	s.mu.Unlock()
+}
+
+func (s *BindingStore) egressRTWrap(tr http.RoundTripper) http.RoundTripper {
+	s.mu.Lock()
+	w := s.egressWrap
+	s.mu.Unlock()
+	if w == nil {
+		return tr
+	}
+	return w(tr)
 }
 
 // SetRealmFn 注入 per-凭据域钩子（差分改绑的 cn 冻结跳过与 Entries 域标注用）。
@@ -279,9 +302,9 @@ func (s *BindingStore) EgressRT(id string) (http.RoundTripper, bool) {
 	record := s.recordFn
 	s.mu.Unlock()
 	if record == nil {
-		return tr, true
+		return s.egressRTWrap(tr), true
 	}
-	return bindingObservedRT{store: s, url: url, tr: tr}, true
+	return s.egressRTWrap(bindingObservedRT{store: s, url: url, tr: tr}), true
 }
 
 // bindingObservedRT 绑定出口的成败观测（与平台级 egressRoundTripper 同口径：

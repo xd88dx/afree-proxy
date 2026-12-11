@@ -353,6 +353,12 @@ def apply_panel_iframe_rewrites(pkg: Path) -> None:
         "panel/index.html": (
             ('<li><a href="#proxies" data-view="proxies">', '<li hidden><a href="#proxies" data-view="proxies">', (0, 1)),
         ),
+        # 2026-12-11 审计 C1：日志导出用变量形态绝对路径（const url =
+        # '/panel/api/logs/export?...'），挂载重写后浏览器请求打 afree 根路径
+        # 必 404——与 fetch 形态同源问题，锚点改相对化（HEAD/location.href 共用）。
+        "panel/app.js": (
+            ("const url = '/panel/api/logs/export?days='", "const url = 'api/logs/export?days='", 1),
+        ),
         # 2026-12-09：app.js 的出站基址在挂载时被改写成相对 `api/`（见
         # copy 段），上游该测试仍断言绝对 `/panel/api/`——只改这一处期望值，
         # 测试逻辑（窗口改值后按 days=1 取数、刷新按钮再取数）保持上游原样。

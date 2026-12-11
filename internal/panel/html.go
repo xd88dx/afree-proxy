@@ -773,7 +773,7 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <th style="text-align:center" title="Transport-layer success rate since the pool was last edited (upstream 4xx/5xx still counts as the proxy being online)" data-i18n="Online rate">Online rate</th>
         <th style="text-align:center" title="Success rate over the last 50 attempts; red below 80% (min 10 samples)." data-i18n="Recent online rate">Recent online rate</th>
         <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppHsSortToggle()" title="Average tunnel-setup time over successful attempts (TCP+TLS+CONNECT handshake only — excludes upstream first byte and task duration). Lower is better. Click to sort.">Avg handshake<span id="ppHsSortMark"></span></th>
-        <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort.">Test latency<span id="ppTestSortMark"></span></th>
+        <th style="text-align:center;cursor:pointer;user-select:none" onclick="ppTestSortToggle()" title="Latest manual latency test: min / median over up to 3 HTTPS probes to the configured target through the same dial stack as real traffic; the samples also feed the rate and handshake stats. Routing and cooldowns are untouched. Click to sort."><span data-i18n="test_latency">Test latency</span><span id="ppTestSortMark"></span></th>
         <th style="text-align:center" data-i18n="Last OK">Last OK</th>
         <th style="text-align:center" data-i18n="pp_zone_col">CN prefer</th>
         <th style="text-align:center" data-i18n="cooldown_1">Cooldown</th>
@@ -1693,7 +1693,7 @@ function updateWorkbuddySummary() {
 }
 async function loadWorkbuddyAccounts() {
   const tbody = _('wbAccountsBody');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="empty">Loading...</td></tr>';
+  if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="empty">' + T('Loading...') + '</td></tr>';
   try {
     await loadProxyListCache();
     const [overview] = await Promise.all([wbCall('overview'), loadWorkbuddyProxyState()]);
@@ -2175,7 +2175,7 @@ async function runWorkbuddyAllTodos() {
 function openWorkbuddyAdd() {
   const dialog = _('wbAddDialog');
   showWorkbuddyDialog(dialog);
-  _('wbAddStatus').textContent = 'Choose a realm and request an authorization link.';
+  _('wbAddStatus').textContent = T('choose_realm_request_auth_link');
   _('wbOAuthUrl').value = '';
   _('wbStartLogin').disabled = false;
 }
@@ -2188,18 +2188,18 @@ async function startWorkbuddyOAuth() {
   const button = _('wbStartLogin');
   button.disabled = true;
   button.textContent = T('requesting');
-  _('wbAddStatus').textContent = 'Requesting authorization link...';
+  _('wbAddStatus').textContent = T('requesting_auth_link');
   try {
     const payload = await wbCall('login/start', {}, { site: _('wbRealm').value });
     const url = payload.url || '';
     _('wbOAuthUrl').value = url;
-    _('wbAddStatus').textContent = url ? 'Open the link and complete the browser login.' : 'Authorization session created.';
+    _('wbAddStatus').textContent = url ? T('open_link_complete_login') : T('auth_session_created');
     if (url) wbOAuthTimer = setTimeout(() => pollWorkbuddyOAuth(payload.state), 1200);
   } catch (e) {
     _('wbAddStatus').textContent = T('oauth_failed') + e.message;
   } finally {
     button.disabled = false;
-    button.textContent = 'Get authorization link';
+    button.textContent = T('get_auth_link');
   }
 }
 async function pollWorkbuddyOAuth(oauthId) {
@@ -2208,7 +2208,7 @@ async function pollWorkbuddyOAuth(oauthId) {
     const payload = await wbCall('login/poll', { state: oauthId });
     if (payload.done) {
       _('wbAddStatus').textContent = T('account_added') + (payload.nickname || payload.uid || '');
-      toast('WorkBuddy account added', 'success');
+      toast(T('workbuddy_account_added'), 'success');
       await loadWorkbuddyAccounts();
       return;
     }
@@ -2472,23 +2472,42 @@ function setReq(id, s) {
 // loadStats 仪表盘三平台概览：Cline 走 /stats（含 expired 但概览行不展示），
 // OpenCode 取 /opencode/config 的 keyStates（可用=路由启用），WorkBuddy 取
 // 子系统 overview 的池计数（可用=healthy）。子系统被禁用时该卡片保持 "-"。
+// 请求序号守卫（2026-12-11 审计 L2）：轮询与切页重入的在途响应不得
+// 乱序覆盖；nextSeq 取号、isStale 比对，与 vendor seq 模式同口径。
+const _seqs = {};
+function nextSeq(kind) { _seqs[kind] = (_seqs[kind] || 0) + 1; return _seqs[kind]; }
+function isStaleSeq(kind, n) { return _seqs[kind] !== n; }
+
 async function loadStats() {
+  const mySeq = nextSeq('stats');
+  // 隐藏平台不再发注定 404 的请求（2026-12-11 审计 C3）：判定未加载完成
+  // 时（hiddenPlatforms 为空且未 loaded）保守直发，与测试路径口径一致。
+  const visible = (key) => !platformKeyHidden(key);
+  const stale = () => isStaleSeq('stats', mySeq);
   try {
+    if (stale()) return;
     const d = await api('GET', '/stats');
+    if (stale()) return;
+    if (stale()) return;
     const s = d.data;
     setDash('dashCline', 'accounts', s.total, s.active, s.cooldown);
   } catch (e) { /* ignore */ }
   try {
     const d = await api('GET', '/opencode/config');
+    if (stale()) return;
     const ks = (d.data && d.data.keyStates) || [];
     setDash('dashOc', 'keys', ks.length, ks.filter(k => k.routingEnabled !== false).length, ks.filter(k => k.cooling).length);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('workbuddy')) throw new Error('hidden');
     const ov = await wbCall('overview');
+    if (stale()) return;
     setDash('dashWb', 'accounts', ov.total, ov.healthy, ov.cooling);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('other')) throw new Error('hidden');
     const d = await api('GET', '/other/config');
+    if (stale()) return;
     const ps = (d.data && d.data.platforms) || [];
     let n = 0, routed = 0, cooling = 0;
     ps.forEach(p => {
@@ -2500,27 +2519,36 @@ async function loadStats() {
     setDash('dashOther', 'keys', n, routed, cooling);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('freepi')) throw new Error('hidden');
     const d = await api('GET', '/freepi/config');
+    if (stale()) return;
     const ks = (d.data && d.data.keyStates) || [];
     setDash('dashFreepi', 'keys', ks.length, ks.filter(k => k.routingEnabled !== false).length, ks.filter(k => k.cooling).length);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('traework')) throw new Error('hidden');
     const twd = await api('GET', '/traework/accounts');
+    if (stale()) return;
     const twa = (twd.data && twd.data.accounts) || [];
     setDash('dashTraework', 'accounts', twa.length, (twd.data && twd.data.routable) || 0, twa.filter(a => a.cooling).length);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('xhxwork')) throw new Error('hidden');
     const xhd = await api('GET', '/xhxwork/accounts');
+    if (stale()) return;
     const xha = (xhd.data && xhd.data.accounts) || [];
     setDash('dashXhxwork', 'accounts', xha.length, (xhd.data && xhd.data.routable) || 0, xha.filter(a => a.cooling).length);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('loomy')) throw new Error('hidden');
     const lmd = await api('GET', '/loomy/accounts');
+    if (stale()) return;
     const lma = (lmd.data && lmd.data.accounts) || [];
     setDash('dashLoomy', 'accounts', lma.length, (lmd.data && lmd.data.routable) || 0, lma.filter(a => a.cooling).length);
   } catch (e) { /* ignore */ }
   try {
     const d = await api('GET', '/request-stats');
+    if (stale()) return;
     const rs = (d.data && d.data.routes) || {};
     setReq('reqCline', rs.cline);
     setReq('reqZen', rs.zen);
@@ -2714,9 +2742,11 @@ async function accEditFromDialog() {
 const saveWbNickname = (uid, nickname) => api('POST', '/workbuddy/nickname', { uid, nickname });
 
 async function loadAccounts() {
+  const mySeq = nextSeq('accounts');
   try {
     await loadProxyListCache();
     const d = await api('GET', '/accounts');
+    if (isStaleSeq('accounts', mySeq)) return;
     const list = d.data.accounts;
     const tbody = _('accountTableBody');
     // 标题下统计：账号 · 可用 · 冷却中（与 WorkBuddy 页摘要同款）
@@ -3994,7 +4024,7 @@ async function deleteAccount(id) {
   if (!confirm(T('delete_this_account'))) return;
   try {
     await api('POST', '/accounts/delete', { accountId: id });
-    toast('Account deleted', 'success');
+    toast(T('account_deleted'), 'success');
     loadAccounts(); loadStats();
   } catch (e) { toast(T('delete_failed') + e.message, 'error'); }
 }
@@ -4181,7 +4211,7 @@ async function loadKeys() {
       const d = e.target.closest('button[data-delkey]');
       if (d) deleteKey(d.dataset.delkey);
     };
-  } catch (e) { _('keysList').innerHTML = '<div class="empty">Failed to load</div>'; }
+  } catch (e) { _('keysList').innerHTML = '<div class="empty">' + T('failed_to_load') + '</div>'; }
 }
 
 async function generateKey() {
@@ -4196,7 +4226,7 @@ async function generateKey() {
     const kr = _('keyGenResult').querySelector('[data-copy]');
     if (kr) kr.onclick = () => copyText(kr.dataset.copy);
     loadKeys();
-    toast('Key generated', 'success');
+    toast(T('key_generated'), 'success');
     setTimeout(() => _('keyGenResult').innerHTML = '', 8000);
   } catch (e) { toast(T('generation_failed') + e.message, 'error'); }
 }
@@ -4205,7 +4235,7 @@ async function deleteKey(key) {
   if (!confirm(T('delete_this_key_1'))) return;
   try {
     await api('POST', '/keys/delete', { key });
-    toast('Key deleted', 'success');
+    toast(T('key_deleted'), 'success');
     // 刚生成的 key 提示框里可能还留着这把已删 key 的明文——删除后立即清掉，
     // 不留已失效凭据的残留（2026-12-05 用户定）。
     const shown = _('keyGenResult').querySelector('[data-copy]');
@@ -4271,19 +4301,21 @@ let logsAuto = true;
 
 function toggleLogsAuto() {
   logsAuto = !logsAuto;
-  _('logsAutoBtn').textContent = logsAuto ? 'Pause' : 'Resume';
+  _('logsAutoBtn').textContent = logsAuto ? T('pause') : T('resume');
   const pill = _('logsAutoPill');
-  pill.textContent = logsAuto ? 'Auto-refreshing' : 'Paused';
+  pill.textContent = logsAuto ? T('auto_refreshing') : T('paused');
   pill.classList.toggle('paused', !logsAuto);
   if (logsAuto) loadLogs();
 }
 
 async function loadLogs() {
+  const mySeq = nextSeq('logs');
   const tbody = _('logsTableBody');
   try {
     const d = await api('GET', '/logs');
+    if (isStaleSeq('logs', mySeq)) return;
     const logs = d.data.logs || [];
-    if (!logs.length) { tbody.innerHTML = '<tr><td colspan="11" class="empty">No requests logged</td></tr>'; return; }
+    if (!logs.length) { tbody.innerHTML = '<tr><td colspan="11" class="empty">' + T('No requests logged') + '</td></tr>'; return; }
     tbody.innerHTML = logs.map(l => {
       const t = l.time ? new Date(l.time).toLocaleString(TZ, TIME_OPT) : '-';
       const route = ROUTE_LABEL[l.route] || l.route || '-';
@@ -4304,7 +4336,7 @@ async function loadLogs() {
         '<td class="mono" style="font-size:11px">' + (l.duration_ms != null ? l.duration_ms + ' ms' : '-') + '</td>' +
       '</tr>';
     }).join('');
-  } catch (e) { tbody.innerHTML = '<tr><td colspan="11" class="empty">Failed to load</td></tr>'; }
+  } catch (e) { tbody.innerHTML = '<tr><td colspan="11" class="empty">' + T('failed_to_load') + '</td></tr>'; }
 }
 
 // copyReqError 点击状态码复制错误提示（2026-11-26 用户定）：复制该请求的
@@ -4381,7 +4413,7 @@ async function saveHeaders() {
       else if (v) { hasEmpty = true; }
     }
   });
-  if (hasEmpty) { toast('Rows with a value but no key were ignored', 'info'); }
+  if (hasEmpty) { toast(T('rows_with_value_no_key_ignored'), 'info'); }
   try {
     const d = await api('POST', '/config/update', { headers });
     toast(T('saved'), 'success');
@@ -4655,7 +4687,7 @@ async function loadModelBlacklist() {
         '</td></tr>';
     }).join('');
   } catch (e) {
-    tb.innerHTML = '<tr><td colspan="5" class="empty">' + esc(T('failed_to_load') + ': ' + e.message) + '</td></tr>';
+    tb.innerHTML = '<tr><td colspan="6" class="empty">' + esc(T('failed_to_load') + ': ' + e.message) + '</td></tr>';
   }
 }
 
@@ -5337,7 +5369,7 @@ function renderOcKeyStates(ks) {
     const hasTraffic = (k.tokensTotal || 0) > 0 || !!k.lastUsed;
     if (k.parked) {
       return '<span class="status cooldown"><span class="status-dot cooldown"></span>' + T('quota_parked') + '</span>' +
-        '<div style="font-size:10px;color:var(--danger);margin-top:2px;white-space:nowrap" title="' + esc(k.parkReason || '') + '">' + esc(fmtShort(k.parkedUntil)) + (k.parkProbes ? ' · ' + k.parkProbes + ' probe(s)' : '') + '</div>';
+        '<div style="font-size:10px;color:var(--danger);margin-top:2px;white-space:nowrap" title="' + esc(k.parkReason || '') + '">' + esc(fmtShort(k.parkedUntil)) + (k.parkProbes ? T('park_probes_suffix').replace('{n}', k.parkProbes) : '') + '</div>';
     }
     if (k.cooling) return credCooldownCell(true, k.cooldownUntil);
     if (hasTraffic) return '<span class="status active" title="' + esc(T('sessions_are_minted_per_call_no_sticky_snapshot')) + '"><span class="status-dot active"></span>' + T('active_1') + '</span>';
@@ -5771,7 +5803,7 @@ function renderProxyHealth(rowsIn) {
           '</td>' +
         '</tr>';
       }).join('')
-    : '<tr><td colspan="10" class="empty">No proxies configured</td></tr>';
+    : '<tr><td colspan="10" class="empty">' + T('No proxies configured') + '</td></tr>';
 }
 
 // PP_TEST_SAMPLES 与后端 proxyTestSamples 对齐（3 次取最小值），仅供 tooltip 展示。
@@ -6030,7 +6062,7 @@ function renderProxyRules() {
   if (!otherConfig) {
     if (!tb.dataset.loading) {
       tb.dataset.loading = '1';
-      tb.innerHTML = '<div class="pr-none" style="padding:10px 12px">Loading...</div>';
+      tb.innerHTML = '<div class="pr-none" style="padding:10px 12px">' + T('Loading...') + '</div>';
       loadOtherConfig().then(() => { ppRulesCache = null; renderProxyRules(); renderZoneRealms(); })
         .catch(() => { otherConfig = { platforms: [] }; ppRulesCache = null; renderProxyRules(); });
     }
@@ -8740,8 +8772,8 @@ async function createCombo() {
   const id = _('comboId').value.trim();
   const platform = _('comboPlatform').value;
   const target = _('comboTarget').value;
-  if (!id) { toast('Enter an alias ID', 'error'); return; }
-  if (!target) { toast('Select a target model', 'error'); return; }
+  if (!id) { toast(T('enter_alias_id'), 'error'); return; }
+  if (!target) { toast(T('select_target_model'), 'error'); return; }
   try {
     await api('POST', '/combos/create', { id, platform, target, useProxies: _('comboUseProxies').checked });
     toast(T('combo_created') + id + ' → ' + target, 'success');
@@ -8755,7 +8787,7 @@ async function deleteCombo(id) {
   if (!confirm(T('delete_combo') + id + T('clients_using_this_alias_will_no_longer_be_able_'))) return;
   try {
     await api('POST', '/combos/delete', { id });
-    toast('Combo deleted', 'success');
+    toast(T('combo_deleted'), 'success');
     loadCombos();
   } catch (e) { toast(T('delete_failed') + e.message, 'error'); }
 }
@@ -8767,8 +8799,7 @@ loadKeys();
 loadModels();
 loadConfig();
 loadRuntimeFlags();
-loadExclusivePlatforms();
-restoreTab();
+loadExclusivePlatforms().then(() => restoreTab());
 // 凭据列表折叠（六平台 details.cred-fold）：初始态取 localStorage（缺省展开）。
 // toggle 事件不冒泡，用 capture 委托统一收口；写 localStorage 失败（隐私模式）静默降级为不记忆。
 document.querySelectorAll('details.cred-fold[id]').forEach(d => {

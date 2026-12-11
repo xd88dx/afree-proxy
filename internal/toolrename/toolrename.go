@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 
 	"afree-proxy/internal/gwconfig"
@@ -51,6 +52,14 @@ const (
 	KindLoomy    = "loomy"
 )
 
+// renamePrefix 当前生效前缀（2026-12-11 审计）：Build/FakeMap 共享一份解析。
+func renamePrefix() string {
+	if p := gwconfig.GetToolRename().Prefix; p != "" {
+		return p
+	}
+	return "afree"
+}
+
 // Build 由真名清单构建映射；平台未启用/无工具时返回 nil（调用方零改动直通）。
 // platform 用本包 Kind* 常量。
 //
@@ -65,10 +74,7 @@ func Build(platform string, toolNames []string) *Mapping {
 	if len(toolNames) == 0 {
 		return nil
 	}
-	prefix := cfg.Prefix
-	if prefix == "" {
-		prefix = "afree"
-	}
+	prefix := renamePrefix()
 	m := &Mapping{Prefix: prefix, RealToFake: map[string]string{}, FakeToReal: map[string]string{}}
 	for _, n := range toolNames {
 		if n == "" {
@@ -90,23 +96,15 @@ func Build(platform string, toolNames []string) *Mapping {
 	return m
 }
 
-// FakeMap 返回 names 的「假名→真名」映射（前缀取当前配置，空则 afree）。
-// 文本/XML 转换层用它识别模型在正文里写出的假名，并在转成结构化调用时还原
-// 真名；与 Build 的确定性假名一致，无需跨层传 Mapping。
-func FakeMap(names []string) map[string]string {
-	cfg := gwconfig.GetToolRename()
-	prefix := cfg.Prefix
-	if prefix == "" {
-		prefix = "afree"
+// FakeMap 返回 names 在 platform 下真正发出的假名→真名映射（与 Build 同
+// 范围）：文本/XML 转换层只认本次请求真正发出的假名，不再无条件造假名
+// （2026-12-11 审计 G1：此前文本层会认领从未发出的假名）。
+func FakeMap(platform string, names []string) map[string]string {
+	m := Build(platform, names)
+	if m == nil {
+		return nil
 	}
-	out := make(map[string]string, len(names))
-	for _, n := range names {
-		if n == "" {
-			continue
-		}
-		out[FakeOf(n, prefix)] = n
-	}
-	return out
+	return m.FakeToReal
 }
 
 // FakeOf 确定性假名：prefix + "_" + SHA256(原名) 前 12 位 hex。确定性保证
@@ -246,10 +244,22 @@ func RewriteChatForm(obj map[string]any, m *Mapping) {
 		}
 	}
 	// tool_choice 对象形态的指定函数名（auto/none/required 原样）。
+	// 拷贝纪律（与 Responses 分支同构）：复制 tc 与内层 function，只换 name
+	// 并保留其余键——此前就地改共享 map 且丢弃其余键（2026-12-11 审计 G4）。
 	if tc, ok := obj["tool_choice"].(map[string]any); ok {
 		if fn, ok := tc["function"].(map[string]any); ok {
 			if name, ok := fn["name"].(string); ok && m.RealToFake[name] != "" {
-				tc["function"] = map[string]any{"name": m.Rename(name)}
+				ntc := make(map[string]any, len(tc))
+				for k, v := range tc {
+					ntc[k] = v
+				}
+				nf := make(map[string]any, len(fn))
+				for k, v := range fn {
+					nf[k] = v
+				}
+				nf["name"] = m.Rename(name)
+				ntc["function"] = nf
+				obj["tool_choice"] = ntc
 			}
 		}
 	}
@@ -344,28 +354,49 @@ func NewRestoreWriter(w http.ResponseWriter, m *Mapping) http.ResponseWriter {
 	if m == nil || len(m.FakeToReal) == 0 {
 		return w
 	}
-	maxLen := 0
+	// 构造期预计算（2026-12-11 审计 G2）：排序假名表 + 共同前缀，热路径
+	// 只定位共同前缀再查表，避免每次 Write 全表重扫与反复转换分配。
+	fakes := make([]string, 0, len(m.FakeToReal))
+	maxTok := 0
 	for f := range m.FakeToReal {
-		if len(f)+2 > maxLen {
-			maxLen = len(f) + 2
+		fakes = append(fakes, f)
+		if len(f) > maxTok {
+			maxTok = len(f)
 		}
 	}
-	return &restoreWriter{ResponseWriter: w, m: m, maxTok: maxLen}
+	sort.Strings(fakes)
+	pairs := make([]fakePair, len(fakes))
+	for i, f := range fakes {
+		pairs[i] = fakePair{fake: []byte(f), real: []byte(m.FakeToReal[f])}
+	}
+	prefix := []byte(m.Prefix + "_")
+	if m.Prefix == "" {
+		prefix = []byte(fakes[0][:1])
+	}
+	return &restoreWriter{ResponseWriter: w, m: m, pairs: pairs, prefix: prefix, maxTok: maxTok}
+}
+
+type fakePair struct {
+	fake []byte
+	real []byte
 }
 
 type restoreWriter struct {
 	http.ResponseWriter
 	m       *Mapping
+	pairs   []fakePair // 按假名排序的预计算表
+	prefix  []byte     // 共同假名前缀（定位用）
 	maxTok  int
 	pending []byte
 }
 
-// tokenForms 假名的匹配形态：裸 token（引号/尖括号由前后文原样保留）。
-func tokenForms(fake string) []string {
-	return []string{fake}
+// isIdentByte 标识符字节（词界校验，G9）：命中前后皆非此字节才替换。
+func isIdentByte(b byte) bool {
+	return b == '_' || b == '.' ||
+		(b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
 
-// tokenPrefixAt 判断 buf 末尾是否悬着某个假名的部分前缀；返回应扣留的字节数。
+// holdTail 判断 buf 末尾是否悬着某个假名的部分前缀（无分配查表）。
 func (r *restoreWriter) holdTail(buf []byte) int {
 	max := r.maxTok
 	if len(buf) < max {
@@ -373,11 +404,9 @@ func (r *restoreWriter) holdTail(buf []byte) int {
 	}
 	for k := max; k > 0; k-- {
 		suf := buf[len(buf)-k:]
-		for fake := range r.m.FakeToReal {
-			for _, full := range tokenForms(fake) {
-				if strings.HasPrefix(full, string(suf)) && len(suf) < len(full) {
-					return k
-				}
+		for _, pr := range r.pairs {
+			if len(suf) < len(pr.fake) && bytes.HasPrefix(pr.fake, suf) {
+				return k
 			}
 		}
 	}
@@ -388,19 +417,50 @@ func (r *restoreWriter) Write(p []byte) (int, error) {
 	buf := append(r.pending, p...)
 	var out []byte
 	for {
+		// 只在共同前缀处命中（假名恒带前缀+下划线）；词界校验防长 token 部分替换。
 		best := -1
-		var bestFake, bestReal string
-		for fake, real := range r.m.FakeToReal {
-			if idx := bytes.Index(buf, []byte(fake)); idx >= 0 && (best < 0 || idx < best) {
-				best, bestFake, bestReal = idx, fake, real
+		var bestPair fakePair
+		search := buf
+		offset := 0
+		for {
+			i := bytes.Index(search, r.prefix)
+			if i < 0 {
+				break
 			}
+			pos := offset + i
+			hit := false
+			for _, pr := range r.pairs {
+				if bytes.HasPrefix(buf[pos:], pr.fake) {
+					end := pos + len(pr.fake)
+					if end < len(buf) && isIdentByte(buf[end]) {
+						continue // 长标识符的一部分，不是假名 token
+					}
+					if pos > 0 && isIdentByte(buf[pos-1]) {
+						continue
+					}
+					best = pos
+					bestPair = pr
+					hit = true
+					break
+				}
+			}
+			if hit {
+				break
+			}
+			next := i + len(r.prefix)
+			if next >= len(search) {
+				search = nil
+				break
+			}
+			offset += next
+			search = search[next:]
 		}
 		if best < 0 {
 			break
 		}
 		out = append(out, buf[:best]...)
-		out = append(out, []byte(bestReal)...)
-		buf = buf[best+len(bestFake):]
+		out = append(out, bestPair.real...)
+		buf = buf[best+len(bestPair.fake):]
 	}
 	if hold := r.holdTail(buf); hold > 0 {
 		out = append(out, buf[:len(buf)-hold]...)
@@ -417,10 +477,18 @@ func (r *restoreWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush 补齐 http.Flusher：先冲出扣留字节再透传（SSE 逐帧节奏不被破坏；
-// 扣留字节只可能是完整帧内的部分 token，冲出它意味着放弃该 token 的还原
-// ——只在病态分片时发生，正常 SSE 逐帧 Write 不撕开 token）。
+// Flush 不再倾泻扣留字节（2026-12-11 审计 G3）：普通 Flush 是逐事件节奏
+// 信号，倾泻只会把半截假名送进下游分帧。扣留字节只由 Finish 在流终局
+// 冲刷；其余情况仅透传底层 Flush。
 func (r *restoreWriter) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Finish 流终局冲刷：把扣留的末尾字节原样写出。调用方在响应写完后调用
+// （见 finishRestoreWriter）；未接终局的写出点由 handler 返回后延迟保证。
+func (r *restoreWriter) Finish() {
 	if len(r.pending) > 0 {
 		p := r.pending
 		r.pending = nil

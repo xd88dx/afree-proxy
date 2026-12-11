@@ -5,8 +5,6 @@ package xhxwork
 // 各自同步落盘。
 
 import (
-	"time"
-
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/quotasync"
 
@@ -20,12 +18,14 @@ func QuotaSyncSnapshots() []quotasync.Snapshot {
 	}
 	list := s.Pool.List()
 	out := make([]quotasync.Snapshot, 0, len(list))
-	now := time.Now().UnixMilli()
 	for _, st := range list {
 		out = append(out, quotasync.Snapshot{
-			Platform:      quotasync.PlatformXhxWork,
-			Identity:      quotasync.Identity(quotasync.PlatformXhxWork, st.UID),
-			UpdatedAt:     now,
+			Platform: quotasync.PlatformXhxWork,
+			Identity: quotasync.Identity(quotasync.PlatformXhxWork, st.UID),
+			// UpdatedAt=0：池内无观测时刻字段，导出时刻冒充观测时刻会
+			// 架空 stale 防回放（2026-12-11 审计 V4）——0 走「不参与
+			// stale 判定」的既有语义，真实时刻待池侧补字段后再填。
+			UpdatedAt:     0,
 			Remaining:     kit.Int64Ptr(st.Credits),
 			Allowance:     kit.Int64Ptr(st.CreditsTotal),
 			Unit:          st.CreditUnit,

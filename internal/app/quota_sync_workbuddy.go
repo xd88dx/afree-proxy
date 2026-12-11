@@ -21,12 +21,14 @@ func workbuddyQuotaSnapshots() []quotasync.Snapshot {
 	}
 	list := sub.Pool.List()
 	out := make([]quotasync.Snapshot, 0, len(list))
-	now := time.Now().UnixMilli()
 	for _, st := range list {
 		snap := quotasync.Snapshot{
-			Platform:          quotasync.PlatformWorkBuddy,
-			Identity:          quotasync.Identity(quotasync.PlatformWorkBuddy, st.UID),
-			UpdatedAt:         now,
+			Platform: quotasync.PlatformWorkBuddy,
+			Identity: quotasync.Identity(quotasync.PlatformWorkBuddy, st.UID),
+			// UpdatedAt=0：池内无观测时刻字段（CreditsEarliestExpiry 是
+			// 到期时刻不是观测时刻），导出时刻冒充会架空 stale 防回放
+			// （2026-12-11 审计 V4）——0 走既有「不参与 stale」语义。
+			UpdatedAt:         0,
 			Remaining:         kit.Int64Ptr(st.Credits),
 			Allowance:         kit.Int64Ptr(st.CreditsTotal),
 			Expiring:          kit.Int64Ptr(st.CreditsExpiring),

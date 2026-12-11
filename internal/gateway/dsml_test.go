@@ -271,7 +271,7 @@ func TestFinishZenChatNonStreamBadToolCall502(t *testing.T) {
 
 func TestTextCallGWDSMLStream(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	gw.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(http.StatusOK)
 	writeChunk := func(delta map[string]any, fr any) {
@@ -301,7 +301,7 @@ func TestTextCallGWDSMLStream(t *testing.T) {
 
 func TestTextCallGWDSMLNonStream(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	gw.Header().Set("Content-Type", "application/json")
 	gw.WriteHeader(http.StatusOK)
 	payload := map[string]any{
@@ -725,7 +725,7 @@ func TestTextCallGWRenamedDSMLStream(t *testing.T) {
 	sse := sseLine(map[string]any{"choices": []any{map[string]any{"index": float64(0), "delta": map[string]any{"content": content}}}})
 
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	gw.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(http.StatusOK)
 

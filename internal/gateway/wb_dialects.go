@@ -77,6 +77,9 @@ func (h wbDialects) ServeAnthropicMessages(rw http.ResponseWriter, r *http.Reque
 		writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, bad)
 		return
 	}
+	// 文本工具调用还原（与 ServeResponses 孪生一致，2026-12-11 审计 G5②）：
+	// 先于 anthropic 转换，否则 DSML/XML/textcall 标记会原样透出。
+	repairAggregatedTextToolCalls(out, openAIReq, nil, req.Model)
 	anthropicResp := openAIToAnthropic(out)
 	if tc, ok := getNested(out, "choices", 0, "message", "tool_calls").([]any); ok && len(tc) > 0 {
 		anthropicResp["stop_reason"] = "tool_use"

@@ -2090,11 +2090,10 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// 前缀平台（trae:/Other 子平台）：归口到平台 chat 调用器，
 	// 经既有 chat→anthropic 转换件输出（与 zen 路径同一套协议转换）。
 	if caller, ok := resolvePlatformChatCaller(req.Model); ok {
-		// 工具改名二期：trae 一并接入。
+		// 工具改名二期：前缀平台全部接入（与 /v1/chat 分发表同口径，
+		// 2026-12-11 审计 G5①）。
 		kind := toolRenameKind(ModelRoutePlatformKey(req.Model))
-		if kind == toolrename.KindFreepi || kind == toolrename.KindOther {
-			w = toolRenameApplyChat(kind, openAIReq, w)
-		}
+		w = toolRenameApplyChat(kind, openAIReq, w)
 		handleAnthropicViaChat(w, r, req, openAIReq, toolSchemas, caller)
 		return
 	}
@@ -3621,6 +3620,9 @@ func HandleModels(w http.ResponseWriter, r *http.Request) {
 
 // HandleChat /v1/chat/completions 分发链。
 func HandleChat(w http.ResponseWriter, r *http.Request) {
+	// G3 终局：任一分发返回前冲刷外层还原出口扣留字节（finishRestoreWriter
+	// 对非还原出口 no-op）；包装在各平台分支内完成，defer 统一收尾。
+	defer FinishRestoreWriter(w)
 	if r.Method != "POST" {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
@@ -3640,19 +3642,12 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 
 	isStream, _ := params["stream"].(bool)
 	toolCount := 0
-	var toolNames []string
-	if tools, ok := params["tools"]; ok {
-		if t, ok := tools.([]any); ok {
-			toolCount = len(t)
-			for _, ti := range t {
-				tm, _ := ti.(map[string]any)
-				fn, _ := tm["function"].(map[string]any)
-				if n, _ := fn["name"].(string); n != "" {
-					toolNames = append(toolNames, n)
-				}
-			}
-		}
+	if tools, ok := params["tools"].([]any); ok {
+		toolCount = len(tools)
 	}
+	// 复用共享提取器（嵌套+扁平兜底，2026-12-11 审计 G7）：此前内联只认
+	// function.name，扁平形态文本层零包装。
+	toolNames := toolNamesOfChat(params)
 	model, _ := params["model"].(string)
 	log.Printf("  client: stream=%v tools=%d model=%s", isStream, toolCount, model)
 	// 无 model 请求一律 400：现代客户端 model 必填，静默兜底只会掩盖
@@ -3668,8 +3663,16 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 	// 结构化 tool_calls。trae 引擎内部已有同样一层（vendored
 	// trae2api/server/textcall.go），转过的流到这里无文本可转、自然空转；
 	// 本层兜住其余全部引擎。无 tools 请求不包装，零开销。
+	// 假名范围与出站改名同源（2026-12-11 审计 G1）：zen 传域包候选映射
+	// （排除 gate），其余平台按路由键现算 Build；两者都只认真正发出的假名。
 	if len(toolNames) > 0 {
-		w = newTextCallGateway(w, toolNames, model)
+		var ren *toolrename.Mapping
+		if toolRenameKind(ModelRoutePlatformKey(model)) == toolrename.KindZen {
+			ren = toolrename.Build(toolrename.KindZen, zen.ZenRenameCandidates(params))
+		} else {
+			ren = toolrename.Build(toolRenameKind(ModelRoutePlatformKey(model)), toolNames)
+		}
+		w = newTextCallGateway(w, toolNames, model, ren)
 	}
 
 	// WorkBuddy 路由：只接管源项目定义的 realm 前缀（cn:/global:），

@@ -9,8 +9,8 @@ import (
 //
 // 上游拒绝是 HTTP 200 + 正常正文（delta.content 里一段英文句子），结构性
 // error 检测抓不到。判据刻意收窄：两句固定文案同时命中才判，避免正文里
-// 泛泛讨论 account/sharing 的正常回答被误判。gateway 守卫与 Chat 迁移嗅探
-// 共用本文件，文案改版只改一处。
+// 泛泛讨论 account/sharing 的正常回答被误判。gateway 守卫与探活判定
+// （FreepiProbeModel）共用本文件，文案改版只改一处。
 
 const (
 	shareMarker1 = "this conversation belongs to another freepi account"
@@ -32,12 +32,24 @@ func normalizeShareText(s string) string {
 }
 
 // IsSharingRejectionText 判断聚合文本是否为 freepi 账号共享/轮转拒绝。
+// 两句须同时命中且覆盖主体（P1 收紧）：长文仅引用错误解释时第二句
+// 远离第一句，不判拒绝；拒绝句形态恒为短句开场。
 func IsSharingRejectionText(text string) bool {
 	if text == "" {
 		return false
 	}
 	low := normalizeShareText(text)
-	return strings.Contains(low, shareMarker1) && strings.Contains(low, shareMarker2)
+	i1 := strings.Index(low, shareMarker1)
+	i2 := strings.Index(low, shareMarker2)
+	if i1 < 0 || i2 < 0 {
+		return false
+	}
+	// 两句间距过大（引用解释长文）不判；拒绝句两句相邻。
+	gap := i2 - (i1 + len(shareMarker1))
+	if gap < 0 {
+		gap = i1 - (i2 + len(shareMarker2))
+	}
+	return gap <= 200 && len(low) <= i2+len(shareMarker2)+400
 }
 
 // IsSharingRejectionBody 判断完整响应体（SSE 或非流式 JSON）是否为拒绝。

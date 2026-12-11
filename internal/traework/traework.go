@@ -69,6 +69,13 @@ func Current() *Subsystem {
 	return sub
 }
 
+// RequestsArchiveDir 请求归档目录（stateFile 同目录 requests/ 子目录）。
+// 与 Start 内 ReqlogNew 的归档接线同一推导，删除全部数据时一并清理
+// （2026-12-11 审计 V3：归档含 ClientIP/UA，此前删后仍留盘）。
+func RequestsArchiveDir() string {
+	return filepath.Join(DataDir(), "requests")
+}
+
 // ============ 前缀协议（对外 twcn:/twgb: ↔ 引擎 cn:/intl:）============
 
 const (
@@ -419,18 +426,32 @@ func Start() (*Subsystem, error) {
 		MaxBytes:      int64(cfg.Logging.RequestArchiveMaxMB) << 20,
 	})
 
+	// Billing 回查（2026-12-11 审计）：enabled=true 才构造并注入——此前
+	// afree 从不装配，billing.enabled=true 完全无效（静默假开关）。回查与
+	// 聊天共用同一 Limiter（多算不漏算，见 billing.SetEgressLimiter 口径）。
+	var bill *twbridge.BillingClient
+	if cfg.Billing.Enabled {
+		timeout := time.Duration(cfg.Billing.TimeoutSeconds) * time.Second
+		bill = twbridge.BillingNew(timeout)
+		if up.EgressLimiter != nil {
+			bill.SetEgressLimiter(up.EgressLimiter)
+		}
+	}
+
 	srv := twbridge.ServerNewHandler(twbridge.ServerCfg{
-		Pool:              p,
-		Upstream:          up,
-		APIKey:            "",
-		DefaultModel:      cfg.DefaultModel,
-		PromptMode:        cfg.Prompt.Mode,
-		PromptText:        cfg.PromptText,
-		MaxFunction:       cfg.Upstream.MaxFunction,
-		Session:           sess,
-		Usage:             usageRec,
-		RequestLog:        rlog,
-		RequestClientInfo: cfg.Logging.RequestClientInfo,
+		Pool:                  p,
+		Upstream:              up,
+		APIKey:                "",
+		DefaultModel:          cfg.DefaultModel,
+		PromptMode:            cfg.Prompt.Mode,
+		PromptText:            cfg.PromptText,
+		MaxFunction:           cfg.Upstream.MaxFunction,
+		Session:               sess,
+		Usage:                 usageRec,
+		RequestLog:            rlog,
+		RequestClientInfo:     cfg.Logging.RequestClientInfo,
+		Billing:               bill,
+		BillingMaxConcurrency: cfg.Billing.MaxConcurrency,
 	})
 
 	sch := twbridge.SchedNew(twbridge.SchedCfg{

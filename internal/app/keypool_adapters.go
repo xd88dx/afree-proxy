@@ -7,17 +7,27 @@ package app
 // 原子替换。索引边界、错误文案、删除清理纪律由 keypool 包统一。
 
 import (
+	"sync"
+
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/other"
 )
 
+// keypoolMutateMu 三适配器 Mutate 的进程内互斥（2026-12-11 审计 V5）：
+// 快照→克隆→改→整体替换全程不持域锁，并发编辑会丢失更新。域包暂无
+// 原子 Mutate 入口（zen 侧仅有 sync 写接口先例），在适配层收口为一把
+// 互斥锁覆盖三平台 Mutate 全程；面板写操作低频，粗粒度可接受。
+var keypoolMutateMu sync.Mutex
+
 // ---------- OpenCode / zen ----------
 
 type zenKeyPool struct{}
 
 func (zenKeyPool) Mutate(_ string, fn func(keypool.Mutator) error) error {
+	keypoolMutateMu.Lock()
+	defer keypoolMutateMu.Unlock()
 	cfg := getZenConfig()
 	next := *cfg
 	next.Keys = append([]string(nil), cfg.Keys...)
@@ -127,6 +137,8 @@ func (m *zenKeyMutator) SetKeyOrder(keys []string) {
 type otherKeyPool struct{}
 
 func (otherKeyPool) Mutate(slug string, fn func(keypool.Mutator) error) error {
+	keypoolMutateMu.Lock()
+	defer keypoolMutateMu.Unlock()
 	cur := otherPlatformAdmin(slug)
 	if cur == nil {
 		return keypool.ErrPlatformNotFound(slug)
@@ -221,6 +233,8 @@ func (m *otherKeyMutator) SetKeyOrder(keys []string) {
 type freepiKeyPool struct{}
 
 func (freepiKeyPool) Mutate(_ string, fn func(keypool.Mutator) error) error {
+	keypoolMutateMu.Lock()
+	defer keypoolMutateMu.Unlock()
 	cur := freepi.Get()
 	next := freepi.CloneConfig(cur)
 	if err := fn(&freepiKeyMutator{c: next}); err != nil {

@@ -719,11 +719,10 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	// 前缀平台（trae:/Other 子平台）：归口到平台 chat 调用器，
 	// 经既有 chat→responses 转换件输出（与 zen 路径同一套协议转换）。
 	if caller, ok := resolvePlatformChatCaller(chatModel); ok {
-		// 工具改名二期：trae 一并接入（引擎只搬运名字，textcall 假名自洽）。
+		// 工具改名二期：前缀平台全部接入（引擎只搬运名字，textcall 假名自洽；
+		// 与 /v1/chat 分发表同口径——2026-12-11 审计 G5①）。
 		kind := toolRenameKind(ModelRoutePlatformKey(chatModel))
-		if kind == toolrename.KindFreepi || kind == toolrename.KindOther {
-			w = toolRenameApplyChat(kind, chat, w)
-		}
+		w = toolRenameApplyChat(kind, chat, w)
 		handleResponsesViaChat(w, r, chat, chatModel, isStream, caller)
 		return
 	}

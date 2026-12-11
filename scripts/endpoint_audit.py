@@ -13,6 +13,9 @@
      动态拼接路径计入 SKIP（静态分析不可判，不静默漏过而是显式计数）。
   C. wbCall('action') → /panel/api/<action> 命中 vendor panel 注册集合
      （GET 前缀路由匹配；method 错配会 405 而非 404，交 vendor 契约测试）。
+  D. 四棵 vendor 面板活树 JS 中的绝对路径字面量（'/panel/api/... 与
+     '/admin/...）：挂载重写只认该平台前缀，绝对路径直连根 mux 必 404
+     （2026-12-11 WB 日志导出漏检事故的固化护栏；注释/测试文件不算）。
 
 匹配纪律（2026-11-09 闭合性核对踩过的坑）：以 / 结尾的 catch-all 注册
 （如 "/admin/"）不得作为命中源，否则任何前缀调用都假阴性命中。
@@ -163,11 +166,33 @@ def audit_wb_calls():
                 fails.append("wbCall %r (%s) has no matching vendor panel route" % (action, p))
     return fails, skips
 
+# ---- 方向 D：vendor 面板活树 JS 绝对路径字面量 ----
+# 挂载后浏览器按当前页相对解析；字面量 '/panel/api/...' 或 '/admin/...'
+# 会直连 afree 根路径 404。只扫各树 internal/panel/*.js 活树（非 testdata、
+# 非 *_test）。
+def audit_vendor_absolute():
+    fails = []
+    pat = re.compile(r"""['"`](/panel/api/|/admin/)""")
+    seen = set()
+    for p in sorted(_glob.glob("modules/*/internal/panel/*.js")):
+        norm = p.replace("\\", "/")
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if "_test" in norm or "testdata" in norm:
+            continue
+        src = comments_stripped(read(p))
+        for m in pat.finditer(src):
+            line_no = src.count("\n", 0, m.start()) + 1
+            fails.append("%s:%d: absolute %r literal (panel must use relative api path)" % (p, line_no, m.group(1)))
+    return fails
+
 def main():
     routes = collect_registered()
     fails_a = audit_handlers(routes)
     fails_b, skips_b = audit_front_calls(routes)
     fails_c, skips_c = audit_wb_calls()
+    fails_d = audit_vendor_absolute()
     print("--- 方向A handler 消费面 (%d) ---" % len(fails_a))
     for f in fails_a:
         print("  FAIL:", f)
@@ -177,7 +202,10 @@ def main():
     print("--- 方向C wbCall→vendor 闭合 (%d fails, %d skipped-dynamic) ---" % (len(fails_c), len(skips_c)))
     for f in fails_c:
         print("  FAIL:", f)
-    total = len(fails_a) + len(fails_b) + len(fails_c)
+    print("--- 方向D vendor 绝对路径 (%d) ---" % len(fails_d))
+    for f in fails_d:
+        print("  FAIL:", f)
+    total = len(fails_a) + len(fails_b) + len(fails_c) + len(fails_d)
     print("endpoint audit: %d registered routes checked, %d FAIL, %d dynamic-skip" %
           (len(routes), total, len(skips_b) + len(skips_c)))
     sys.exit(1 if total else 0)

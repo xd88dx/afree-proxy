@@ -19,7 +19,7 @@ func gwChunk(model string, delta map[string]any, fr any) []byte {
 // 主路径：正文里的模仿调用被转换，正文其余部分无损，finish_reason 改写。
 func TestTextCallGWSSEConverts(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "test-model")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "test-model", nil)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(200)
 
@@ -56,7 +56,7 @@ func TestTextCallGWSSEConverts(t *testing.T) {
 // 原生 tool_calls 在前、转换调用在后：index 必须接续，不冲突。
 func TestTextCallGWNativeThenConvertedIndex(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(200)
 
@@ -110,7 +110,7 @@ func TestTextCallGWNativeThenConvertedIndex(t *testing.T) {
 func TestTextCallGWCap(t *testing.T) {
 	t.Setenv("TEXTCALL_MAX_PER_RESPONSE", "2")
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(200)
 
@@ -141,7 +141,7 @@ func TestTextCallGWCap(t *testing.T) {
 // 整体失效、整个响应滞留缓冲——ingest 剥 \r 后两种行尾都能分帧转换。
 func TestTextCallGWSSECRLF(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(200)
 
@@ -154,7 +154,7 @@ func TestTextCallGWSSECRLF(t *testing.T) {
 	gw.Write([]byte(crlf))
 	gw.Write([]byte(crlfFinish))
 	mid := len(crlf) / 2
-	gw2 := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw2 := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	gw2.WriteHeader(200)
 	gw2.Write([]byte(crlf[:mid]))
 	gw2.Write([]byte(crlf[mid:]))
@@ -177,7 +177,7 @@ func TestTextCallGWSSECRLF(t *testing.T) {
 // finish 之后到达的 usage 块：顺序保持（调用块 → finish → usage → [DONE]）。
 func TestTextCallGWUsageAfterFinishOrder(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(200)
 
@@ -206,7 +206,7 @@ func TestTextCallGWUsageAfterFinishOrder(t *testing.T) {
 // 非流式 JSON：content 改写 + message.tool_calls 追加 + finish 修正。
 func TestTextCallGWJSONNonStream(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	rec.Header().Set("Content-Type", "application/json")
 	gw.WriteHeader(200)
 
@@ -248,7 +248,7 @@ func TestTextCallGWJSONNonStream(t *testing.T) {
 // reasoning 块透传不参与转换；无 pattern 的内容逐字节透传。
 func TestTextCallGWPassthrough(t *testing.T) {
 	rec := httptest.NewRecorder()
-	gw := newTextCallGateway(rec, []string{"Bash"}, "m")
+	gw := newTextCallGateway(rec, []string{"Bash"}, "m", nil)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	gw.WriteHeader(200)
 

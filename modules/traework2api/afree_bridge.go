@@ -17,6 +17,7 @@ import (
 	"net/http"
 
 	"traework2api/internal/auth"
+	"traework2api/internal/billing"
 	"traework2api/internal/config"
 	"traework2api/internal/egresslimit"
 	"traework2api/internal/panel"
@@ -52,6 +53,9 @@ type (
 	TWRuntime     = server.Runtime
 	TWLimit       = pool.Limits
 	TWBalance     = pool.Balance
+	// BillingClient 计费账单回查客户端（2026-12-11 审计）：按 enabled 构造
+	// 并注入聚合限流，此前 afree 从不装配——billing.enabled 是静默假开关。
+	BillingClient = billing.Client
 	// EgressLimitTransport 聚合出站速率闸的 RoundTripper 包装：afree 替换
 	// HTTP/StreamHTTP/BalanceCli 后须自行包一层，否则面板 egress_rpm 是死配置。
 	EgressLimitTransport = egresslimit.Transport
@@ -71,6 +75,7 @@ var (
 	PanelNewRing     = panel.NewRing
 	PoolNew          = pool.New
 	ReqlogNew        = reqlog.New
+	BillingNew       = billing.New
 	SessionNew       = session.New
 	UsageNew         = usage.New
 	SchedNew         = scheduler.New

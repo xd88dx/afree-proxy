@@ -247,6 +247,11 @@ def main() -> int:
                 locally_deleted.append(rel)
             elif not t and o and b:
                 upstream_gone.append(rel)
+            elif t and o and not b:
+                # 上游与本地同名、基线无此文件（2026-12-11 审计 V3）：
+                # 静默丢弃 theirs 是已知坑——显式冲突上报，基线不推进。
+                print(f"same-name collision: upstream and local both add {rel!r} (no baseline)", file=sys.stderr)
+                return 1
             # 其余（仅本地有/仅本地删）= 本地自治，保留不动。
 
         if args.report:

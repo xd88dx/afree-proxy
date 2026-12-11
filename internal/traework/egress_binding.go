@@ -84,6 +84,11 @@ func SetRecordProxy(f func(kind, url string, ok bool, err error, hsMs int64)) {
 	twBindingStore.SetRecordFn(f)
 }
 
+// SetEgressWrap app 装配点注入：绑定 RT 外包聚合限流（与平台级同一 Limiter）。
+func SetEgressWrap(wrap func(tr http.RoundTripper) http.RoundTripper) {
+	twBindingStore.SetEgressWrap(wrap)
+}
+
 // TraeworkEgressRT vendored client.ProxyFor 的实现(返回 RoundTripper 形态)：
 // 绑定 URL → 缓存 transport+观测；未绑定/隔离关 → (nil,true) 回落平台级；
 // direct 哨兵 → 真直连 RT(DISABLE_DIRECT 时不放行)；双不可用 → (nil,false)。

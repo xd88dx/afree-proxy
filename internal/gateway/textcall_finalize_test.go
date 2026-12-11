@@ -29,7 +29,7 @@ func runTextcallSSE(t *testing.T, g *textCallGW, events ...string) string {
 
 func newTextCallGWForTest() *textCallGW {
 	rec := httptest.NewRecorder()
-	return newTextCallGateway(rec, []string{"Bash"}, "test-model")
+	return newTextCallGateway(rec, []string{"Bash"}, "test-model", nil)
 }
 
 func TestFinalizeDSMLTailFeedsXMLLayer(t *testing.T) {

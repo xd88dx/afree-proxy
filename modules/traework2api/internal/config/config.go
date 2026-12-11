@@ -1028,6 +1028,11 @@ func RestartFields(bound, next *Config) []string {
 	if next.Upstream.HostDiscoveryHours != bound.Upstream.HostDiscoveryHours {
 		out = append(out, "upstream.host_discovery_hours")
 	}
+	// Billing 回查在启动装配时建 Client 并注入限流（ApplyRuntime 不收它），
+	// 改开关/超时/并发须重启才生效——如实上报，不谎报已生效。
+	if next.Billing != bound.Billing {
+		out = append(out, "billing")
+	}
 	return out
 }
 

@@ -195,5 +195,10 @@ func FreepiProbeModel(ctx context.Context, model string) (map[string]any, string
 	if good, reason := ProbeBodyVerdict(string(raw)); !good {
 		return map[string]any{"ok": false, "model": model, "error": reason, "status_code": resp.StatusCode}, "error"
 	}
+	// 拒绝正文也是 200+choices，ProbeBodyVerdict 会判活（A2）：探活成功前
+	// 按账号共享拒绝文案再判一次，命中即判死。
+	if freepi.IsSharingRejectionBody(raw) {
+		return map[string]any{"ok": false, "model": model, "error": "upstream returned sharing rejection text", "status_code": resp.StatusCode}, "error"
+	}
 	return map[string]any{"ok": true, "model": model}, "active"
 }

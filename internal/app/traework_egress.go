@@ -129,6 +129,15 @@ func applyTraeworkEgress() {
 	// per-账号绑定(2026-12-02 L2):vendored ProxyFor 钩子实现(tr=nil 回落共享
 	// 动态出口;tr!=nil 绑定出口;fail-closed),观测入口同步注入。
 	traework.SetRecordProxy(exitpool.RecordProxyOutcome)
+	// 聚合速率闸收口（2026-12-11 审计）：vendor 内 doJSONFor/ChatStream 在
+	// 绑定非 nil 时用 BindingStore 的 RT 直发，绕过平台级包装——注入同一
+	// Limiter 外包绑定 RT，配置值与真实出站量重新等价（limiter 热改即生效）。
+	if s.Up.EgressLimiter != nil {
+		lim := s.Up.EgressLimiter
+		traework.SetEgressWrap(func(tr http.RoundTripper) http.RoundTripper {
+			return &traework.EgressLimitTransport{Base: tr, Limiter: lim}
+		})
+	}
 	s.Up.ProxyFor = traework.TraeworkEgressRT
 	// traework upstream 有 HTTP/StreamHTTP/BalanceCli 三个公开客户端字段。
 	// StreamHTTP nil 时 ChatStream 回落 HTTP——只给 HTTP 挂动态出口、StreamHTTP

@@ -215,9 +215,11 @@ func xmlStartCandidate(s string) (int, bool) {
 // （含空名/畸形名拒绝）。参数值与 parseDSMLParams 同策略：先按 JSON 解析，
 // 失败退化为原文字符串（保留换行——多行命令/代码正是字符串值本意）。
 func parseXMLBlock(name, body string, allowed map[string]bool) (string, bool) {
-	if !allowed[name] {
+	canon, ok := canonicalToolName(allowed, name)
+	if !ok {
 		return "", false
 	}
+	name = canon // 规范为声明名（与 textcall/DSML 同口径，G8）
 	args := map[string]any{}
 	pos := 0
 	for {

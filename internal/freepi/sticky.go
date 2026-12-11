@@ -83,18 +83,23 @@ type StickyEntry struct {
 	Anchor   string    `json:"anchor,omitempty"`
 	MsgCount int       `json:"msgCount,omitempty"`
 	Epoch    int       `json:"epoch,omitempty"`
-	// RotateRefused 上次尝试换号却被上游判共享的锚点：同一锚点不再重试。
+	// RotateRefused 上次尝试换号却被上游判共享的拒绝键（anchor\x00msgCount，
+	// 2026-12-11 审计 S4）：同锚纯条数压缩须比对条数基线，不再一拒永久封禁。
 	RotateRefused string `json:"rotateRefused,omitempty"`
+	// PeakMsgCount 历史峰值消息条数（2026-12-11 审计 S5）：压缩判定基线取
+	// 峰值而非上一轮成功条数，客户端分步渐进裁剪也能被检出。
+	PeakMsgCount int `json:"peakMsgCount,omitempty"`
 }
 
 // migrationMark 换号链（内存态，不落盘）：解绑前记下旧绑定与本次请求的
 // 压缩后基线，换号后的首个 200 若仍是拒绝文案，则回滚到旧 key 并上锁。
 type migrationMark struct {
-	OldKey   string
-	OldEpoch int
-	Anchor   string
-	MsgCount int
-	At       time.Time
+	OldKey       string
+	OldEpoch     int
+	Anchor       string
+	MsgCount     int
+	PeakMsgCount int
+	At           time.Time
 }
 
 // lockMark 锁 owner + 建锁时刻：错误路径不清锁，靠容量上限 + TTL 兜底
@@ -345,13 +350,43 @@ func sessionProgress(params map[string]any) (anchor string, msgCount int) {
 // ≤70%）或开场任务消息变化。两种形态分别对应「摘要替换历史」与「摘要插入
 // 到开头」。prev 无基线（旧条目/首次绑定）时不判，避免升级即误迁移。
 func compactedSince(prev StickyEntry, anchor string, msgCount int) bool {
-	if prev.MsgCount <= 0 {
+	base := compactionBaseline(prev)
+	if base <= 0 {
 		return false
 	}
-	if msgCount >= 0 && prev.MsgCount-msgCount >= 4 && msgCount*100 <= prev.MsgCount*70 {
+	if msgCount >= 0 && base-msgCount >= 4 && msgCount*100 <= base*70 {
 		return true
 	}
 	return prev.Anchor != "" && anchor != "" && prev.Anchor != anchor
+}
+
+// compactionBaseline 历史峰值（S5）：PeakMsgCount 只增不减至换号成功后
+// 重置；旧条目无 Peak 时回落 MsgCount，保证升级不丢判定。
+func compactionBaseline(e StickyEntry) int {
+	if e.PeakMsgCount > 0 {
+		return e.PeakMsgCount
+	}
+	return e.MsgCount
+}
+
+// rotateRefusedKey 换号拒绝键（S4）：锚点+条数基线复合。同锚条数再降
+// 视为新尝试机会，不再一拒永久封禁；空锚时回落纯条数避免空键中毒。
+func rotateRefusedKey(anchor string, msgCount int) string {
+	return anchor + "\x00" + strconv.Itoa(msgCount)
+}
+
+func rotateRefusedMatches(refused, anchor string, msgCount int) bool {
+	if refused == "" {
+		return false
+	}
+	if refused == rotateRefusedKey(anchor, msgCount) {
+		return true
+	}
+	// 旧形态（仅锚点）：条数与拒绝时不一致则放行新尝试。
+	if !strings.Contains(refused, "\x00") {
+		return refused == anchor && msgCount == 0
+	}
+	return false
 }
 
 // stickyEntry 读一条映射并刷新 LastSeen（值拷贝必须写回）。key 已不在池内
@@ -386,7 +421,8 @@ func stickyLookup(thread string, keys map[string]bool) string {
 }
 
 // stickyBind 写映射并刷新 LastSeen，保留既有压缩基线（Anchor/MsgCount/
-// Epoch/refused）。自持 keyMu——调用方不要持锁。
+// Peak/Epoch/refused）。单临界区完成读-改-写（S1）：此前锁外 stickyPut
+// 曾以旧快照覆写并发写入。
 func stickyBind(thread, key string) {
 	if thread == "" || key == "" {
 		return
@@ -394,8 +430,34 @@ func stickyBind(thread, key string) {
 	keyMu.Lock()
 	e := usage.StickySessions[thread]
 	e.Key = key
+	e.LastSeen = time.Now()
+	if usage.StickySessions == nil {
+		usage.StickySessions = map[string]StickyEntry{}
+	}
+	usage.StickySessions[thread] = e
+	evictStickyLocked()
 	keyMu.Unlock()
-	stickyPut(thread, e)
+	markTokensDirty()
+}
+
+// evictStickyLocked 超限按 LastSeen 升序淘汰最旧条目（调用方已持 keyMu）。
+// stickyBind 与 stickyPut 共用，保证单临界区写入同样受上限约束。
+func evictStickyLocked() {
+	if len(usage.StickySessions) <= stickyMaxEntries {
+		return
+	}
+	type kv struct {
+		k string
+		t time.Time
+	}
+	list := make([]kv, 0, len(usage.StickySessions))
+	for k, ent := range usage.StickySessions {
+		list = append(list, kv{k, ent.LastSeen})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].t.Before(list[j].t) })
+	for _, item := range list[:len(list)-stickyMaxEntries] {
+		delete(usage.StickySessions, item.k)
+	}
 }
 
 // stickyPut 整体写入一条映射（LastSeen 由本函数刷新）；超出上限按 LastSeen
@@ -411,21 +473,7 @@ func stickyPut(thread string, e StickyEntry) {
 		usage.StickySessions = map[string]StickyEntry{}
 	}
 	usage.StickySessions[thread] = e
-	if len(usage.StickySessions) > stickyMaxEntries {
-		// LRU：按 LastSeen 升序淘汰最旧的若干条。
-		type kv struct {
-			k string
-			t time.Time
-		}
-		list := make([]kv, 0, len(usage.StickySessions))
-		for k, ent := range usage.StickySessions {
-			list = append(list, kv{k, ent.LastSeen})
-		}
-		sort.Slice(list, func(i, j int) bool { return list[i].t.Before(list[j].t) })
-		for _, item := range list[:len(list)-stickyMaxEntries] {
-			delete(usage.StickySessions, item.k)
-		}
-	}
+	evictStickyLocked()
 	keyMu.Unlock()
 	markTokensDirty() // 合并到既有 flusher（10 秒合批落盘）
 }
@@ -603,7 +651,8 @@ func beginMigration(thread string, old StickyEntry, anchor string, msgCount int)
 		stickyMigrations = map[string]migrationMark{}
 	}
 	stickyMigrations[thread] = migrationMark{
-		OldKey: old.Key, OldEpoch: old.Epoch, Anchor: anchor, MsgCount: msgCount, At: time.Now(),
+		OldKey: old.Key, OldEpoch: old.Epoch, Anchor: anchor, MsgCount: msgCount,
+		PeakMsgCount: old.PeakMsgCount, At: time.Now(),
 	}
 	delete(stickyLocks, thread)
 	stickySweepLocked()
@@ -650,7 +699,8 @@ func StickyRevertOnRejection(thread string) bool {
 	usage.StickySessions[thread] = StickyEntry{
 		Key: m.OldKey, LastSeen: time.Now(),
 		Anchor: m.Anchor, MsgCount: m.MsgCount, Epoch: m.OldEpoch,
-		RotateRefused: m.Anchor,
+		PeakMsgCount:  m.PeakMsgCount,
+		RotateRefused: rotateRefusedKey(m.Anchor, m.MsgCount),
 	}
 	stickyLocks[thread] = lockMark{Owner: m.OldKey, At: time.Now()}
 	stickySweepLocked()

@@ -11,6 +11,7 @@ import (
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/toolrename"
 )
 
 func servedModelGate(model string) (int, string) { return gateway.ServedModelGate(model) }
@@ -146,8 +147,8 @@ func writeUpstreamAPIError(w http.ResponseWriter, model string, err error, fallb
 	gateway.WriteUpstreamAPIError(w, model, err, fallbackStatus)
 }
 
-func newTextCallGateway(w http.ResponseWriter, names []string, model string) *gateway.TextCallGW {
-	return gateway.NewTextCallGateway(w, names, model)
+func newTextCallGateway(w http.ResponseWriter, names []string, model string, m *toolrename.Mapping) *gateway.TextCallGW {
+	return gateway.NewTextCallGateway(w, names, model, m)
 }
 
 func repairToolArguments(args string) string { return gateway.RepairToolArguments(args) }

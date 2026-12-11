@@ -116,8 +116,12 @@ func handleOtherConfig(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
 	}
+	// 备份节点上独享子平台「完全不存在」：列表层过滤（2026-12-11 审计）。
 	platforms := make([]map[string]any, 0)
 	for _, p := range other.Get().Platforms {
+		if otherSlugHidden(p.Slug) {
+			continue
+		}
 		platforms = append(platforms, platformAPI(&p))
 	}
 	data := map[string]any{
@@ -457,15 +461,25 @@ func handleOtherPlatformReorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, next := otherCloneConfig()
-	if len(req.Slugs) != len(cur.Platforms) {
+	// 校验与写回集合均剔除隐藏项（2026-12-11 审计）：含隐藏 slug 的请求
+	// 按不可见处理；隐藏项原样保留在结果尾部，不参与重排。
+	var visible, hidden []other.Platform
+	for i := range cur.Platforms {
+		if otherSlugHidden(cur.Platforms[i].Slug) {
+			hidden = append(hidden, cur.Platforms[i])
+		} else {
+			visible = append(visible, cur.Platforms[i])
+		}
+	}
+	if len(req.Slugs) != len(visible) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{
-			Error: fmt.Sprintf("slug count mismatch: got %d, want %d", len(req.Slugs), len(cur.Platforms)),
+			Error: fmt.Sprintf("slug count mismatch: got %d, want %d", len(req.Slugs), len(visible)),
 		})
 		return
 	}
-	bySlug := make(map[string]other.Platform, len(cur.Platforms))
-	for i := range cur.Platforms {
-		bySlug[cur.Platforms[i].Slug] = cur.Platforms[i]
+	bySlug := make(map[string]other.Platform, len(visible))
+	for i := range visible {
+		bySlug[visible[i].Slug] = visible[i]
 	}
 	ordered := make([]other.Platform, 0, len(req.Slugs))
 	seen := make(map[string]bool, len(req.Slugs))
@@ -478,10 +492,11 @@ func handleOtherPlatformReorder(w http.ResponseWriter, r *http.Request) {
 		seen[s] = true
 		ordered = append(ordered, p)
 	}
+	ordered = append(ordered, hidden...)
 	next.Platforms = ordered
 	other.Set(next)
-	apis := make([]map[string]any, 0, len(ordered))
-	for i := range ordered {
+	apis := make([]map[string]any, 0, len(visible))
+	for i := range visible {
 		apis = append(apis, platformAPI(&next.Platforms[i]))
 	}
 	WriteAPI(w, http.StatusOK, apiResponse{

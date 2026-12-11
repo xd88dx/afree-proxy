@@ -24,7 +24,8 @@ func TestTextCallGatewayRecognizesFakeNames(t *testing.T) {
 
 	fake := toolrename.FakeOf("Bash", "zkx")
 	rec := httptest.NewRecorder()
-	g := newTextCallGateway(rec, []string{"Bash"}, "m")
+	ren := toolrename.Build(toolrename.KindZen, []string{"Bash"})
+	g := newTextCallGateway(rec, []string{"Bash"}, "m", ren)
 	if got := g.realName(fake); got != "Bash" {
 		t.Fatalf("realName(%q) = %q, want Bash", fake, got)
 	}

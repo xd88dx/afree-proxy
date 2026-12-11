@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/reqlog"
@@ -79,12 +80,18 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 }
 
 // clearAllPlatformDataForDelete 遍历注册表调用各平台 ClearFn，返回
-// 「响应字段名 → 清理计数」。跳过 other 子平台（其数据归父键 other）。
+// 「响应字段名 → 清理计数」。跳过 other 子平台（其数据归父键 other），
+// 备份节点上独享平台一律跳过——与 exclusive「数据保留且完全不碰」不变量
+// 对齐（2026-12-11 审计）：注册表是全集表，隐藏判定在请求前置做，此前
+// delete-all 绕开全部前置、会对独享平台执行停机→删盘→重启。
 func clearAllPlatformDataForDelete() map[string]int {
 	out := map[string]int{}
 	for _, p := range platformRegistry.Slice() {
 		kind := p.Kind()
 		if strings.HasPrefix(kind, platOtherPrefix) {
+			continue
+		}
+		if exclusive.IsHidden(kind) {
 			continue
 		}
 		c, ok := p.(platform.Clearer)

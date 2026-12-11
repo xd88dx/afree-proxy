@@ -156,6 +156,12 @@ func (c *Config) normalize() {
 	}
 	c.RoutedModels = cleanedRouted
 	c.ClientVersion = strings.TrimSpace(c.ClientVersion)
+	// 粘性关闭时压缩换号无意义（B1）：单一事实源收敛到此，后端不再接受
+	// 矛盾状态落盘（前端置灰只是展示层，归一在此兜底）。
+	if !c.StickyEnabled() && c.RotateOnCompact != nil && *c.RotateOnCompact {
+		off := false
+		c.RotateOnCompact = &off
+	}
 }
 
 // ReconcileRouting 整体替换 key 池后对齐路由参与表：新引入的 key 默认不
@@ -293,11 +299,13 @@ func Set(next *Config) {
 	next.normalize()
 	mu.Lock()
 	cfg = next
+	n := next.MaxConcurrency
 	mu.Unlock()
 	save()
 	PruneUsage(next.Keys)
-	// rebuildSemLocked 只读包级 cfg 与 semMu，不再取 mu，故无需持 mu。
-	rebuildSemLocked()
+	// rebuildSemLocked 只读包级 cfg 与 semMu，不再取 mu，故无需持 mu；
+	// 并发上限以持锁段内取值传入，避免与 SetFetched 等并发替换无锁竞争（R1）。
+	rebuildSemWith(n)
 }
 
 // save 原子落盘（临时文件 + rename）。marshal 持 keyMu → mu.RLock（锁序
@@ -542,11 +550,15 @@ var sem chan struct{}
 
 // rebuildSemLocked 重建平台并发信号量。调用方必须已持有 mu 写锁或根本未持
 // 锁——Go 的 RWMutex 不可重入，持锁者再调 Get() 会在 RLock 上自死锁
-// （Load 走的就是这条路径）。
+// （Load 走的就是这条路径）。上限值经 rebuildSemWith 显式传入，不再在锁外
+// 无锁读全局 cfg 指针（R1 数据竞争）。
 func rebuildSemLocked() {
+	rebuildSemWith(cfg.MaxConcurrency)
+}
+
+func rebuildSemWith(n int) {
 	semMu.Lock()
 	defer semMu.Unlock()
-	n := cfg.MaxConcurrency
 	if n <= 0 {
 		n = 8
 	}
