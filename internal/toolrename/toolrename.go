@@ -90,6 +90,25 @@ func Build(platform string, toolNames []string) *Mapping {
 	return m
 }
 
+// FakeMap 返回 names 的「假名→真名」映射（前缀取当前配置，空则 afree）。
+// 文本/XML 转换层用它识别模型在正文里写出的假名，并在转成结构化调用时还原
+// 真名；与 Build 的确定性假名一致，无需跨层传 Mapping。
+func FakeMap(names []string) map[string]string {
+	cfg := gwconfig.GetToolRename()
+	prefix := cfg.Prefix
+	if prefix == "" {
+		prefix = "afree"
+	}
+	out := make(map[string]string, len(names))
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		out[FakeOf(n, prefix)] = n
+	}
+	return out
+}
+
 // FakeOf 确定性假名：prefix + "_" + SHA256(原名) 前 12 位 hex。确定性保证
 // 任何层可独立重算，映射无需跨层传递（还原侧用 FakeToReal 反查）。
 func FakeOf(real, prefix string) string {

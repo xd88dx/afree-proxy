@@ -61,39 +61,61 @@ func textcallRandHex(n int) string {
 
 type textCallGW struct {
 	http.ResponseWriter
-	filter    *textcall.Filter
-	names     []string
-	model     string
-	mode      string // "sse" | "json" | "raw"；"" = 尚未嗅探
-	sseBuf    []byte
-	jsonBuf   []byte
-	jsonDone  bool
-	nextIdx   int // 下一个可用 tool_calls index（原生调用推进它，转换调用消费它）
-	finishObj map[string]any
-	finishEvt []byte
-	haveFin   bool
-	heldTail  [][]byte    // finish 之后、[DONE] 之前的事件（usage 等）
-	dsml      *dsmlRepair // DSML 标记还原器（DeepSeek 系工具调用文本）
-	dsmlCalls []dsmlCall  // 本次流从 DSML 还原出的调用
-	xml       *xmlRepair  // XML 标记还原器（llama/nemotron 系工具调用文本）
-	xmlCalls  []xmlCall   // 本次流从 XML 标记还原出的调用
+	filter     *textcall.Filter
+	names      []string
+	fakeToReal map[string]string // 假名→真名：识别正文里的假名并在转换时还原
+	model      string
+	mode       string // "sse" | "json" | "raw"；"" = 尚未嗅探
+	sseBuf     []byte
+	jsonBuf    []byte
+	jsonDone   bool
+	nextIdx    int // 下一个可用 tool_calls index（原生调用推进它，转换调用消费它）
+	finishObj  map[string]any
+	finishEvt  []byte
+	haveFin    bool
+	heldTail   [][]byte    // finish 之后、[DONE] 之前的事件（usage 等）
+	dsml       *dsmlRepair // DSML 标记还原器（DeepSeek 系工具调用文本）
+	dsmlCalls  []dsmlCall  // 本次流从 DSML 还原出的调用
+	xml        *xmlRepair  // XML 标记还原器（llama/nemotron 系工具调用文本）
+	xmlCalls   []xmlCall   // 本次流从 XML 标记还原出的调用
 }
 
 // newTextCallGateway 包装引擎可见的 ResponseWriter。names 为请求声明的工具名
 // 清单；为空时调用方应直接跳过包装（零开销）。
 func newTextCallGateway(w http.ResponseWriter, names []string, model string) *textCallGW {
-	allowed := make(map[string]bool, len(names))
-	for _, n := range names {
+	// 工具改名后，出站 tools 用的是假名（zen 在域包改、其余平台入口改）。模型
+	// 若把调用写成正文标签，名字会是假名；允许清单必须同时收真名与假名，转换
+	// 出的 tool_calls 再还原成真名（2026-12-11 ZCode 会话中断）。
+	fakeToReal := toolrename.FakeMap(names)
+	matchNames := names
+	if len(fakeToReal) > 0 {
+		matchNames = make([]string, 0, len(names)+len(fakeToReal))
+		matchNames = append(matchNames, names...)
+		for f := range fakeToReal {
+			matchNames = append(matchNames, f)
+		}
+	}
+	allowed := make(map[string]bool, len(matchNames))
+	for _, n := range matchNames {
 		allowed[n] = true
 	}
 	return &textCallGW{
 		ResponseWriter: w,
-		filter:         textcall.New(names, textcallMaxPerResponse()),
+		filter:         textcall.New(matchNames, textcallMaxPerResponse()),
 		dsml:           newDSMLRepair(allowed, false), // 严格判定：工具名须在声明的 tools 里
 		xml:            newXMLRepair(allowed),         // 同上：XML 族只做严格判定
-		names:          names,
+		names:          matchNames,
+		fakeToReal:     fakeToReal,
 		model:          model,
 	}
+}
+
+// realName 把假名还原成真名；非假名原样返回。
+func (g *textCallGW) realName(name string) string {
+	if r, ok := g.fakeToReal[name]; ok {
+		return r
+	}
+	return name
 }
 
 func (g *textCallGW) WriteHeader(code int) {
@@ -303,7 +325,7 @@ func (g *textCallGW) emitDSMLToolCallChunk(index int, c dsmlCall) {
 			"id":    dsmlCallID(index),
 			"type":  "function",
 			"function": map[string]any{
-				"name":      c.Name,
+				"name":      g.realName(c.Name),
 				"arguments": c.Arguments,
 			},
 		}}},
@@ -322,7 +344,7 @@ func (g *textCallGW) emitXMLToolCallChunk(index int, c xmlCall) {
 			"id":    dsmlCallID(index),
 			"type":  "function",
 			"function": map[string]any{
-				"name":      c.Name,
+				"name":      g.realName(c.Name),
 				"arguments": c.Arguments,
 			},
 		}}},
@@ -357,7 +379,7 @@ func (g *textCallGW) emitToolCallChunk(index int, c textcall.Call) {
 			"id":    id,
 			"type":  "function",
 			"function": map[string]any{
-				"name":      c.Name,
+				"name":      g.realName(c.Name),
 				"arguments": c.Args,
 			},
 		}}},
@@ -546,6 +568,26 @@ func (g *textCallGW) handleJSONWrite(p []byte) (int, error) {
 						}
 						if capped > 0 {
 							log.Printf("[textcall] WARN: 非流式响应 %d 个调用超过单响应转换上限，已丢弃（model=%s）", capped, g.model)
+						}
+					}
+				}
+			}
+		}
+	}
+	// 转换出的调用可能带假名（DSML/XML/textcall 的允许清单同时收假名）：
+	// 出口统一还原真名，客户端只看到自己声明的工具名。
+	if tcs, ok := obj["choices"].([]any); ok && len(tcs) > 0 {
+		if ch, ok := tcs[0].(map[string]any); ok {
+			if msg, ok := ch["message"].(map[string]any); ok {
+				if calls, ok := msg["tool_calls"].([]any); ok {
+					for _, tcRaw := range calls {
+						tc, _ := tcRaw.(map[string]any)
+						fn, _ := tc["function"].(map[string]any)
+						if fn == nil {
+							continue
+						}
+						if n, _ := fn["name"].(string); n != "" {
+							fn["name"] = g.realName(n)
 						}
 					}
 				}
