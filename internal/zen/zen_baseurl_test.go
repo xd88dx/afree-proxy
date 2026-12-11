@@ -79,6 +79,22 @@ func TestApplyZenRegistryBase(t *testing.T) {
 	}
 }
 
+// retries 收敛（2026-12-12）：Load 把缺键的 0/负数归 3、超限钳到
+// MaxZenSleepRetries；面板保存的显式 0 走内存不经 Load，仍为 0（不重试）。
+func TestNormalizeZenRetries(t *testing.T) {
+	cases := []struct{ in, want int }{
+		{-1, 3}, {0, 3}, {1, 1}, {5, 5}, {99, MaxZenSleepRetries},
+	}
+	for _, c := range cases {
+		cfg := &ZenConfigData{Retries: c.in}
+		NormalizeZenRetries(cfg)
+		if cfg.Retries != c.want {
+			t.Fatalf("NormalizeZenRetries(%d) = %d, want %d", c.in, cfg.Retries, c.want)
+		}
+	}
+	NormalizeZenRetries(nil) // nil 安全：不崩溃即算过
+}
+
 // 显式调过的 buffer 绝不能被加载逻辑覆盖（buffer 迁移已随 2026-11-05
 // 兼容清理移除，显式值/旧值都按用户配置原样生效）。
 func TestLoadZenConfigKeepsCustomCompactBuffer(t *testing.T) {

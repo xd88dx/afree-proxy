@@ -226,3 +226,86 @@ func TestConcurrentNoOversubscribe(t *testing.T) {
 		t.Fatalf("容量 5 应放出 1..5 个，实际 %d", got)
 	}
 }
+
+// TestFIFOOrderOldWaiterNotStarved（2026-12-12 修复公平性）：桶空后老等待者
+// 先入队，后到者不得插队到前面——令牌补充后必须按入队顺序发放。用假时钟
+// 控制补充时刻，断言发放顺序严格等于入队顺序。
+func TestFIFOOrderOldWaiterNotStarved(t *testing.T) {
+	l, clk := newTestLimiter(60, 1) // 1/s，burst 1
+	// 吃掉首枚令牌，桶空。
+	if err := tryAcquire(l, time.Millisecond); err != nil {
+		t.Fatalf("首枚令牌: %v", err)
+	}
+	order := make(chan int, 4)
+	var wg sync.WaitGroup
+	for i := 1; i <= 3; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := l.Acquire(ctx, DirectKey); err != nil {
+				order <- -n
+				return
+			}
+			order <- n
+		}(i)
+		time.Sleep(15 * time.Millisecond) // 保证入队顺序 1,2,3
+	}
+	// 每秒补 1 枚：1.1s 后应放行队首(1)，再 1s 放行 2，再 1s 放行 3。
+	for want := 1; want <= 3; want++ {
+		clk.Advance(1100 * time.Millisecond)
+		select {
+		case got := <-order:
+			if got != want {
+				t.Fatalf("发放顺序 = %d, want %d（FIFO 被插队）", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("等待第 %d 号超时", want)
+		}
+	}
+	wg.Wait()
+}
+
+// TestFIFOQueueEmptyFastPath（2026-12-12）：队列为空时快路径直接扣令牌，
+// 不登记等待、不产生等待观测。
+func TestFIFOQueueEmptyFastPath(t *testing.T) {
+	l, _ := newTestLimiter(60, 2)
+	for i := 0; i < 2; i++ {
+		if err := tryAcquire(l, time.Millisecond); err != nil {
+			t.Fatalf("快路径第 %d 枚: %v", i, err)
+		}
+	}
+	if st := l.Stats(); st.WaitedRequests != 0 {
+		t.Fatalf("快路径不应记等待，got %+v", st)
+	}
+}
+
+// TestSetRateOffRemovesWaiter（2026-12-12 收尾）：热改关闸唤醒等待者时
+// 必须撤队；否则僵尸序号留队，重新开闸后快路径永远进不去。
+func TestSetRateOffRemovesWaiter(t *testing.T) {
+	l, _ := newTestLimiter(1, 1)
+	if err := tryAcquire(l, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		done <- l.Acquire(ctx, DirectKey)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	l.SetRate(0, 1)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("关闸后应放行: %v", err)
+		}
+	case <-time.After(700 * time.Millisecond):
+		t.Fatal("关闸未唤醒等待者")
+	}
+	l.SetRate(60, 1)
+	if err := tryAcquire(l, time.Millisecond); err != nil {
+		t.Fatalf("重新开闸后应走满桶快路径: %v", err)
+	}
+}

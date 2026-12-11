@@ -84,6 +84,12 @@ func SetRecordProxy(f func(kind, url string, ok bool, err error, hsMs int64)) {
 	twBindingStore.SetRecordFn(f)
 }
 
+// SetEgressWrapKeyed app 装配点注入（2026-12-12 出口分桶修复）：绑定 RT
+// 按真实出口 Key 分桶限流（与平台级同一 Limiter 实例）。
+func SetEgressWrapKeyed(wrap func(key string, tr http.RoundTripper) http.RoundTripper) {
+	twBindingStore.SetEgressWrapKeyed(wrap)
+}
+
 // SetEgressWrap app 装配点注入：绑定 RT 外包聚合限流（与平台级同一 Limiter）。
 func SetEgressWrap(wrap func(tr http.RoundTripper) http.RoundTripper) {
 	twBindingStore.SetEgressWrap(wrap)

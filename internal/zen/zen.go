@@ -92,6 +92,27 @@ const ZenAPIBase = "https://opencode.ai/inference/openai/v1"
 // 了 5 个 key。上限 3 保证一次坏请求最多牺牲少数几个 key，而不是整个池。
 const Max429KeySwitches = 3
 
+// MaxZenSleepRetries 面板 retries 配置上限（2026-12-12）：压过它就是手误或
+// 恶意配置——sleeps 按 retries 计次、每次退避封顶 30s，上限 5 时最坏睡眠
+// 150s；再叠加 Max429KeySwitches=3 的换 key 上界，单请求最坏往返仍有限。
+const MaxZenSleepRetries = 5
+
+// NormalizeZenRetries 把配置里的 retries 收敛到 [0, MaxZenSleepRetries]。
+// LoadZenConfig 调用：负数与 0 均归 3（旧配置文件没有该键时 JSON 解码得 0）——
+// “面板显式写 0 = 不重试”只能经管理面落盘后生效（见 admin_zen.go），
+// 面板保存会把显式 0 原样带进内存配置且不走本函数。
+func NormalizeZenRetries(cfg *ZenConfigData) {
+	if cfg == nil {
+		return
+	}
+	if cfg.Retries <= 0 {
+		cfg.Retries = 3
+	}
+	if cfg.Retries > MaxZenSleepRetries {
+		cfg.Retries = MaxZenSleepRetries
+	}
+}
+
 // MaxZenAttempts 单次上游调用的循环硬上限（纯安全网）。
 //
 // 睡眠重试由 sleeps 管、换 key 由 keySwitches 管，两者各自有界，理论上循环
@@ -653,6 +674,7 @@ func LoadZenConfig() *ZenConfigData {
 		log.Printf("zen org id set from env: %s", org)
 	}
 	NormalizeZenKeys(cfg)
+	NormalizeZenRetries(cfg)
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = ZenAPIBase
 	}
@@ -2455,6 +2477,7 @@ func ResponsesSSEToChat(resp *http.Response) (map[string]any, error) {
 	var incompleteReason string
 	var failedMsg string
 	failed := false
+	sawTerminal := false // response.completed/incomplete 到达才允许成功收尾
 	textDeltas := false
 	sawData := false
 	var rawHead strings.Builder // 非 SSE 响应体（错误 JSON）的采样，用于报错
@@ -2609,6 +2632,9 @@ func ResponsesSSEToChat(resp *http.Response) (map[string]any, error) {
 								}
 							}
 						case "response.completed", "response.incomplete", "response.failed":
+							if typ == "response.completed" || typ == "response.incomplete" {
+								sawTerminal = true
+							}
 							if r, ok := ev["response"].(map[string]any); ok {
 								if u, ok := r["usage"].(map[string]any); ok {
 									usage = u
@@ -2670,6 +2696,12 @@ func ResponsesSSEToChat(resp *http.Response) (map[string]any, error) {
 			return nil, fmt.Errorf("zen responses upstream failed: %s", failedMsg)
 		}
 		return nil, fmt.Errorf("zen responses upstream failed: %s", incompleteReason)
+	}
+	// 半截流（EOF/读错）没有终局事件时，半截文本/工具参数绝不能当成功响应
+	// 下发——与网关 collectStreamResponse 的 sawDone 完整性口径对齐。
+	// response.incomplete 是合法终局（incompleteReason→length），已置位放行。
+	if !sawTerminal {
+		return nil, fmt.Errorf("zen responses stream ended before completion")
 	}
 	textStr := text.String()
 	msg := map[string]any{"role": "assistant", "content": textStr}
@@ -2801,9 +2833,16 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 		}
 	}()
 
+	// 0 是合法的显式值（面板写 0 = 不做睡眠重试）；负数防御归 3；
+	// 超限钳到 MaxZenSleepRetries。配置加载侧 NormalizeZenRetries 已收敛，
+	// 这里再兜一层防内存值手改失控。Load 时把 0 归 3 是为兼容旧文件缺键，
+	// 面板保存后内存中的 0 不经 Load，故能真正生效（2026-12-12）。
 	retries := cfg.Retries
-	if retries <= 0 {
+	if retries < 0 {
 		retries = 3
+	}
+	if retries > MaxZenSleepRetries {
+		retries = MaxZenSleepRetries
 	}
 	delay := time.Second
 	rateLimited := 0
@@ -3246,9 +3285,13 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 		}
 	}()
 
+	// 同 CallZenResponsesAPI：0 = 面板显式零重试，负数归 3，超限钳制。
 	retries := cfg.Retries
-	if retries <= 0 {
+	if retries < 0 {
 		retries = 3
+	}
+	if retries > MaxZenSleepRetries {
+		retries = MaxZenSleepRetries
 	}
 	delay := time.Second
 	rateLimited := 0

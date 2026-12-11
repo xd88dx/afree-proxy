@@ -34,9 +34,21 @@ const Version = "traework2api-panel"
 
 // EgressLimitTransport 聚合出站速率闸包装（2026-12-11 上游同步）。
 // afree 整体替换了 upstream.HTTP/StreamHTTP/BalanceCli 与发现客户端，
-// 引擎自建的 egresslimit.Transport 会被绕开；出站接管处须用本类型再包一层，
-// 取令牌才真正发生（Base 为 afree 的出口 RoundTripper）。
+// 引擎自建的 egresslimit.Transport 会被绕开；平台级改由动态出口
+// 解析真实 URL 后以 Limiter.Acquire 按出口键取令牌（2026-12-12），
+// 绑定路径仍经 SetEgressWrap 外包本类型。
 type EgressLimitTransport = twbridge.EgressLimitTransport
+
+// EgressLimiter 聚合出站速率闸本体别名，供 app 层动态出口字段声明。
+type EgressLimiter = twbridge.EgressLimiter
+
+// ErrEgressLimited / ErrEgressLimitWait 见门面注释：app 层内层取令牌
+// 失败返回 ErrEgressLimitWait（≠取消），上层 vendor 翻译/识别统一走
+// upstream.ErrEgressLimited。直接用门面 var，勿另建 errors.New。
+var (
+	ErrEgressLimited   = twbridge.ErrEgressLimited
+	ErrEgressLimitWait = twbridge.ErrEgressLimitWait
+)
 
 // DataDir 子系统目录：DATA_DIR/traework/。
 func DataDir() string { return kit.ResolveDataPath("traework") }

@@ -295,6 +295,10 @@ func misakanoXhxworkAdapter() *misakanoPlatform {
 	a.display = "xhxwork"
 	a.hasMaxOnly = false
 	a.setMaxOnly = nil
+	// quickKeys 必须同步收窄（2026-12-12 Fix4）：xhx 无 maxOnly 开关，
+	// 若仍带 maxOnly 键，前端送的 maxOnly 会被 stripMisakanoQuickKeys
+	// 摘走且无人接住（静默丢弃）；loomy 同口径单键。
+	a.quickKeys = []string{"useProxies"}
 	a.sub = func() bool { return xhxwork.Current() != nil }
 	a.routable = xhxwork.RoutableCount
 	a.setRouting = xhxwork.SetRoutingEnabled

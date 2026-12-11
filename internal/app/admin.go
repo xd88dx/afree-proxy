@@ -1527,10 +1527,12 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	// 直接 panic 进程）；先验证全部字段，再整体替换。
 	// 调度策略存 afree-config.json（setGlobalStrategy 自行落盘），不在此复制。
 	cfg := getProxyConfig()
-	newCfg := &proxyConfigData{Headers: map[string]string{}}
-	for k, v := range cfg.Headers {
-		newCfg.Headers[k] = v
-	}
+	// 本 handler 不再预填旧 Headers 拷贝（2026-12-12 Fix3）：headers 键
+	// 出现时改为整表替换——前端 saveHeaders() 从 DOM 整表提交，缺席的键
+	// 即“已删”，合并保留会让删除复活（原唯一异类语义）。newCfg 只承载
+	// 需要经 setProxyConfig/persistProxyConfig 落盘的整表，初始值为空表；
+	// 未带 headers 键时不构造新配置、不落盘（changed 路径自理）。
+	newCfg := cfg
 	changed := false
 
 	if req.Strategy != "" {
@@ -1545,15 +1547,19 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Headers != nil {
+		// 整表替换（2026-12-12 Fix3）：先全量校验，通过后以提交集为落盘表；
+		// 空 map = 清空全部自定义头。校验失败零写入，不得半截落盘。
+		// 自定义头最终会被 Set 到上游请求上：注入 CR/LF 或控制字符
+		// 可能造成请求走私，格式不合法直接拒绝
+		clean := make(map[string]string, len(req.Headers))
 		for k, v := range req.Headers {
-			// 自定义头最终会被 Set 到上游请求上：注入 CR/LF 或控制字符
-			// 可能造成请求走私，格式不合法直接拒绝
 			if !validHeaderName(k) || !validHeaderValue(v) {
 				panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: fmt.Sprintf("invalid header %q: name allows letters/digits/hyphen, value must not contain control characters", k)})
 				return
 			}
-			newCfg.Headers[k] = v
+			clean[k] = v
 		}
+		newCfg = &proxyConfigData{Headers: clean}
 		changed = true
 	}
 

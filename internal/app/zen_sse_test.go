@@ -199,3 +199,31 @@ func TestResponsesSSEToChatFailedCarriesMessage(t *testing.T) {
 		t.Fatalf("error = %v, want it to contain 'session expired'", err)
 	}
 }
+
+// 半截流没有终局事件（EOF/读错）时不得把半截文本当成功下发（2026-12-12）。
+func TestResponsesSSEToChatTruncatedErrors(t *testing.T) {
+	body := sseEvent("response.created", `"response":{"id":"resp_x"}`) +
+		sseEvent("response.output_text.delta", `"delta":"hello"`)
+	_, err := responsesSSEToChat(sseResp(body))
+	if err == nil || !strings.Contains(err.Error(), "ended before completion") {
+		t.Fatalf("error = %v, want truncated-stream error", err)
+	}
+}
+
+// response.incomplete 是合法终局：reason→length 照旧放行，不得误杀（2026-12-12）。
+func TestResponsesSSEToChatIncompleteIsTerminal(t *testing.T) {
+	body := sseEvent("response.output_text.delta", `"delta":"partial"`) +
+		sseEvent("response.incomplete", `"response":{"incomplete_details":{"reason":"max_output_tokens"}}`)
+	chat, err := responsesSSEToChat(sseResp(body))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	choices, ok := chat["choices"].([]any)
+	if !ok || len(choices) != 1 {
+		t.Fatalf("expected 1 choice, got %v", chat["choices"])
+	}
+	ch, _ := choices[0].(map[string]any)
+	if ch["finish_reason"] != "length" {
+		t.Fatalf("finish_reason = %v, want length", ch["finish_reason"])
+	}
+}

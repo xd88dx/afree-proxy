@@ -19,6 +19,7 @@ package app
 // 面板健康表口径）。
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -70,6 +71,11 @@ func platformEgress(kind string) (string, bool) {
 // 总超时（SSE 长流），由调用方（引擎）自己的看门狗管。
 type egressRoundTripper struct {
 	kind string
+	// limiter traework 平台级出站速率闸（2026-12-12 出口分桶修复）：动态
+	// 出口 URL 在本层解析，令牌必须在此按真实出口键取——外层先取令牌再进
+	// 本层会把全平台并成单桶（default 键），且二次解析可能选中不同出口。
+	// nil = 不限速（xhxwork/loomy 无此闸，字段留空）。
+	limiter *traework.EgressLimiter
 }
 
 func (e egressRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -77,6 +83,20 @@ func (e egressRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	if !ok {
 		recordProxyOutcome(e.kind, "", false, errNoUsableEgress, 0)
 		return nil, errNoUsableEgress
+	}
+	// 按本次实际出口取令牌（直连落 DirectKey）。等待上限 30s 与 vendor
+	// Transport.WaitCap 同口径；ctx 取消原样上抛，不伪装成限流。
+	if e.limiter != nil {
+		actx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
+		key := exitpool.DirectKeyOf(url)
+		err := e.limiter.Acquire(actx, key)
+		cancel()
+		if err != nil {
+			if cerr := req.Context().Err(); cerr != nil {
+				return nil, cerr
+			}
+			return nil, traework.ErrEgressLimitWait
+		}
 	}
 	cli := exitpool.ClientForProfile(url, exitpool.ProfileChrome)
 	tr := cli.Transport
@@ -137,6 +157,11 @@ func applyTraeworkEgress() {
 		traework.SetEgressWrap(func(tr http.RoundTripper) http.RoundTripper {
 			return &traework.EgressLimitTransport{Base: tr, Limiter: lim}
 		})
+		// 出口分桶（2026-12-12 公平性修复）：绑定出口真实 URL 已知，按
+		// 规范化出口键分桶，不再全平台单桶假共享。
+		traework.SetEgressWrapKeyed(func(key string, tr http.RoundTripper) http.RoundTripper {
+			return &traework.EgressLimitTransport{Base: tr, Limiter: lim, Key: key}
+		})
 	}
 	s.Up.ProxyFor = traework.TraeworkEgressRT
 	// traework upstream 有 HTTP/StreamHTTP/BalanceCli 三个公开客户端字段。
@@ -149,14 +174,13 @@ func applyTraeworkEgress() {
 		short = egressShortTimeout
 	}
 	// 聚合出站速率闸（2026-12-11 上游同步）：afree 整体替换了 HTTP/StreamHTTP/
-	// BalanceCli，引擎自建的 egresslimit.Transport 被绕开——这里把 afree 的
-	// 出口 RT 再包一层，egress_rpm/egress_burst 才不是死配置。limiter 由
+	// BalanceCli，引擎自建的 egresslimit.Transport 被绕开——限流改在
+	// egressRoundTripper 内层按真实出口取令牌，egress_rpm/egress_burst 才不是死配置。limiter 由
 	// upstream.New 一次建好，热改只改速率，包装层无需重建。
-	base := egressRoundTripper{kind: exitpool.KindTraework}
+	// 限流下沉至 egressRoundTripper 内层（2026-12-12 出口分桶修复）：
+	// URL 在内层已解析，按 DirectKeyOf 天然分桶，不再外包单桶 Transport。
+	base := egressRoundTripper{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter}
 	rt := http.RoundTripper(base)
-	if s.Up.EgressLimiter != nil {
-		rt = &traework.EgressLimitTransport{Base: base, Limiter: s.Up.EgressLimiter}
-	}
 	s.Up.HTTP = &http.Client{Timeout: short, Transport: rt}
 	s.Up.StreamHTTP = &http.Client{Transport: rt}
 	if s.Up.BalanceCli != nil {
@@ -165,12 +189,8 @@ func applyTraeworkEgress() {
 	// host 发现客户端同样接管（vendor 注入钩子），并同样过出口闸（与上游
 	// discoveryHTTP 的语义一致：发现流量也算真实出站）。
 	traework.SetDiscoveryHTTP(func() *http.Client {
-		dbase := egressRoundTripper{kind: exitpool.KindTraework}
-		drt := http.RoundTripper(dbase)
-		if s.Up.EgressLimiter != nil {
-			drt = &traework.EgressLimitTransport{Base: dbase, Limiter: s.Up.EgressLimiter}
-		}
-		return &http.Client{Timeout: egressDiscoveryTimeout, Transport: drt}
+		return &http.Client{Timeout: egressDiscoveryTimeout,
+			Transport: egressRoundTripper{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter}}
 	})
 }
 

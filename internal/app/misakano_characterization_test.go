@@ -438,3 +438,44 @@ func TestMisakanoPlatformCompleteness(t *testing.T) {
 		t.Errorf("目录刷新器 %d 条 < 7（mk 三平台缺一则目录不自动刷新）", n)
 	}
 }
+
+// TestMisakanoQuickKeysAlignment（2026-12-12 Fix4）：xhx 适配器由 trae 复制，
+// quickKeys 必须同步收窄为单键——否则 xhx 的 maxOnly 会被 strip 摘走且无人
+// 接住（静默丢弃），而 trae 的双键语义保留。
+func TestMisakanoQuickKeysAlignment(t *testing.T) {
+	tw := misakanoFamily["traework"]
+	xh := misakanoFamily["xhxwork"]
+	lm := misakanoFamily["loomy"]
+	if tw == nil || xh == nil || lm == nil {
+		t.Fatal("misakanoFamily 缺条目")
+	}
+	equal := func(a, b []string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+	if !equal(tw.quickKeys, []string{"maxOnly", "useProxies"}) {
+		t.Errorf("trae quickKeys = %v, want [maxOnly useProxies]", tw.quickKeys)
+	}
+	if !equal(xh.quickKeys, []string{"useProxies"}) {
+		t.Errorf("xhx quickKeys = %v, want [useProxies]（maxOnly 须无键可摘）", xh.quickKeys)
+	}
+	if !equal(lm.quickKeys, []string{"useProxies"}) {
+		t.Errorf("loomy quickKeys = %v, want [useProxies]", lm.quickKeys)
+	}
+	if xh.setMaxOnly != nil || xh.hasMaxOnly {
+		t.Errorf("xhx 残留 maxOnly 接线: setMaxOnly=%v hasMaxOnly=%v", xh.setMaxOnly != nil, xh.hasMaxOnly)
+	}
+	// 语义：xhx 的 maxOnly 不应被 strip 摘除，而是原样透传引擎保存
+	// （ParseBody 对未知键忽略、已知键生效——留给引擎单一事实源判定）。
+	rest := stripMisakanoQuickKeys([]byte(`{"maxOnly":true,"useProxies":false}`), xh.quickKeys...)
+	if rest == nil || !strings.Contains(string(rest), "maxOnly") || strings.Contains(string(rest), "useProxies") {
+		t.Fatalf("xhx strip 结果 = %s, want 保留 maxOnly、摘除 useProxies", rest)
+	}
+}

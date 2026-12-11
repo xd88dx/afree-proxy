@@ -553,8 +553,9 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		return nil, 0, fmt.Errorf("client aborted: %w", ctx.Err())
 	}
 	defer releaseSem(sem)
+	// 0 是合法显式值（面板写 0 = 不重试）；负数防御归 3（2026-12-12）。
 	retries := Get().Retries
-	if retries <= 0 {
+	if retries < 0 {
 		retries = 3
 	}
 	delay := time.Second

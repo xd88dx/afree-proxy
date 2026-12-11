@@ -15,6 +15,7 @@ package egresslimit
 import (
 	"context"
 	"errors"
+	"log"
 	"math"
 	"net/http"
 	"sync"
@@ -41,6 +42,12 @@ var ErrLimited = errors.New("egress rate limited")
 type bucket struct {
 	tokens float64
 	last   time.Time
+	// waiters_FIFO 等待序号队列（2026-12-12 修复公平性）：旧实现解锁睡眠后
+	// 重新竞争、无序号，后到者可插队、老等待者饿到超时。现改为与池排队同
+	// 模型（pool.go waitQ）：新请求只有在队列为空时才可走快路径直接扣
+	// 令牌；入队后仅队首可扣令牌，取消/超时按序号精确撤队。
+	waitQ   []uint64
+	waiters int
 }
 
 // Limiter 按出口键分桶的令牌桶。零值不可用，用 New 构造。
@@ -53,6 +60,14 @@ type Limiter struct {
 	burst   float64
 	buckets map[string]*bucket
 	now     func() time.Time
+	// seqGen FIFO 票据序号发号器（单调递增，持 mu）。
+	seqGen uint64
+	// waited 长等待观测（2026-12-12）：累计等待次数与总时长，供面板/日志
+	// 回答“多少人在等、等了多久”；慢等待阈值见 slowWaitThreshold。
+	waitedTotal   int64
+	waitedNanos   int64
+	slowWaits     int64
+	rejectedTotal int64
 	// wake 热改广播：SetRate 关闭它并换一条新的，所有等待者立即重新计算，
 	// 不会继续睡在按旧速率算出的 timer 上。
 	wake chan struct{}
@@ -180,10 +195,54 @@ func (l *Limiter) refillLocked(b *bucket, now time.Time) {
 	b.last = now
 }
 
-// Acquire 取一个令牌，取不到就按需等待。ctx 结束立即返回 ErrWaitTooLong。
+// slowWaitThreshold 慢等待记日志阈值（2026-12-12 观测）：真实等待超过
+// 该时长计入慢等待并由调用方日志可见（Transport 层）。
+const slowWaitThreshold = 2 * time.Second
+
+// WaitStats 长等待观测快照（面板/日志用）。
+type WaitStats struct {
+	WaitedRequests int64
+	WaitedNanos    int64
+	SlowWaits      int64
+	Rejected       int64
+}
+
+// Stats 返回观测快照（nil 安全）。
+func (l *Limiter) Stats() WaitStats {
+	if l == nil {
+		return WaitStats{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return WaitStats{
+		WaitedRequests: l.waitedTotal,
+		WaitedNanos:    l.waitedNanos,
+		SlowWaits:      l.slowWaits,
+		Rejected:       l.rejectedTotal,
+	}
+}
+
+// removeWaiter 按序号精确撤队（持锁）。
+func (b *bucket) removeWaiter(seq uint64) {
+	for i, s := range b.waitQ {
+		if s == seq {
+			b.waitQ = append(b.waitQ[:i], b.waitQ[i+1:]...)
+			break
+		}
+	}
+	if b.waiters > 0 {
+		b.waiters--
+	}
+}
+
+// Acquire 取一个令牌，取不到就按 FIFO 顺序等待。ctx 结束立即返回
+// ErrWaitTooLong（并已按序号精确撤队，不泄漏名额）。
 //
-// 实现要点：等待时**不持锁**（持锁等会让一个出口的等待卡死所有出口），
-// 醒来重新竞争；扣减仍在锁内，因此并发下不会超发。
+// 公平性（2026-12-12）：实现与 vendor 池排队（pool.go waitQ）同模型——
+// 快路径仅当本桶无人排队时可用；入队后只有队首可扣令牌。旧实现解锁
+// 睡眠后重抢锁、无序号，后到者可插队、老等待者可在 30s 上限内被反复
+// 饿到超时。等待期间不持锁（否则一个出口的等待卡死所有出口）；扣减
+// 仍在锁内，因此并发下不会超发。
 func (l *Limiter) Acquire(ctx context.Context, key string) error {
 	if l == nil {
 		return nil
@@ -191,11 +250,22 @@ func (l *Limiter) Acquire(ctx context.Context, key string) error {
 	if key == "" {
 		key = DirectKey
 	}
+	var seq uint64
+	enqueued := false
+	startedAt := time.Time{}
 	for {
 		l.mu.Lock()
 		if l.rpm <= 0 {
+			// 已关闭：放行。若本请求已入队（热改关闸唤醒），必须先撤队，
+			// 否则僵尸序号留在 queue 里，重新开闸后快路径永远进不去。
+			if enqueued {
+				if bb := l.buckets[key]; bb != nil {
+					bb.removeWaiter(seq)
+				}
+			}
 			l.mu.Unlock()
-			return nil // 已关闭：放行
+			l.noteWait(startedAt, l.now())
+			return nil
 		}
 		now := l.now()
 		b := l.buckets[key]
@@ -206,13 +276,44 @@ func (l *Limiter) Acquire(ctx context.Context, key string) error {
 		} else {
 			l.refillLocked(b, now)
 		}
-		if b.tokens >= 1 {
+		if !enqueued && len(b.waitQ) == 0 {
+			// 快路径：本桶无人排队时直接扣令牌（与池 laneIdleLocked 同判据）。
+			if b.tokens >= 1 {
+				b.tokens--
+				l.mu.Unlock()
+				return nil
+			}
+		}
+		if !enqueued {
+			l.seqGen++
+			seq = l.seqGen
+			b.waitQ = append(b.waitQ, seq)
+			b.waiters++
+			enqueued = true
+			startedAt = now
+		}
+		// 已入队：只有队首可扣令牌。
+		if len(b.waitQ) > 0 && b.waitQ[0] == seq && b.tokens >= 1 {
 			b.tokens--
+			b.removeWaiter(seq)
 			l.mu.Unlock()
+			l.noteWait(startedAt, now)
 			return nil
 		}
-		// 还差多久才够一个令牌。
+		// 还差多久才够一个令牌（仅当自己是队首时为真实等待；非队首
+		// 只需睡到预计的队首放行时刻，醒来重算）。
 		need := (1 - b.tokens) / (float64(l.rpm) / 60.0)
+		if len(b.waitQ) > 1 && b.waitQ[0] != seq {
+			// 非队首：按前方人数等比放宽，避免全体惊群同瞬重抢。
+			pos := 0
+			for i, s := range b.waitQ {
+				if s == seq {
+					pos = i
+					break
+				}
+			}
+			need += float64(pos) / (float64(l.rpm) / 60.0)
+		}
 		wake := l.wake
 		l.mu.Unlock()
 
@@ -224,6 +325,15 @@ func (l *Limiter) Acquire(ctx context.Context, key string) error {
 		select {
 		case <-ctx.Done():
 			t.Stop()
+			l.mu.Lock()
+			if bb := l.buckets[key]; bb != nil {
+				bb.removeWaiter(seq)
+			}
+			l.mu.Unlock()
+			l.noteWait(startedAt, l.now())
+			l.mu.Lock()
+			l.rejectedTotal++
+			l.mu.Unlock()
 			return ErrWaitTooLong
 		case <-wake:
 			// 速率被热改：立刻重算，不要睡在旧 timer 上。
@@ -231,6 +341,24 @@ func (l *Limiter) Acquire(ctx context.Context, key string) error {
 		case <-t.C:
 		}
 	}
+}
+
+// noteWait 记录一次等待的观测数（持锁外调用，自行取锁）。
+func (l *Limiter) noteWait(startedAt, endedAt time.Time) {
+	if startedAt.IsZero() {
+		return
+	}
+	d := endedAt.Sub(startedAt)
+	if d < 0 {
+		d = 0
+	}
+	l.mu.Lock()
+	l.waitedTotal++
+	l.waitedNanos += int64(d)
+	if d >= slowWaitThreshold {
+		l.slowWaits++
+	}
+	l.mu.Unlock()
 }
 
 // Transport 在每一次真实发送前取一个令牌，是唯一的挂点。
@@ -258,8 +386,12 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if key == "" {
 			key = DirectKey
 		}
+		waitStart := time.Now()
 		err := t.Limiter.Acquire(ctx, key)
 		cancel()
+		if waited := time.Since(waitStart); waited >= slowWaitThreshold {
+			log.Printf("egresslimit: waited %v for token (key=%s)", waited, key)
+		}
 		if err != nil {
 			// 客户端先走了：按取消语义上抛，调用方据此走「不写响应」的分支，
 			// 不要把它伪装成限流失败（否则会连累账号或误报 429）。

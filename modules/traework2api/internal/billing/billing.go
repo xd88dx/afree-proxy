@@ -198,6 +198,8 @@ func (c *Client) SetEgressLimiter(l *egresslimit.Limiter) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	// 无 Key 落 DirectKey 单桶：billing 无出口维度可分，有意保守多算
+	// （2026-12-12 出口分桶修复注记）。
 	c.http.Transport = &egresslimit.Transport{Base: base, Limiter: l}
 }
 

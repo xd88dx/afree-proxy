@@ -5309,7 +5309,7 @@ async function loadOcConfig() {
     renderOcKeyStates(ks);
     _('ocBaseURL').value = c.baseURL || '';
     _('ocMaxConc').value = c.maxConcurrency || 8;
-    _('ocRetries').value = c.retries || 3;
+    _('ocRetries').value = (c.retries === 0 ? 0 : (c.retries || 3));
     if (_('ocOrgID')) _('ocOrgID').value = c.orgID || '';
     if (_('ocPinProxy')) _('ocPinProxy').value = String(c.pinProxyPerKey !== false);
     _('ocCompactAuto').value = String(c.compaction ? c.compaction.auto : true);
@@ -5326,7 +5326,8 @@ async function saveOcConfig() {
   const body = {
     baseURL: _('ocBaseURL').value.trim(),
     maxConcurrency: parseInt(_('ocMaxConc').value) || 8,
-    retries: parseInt(_('ocRetries').value) || 3,
+    // 仅 NaN 兜底：0 是显式“不重试”，必须能发出（2026-12-12 Fix4）。
+    retries: (function(){ const v = parseInt(_('ocRetries').value); return Number.isNaN(v) ? 3 : v; })(),
     compaction: {
       auto: _('ocCompactAuto').value === 'true',
       buffer: parseInt(_('ocCompactBuffer').value) || 80000,
@@ -6728,7 +6729,7 @@ async function loadOtherConfig() {
   _('otherPrefix').value = p.prefix || '';
   _('otherBaseURL').value = p.baseURL || '';
   _('otherMaxConc').value = p.maxConcurrency || 8;
-  _('otherRetries').value = p.retries || 3;
+  _('otherRetries').value = (p.retries === 0 ? 0 : (p.retries || 3));
   otherKnownModels = p.models || [];
   otherSelectedModels = p.selectedModels || [];
   if (_('otherLivePrompt') && !_('otherLivePrompt').value) _('otherLivePrompt').value = T('test_message_please_reply_with_hello_only');
@@ -7283,7 +7284,8 @@ async function saveOtherRateLimit() {
     await api('POST', '/other/config/update', {
       slug: p.slug,
       maxConcurrency: parseInt(_('otherMaxConc').value, 10) || 8,
-      retries: parseInt(_('otherRetries').value, 10) || 3,
+      // 仅 NaN 兜底：0 是显式“不重试”（2026-12-12 Fix4）。
+      retries: (function(){ const v = parseInt(_('otherRetries').value, 10); return Number.isNaN(v) ? 3 : v; })(),
     });
     toast(T('saved'), 'success');
     loadOtherConfig();
@@ -8227,7 +8229,7 @@ async function loadFreepiConfig() {
     ? T('official_feed') + new Date(freepiConfig.modelsSyncedAt).toLocaleTimeString(TZ, TIME_OPT)
     : '';
   _('freepiMaxConc').value = freepiConfig.maxConcurrency || 8;
-  _('freepiRetries').value = freepiConfig.retries || 3;
+  _('freepiRetries').value = (freepiConfig.retries === 0 ? 0 : (freepiConfig.retries || 3));
   _('freepiWeightOpt').checked = !!freepiConfig.weightOptimize;
   _('freepiWeightInterval').value = freepiConfig.weightInterval || 30;
   _('freepiStickyOpt').checked = freepiConfig.sessionSticky !== false; // 缺省 = 开
@@ -8427,7 +8429,8 @@ async function saveFreepiRateLimit() {
   try {
     await api('POST', '/freepi/config/update', {
       maxConcurrency: parseInt(_('freepiMaxConc').value, 10) || 8,
-      retries: parseInt(_('freepiRetries').value, 10) || 3,
+      // 仅 NaN 兜底：0 是显式“不重试”（2026-12-12 Fix4）。
+      retries: (function(){ const v = parseInt(_('freepiRetries').value, 10); return Number.isNaN(v) ? 3 : v; })(),
     });
     toast(T('saved'), 'success');
     loadFreepiConfig();

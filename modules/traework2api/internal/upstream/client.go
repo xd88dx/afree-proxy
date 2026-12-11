@@ -352,6 +352,9 @@ func New() *Client {
 	// 聚合出站速率闸：默认关闭（rpm=0），由 applyUpstream 按配置打开。
 	// 对象在这里一次性建好、终身不换——热改只调 SetRate，指针不变，
 	// 因此 Transport 里持有它不需要任何同步，也不存在「改到一半」的状态。
+	// afree 运行时整体替换 HTTP/StreamHTTP/BalanceCli 为出口分桶接线
+	// （2026-12-12）：这里的无 Key 构造仅保留给 vendor 独立运行路径，
+	// 落 DirectKey 单桶属有意保守多算，不代表 afree 运行时行为。
 	lim := egresslimit.New(0, 1)
 	egressWire := &egresslimit.Transport{Base: wire, Limiter: lim}
 	egressBalance := &egresslimit.Transport{Base: newWireTransport(balanceTr), Limiter: lim}

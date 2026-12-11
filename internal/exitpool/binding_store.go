@@ -2,6 +2,7 @@ package exitpool
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,10 @@ type BindingStore struct {
 	saveFn      func(map[string]Binding)
 	globalFn    func() (string, bool)
 	recordFn    func(kind, url string, ok bool, err error, hsMs int64)
+	// egressWrapKeyed 按出口 Key 构造限流包装（2026-12-12 出口分桶修复）：
+	// 非 nil 时优先于 egressWrap——绑定出口真实 URL 已知，须以出口键分桶，
+	// 否则全平台单桶假共享。签名 (key, tr)；key 为规范化出口键（RuleKeyOf）。
+	egressWrapKeyed func(key string, tr http.RoundTripper) http.RoundTripper
 	// egressWrap 出站速率闸注入点（traework 绑定路径专用，2026-12-11 审计）：
 	// EgressRT 返回前统一外包聚合限流，与平台级路径共用同一 Limiter 实例——
 	// 计量点收敛到唯一出站收口。nil = 不限（其余平台不接，上游无此闸）。
@@ -51,13 +56,46 @@ func (s *BindingStore) SetEgressWrap(wrap func(tr http.RoundTripper) http.RoundT
 }
 
 func (s *BindingStore) egressRTWrap(tr http.RoundTripper) http.RoundTripper {
+	return s.egressRTWrapFor("", tr)
+}
+
+// egressRTWrapFor 按出口键包限流：key 非空且已注册 Keyed 版则用之，
+// 否则沿用通用 wrap（DirectKey 桶，兼容旧注入）。
+func (s *BindingStore) egressRTWrapFor(key string, tr http.RoundTripper) http.RoundTripper {
 	s.mu.Lock()
+	wk := s.egressWrapKeyed
 	w := s.egressWrap
 	s.mu.Unlock()
+	if key != "" && wk != nil {
+		return wk(key, tr)
+	}
 	if w == nil {
 		return tr
 	}
 	return w(tr)
+}
+
+// DirectKeyOf 出口分桶键规范化：直连空串→direct；有备注名用备注名
+// （订阅换端口不失配）；无备注名用去凭据的 scheme://host:port
+// （防 Key 含代理密码进桶名与日志）。
+func DirectKeyOf(proxyURL string) string {
+	if strings.TrimSpace(proxyURL) == "" {
+		return "direct"
+	}
+	if k := RuleKeyOf(proxyURL); k != "" && k != proxyURL {
+		return k
+	}
+	if u, err := url.Parse(proxyURL); err == nil && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	return proxyURL
+}
+
+// SetEgressWrapKeyed 注入按出口分桶的限流包装（traework 装配期调用）。
+func (s *BindingStore) SetEgressWrapKeyed(wrap func(key string, tr http.RoundTripper) http.RoundTripper) {
+	s.mu.Lock()
+	s.egressWrapKeyed = wrap
+	s.mu.Unlock()
 }
 
 // SetRealmFn 注入 per-凭据域钩子（差分改绑的 cn 冻结跳过与 Entries 域标注用）。
@@ -295,16 +333,16 @@ func (s *BindingStore) EgressRT(id string) (http.RoundTripper, bool) {
 		if kit.DisableDirect() {
 			return nil, false
 		}
-		return s.egressRTWrap(bindingDirectRT{}), true
+		return s.egressRTWrapFor(DirectKeyOf(url), bindingDirectRT{}), true
 	}
 	tr := ClientForProfile(url, ProfileChrome).Transport
 	s.mu.Lock()
 	record := s.recordFn
 	s.mu.Unlock()
 	if record == nil {
-		return s.egressRTWrap(tr), true
+		return s.egressRTWrapFor(DirectKeyOf(url), tr), true
 	}
-	return s.egressRTWrap(bindingObservedRT{store: s, url: url, tr: tr, record: record}), true
+	return s.egressRTWrapFor(DirectKeyOf(url), bindingObservedRT{store: s, url: url, tr: tr, record: record}), true
 }
 
 // bindingObservedRT 绑定出口的成败观测（与平台级 egressRoundTripper 同口径：

@@ -59,6 +59,20 @@ type (
 	// EgressLimitTransport 聚合出站速率闸的 RoundTripper 包装：afree 替换
 	// HTTP/StreamHTTP/BalanceCli 后须自行包一层，否则面板 egress_rpm 是死配置。
 	EgressLimitTransport = egresslimit.Transport
+	// EgressLimiter 聚合出站速率闸本体：平台级动态出口按真实出口键
+	// 取令牌时需要其类型声明（2026-12-12 出口分桶修复）。
+	EgressLimiter = egresslimit.Limiter
+)
+
+// ---- 哨兵别名（同一错误实例，errors.Is 链靠它命中）----
+// ErrEgressLimited 本机出口速率闸哨兵（upstream 包内 var 的同一实例）：
+// app 层动态出口内层取令牌失败须让 vendor 的 doJSON/ChatStream 翻译为它，
+// handler 才能 errors.Is 命中并直回 429、不罚号不轮转。
+// ErrEgressLimitWait 令牌层哨兵（egresslimit.ErrLimited）：内层取令牌
+// 超时（ctx 未取消）时返回它，与 Transport 同口径。
+var (
+	ErrEgressLimited   = upstream.ErrEgressLimited
+	ErrEgressLimitWait = egresslimit.ErrLimited
 )
 
 // ---- 函数（var 别名保持签名逐字节精确）----

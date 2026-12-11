@@ -214,17 +214,23 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		next.KeyNicknames = nm
 	}
-	if patch.BaseURL != nil && *patch.BaseURL != "" {
-		// 必须校验：BaseURL 会被拼成上游请求地址，并**带上 zen API key**。
-		// 目录同步来的 base 有 zenValidateRegistryBase 把关，管理面板这条却
-		// 原本直接赋值 —— 等于开了一个"把 key 发到任意主机 + 读内网响应"
-		// 的口子（SSRF + 凭据外泄）。两者用同一个校验。
-		base := strings.TrimRight(*patch.BaseURL, "/")
-		if err := validateZenUpstreamBase(base); err != nil {
-			WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
-			return
+	if patch.BaseURL != nil {
+		// 空串 = 恢复默认上游基址（2026-12-12）：面板清空保存应能回到
+		// 编译期默认，而不是被既有非空值静默保留、永远改不回去。
+		if strings.TrimSpace(*patch.BaseURL) == "" {
+			next.BaseURL = zen.ZenAPIBase
+		} else {
+			// 必须校验：BaseURL 会被拼成上游请求地址，并**带上 zen API key**。
+			// 目录同步来的 base 有 zenValidateRegistryBase 把关，管理面板这条却
+			// 原本直接赋值 —— 等于开了一个"把 key 发到任意主机 + 读内网响应"
+			// 的口子（SSRF + 凭据外泄）。两者用同一个校验。
+			base := strings.TrimRight(*patch.BaseURL, "/")
+			if err := validateZenUpstreamBase(base); err != nil {
+				WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+				return
+			}
+			next.BaseURL = base
 		}
-		next.BaseURL = base
 	}
 	if patch.Proxies != nil {
 		// 每行先规范化（支持订阅分享格式 socks://b64(user:pass)@host:port#别名
@@ -335,8 +341,20 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	if patch.MaxConcurrency != nil && *patch.MaxConcurrency > 0 {
 		next.MaxConcurrency = *patch.MaxConcurrency
 	}
-	if patch.Retries != nil && *patch.Retries >= 0 {
-		next.Retries = *patch.Retries
+	if patch.Retries != nil {
+		// 面板侧钳制（2026-12-12）：负数拒绝，超过 MaxZenSleepRetries 的
+		// 大值钳到上限。0 是允许的显式值（不做睡眠重试），落盘后内存生效，
+		// 重启经 LoadZenConfig 的 NormalizeZenRetries 归 3（兼容旧文件缺键，
+		// 见 internal/zen/zen.go）。
+		if *patch.Retries < 0 {
+			WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "retries must be >= 0"})
+			return
+		}
+		r := *patch.Retries
+		if r > zen.MaxZenSleepRetries {
+			r = zen.MaxZenSleepRetries
+		}
+		next.Retries = r
 	}
 	if patch.Strategy != nil {
 		// 账号选号策略(与 handleAdminUpdateConfig 同一份持久化配置)。env

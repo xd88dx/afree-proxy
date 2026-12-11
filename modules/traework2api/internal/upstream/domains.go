@@ -330,6 +330,8 @@ func (c *Client) discoveryHTTP() *http.Client {
 	}
 	hc := &http.Client{Timeout: domainHTTPTimeout}
 	if c.EgressLimiter != nil {
+		// 无 Key 落 DirectKey 单桶：发现流量 afree 运行时经注入钩子走
+		// 出分桶路径（2026-12-12），此处仅 vendor 独立运行兜底。
 		hc.Transport = &egresslimit.Transport{Base: http.DefaultTransport, Limiter: c.EgressLimiter}
 	}
 	return hc
