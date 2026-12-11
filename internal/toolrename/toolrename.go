@@ -51,23 +51,36 @@ const (
 	KindLoomy    = "loomy"
 )
 
-// Build 由真名清单构建映射；平台未启用/未开改名/无工具时返回 nil（调用方
-// 零改动直通）。platform 用本包 Kind* 常量。
+// Build 由真名清单构建映射；平台未启用/无工具时返回 nil（调用方零改动直通）。
+// platform 用本包 Kind* 常量。
+//
+// 2026-12-11 生产事故：部分上游（Google/Meta，经 zen/OpenRouter）开始强制
+// 「工具名最多一个点号」，而客户端工具集里出现 mcp.server.tool 这类名字后，
+// 未勾选改名的平台（other 等）会把原名直送上游 → 400。这里加一条**兜底**：
+// 即使平台未勾选，名字含 2 个以上点号也改名（上游无法接受的形态，不改就是
+// 必然失败）。普通名字保持原样，不改变未勾选平台的既有行为。
 func Build(platform string, toolNames []string) *Mapping {
 	cfg := gwconfig.GetToolRename()
-	// 无独立开关：平台有勾选且前缀合法即生效（2026-11-21 用户定）。
-	if !cfg.Platforms[platform] || cfg.Prefix == "" || len(toolNames) == 0 {
+	enabled := cfg.Platforms[platform] && cfg.Prefix != ""
+	if len(toolNames) == 0 {
 		return nil
 	}
-	m := &Mapping{Prefix: cfg.Prefix, RealToFake: map[string]string{}, FakeToReal: map[string]string{}}
+	prefix := cfg.Prefix
+	if prefix == "" {
+		prefix = "afree"
+	}
+	m := &Mapping{Prefix: prefix, RealToFake: map[string]string{}, FakeToReal: map[string]string{}}
 	for _, n := range toolNames {
 		if n == "" {
 			continue
 		}
+		if !enabled && strings.Count(n, ".") <= 1 {
+			continue // 未勾选平台：只兜底上游必然拒绝的多点号名
+		}
 		if _, dup := m.RealToFake[n]; dup {
 			continue
 		}
-		f := FakeOf(n, cfg.Prefix)
+		f := FakeOf(n, prefix)
 		m.RealToFake[n] = f
 		m.FakeToReal[f] = n
 	}
@@ -282,26 +295,40 @@ func RewriteResponsesForm(obj map[string]any, m *Mapping) {
 			obj["input"] = out
 		}
 	}
+	// tool_choice 点名工具时同样要改：只改 tools 不改 choice，上游会因
+	// 「choice 指向未声明工具」或原名多点号拒绝（2026-12-11 回归）。
+	if tc, ok := obj["tool_choice"].(map[string]any); ok {
+		if name, _ := tc["name"].(string); name != "" && m.RealToFake[name] != "" {
+			nm := make(map[string]any, len(tc))
+			for k, v := range tc {
+				nm[k] = v
+			}
+			nm["name"] = m.Rename(name)
+			obj["tool_choice"] = nm
+		}
+	}
 }
 
-// NewRestoreWriter 字节级还原出口：把响应里出现的 `"<假名>"` 原样替换回
-// `"<真名>"`。带引号匹配（假名 token 全网唯一，带引号后误伤面为零）；跨
-// Write 边界的部分 token 用 pending 缓冲衔接。协议无关——chat/responses/
-// anthropic 三形态、流式与非流式一份实现。
+// NewRestoreWriter 字节级还原出口：把响应里出现的假名 token 原样替换回真名。
+// 假名是 prefix+SHA256 前缀的唯一 token，裸 token 匹配的误伤面为零；跨 Write
+// 边界的部分 token 用 pending 缓冲衔接。协议无关——chat/responses/anthropic
+// 三形态、流式与非流式一份实现。
 //
-// 两种出现形态都要认（2026-12-04 生产事故回归）：
+// 三种出现形态都要认（2026-12-04 / 2026-12-11 生产事故回归）：
 //   - `"假"`：tool_calls/function.name 等 JSON 结构字段，引号未转义；
-//   - `\"假\"`：JSON 字符串正文里（如 SSE content 里的 DSML 工具调用文本），
-//     引号被 JSON 转义。只认前者时正文里的假名永不还原，网关 DSML 层拿
-//     真名清单判定失败 → 标记文本透出 → 客户端会话中断。
+//   - `\"假\"`：JSON 字符串正文里（如 SSE content 里的 DSML 工具调用文本）；
+//   - `<假">` / `<假>`：模型把工具调用写成 XML/HTML 标签形态（2026-12-11
+//     ZCode 会话中断：只认带引号形态时裸 token 漏出，客户端收到假工具名）。
+//
+// 直接按裸 token 替换即可覆盖三者（引号原样保留）。
 func NewRestoreWriter(w http.ResponseWriter, m *Mapping) http.ResponseWriter {
 	if m == nil || len(m.FakeToReal) == 0 {
 		return w
 	}
 	maxLen := 0
 	for f := range m.FakeToReal {
-		if len(f)+4 > maxLen {
-			maxLen = len(f) + 4
+		if len(f)+2 > maxLen {
+			maxLen = len(f) + 2
 		}
 	}
 	return &restoreWriter{ResponseWriter: w, m: m, maxTok: maxLen}
@@ -314,12 +341,12 @@ type restoreWriter struct {
 	pending []byte
 }
 
-// tokenForms 一个假名的两种引号形态（未转义 / 转义）。
+// tokenForms 假名的匹配形态：裸 token（引号/尖括号由前后文原样保留）。
 func tokenForms(fake string) []string {
-	return []string{`"` + fake + `"`, `\"` + fake + `\"`}
+	return []string{fake}
 }
 
-// tokenPrefixAt 判断 buf 末尾是否悬着某个 `"假名"` 或 `\"假名\"` 的部分前缀；返回应扣留的字节数。
+// tokenPrefixAt 判断 buf 末尾是否悬着某个假名的部分前缀；返回应扣留的字节数。
 func (r *restoreWriter) holdTail(buf []byte) int {
 	max := r.maxTok
 	if len(buf) < max {
@@ -344,28 +371,17 @@ func (r *restoreWriter) Write(p []byte) (int, error) {
 	for {
 		best := -1
 		var bestFake, bestReal string
-		bestEsc := false
 		for fake, real := range r.m.FakeToReal {
-			plain := []byte(`"` + fake + `"`)
-			esc := []byte(`\"` + fake + `\"`)
-			if idx := bytes.Index(buf, plain); idx >= 0 && (best < 0 || idx < best) {
-				best, bestFake, bestReal, bestEsc = idx, fake, real, false
-			}
-			if idx := bytes.Index(buf, esc); idx >= 0 && (best < 0 || idx < best) {
-				best, bestFake, bestReal, bestEsc = idx, fake, real, true
+			if idx := bytes.Index(buf, []byte(fake)); idx >= 0 && (best < 0 || idx < best) {
+				best, bestFake, bestReal = idx, fake, real
 			}
 		}
 		if best < 0 {
 			break
 		}
 		out = append(out, buf[:best]...)
-		if bestEsc {
-			out = append(out, []byte(`\"`+bestReal+`\"`)...)
-			buf = buf[best+len(bestFake)+4:]
-		} else {
-			out = append(out, []byte(`"`+bestReal+`"`)...)
-			buf = buf[best+len(bestFake)+2:]
-		}
+		out = append(out, []byte(bestReal)...)
+		buf = buf[best+len(bestFake):]
 	}
 	if hold := r.holdTail(buf); hold > 0 {
 		out = append(out, buf[:len(buf)-hold]...)

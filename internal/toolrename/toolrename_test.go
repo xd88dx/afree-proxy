@@ -47,6 +47,42 @@ func TestBuildGatedByPlatform(t *testing.T) {
 	}
 }
 
+// TestBuildFallbackForDottedNames 未勾选平台的兜底：上游强制工具名最多一个
+// 点号（2026-12-11 生产事故），多点号名必须改名，普通名保持原样。
+func TestBuildFallbackForDottedNames(t *testing.T) {
+	withRenameConfig(t, "zkx", map[string]bool{"zen": true})
+	m := Build(KindOther, []string{"Read", "mcp.server.tool", "mcp.server"})
+	if m == nil {
+		t.Fatal("多点号名应触发兜底映射")
+	}
+	if len(m.RealToFake) != 1 {
+		t.Fatalf("只应改多点号名, got %v", m.RealToFake)
+	}
+	if _, ok := m.RealToFake["Read"]; ok {
+		t.Fatal("未勾选平台不应改普通名")
+	}
+	if _, ok := m.RealToFake["mcp.server"]; ok {
+		t.Fatal("单点号名上游允许，不应改")
+	}
+	fake := m.RealToFake["mcp.server.tool"]
+	if fake == "" || strings.Contains(fake, ".") {
+		t.Fatalf("假名形态错误: %q", fake)
+	}
+
+	// responses 扁平形态：构建的兜底映射必须能改写 + 还原。
+	obj := map[string]any{"tools": []any{map[string]any{"type": "function", "name": "mcp.server.tool"}}}
+	RewriteResponsesForm(obj, m)
+	if got := obj["tools"].([]any)[0].(map[string]any)["name"].(string); got != fake {
+		t.Fatalf("扁平工具名未改写: %q", got)
+	}
+	var buf bytes.Buffer
+	w := NewRestoreWriter(rwOf(&buf), m)
+	_, _ = w.Write([]byte(`{"name":"` + fake + `"}`))
+	if !strings.Contains(buf.String(), `"mcp.server.tool"`) {
+		t.Fatalf("响应未还原: %s", buf.String())
+	}
+}
+
 func TestFakeOfDeterministic(t *testing.T) {
 	a := FakeOf("Read", "zkx")
 	b := FakeOf("Read", "zkx")
@@ -122,6 +158,7 @@ func TestRewriteResponsesForm(t *testing.T) {
 			map[string]any{"type": "message", "role": "user"},
 			map[string]any{"type": "function_call", "name": "Read", "call_id": "c1"},
 		},
+		"tool_choice": map[string]any{"type": "function", "name": "Read"},
 	}
 	RewriteResponsesForm(obj, m)
 	fake := m.RealToFake["Read"]
@@ -130,6 +167,9 @@ func TestRewriteResponsesForm(t *testing.T) {
 	}
 	if got := obj["input"].([]any)[1].(map[string]any)["name"].(string); got != fake {
 		t.Fatalf("input function_call 未改写: %q", got)
+	}
+	if got := obj["tool_choice"].(map[string]any)["name"].(string); got != fake {
+		t.Fatalf("tool_choice 未改写: %q", got)
 	}
 }
 
@@ -178,6 +218,18 @@ func TestRestoreWriter(t *testing.T) {
 		_, _ = w.Write([]byte(src))
 		if buf.String() != src {
 			t.Fatalf("普通内容被误改: %s", buf.String())
+		}
+	})
+
+	t.Run("XML 标签裸 token", func(t *testing.T) {
+		// 2026-12-11 ZCode 会话中断：模型把假名写成 <fake"> 标签，只认带引号
+		// 形态时漏出到客户端。
+		var buf bytes.Buffer
+		w := NewRestoreWriter(rwOf(&buf), m)
+		_, _ = w.Write([]byte(`text "<` + fakeR + `">" end`))
+		got := buf.String()
+		if strings.Contains(got, fakeR) || !strings.Contains(got, `<Read">`) {
+			t.Fatalf("裸 token 未还原: %s", got)
 		}
 	})
 }

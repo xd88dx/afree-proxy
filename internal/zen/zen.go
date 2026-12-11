@@ -929,15 +929,39 @@ func zenKeyTokensToday(key string) int64 {
 
 // zenClientToolNameList 客户端工具名清单（保持原顺序）。工具改名映射构建与
 // 指纹闸自愈日志共用。
+//
+// 两种形态都要认：chat 是 tools[].function.name（嵌套），responses 是
+// tools[].name（扁平）。2026-12-11 生产事故：只认嵌套形态时，Muse 流式走
+// responses 形态 → 候选清单为空 → 改名不生效 → 上游以「工具名最多一个点号」
+// 400 拒绝（客户端工具集里的 mcp.server.tool 这类名字）。
 func zenClientToolNameList(params map[string]any) []string {
 	names := make([]string, 0, 8)
-	for _, t := range ZenClientTools(params) {
-		if tm, ok := t.(map[string]any); ok {
-			if fn, ok := tm["function"].(map[string]any); ok {
-				if n, ok := fn["name"].(string); ok {
-					names = append(names, n)
-				}
+	appendTool := func(t any) {
+		tm, ok := t.(map[string]any)
+		if !ok {
+			return
+		}
+		// chat 形态：tools[].function.name
+		if fn, ok := tm["function"].(map[string]any); ok {
+			if n, ok := fn["name"].(string); ok && n != "" {
+				names = append(names, n)
 			}
+			return
+		}
+		// responses 形态：tools[].name
+		if n, ok := tm["name"].(string); ok && n != "" {
+			names = append(names, n)
+		}
+	}
+	if ts, ok := params["tools"].([]any); ok {
+		for _, t := range ts {
+			appendTool(t)
+		}
+	}
+	// 旧版 functions 形态（与 ZenClientTools 的兼容口径一致）。
+	if fns, ok := params["functions"].([]any); ok {
+		for _, f := range fns {
+			appendTool(map[string]any{"function": f})
 		}
 	}
 	return names
