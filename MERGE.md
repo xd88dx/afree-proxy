@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-11 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- `foxy1402/cline-proxy` main 仍为 `ecee2d04`（2026-12-09 二次基线），零新提交；Cline 与 OpenCode 两线本次均无动作。
+
 本次未涉及上游同步（2026-10-28 核对：`foxy1402/cline-proxy` main 仍为 `571f9b9`，与 2026-10-27 同步基线一致，无新提交；`571f9b9` 的改动全部属于 OpenCode 线，见文末 OpenCode 节。2026-10-29 复核：仍为 `571f9b9`，无新提交。2026-10-30 复核：上游推进到 `b8a1be0`，但区间内 4 提交全部落在 zen/OpenCode 侧（`git diff 571f9b9 b8a1be0` 无 Cline 侧文件），Cline 线本次零吸收，详见 OpenCode 节。2026-10-31 复核：仍为 `b8a1be0`，无新提交，本次未涉及。2026-10-31 二次复核：上游推进到 `a41f1756`，但区间内 1 提交全部落在 zen/OpenCode 侧（`git diff b8a1be0 a41f1756 --name-only` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节。2026-11-02 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-05 复核：仍为 `a41f1756`，无新提交，本次未涉及。2026-11-07 复核：上游推进到 `c6b3c45`，区间 3 提交全部落在 zen/OpenCode 侧（zen system prompt 换位/429 请求抓包/真实计费 tokens），Cline 线零吸收，详见 OpenCode 节。2026-11-14 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-19 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-21 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-23 复核：仍为 `4f12cd2`，无新提交，本次未涉及。2026-11-27 复核：上游推进到 `ecee2d04`，区间 2 提交全 zen/OpenCode 侧（jsonwire 字节形状对齐 + toolFilter 判死删除；`git diff --name-only 4f12cd2 ecee2d04` 无 Cline 侧文件），Cline 线零吸收，详见 OpenCode 节）。
 
 ### 2026-12-10 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
@@ -416,6 +420,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-11 — eab03247 → 0d040ef7（3 提交；账号显示名回落昵称 + 积分副标题区分；vendor 三方合并零冲突）
+
+- 上游 `misakano7545/workbuddy2api-panel`：`eab03247` → `0d040ef7`（3 提交，5 文件 +87/-24，全在 `internal/panel/`）。源树 `workbuddy2api-panel-misakano`，`scripts/sync_workbuddy.py` 三方合并，62 文件干净合并 0 冲突（本地已删 1 个上游测试文件继续跳过）。
+- 吸收：
+  - `654c603` / PR #349：没写备注的账号显示名回落到服务端昵称，不再各页面各拼 uid8。`remarkName/remarkText` 收口判定（备注 → 昵称 → 调用点兜底），新增 `accountOf/nicknameOf/remarkNameWithUID`；单列账号标识的表（用量按账号/限流明细/配额扫描）用 `remarkNameWithUID`，昵称与 uid 同时保留。
+  - `178da9c`：总积分副标题区分「本区间无请求」与「有请求·上游未回积分」（#375），原只写「无样本」读不出是哪种。
+- 本地定制保留：vendor 树直接吸收，`fetch('api/...')` 注入零漂移（84 行相对基址仍在）；根门面与既有钩子未动。
+- 版本：上游 appVersion 仍 `dev`，基线推进到 `0d040ef7`（`scripts/workbuddy-vendor-baseline.json`），`WorkbuddyVersion` 同步推进到 `2026.12.11-misakano+afree`。
+- 验证：见本次提交前 GOALL build/vet/test 全绿（workbuddy panel 前端测试含上游新增 node 断言）。
 
 ### 2026-12-10 — 72685464 → eab03247（1 提交；renew_dead 登录取证 + 死法分类）
 
@@ -1009,6 +1023,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## OpenCode
 
+### 2026-12-11 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- OpenCode 主线（`foxy1402/cline-proxy`，与 Cline 同一上游）：仍 `ecee2d04`，零新提交，本次无动作。
+- 副线（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增。
+
 ### 2026-12-09（二次）— 上游核对（cline-proxy 零新增；副线 opencode2api 零新增）
 
 - OpenCode 主线（`foxy1402/cline-proxy`，与 Cline 同一上游）：仍 `ecee2d04`，零新提交，本次无动作。
@@ -1260,6 +1279,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-11 — 2264b415（0.6.34）→ 954750cf（0.6.35）（纯版本推进）
+
+- 上游 `pingmike2/freepi-magpie-plugin`：`2264b415` → `954750cf`，区间 1 提交，`index.mjs`/`package.json` 各仅版本一行（**无逻辑变更**）。
+- 吸收：`internal/freepi/config.go` 的 `ClientVersion` 0.6.34 → 0.6.35（注释同步）。本仓有效版本口径不变：面板覆盖与包级默认取较大者。
+
 ### 2026-12-10 — 上游核对（freepi 0.6.34 已同步；OpenCode 零新增）
 
 - freepi-magpie-plugin（`pingmike2/freepi-magpie-plugin`）：本地克隆 HEAD 仍 `2264b415`（0.6.34，2026-12-09 二次同步基线），零新提交；`ClientVersion` 已是 0.6.34，本次无动作。
@@ -1363,6 +1387,15 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-11 — 副线复核（opencode2api 零新增；magpie 81 提交零吸纳）
+
+- opencode2api（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增。
+- magpie（`yetone/magpie`，纯参考）：已推进基线 `fe124658`（2026-12-10）→ `6bb3bedf`（compare ahead_by=81）。主体仍是 magpie 自有面（backup/lessons/redact/GUI/DeepSeek native-fetch/Antigravity/图片与会话哈希等自有基础设施与性能优化），与本仓「面板 + 网关」形态不同，**零吸纳**。值得留档的相邻结论：
+  - `0b840ef743` 系 WorkBuddy mover 最低版本 0.2.66——magpie 自有插件版本闸，与本仓 wb vendor 基线无关（本仓基线随上游 HEAD 推进，不设最低版本闸）。
+  - `a819559b/78800bf5/cbed59a6/4c581d45` DeepSeek native web tools 与 fetch 开关——magpie 自有 DeepSeek provider 侧的工具面；本仓无对应路由面（wb `/v1/fetch` 未挂主 mux、images/fetch 系列按既有判据不暴露），不适用。
+  - `0c7e1929/1a2df1b6` 工具结果后的图片/文本搬运——magpie 自有 Responses 编码面，与本仓各域包已有的工具结果图片拆分口径同向，无移植面。
+- 基线推进：magpie 记到 `6bb3bedf`（2026-12-11）。
 
 ### 2026-12-10 — 副线复核（opencode2api 零新增；magpie 256 提交零吸纳）
 
