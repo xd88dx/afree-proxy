@@ -150,7 +150,9 @@ func TestStickyDroppedOnCtxCancelWhileQueued(t *testing.T) {
 	}
 
 	// 不该丢的别丢：带 Sticky 但本轮已试过该号（Tried），不算丢弃。
-	stop2 := queuedBlocker(t, p, 1)
+	// 队列里已有一个 10s QueueWait 的阻塞者：等总数到 2（写 1 会在新协程
+	// 入队后永远不成立——新协程先入队则 Waiters 恒 2，测试自身 flaky）。
+	stop2 := queuedBlocker(t, p, 2)
 	defer stop2()
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel2()

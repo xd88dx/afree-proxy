@@ -759,6 +759,33 @@ def apply_traework_fixed_clock_race_fix(pkg: Path) -> None:
     path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+def apply_traework_sticky_dropped_waiters_fix(pkg: Path) -> None:
+    """sticky_dropped_test.go 的 TestStickyDroppedOnCtxCancelWhileQueued 第二段
+    期望等待者数为 1，但队列里已有一个 10s QueueWait 的阻塞者：新协程入队后
+    总数变 2，waitFor(==1) 永远不成立（本地 -count=30 -race 复现 ~7%，CI
+    Test (race) 红灯）。按实际总数改为 2（纯测试夹具，断言语义不变；上游未修）。"""
+    path = pkg / "pool" / "sticky_dropped_test.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    old = (
+        "\t// 不该丢的别丢：带 Sticky 但本轮已试过该号（Tried），不算丢弃。\n"
+        "\tstop2 := queuedBlocker(t, p, 1)\n"
+    )
+    new = (
+        "\t// 不该丢的别丢：带 Sticky 但本轮已试过该号（Tried），不算丢弃。\n"
+        "\t// 队列里已有一个 10s QueueWait 的阻塞者：等总数到 2（写 1 会在新协程\n"
+        "\t// 入队后永远不成立——新协程先入队则 Waiters 恒 2，测试自身 flaky）。\n"
+        "\tstop2 := queuedBlocker(t, p, 2)\n"
+    )
+    if new in text:
+        return
+    if text.count(old) != 1:
+        raise RuntimeError("traework sticky-dropped waiters fix anchor not unique")
+    text = text.replace(old, new, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 OBSERVE_XHX_FILE = "server/afree_observe.go"
 OBSERVE_XHX_CONTENT = '''package server
 
@@ -1809,6 +1836,8 @@ def _vendor_into_module(
         apply_traework_panel_config_test_path(pkg)
         # 限流测试 fixture 的无锁 fixedClock（-race DATA RACE，上游未修）。
         apply_traework_fixed_clock_race_fix(pkg)
+        # 粘性丢弃测试第二段的等待者计数（队列已有阻塞者，期望 1 永假）。
+        apply_traework_sticky_dropped_waiters_fix(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,
