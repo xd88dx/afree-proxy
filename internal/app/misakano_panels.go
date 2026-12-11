@@ -50,9 +50,9 @@ func initMisakanoPanels() {
 
 // MountMisakanoPanels 把三块源面板挂到指定 mux（proxy.go 装配点调用）。
 func MountMisakanoPanels(mux *http.ServeMux) {
-	mux.Handle("/admin/traework/", panel.AdminAuthMiddleware(hiddenPanelGate("traework", traeworkAdminHandler())))
-	mux.Handle("/admin/xhxwork/", panel.AdminAuthMiddleware(hiddenPanelGate("xhxwork", xhxworkAdminHandler())))
-	mux.Handle("/admin/loomy/", panel.AdminAuthMiddleware(hiddenPanelGate("loomy", loomyAdminHandler())))
+	mux.Handle("/admin/traework/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("traework", traeworkAdminHandler()))))
+	mux.Handle("/admin/xhxwork/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("xhxwork", xhxworkAdminHandler()))))
+	mux.Handle("/admin/loomy/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("loomy", loomyAdminHandler()))))
 	// xhxwork 浏览器 OAuth 回调：官方授权页只认 127.0.0.1:<port>/auth/callback
 	// 这个精确根路径；/admin/xhxwork/ 的前缀重写够不到 vendor 的根路由，必须
 	// 单独暴露（2026-12-02）。state 随机一次性，vendor 设计为无会话鉴权。
@@ -271,7 +271,7 @@ func misakanoTraeworkAdapter() *misakanoPlatform {
 				return false
 			}
 			_ = traework.SetTraeworkProxyBinding(id, "", "")
-			_ = os.Remove(traework.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + id + ".json")
+			_ = os.Remove(filepath.Join(traework.DataDir(), "auths", filepath.Base(id)+".json"))
 			return true
 		},
 		configData: func() map[string]any {
@@ -356,7 +356,7 @@ func misakanoXhxworkAdapter() *misakanoPlatform {
 			return false
 		}
 		_ = xhxwork.SetXhxworkProxyBinding(id, "", "")
-		_ = os.Remove(xhxwork.DataDir() + string(os.PathSeparator) + "auths" + string(os.PathSeparator) + id + ".json")
+		_ = os.Remove(filepath.Join(xhxwork.DataDir(), "auths", filepath.Base(id)+".json"))
 		return true
 	}
 	a.configData = func() map[string]any {
@@ -431,7 +431,7 @@ func misakanoLoomyAdapter() *misakanoPlatform {
 			}
 			_ = loomy.SetLoomyProxyBinding(id, "", "")
 			s.Pool.Remove(id)
-			_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", id+".json"))
+			_ = os.Remove(filepath.Join(loomy.DataDir(), "auths", filepath.Base(id)+".json"))
 			return true
 		},
 		configData: func() map[string]any {

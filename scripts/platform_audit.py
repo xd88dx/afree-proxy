@@ -9,6 +9,7 @@
 纯只读：不发任何配置修改请求。
 """
 import argparse
+import os
 import json
 import sys
 import time
@@ -190,11 +191,13 @@ def main():
     ap = argparse.ArgumentParser(description="平台可用性自动检测")
     ap.add_argument("-P", dest="prefix", help="平台前缀，例如 crow: / tacn: / opcd:")
     ap.add_argument("--gateway", default="http://127.0.0.1:3457")
-    ap.add_argument("--api-key", default="8008208820")
+    ap.add_argument("--api-key", default=os.environ.get('AFREE_API_KEY',''))
     ap.add_argument("--timeout", type=int, default=150)
     ap.add_argument("--interval", type=float, default=10)
     ap.add_argument("--single", default="", help="只测指定模型（调试用）")
     args = ap.parse_args()
+    if not args.api_key:
+        ap.error('--api-key 未提供（或设 env AFREE_API_KEY）；可用性审计必须带网关 key')
     if not args.prefix or not args.prefix.strip():
         print("请 -P 指定平台前缀")
         sys.exit(1)

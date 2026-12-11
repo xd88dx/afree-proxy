@@ -1329,6 +1329,26 @@ XHX_PICK_REWRITE = """		if !e.healthy(now) {
 			continue
 		}"""
 
+XHX_ADD_ANCHOR = """	p.byUID[a.UID] = &entry{a: a}
+}"""
+
+XHX_ADD_REWRITE = """	p.byUID[a.UID] = &entry{a: a}
+	// 新增身份默认禁用钩子（2026-12-12 审计补缺）：与 trae/loomy 同落点。
+	if AccountAddedHook != nil {
+		AccountAddedHook(a.UID)
+	}
+}"""
+
+XHX_SYNC_ANCHOR = """			p.byUID[a.UID] = &entry{a: a}
+		}"""
+
+XHX_SYNC_REWRITE = """			p.byUID[a.UID] = &entry{a: a}
+			// 新增身份默认禁用钩子（2026-12-12 审计补缺）：与 trae/loomy 同落点。
+			if AccountAddedHook != nil {
+				AccountAddedHook(a.UID)
+			}
+		}"""
+
 def apply_xhx_pool_rewrites(pkg: Path) -> None:
     path = pkg / "pool" / "pool.go"
     text = path.read_text(encoding="utf-8")
@@ -1337,6 +1357,16 @@ def apply_xhx_pool_rewrites(pkg: Path) -> None:
     if text.count(XHX_PICK_ANCHOR) != 1:
         raise RuntimeError(f"xhx pool.go pick anchor count = {text.count(XHX_PICK_ANCHOR)} (must be 1)")
     text = text.replace(XHX_PICK_ANCHOR, XHX_PICK_REWRITE, 1)
+    # 新增身份钩子注入（2026-12-12 审计补缺）：脚本此前只注入 RoutingAllowed
+    # 变量与 pick 锚点，从未注入 AccountAddedHook 调用——活树 Add/SyncToDir
+    # 新号分支均缺调用，钩子变量无人触发。锚点与活树现行结构对齐，上游改
+    # 结构即在此 fail-closed（与 trae 的 POOL_ADD/SYNC 锚点同强度）。
+    if text.count(XHX_ADD_ANCHOR) != 1 or text.count(XHX_SYNC_ANCHOR) != 1:
+        raise RuntimeError(
+            f"xhx pool.go hook anchor counts: add={text.count(XHX_ADD_ANCHOR)} "
+            f"sync={text.count(XHX_SYNC_ANCHOR)} (each must be 1)")
+    text = text.replace(XHX_ADD_ANCHOR, XHX_ADD_REWRITE, 1)
+    text = text.replace(XHX_SYNC_ANCHOR, XHX_SYNC_REWRITE, 1)
     if text.count(XHX_LIMITS_ANCHOR) != 1:
         raise RuntimeError("xhx pool.go Limits anchor not found")
     text = text.replace(XHX_LIMITS_ANCHOR, XHX_ROUTING_VAR + chr(10) + XHX_LIMITS_ANCHOR, 1)

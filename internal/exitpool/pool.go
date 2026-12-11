@@ -186,7 +186,9 @@ func ActivatePool(c *PoolConfig) {
 // 只动这一个字段，不走池编排——池子没变，不该触发冷却失效链。
 func SetTestTarget(target string) {
 	poolLock.Lock()
-	pool.TestTarget = target
+	next := *pool
+	next.TestTarget = target
+	pool = &next
 	poolLock.Unlock()
 	MutateFile(func(f *FileData) {
 		f.TestTarget = target

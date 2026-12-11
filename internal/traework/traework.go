@@ -176,6 +176,24 @@ func XConfigPath() string { return twStore.Path() }
 // ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
 // useProxies/maxOnly 等平台行为设置，并同步落盘——此前把整份内存结构清零
 // 但不写盘，下一次 SetRouting* 可能把 useProxies 写成 nil（行为设置被误复位）。
+// DisableAllRoutingForImport 导入护栏专用（2026-12-12 审计 P1-8）：把 ids
+// 逐个显式落 false 并同步落盘——清表语义下缺项=参与路由（RoutingEnabled
+// 缺项兼容），护栏必须写显式假值而非删记录。引擎停机时经意志文件直写，
+// 不依赖活池枚举；ids 由导入侧按 auth 文件名派生（见 misakano_backup）。
+func DisableAllRoutingForImport(ids []string) {
+	twStore.Mutate(func(c *twConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		for _, id := range ids {
+			if id != "" {
+				c.Routing[id] = false
+			}
+		}
+		c.Bindings = nil
+	})
+}
+
 func ResetRoutingForDataDelete() {
 	twStore.Mutate(func(c *twConfigData) {
 		c.Routing = map[string]bool{}

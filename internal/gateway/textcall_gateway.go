@@ -82,7 +82,7 @@ type textCallGW struct {
 
 // newTextCallGateway 包装引擎可见的 ResponseWriter。names 为请求声明的工具名
 // 清单；为空时调用方应直接跳过包装（零开销）。m 为本次请求出站改名映射
-// （可 nil）：假名只认 m 中真正发出的范围，与 Build/FakeMap 同源
+// （可 nil）：假名只认 m 中真正发出的范围，与 Build 同源
 // （2026-12-11 审计 G1）；zen 须传域包出站用的候选映射（排除 gate 名）。
 func newTextCallGateway(w http.ResponseWriter, names []string, model string, m *toolrename.Mapping) *textCallGW {
 	// 工具改名后，出站 tools 用的是假名（zen 在域包改、其余平台入口改）。模型

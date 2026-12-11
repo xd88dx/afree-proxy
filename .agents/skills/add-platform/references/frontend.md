@@ -33,14 +33,14 @@
 ## 3. 账号列表 + 暂存编辑体系
 
 - 表结构：手写 `<thead>`（列含 title 说明）+ `<tbody id="xxxBody">`；行由 `loadXxx()` 以 innerHTML 模板渲染，**所有插值过 `esc()`**；uid 展示 `id.slice(0,10)+'…'`，完整值进 title。
-- 凭据表包进折叠容器（2026-11-23 用户定，六平台统一）：`<details class="cred-fold" id="credFold<Xxx>" open><summary><span data-i18n="credential_list">Credential list</span></summary>` 紧跟 section-body 开标签包住 `.table-wrap`，`</details>` 落在表格与页脚按钮排之间（按钮排保持常显）；开合态由共享 JS 记忆到 localStorage（`credfold.<id>`），新平台照样包裹即可、无需另写 JS。
+- 凭据表包进折叠容器（2026-11-23 用户定，八平台统一；2026-12-12 文档审计订正）：`<details class="cred-fold" id="credFold<Xxx>" open><summary><span data-i18n="credential_list">Credential list</span></summary>` 紧跟 section-body 开标签包住 `.table-wrap`，`</details>` 落在表格与页脚按钮排之间（按钮排保持常显）；开合态由共享 JS 记忆到 localStorage（`credfold.<id>`），新平台照样包裹即可、无需另写 JS。
 - 暂存编辑三件套（新列/新交互必须接线）：
   1. 快照变量：`accSnapshot` / `keySnapshot` / `wbSnapshot` / `mkSnapshot[<x>]` / `otherKeySnapshot`（key 池平台另配 `<x>CfgCache`，仅 zen 有 `ocCfgCache`——other/freepi 无）——loadXxx 时记录已保存态（代理绑定主/备 + 启用布尔）。
   2. 脏标记：`markRowDirty(row, kind)` 加 `.tr-dirty` 黄底 + 保存按钮 `.dirty-hint`；`clearDirtyMarks(tbodyId, btnId)` 复位。
   3. 保存：四张凭据表（wb/acc/misakano×3/KEY_TABLE×3）共用 `saveRowsSkeleton(spec)` 骨架（2026-12-06 A4 收敛）——各表保留行级 diff/POST 逻辑，骨架统一计数/清标/toast/重载。
 - **两张共享 JS 注册表**（新平台必改，漏一张即功能静默失效）：
   - `KEY_TABLE`（html.go:1172-1176）：zen/other/freepi 三张 key 表的 stage/clear/save 差异声明——新 key 池平台加一行 spec。
-  - `PLATFORM_SPECS`（html.go:2996-3003）：6 张表的 keep/ban/tbody 平台键单一事实源（派生 EG_KIND_TO_PK/BIND_TBODY/REORDER/BLACKLIST/PLATFORM_BAN_BASE）——新平台加一行。
+  - `PLATFORM_SPECS`（html.go:2996-3003）：8 张表的 keep/ban/tbody 平台键单一事实源（派生 EG_KIND_TO_PK/BIND_TBODY/REORDER/BLACKLIST/PLATFORM_BAN_BASE）——新平台加一行。
 - 启用（Pool/路由）列放表格**最后一列**（横向滚动区内；自动化测试对离屏元素要用 evaluate dispatchEvent）。
 - 空态统一词条：`'No accounts yet' → '暂无账号信息,请添加'`。
 
@@ -106,7 +106,7 @@ misakano 面板族（traework/xhxwork/loomy + 未来新平台）的前端接线�
 
 非 misakano 家族平台（zen/other/freepi/cline/wb）的前端接线不走 MK_PLATFORMS——注册点在两张共享 JS 表：
 
-- **`PLATFORM_SPECS`**（html.go:2996-3003）：6 张表的 keep/ban/tbody 平台键单一事实源，派生 `EG_KIND_TO_PK`/`BIND_TBODY`/`REORDER`/`BLACKLIST`/`PLATFORM_BAN_BASE` 五个运行时映射。新平台加一行 spec 即接入全部暂存编辑/批量操作/代理绑定/封禁/重排。
+- **`PLATFORM_SPECS`**（html.go:2996-3003）：8 张表的 keep/ban/tbody 平台键单一事实源，派生 `EG_KIND_TO_PK`/`BIND_TBODY`/`REORDER`/`BLACKLIST`/`PLATFORM_BAN_BASE` 五个运行时映射。新平台加一行 spec 即接入全部暂存编辑/批量操作/代理绑定/封禁/重排。
 - **`KEY_TABLE`**（html.go:1172-1176）：key 池平台（zen/other/freepi）批量路由/清代理/保存骨架的差异化声明——`{body, eg, attr, api, slug, snap}` 六字段。新 key 池平台加一行 spec 即接入 `saveKeyTableEdits`/`stageAllKeysRouting`/`stageClearKeysProxies` 共享实现。
 
 **misakano 家族不适用此表**——走 `MK_PLATFORMS` + `misakano*` 函数族（§8）。两套体系并行的原因：key 池平台的列结构/操作集/POST 路径与 misakano 账号表完全不同（key vs account、slug vs uid、keys/proxy vs accounts/proxy）。

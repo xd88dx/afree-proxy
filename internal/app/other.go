@@ -228,6 +228,10 @@ func handleOtherConfigUpdate(w http.ResponseWriter, r *http.Request) {
 			WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "base URL is required"})
 			return
 		}
+		if err := other.ValidateBaseURL(base); err != nil {
+			WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+			return
+		}
 		next.BaseURL = base
 	}
 	if patch.MaxConcurrency != nil && *patch.MaxConcurrency > 0 {
@@ -295,8 +299,13 @@ func handleOtherPlatformCreate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	// baseURL 允许创建后补配（配置区可改）；空值时同步/转发会显式报错
+	// baseURL 允许创建后补配（配置区可改）；空值时同步/转发会显式报错。
+	// 非空必须过 scheme/host 校验（2026-12-12 审计 P2-12），非法直接拒建。
 	base := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	if err := other.ValidateBaseURL(base); err != nil {
+		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
+		return
+	}
 	cur := other.Get()
 	if _, conflict := cur.PrefixConflict(prefix, ""); conflict {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: fmt.Sprintf("prefix %q already in use", prefix)})

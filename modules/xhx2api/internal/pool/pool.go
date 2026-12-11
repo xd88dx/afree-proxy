@@ -346,6 +346,10 @@ func (p *Pool) Add(a *auth.Auth) {
 		return
 	}
 	p.byUID[a.UID] = &entry{a: a}
+	// 新增身份默认禁用钩子（2026-12-12 审计补缺）：与 trae/loomy 同落点。
+	if AccountAddedHook != nil {
+		AccountAddedHook(a.UID)
+	}
 }
 
 // SyncToDir 用最新扫描结果对齐池：新账号加入、消失的账号剔除（状态保留）。
@@ -359,6 +363,10 @@ func (p *Pool) SyncToDir(auths []*auth.Auth) {
 			e.a = a
 		} else {
 			p.byUID[a.UID] = &entry{a: a}
+			// 新增身份默认禁用钩子（2026-12-12 审计补缺）：与 trae/loomy 同落点。
+			if AccountAddedHook != nil {
+				AccountAddedHook(a.UID)
+			}
 		}
 	}
 	for uid := range p.byUID {

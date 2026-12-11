@@ -78,8 +78,12 @@ func BuildBody(params map[string]any, modelID string, stream bool) map[string]an
 }
 
 // clientProvider 按代理 URL 取 HTTP client 的工厂（由主包注入，复用主包的
-// proxyClientFor 缓存，含代理冷却/健康统计钩子）。
-var clientProvider func(proxyURL string) *http.Client
+// proxyClientFor 缓存，含代理冷却/健康统计钩子）。走本包统一 RWMutex
+// 快照模式（2026-12-12 审计 FP-4 同类收口）。
+var (
+	clientProviderMu sync.RWMutex
+	clientProvider   func(proxyURL string) *http.Client
+)
 
 // attemptObserver 请求日志观测钩子（主包注入）：仅观测，不参与路由。
 var (
@@ -97,7 +101,16 @@ var (
 
 // SetClientProvider 注入 HTTP client 工厂（主包装配期调用）。
 func SetClientProvider(f func(proxyURL string) *http.Client) {
+	clientProviderMu.Lock()
 	clientProvider = f
+	clientProviderMu.Unlock()
+}
+
+// getClientProvider 快照读工厂（测试另走 SetClientProvider 注入，不直写变量）。
+func getClientProvider() func(proxyURL string) *http.Client {
+	clientProviderMu.RLock()
+	defer clientProviderMu.RUnlock()
+	return clientProvider
 }
 
 // SetAttemptObserver 注入「命中 key + 出口」观测钩子（主包装配期调用）。
@@ -140,8 +153,8 @@ func observeProxy(proxyURL string, ok bool, err error, hsMs int64) {
 }
 
 func httpClientFor(proxyURL string) *http.Client {
-	if clientProvider != nil {
-		return clientProvider(proxyURL)
+	if p := getClientProvider(); p != nil {
+		return p(proxyURL)
 	}
 	return http.DefaultClient
 }

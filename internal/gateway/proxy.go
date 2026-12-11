@@ -28,6 +28,7 @@ import (
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
+	"afree-proxy/internal/platform"
 	"afree-proxy/internal/reqlog"
 	"afree-proxy/internal/toolrename"
 	"afree-proxy/internal/traework"
@@ -1110,6 +1111,7 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 		content      strings.Builder
 		reasoning    strings.Builder
 		finishReason string
+		sawDone      bool
 		usage        map[string]any
 		// 并行工具调用按上游 index 分桶累积（与 chatStreamToResponses 一致），
 		// 上游交错下发 index 0/1/0/1 片段时单桶会互相污染
@@ -1119,7 +1121,10 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 	// 整段缓冲再逐行解析：能区分"真 SSE 流"与"上游 200 但返回 JSON 错误体"
 	//（后者以单行 JSON 到达，无 data: 前缀；按 SSE 解析会得到空 200，把
 	// 上游错误伪装成空成功）。
-	raw, readErr := io.ReadAll(upstream.Body)
+	// 有界全量读（2026-12-12 审计 P1）：此前 io.ReadAll 无界，异常上游
+	// 可用巨型 body 吃穿内存；与 bufferUpstreamSSE/readBodyBounded 同一
+	// 16MB 缓冲口径，超限按上游错误上抛由调用方重试/502。
+	raw, readErr := readBodyBounded(upstream.Body, sseBufferLimit)
 	if readErr != nil {
 		return nil, fmt.Errorf("upstream read failed: %w", readErr)
 	}
@@ -1170,6 +1175,9 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 
 		if strings.HasPrefix(line, "data:") {
 			payload := strings.TrimSpace(line[5:])
+			if payload == "[DONE]" {
+				sawDone = true
+			}
 			if payload == "" || payload == "[DONE]" {
 				if err == io.EOF {
 					break
@@ -1320,9 +1328,18 @@ func collectStreamResponse(upstream *http.Response, hintModel ...string) (map[st
 		message["tool_calls"] = toolCalls
 	}
 	if finishReason == "" {
-		// 流以 EOF 结束但从未收到 finish_reason 块 —— 补一个合法值，
-		// 空串对 OpenAI 方言客户端是非法 finish_reason
-		finishReason = "stop"
+		if sawDone {
+			// 上游以 [DONE] 收尾但从未给 finish_reason：终止形态完整，
+			// 补合法值（空串对 OpenAI 方言客户端非法），与既有口径一致。
+			finishReason = "stop"
+		} else {
+			// EOF 截断：既无 finish_reason 也无 [DONE]——上游中途断流。
+			// （2026-12-12 审计 P1）此前静默 mend 成 stop，把半截文本/
+			// 半截工具参数当正常完成下发，agent 静默终止且不知情。
+			// 与 bufferUpstreamSSE 的 complete 判据同口径：上抛错误，
+			// 由调用方走既有失败通道（重试/502），不在聚合层伪成功。
+			return nil, fmt.Errorf("upstream stream ended without finish_reason or [DONE] after %d bytes (truncated)", content.Len())
+		}
 	}
 	if len(toolCalls) == 0 && finishReason == "tool_calls" {
 		// 反向 mend（2026-11-06，采纳自 magpie #4944 同款场景）：流中没有任何
@@ -2033,6 +2050,8 @@ func openAIToAnthropic(openAI map[string]any) map[string]any {
 }
 
 func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
+	// 终局冲刷（G3，与 HandleChat/handleResponses 同步）：闭包捕获当前 w。
+	defer func() { FinishRestoreWriter(w) }()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
@@ -3236,54 +3255,43 @@ func wbEntryRate(m map[string]any) (float64, bool) {
 // 出口再补 context_length/max_output_tokens 兼容别名）。/v1/models
 // 输出与请求路径的服务闸共用，保证「目录里能看到的才能请求到」严格一致。
 func servedModelEntries() []map[string]any {
-	// 备用实例上独享平台按「未接入」处理：整段跳过，且不触发该平台的目录
-	// 拉取/缓存预热（零上游调用）。逐段判定而不是最后统一过滤——部分平台
-	// 的 ModelEntries 在冷缓存时会真的打上游。
+	// 注册表驱动聚合（2026-12-12 审计 P2-11）：按 platform.Default 注册序遍历
+	// Catalog 描述符，各段 EntriesFn 已含平台专属门控；隐藏平台整段跳过且不
+	// 触发拉取（零上游）。展示段序按产品口径（Cline → FreePI → OpenCode →
+	// TraeWork → WorkBuddy → Other，2026-11-21 用户定）而非注册序——注册序只
+	// 承载分发链语义，目录展示序单独钉死在此常量中，两者不互相牵引。
+	// cline 段预热 ensureModelsFresh（冷缓存拉取）保留在取条目之前按 kind 判定。
+	type seg struct{ kind string }
+	segs := []seg{
+		{platform.KindCline}, {platform.KindFreepi}, {platform.KindZen},
+		{platform.KindTraework}, {platform.KindWorkBuddy}, {platform.KindXhxwork},
+		{platform.KindLoomy}, {platform.KindOther},
+	}
 	var data []map[string]any
-	if !isPlatformHidden("cline") {
-		ensureModelsFresh()
-		data = apiModelList()
-	}
-	// 平台段展示顺序单一口径（2026-11-21 用户定）：Cline → FreePI → OpenCode
-	// → TraeWork → WorkBuddy → Other（与面板侧栏/仪表盘一致）。
-	// 合并 FreePI 目录（freepi: 前缀；无参与路由凭据时整段摘除）。
-	if !isPlatformHidden("freepi") {
-		data = append(data, freepiModelList()...)
-	}
-	// 合并 zen 免费模型（OpenCode 上游常开，无独立启停开关）
-	if !isPlatformHidden("zen") {
-		for _, zm := range zenModelList() {
-			data = append(data, map[string]any{
-				"id":      zm["id"],
-				"object":  "model",
-				"created": time.Now().UnixMilli(),
-				"status":  "active",
-				"cost":    "free",
-				"context": zm["context"],
-				"output":  zm["output"],
-			})
+	for _, sg := range segs {
+		if isPlatformHidden(sg.kind) {
+			continue
 		}
+		c, ok := platform.Default.Lookup(sg.kind).(platform.Catalog)
+		if !ok {
+			continue
+		}
+		if sg.kind == platform.KindCline {
+			ensureModelsFresh()
+		}
+		segEntries := c.ModelEntries()
+		if sg.kind == platform.KindZen {
+			nowMs := time.Now().UnixMilli()
+			for _, e := range segEntries {
+				e["created"] = nowMs
+				if _, has := e["cost"]; !has {
+					e["cost"] = "free"
+				}
+			}
+		}
+		data = append(data, segEntries...)
 	}
-	// 合并 WorkBuddy 模型（wbcn:/wbgb: 前缀，vendor 层翻译源项目 realm）。
-	if !isPlatformHidden("workbuddy") {
-		data = append(data, workbuddyModelEntries()...)
-	}
-	// 合并 misakano 面板族三平台模型（2026-11-30）。
-	if !isPlatformHidden("traework") {
-		data = append(data, traeworkModelEntries()...)
-	}
-	if !isPlatformHidden("xhxwork") {
-		data = append(data, xhxworkModelEntries()...)
-	}
-	if !isPlatformHidden("loomy") {
-		data = append(data, loomyModelEntries()...)
-	}
-	// 合并 Other 子平台勾选模型（各子平台自定义前缀）。
-	if !isPlatformHidden("other") {
-		data = append(data, otherModelList()...)
-	}
-	// combo 别名模型（仪表盘自定义的虚拟模型 ID）。展示门控同平台段：
-	// 声明平台没有可路由凭据时别名也不出目录（否则用户选中后必然失败）。
+	// combo 别名模型保持手工拼装：虚拟模型无描述符，展示门控同平台段。
 	for _, c := range listCombos() {
 		if !platformHasRoutableCredential(c.Platform) {
 			continue
@@ -3296,10 +3304,6 @@ func servedModelEntries() []map[string]any {
 			"cost":    "free",
 		})
 	}
-	// 黑名单过滤：已确认「上游不允许该账号类型调用」的模型不再对外提供，
-	// 否则客户端（含 new-api 渠道映射）会反复选中它、每次都吃一轮无谓失败。
-	// 面板「收费模型」区仍可见，可测试/解禁。平台封禁同理（整平台摘除，
-	// combo 别名按声明平台判），面板各平台页的模型目录仍可见。
 	return filterServedEntries(data)
 }
 
@@ -3337,20 +3341,30 @@ func filterServedEntries(data []map[string]any) []map[string]any {
 // 一次面板请求聚合全部平台（Cline 同步/各平台动态拉取）。可见性口径与
 // /v1/models 一致，但**不做 7 字段归一化**——面板要展示倍率/上下文/思考档，
 // 与 WorkBuddy 目录同信息密度（2026-12-02）。
+// platformCatalogEntriesFor 按 kind 取注册表目录条目（单平台目录唯一出口，
+// 2026-12-12 审计 P2-11）：未注册/无目录能力返回 nil；kind 为空同样 nil。
+// other 子平台复合键（other:<slug>）同样可查（描述符 EntriesFn 已按 slug 展开）。
+func platformCatalogEntriesFor(kind string) []map[string]any {
+	if kind == "" {
+		return nil
+	}
+	if c, ok := platform.Default.Lookup(kind).(platform.Catalog); ok {
+		return c.ModelEntries()
+	}
+	return nil
+}
+
 func PlatformModelEntries(kind string) []map[string]any {
 	// 备用实例上独享平台按「未接入」处理：面板单平台目录也不返回。
 	if isPlatformHidden(kind) {
 		return nil
 	}
-	var data []map[string]any
-	switch kind {
-	case "traework":
-		data = traeworkModelEntries()
-	case "xhxwork":
-		data = xhxworkModelEntries()
-	case "loomy":
-		data = loomyModelEntries()
-	default:
+	// 单平台目录走注册表 EntriesFn（2026-12-12 审计 P2-11）：此前 switch 只认
+	// misakano 三平台、其余恒 nil，与注册表 EntriesFn（8 平台全有）双轨。
+	// EntriesFn 已在各描述符内完成平台专属门控（白名单/开关），此处只叠加
+	// 通用可见性过滤（封禁/黑名单/独享），与全量目录口径一致。
+	data := platformCatalogEntriesFor(kind)
+	if data == nil {
 		return nil
 	}
 	return visibleModelEntries(data)
@@ -3622,7 +3636,7 @@ func HandleModels(w http.ResponseWriter, r *http.Request) {
 func HandleChat(w http.ResponseWriter, r *http.Request) {
 	// G3 终局：任一分发返回前冲刷外层还原出口扣留字节（finishRestoreWriter
 	// 对非还原出口 no-op）；包装在各平台分支内完成，defer 统一收尾。
-	defer FinishRestoreWriter(w)
+	defer func() { FinishRestoreWriter(w) }()
 	if r.Method != "POST" {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
@@ -3744,7 +3758,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 	// zen 免费模型路由
 	if route := routeModel(model); route == "zen" {
 		// zen 的改写在域包出站 body 处，这里只包还原出口。
-		if m := toolrename.Build(toolrename.KindZen, toolNames); m != nil {
+		if m := toolrename.Build(toolrename.KindZen, zen.ZenRenameCandidates(params)); m != nil {
 			w = toolrename.NewRestoreWriter(w, m)
 		}
 		handleZenChat(w, r, params)

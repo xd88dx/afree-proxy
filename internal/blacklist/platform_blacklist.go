@@ -156,7 +156,10 @@ func ExportPlatformBlacklist() map[string]*gwconfig.PlatformBanEntry {
 	PlatformBanMu.Lock()
 	defer PlatformBanMu.Unlock()
 	if len(PlatformBanItems) == 0 {
-		return nil
+		// 非 nil 空表保真（2026-12-12 审计 BK-1）：导出写 {}，导入侧
+		//itch 整体替换语义下空表 = 清空本机旧封禁；返回 nil 会让段消失、
+		// 目标机保留旧封禁，与「解除全部封禁」跨机矛盾。
+		return map[string]*gwconfig.PlatformBanEntry{}
 	}
 	out := make(map[string]*gwconfig.PlatformBanEntry, len(PlatformBanItems))
 	for k, v := range PlatformBanItems {

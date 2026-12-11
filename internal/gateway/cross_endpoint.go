@@ -203,8 +203,12 @@ func guardBufferedChatSSE(ctx context.Context, w http.ResponseWriter, resp *http
 	body, err := readBodyBounded(resp.Body, sseBufferLimit)
 	resp.Body.Close()
 	if err != nil {
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		return false
+		// 读失败/超限不得空体放行（2026-12-12 审计 P1-2）：此前把 body
+		//（超限时为 nil）塞回去 return false，下游读到空流伪成功。改为
+		// 写 502 终止本次响应，与其余缓冲读失败口径一致。
+		log.Printf("  cross-endpoint guard read failed: %v", err)
+		writeAPIError(w, http.StatusBadGateway, "upstream response too large or unreadable", "upstream_error")
+		return true
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	lines := strings.SplitAfter(string(body), "\n")

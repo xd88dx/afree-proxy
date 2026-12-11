@@ -411,6 +411,8 @@ func stickyEntry(thread string, keys map[string]bool) (StickyEntry, bool) {
 }
 
 // stickyLookup 查映射：key 仍在池内 → 返回 key（并刷新 LastSeen）。
+// 2026-12-12 审计复核：现仅测试使用（生产走 stickyEntry.bindings 避开
+// ... 段二次查表），保留为白盒原语——改它须同步 sticky_test/sticky_v2。
 // 现仅测试使用——Chat 走 stickyEntry 取完整条目（含压缩基线字段）。
 func stickyLookup(thread string, keys map[string]bool) string {
 	e, ok := stickyEntry(thread, keys)
@@ -638,10 +640,12 @@ func stickyClearLock(thread string) {
 	keyMu.Unlock()
 }
 
-// beginMigration 记录换号链（解绑前调用）：迁移后的首个 200 若仍被拒，
-// StickyRevertOnRejection 据此回滚到旧绑定。old 是换号前的完整条目（回滚要
-// 恢复旧 Epoch，否则旧 key 会看到换过的任务标记）；anchor/msgCount 是本次
-// 压缩后的基线，回滚后写回并记为该锚点已拒绝换号。同时清掉旧锁。
+// beginMigration 记录换号链并解绑旧绑定（同一临界区，2026-12-12 审计
+// FP-1）：迁移后的首个 200 若仍被拒，StickyRevertOnRejection 据此回滚到旧
+// 绑定。old 是换号前的完整条目（回滚要恢复旧 Epoch，否则旧 key 会看到换过
+// 的任务标记）；anchor/msgCount 是本次压缩后的基线，回滚后写回并记为该锚点
+// 已拒绝换号。同时清掉旧锁。此前记链与解绑是两个临界区，同线程并发请求可
+// 在窗口内读到旧绑定并重复换号（同 epoch 双发、双 Bearer）。
 func beginMigration(thread string, old StickyEntry, anchor string, msgCount int) {
 	if thread == "" || old.Key == "" {
 		return
@@ -655,8 +659,10 @@ func beginMigration(thread string, old StickyEntry, anchor string, msgCount int)
 		PeakMsgCount: old.PeakMsgCount, At: time.Now(),
 	}
 	delete(stickyLocks, thread)
+	delete(usage.StickySessions, thread)
 	stickySweepLocked()
 	keyMu.Unlock()
+	markTokensDirty()
 }
 
 // clearMigration 解除迁移链（迁移成功或被后续请求覆盖时）。

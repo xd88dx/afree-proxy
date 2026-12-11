@@ -24,6 +24,8 @@ import (
 
 // routeStat 网关请求计数（进程生命周期，仅 /v1/ 路径）：请求数、错误数、
 // 累计耗时。落内存原子计数，供仪表盘统计区展示。
+func init() { reqStatsStart.Store(time.Now().UnixMilli()) }
+
 type routeStat struct {
 	requests atomic.Int64
 	errors   atomic.Int64
@@ -32,7 +34,7 @@ type routeStat struct {
 
 var (
 	routeStats    = map[string]*routeStat{"cline": {}, "zen": {}, "workbuddy": {}, "trae": {}, "other": {}, "freepi": {}, "traework": {}, "xhxwork": {}, "loomy": {}}
-	reqStatsStart = time.Now()
+	reqStatsStart atomic.Int64
 )
 
 // RecordRouteStat 按路由累计一次网关请求；admin 与未归入三平台的流量
@@ -655,7 +657,7 @@ func RouteStatsSnapshot() (since int64, routes map[string]any) {
 			"avg_ms":   avg,
 		}
 	}
-	return reqStatsStart.UnixMilli(), routes
+	return reqStatsStart.Load(), routes
 }
 
 // ClearForDataDelete 清空请求日志与用量统计（内存 + 落盘文件）。两个文件都
@@ -667,10 +669,18 @@ func ClearForDataDelete() {
 	if err := os.WriteFile(ReqLogPath(), nil, 0600); err != nil {
 		log.Printf("clear request logs: %v", err)
 	}
-	for k := range routeStats {
-		delete(routeStats, k)
+	// 逐桶清零而非删键（2026-12-12 审计 RQ-1）：RecordRouteStat 裸读 map，
+	// 删键后计数永久停摆且与并发读构成 map 竞争。计数器本体是 atomic，
+	// Store(0) 即可；起点时间由 RouteStatsSnapshot 读取方无锁取整值，原子化保序。
+	for _, rs := range routeStats {
+		if rs == nil {
+			continue
+		}
+		rs.requests.Store(0)
+		rs.errors.Store(0)
+		rs.durMS.Store(0)
 	}
-	reqStatsStart = time.Now()
+	reqStatsStart.Store(time.Now().UnixMilli())
 }
 
 // SwapReqLogSinkForTest 测试钩子（无 testing 依赖，调用方自行 t.Cleanup）：

@@ -200,7 +200,7 @@ func HandleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusTooManyRequests, ApiResponse{Error: "too many login attempts, wait a minute"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 	if err != nil {
 		WriteAPI(w, http.StatusBadRequest, ApiResponse{Error: err.Error()})
 		return

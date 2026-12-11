@@ -412,29 +412,31 @@ func proxyExcludedFor(ruleKind, proxyURL string) bool {
 // 台账（只有差分写入的条目有台账——手动条目不复核、永不自动移除）。
 // target 用于后续复核探活。键为备注名（RuleKeyOf）。调用方持 failoverWriteMu。
 func addExclusion(ruleKind, proxyURL, target string) {
-	cfg := GetBinding()
-	cp := *cfg
-	key := RuleKeyOf(proxyURL)
-	exists := false
-	next := make(map[string][]string, len(cfg.ProxyExclusions)+1)
-	for p, ks := range cfg.ProxyExclusions {
-		next[RuleKeyOf(p)] = append([]string(nil), ks...)
-	}
-	ks := next[key]
-	for _, k := range ks {
-		if k == ruleKind {
-			exists = true
-			break
+	// 读改写全程在 bindingMu 内（EP-4）：此前锁外 Get→改→Set 与面板整体
+	// 替换交错会丢更新。回调只做纯内存改写。
+	MutateBinding(func(cp *BindingConfig) {
+		key := RuleKeyOf(proxyURL)
+		exists := false
+		next := make(map[string][]string, len(cp.ProxyExclusions)+1)
+		for p, ks := range cp.ProxyExclusions {
+			next[RuleKeyOf(p)] = append([]string(nil), ks...)
 		}
-	}
-	if !exists {
-		next[key] = append(ks, ruleKind)
-	}
-	cp.ProxyExclusions = next
-	stamps := CloneStamps(cfg.ProxyExclusionStamps)
-	stamps[stampKey(key, ruleKind)] = stampValue(time.Now(), target, 0)
-	cp.ProxyExclusionStamps = stamps
-	SetBinding(&cp)
+		ks := next[key]
+		for _, k := range ks {
+			if k == ruleKind {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			next[key] = append(ks, ruleKind)
+		}
+		cp.ProxyExclusions = next
+		if cp.ProxyExclusionStamps == nil {
+			cp.ProxyExclusionStamps = map[string]string{}
+		}
+		cp.ProxyExclusionStamps[stampKey(key, ruleKind)] = stampValue(time.Now(), target, 0)
+	})
 }
 
 // removeExclusion 把出口从排除规则 kind 移除（kind 列表空则删条目）并清
@@ -442,29 +444,28 @@ func addExclusion(ruleKind, proxyURL, target string) {
 // 初版遍历全表删同 kind，TTL 解禁一个出口会连带误删其他出口的排除）。
 // 供 TTL 复核自动解禁。调用方持 failoverWriteMu。
 func removeExclusion(ruleKind, proxyURL string) {
-	cfg := GetBinding()
-	cp := *cfg
-	next := make(map[string][]string, len(cfg.ProxyExclusions))
-	for p, ks := range cfg.ProxyExclusions {
-		if p != proxyURL && !SameAlias(p, proxyURL) {
-			next[p] = append([]string(nil), ks...)
-			continue
-		}
-		kept := make([]string, 0, len(ks))
-		for _, k := range ks {
-			if k != ruleKind {
-				kept = append(kept, k)
+	MutateBinding(func(cp *BindingConfig) {
+		next := make(map[string][]string, len(cp.ProxyExclusions))
+		for p, ks := range cp.ProxyExclusions {
+			if p != proxyURL && !SameAlias(p, proxyURL) {
+				next[p] = append([]string(nil), ks...)
+				continue
+			}
+			kept := make([]string, 0, len(ks))
+			for _, k := range ks {
+				if k != ruleKind {
+					kept = append(kept, k)
+				}
+			}
+			if len(kept) > 0 {
+				next[p] = kept
 			}
 		}
-		if len(kept) > 0 {
-			next[p] = kept
+		cp.ProxyExclusions = next
+		if cp.ProxyExclusionStamps != nil {
+			delete(cp.ProxyExclusionStamps, stampKey(proxyURL, ruleKind))
 		}
-	}
-	cp.ProxyExclusions = next
-	stamps := CloneStamps(cfg.ProxyExclusionStamps)
-	delete(stamps, stampKey(proxyURL, ruleKind))
-	cp.ProxyExclusionStamps = stamps
-	SetBinding(&cp)
+	})
 	log.Printf("[exit-failover-ttl] exit %s auto-unbanned (kind=%s) after recovery probes", kit.MaskProxyURL(proxyURL), ruleKind)
 }
 
@@ -877,7 +878,6 @@ func reviewExclusions() {
 			okCount = it.okCount + 1
 		}
 		failoverWriteMu.Lock()
-		cfg := GetBinding()
 		if okCount >= failoverReviewOK {
 			removeExclusion(it.kind, it.proxyURL)
 		} else {
@@ -890,11 +890,12 @@ func reviewExclusions() {
 			if since.IsZero() {
 				since = time.Now()
 			}
-			cp := *cfg
-			stamps := CloneStamps(cfg.ProxyExclusionStamps)
-			stamps[stampKey(it.proxyURL, it.kind)] = stampValue(since, it.target, okCount)
-			cp.ProxyExclusionStamps = stamps
-			SetBinding(&cp)
+			MutateBinding(func(cp *BindingConfig) {
+				if cp.ProxyExclusionStamps == nil {
+					cp.ProxyExclusionStamps = map[string]string{}
+				}
+				cp.ProxyExclusionStamps[stampKey(it.proxyURL, it.kind)] = stampValue(since, it.target, okCount)
+			})
 			if perr == nil {
 				log.Printf("[exit-failover-ttl] exit %s recovered (probe %s ok, %d/%d) — keeping exclusion until threshold",
 					kit.MaskProxyURL(it.proxyURL), it.target, okCount, failoverReviewOK)

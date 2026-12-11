@@ -16,6 +16,7 @@ import (
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gwconfig"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/workbuddy"
 )
@@ -115,6 +116,12 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "encode platforms: " + encErr.Error()})
 		return
 	}
+	// 独享过滤（P1-2 导出侧另一半）：具名字段本身已 json:"-" 不落盘，
+	// 但顶层直写字段（Accounts/ClientKeys/ProxyPool/Proxy/Combos/
+	// ModelBlacklist/ToolRename 等）不经 platforms 段；隐藏平台的段已在
+	// EncodePlatforms 跳过，这里再清掉 State 内对应子段，防止经顶层
+	// State 泄漏隐藏平台运行态。具名平台字段清零只影响本次导出副本。
+	stripHiddenStateForExport(&cb)
 	data, err := json.MarshalIndent(cb, "", "  ")
 	if err != nil {
 		writeAPI(w, http.StatusInternalServerError, apiResponse{Error: "marshal: " + err.Error()})
@@ -128,10 +135,37 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
+// stripHiddenStateForExport 清掉导出副本中隐藏平台的 State 子段
+// （2026-12-12 审计 P1-2）：平台段已在 EncodePlatforms 跳过，但顶层
+// State 直写文件，隐藏平台的运行态（冷却/用量等）仍会漏出。只清 State
+// 子段（具名平台字段为 json:"-" 不落盘，无需再清）。
+func stripHiddenStateForExport(cb *backup.ConfigBackup) {
+	if cb.State == nil {
+		return
+	}
+	if exclusive.IsHidden("cline") {
+		cb.State.Cline = nil
+	}
+	if exclusive.IsHidden("zen") {
+		cb.State.Zen = nil
+	}
+	if exclusive.IsHidden("other") {
+		cb.State.Other = nil
+	}
+	if exclusive.IsHidden("freepi") {
+		cb.State.Freepi = nil
+	}
+}
+
 // handleAdminConfigImport POST /admin/api/config/import
 // body = 导出格式的 JSON；存在的段整体替换，缺失的段保持不动。
 // 隔离护栏：导入的上游身份全部禁用（见文件头注释）。
 func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
+	// ONLY_ROUTER 副本只读（2026-12-12 审计 P1-7）：导入会改写绑定/凭据，与只读副本口径冲突。
+	if kit.OnlyRouter() {
+		writeAPI(w, http.StatusConflict, apiResponse{Error: "ONLY_ROUTER=true: config import is disabled on read-only replica"})
+		return
+	}
 	if r.Method != "POST" {
 		writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/toolrename"
+	"afree-proxy/internal/zen"
 )
 
 // toolNamesOfChat 提取 chat 形态工具名清单（chat 嵌套形态；HandleChat 与
@@ -61,5 +62,9 @@ func toolRenameApplyChat(kind string, params map[string]any, w http.ResponseWrit
 // 表与 DSML 名单须同时认假名（2026-11-27 审计 G2）。未启用时返回 nil。
 // 映射可由真名清单确定性重算（FakeOf 为 SHA256 前缀），无需跨层传递。
 func zenGuardMapping(params map[string]any) *toolrename.Mapping {
-	return toolrename.Build(toolrename.KindZen, toolNamesOfChat(params))
+	// 候选走 zen.ZenRenameCandidates（2026-12-12 审计 P2）：与域包出站改名
+	// 同源（排除 gate 占位名 + 认 functions[] 旧形态）。此前全量口径会为
+	// gate 同名工具多建假名，闸改判与出站行为不一致；出站处两支旧全量
+	// 调用同步收敛到同一候选集（proxy.go zen 分支、responses.go zen 分支）。
+	return toolrename.Build(toolrename.KindZen, zen.ZenRenameCandidates(params))
 }

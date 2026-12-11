@@ -61,8 +61,8 @@ var importSteps = []importStep{
 	{"zen-config", []string{"zen"}, stepZenConfig},
 	{"proxy-pool", nil, stepProxyPool},
 	{"proxy-binding", nil, stepProxyBinding},
-	{"zen-sessions", nil, stepZenSessions},
-	{"zen-endpoints", nil, stepZenEndpoints},
+	{"zen-sessions", []string{"zen"}, stepZenSessions},
+	{"zen-endpoints", []string{"zen"}, stepZenEndpoints},
 	{"combos", nil, stepCombos},
 	{"other-config", []string{"other"}, stepOtherConfig},
 	{"freepi-config", []string{"freepi"}, stepFreepiConfig},
@@ -78,9 +78,18 @@ var importSteps = []importStep{
 	{"misakano", []string{"traework", "xhxwork", "loomy"}, stepMisakano},
 }
 
-// runImportSteps 按表执行导入。
+// runImportSteps 按表执行导入。步骤 kinds 命中的平台若在本实例被隐藏
+// （独享），整步跳过并记 skipped——导入不得把备份凭据/绑定写回隐藏平台
+// 并重启其引擎（2026-12-12 审计 P1-2，与网关/目录隐藏口径对齐）。
+// 全局步骤（kinds=nil）不受影响；同一步骤含多平台时（misakano 三平台
+// 共用一行）按平台粒度在 stepMisakano 内部再过滤（见该函数）。
 func runImportSteps(ic *importCtx) {
 	for _, s := range importSteps {
+		if len(s.kinds) == 1 && exclusive.IsHidden(s.kinds[0]) {
+			ic.imported[s.kinds[0]+"Skipped"] = 1
+			log.Printf("  config import: step %s skipped (platform %s is exclusive-hidden on this instance)", s.name, s.kinds[0])
+			continue
+		}
 		s.run(ic)
 	}
 }
@@ -165,8 +174,23 @@ func stepStrategyHeaders(ic *importCtx) {
 	case "round_robin", "fill", "random":
 		gwconfig.SetGlobalStrategy(cb.Strategy)
 	}
+	// 与面板保存同口径校验（2026-12-12 审计 P2-5）：备份文件可被构造，
+	// 含 CRLF/控制字符的头落盘后会污染上游请求。任一非法即整段拒绝
+	// （只导策略），不静默跳过单条。
+	for k, v := range cb.Headers {
+		if !validHeaderName(k) || !validHeaderValue(v) {
+			log.Printf("  config import: headers segment rejected (invalid header %q), keeping local headers", k)
+			setProxyConfig(merged)
+			persistProxyConfig(merged)
+			ic.imported["strategy+headers"] = 1
+			return
+		}
+	}
 	for k, v := range cb.Headers {
 		merged.Headers[k] = v
+	}
+	if len(cb.Headers) < len(merged.Headers) {
+		log.Printf("  config import: headers merged (%d from backup, %d retained local-only)", len(cb.Headers), len(merged.Headers)-len(cb.Headers))
 	}
 	setProxyConfig(merged)
 	persistProxyConfig(merged)
@@ -390,6 +414,9 @@ func stepPlatformUseProxies(ic *importCtx) {
 		{"xhxwork", cb.XhxworkUseProxies},
 		{"loomy", cb.LoomyUseProxies},
 	} {
+		if exclusive.IsHidden(kv.key) {
+			continue
+		}
 		if kv.v != nil {
 			gateway.SetPlatformUseProxies(kv.key, kv.v)
 			ic.imported[kv.key+"UseProxies"] = 1
@@ -403,7 +430,7 @@ func stepState(ic *importCtx) {
 		return
 	}
 	includeStats := ic.includeStats
-	if st.Cline != nil {
+	if st.Cline != nil && !exclusive.IsHidden("cline") {
 		cline.PoolMu.Lock()
 		if includeStats {
 			cline.ImportStateBackupLocked(st.Cline)
@@ -413,7 +440,7 @@ func stepState(ic *importCtx) {
 		savePoolUsageLocked()
 		cline.PoolMu.Unlock()
 	}
-	if st.Zen != nil {
+	if st.Zen != nil && !exclusive.IsHidden("zen") {
 		if includeStats {
 			importZenStateBackup(st.Zen)
 		} else {
@@ -437,7 +464,7 @@ func stepState(ic *importCtx) {
 		}
 		_ = importFn(merged)
 	}
-	if len(st.Other) > 0 {
+	if len(st.Other) > 0 && !exclusive.IsHidden("other") {
 		if includeStats {
 			_ = other.ImportStateJSON(st.Other)
 		} else {
@@ -452,7 +479,9 @@ func stepState(ic *importCtx) {
 		}
 	}
 	// freepi 的 credits 余额快照属账号事实（key 级），不勾选统计也随备份迁移。
-	mergeOrReplace(freepi.StateSnapshotJSON(), st.Freepi, freepi.ImportStateJSON, "credits")
+	if !exclusive.IsHidden("freepi") {
+		mergeOrReplace(freepi.StateSnapshotJSON(), st.Freepi, freepi.ImportStateJSON, "credits")
+	}
 	if includeStats && st.ProxyHealth != nil {
 		importProxyHealthBackup(st.ProxyHealth)
 	}
@@ -503,7 +532,11 @@ func stepWorkbuddyBackup(ic *importCtx) {
 		return
 	}
 	wbAuths, wbCfg := backup.ImportWorkbuddyBackup(ic.cb.WorkBuddy, ic.cb.KeepEnabled["wb"], ic.includeStats)
-	if wbAuths >= 0 {
+	if wbAuths < 0 {
+		// 子系统未运行整段跳过（BK-2）：不伪报导入成功，记 skipped 明示缺口。
+		ic.imported["workbuddySkipped"] = 1
+		log.Printf("  config import: workbuddy subsystem not running, workbuddy segment skipped (no credentials written)")
+	} else {
 		ic.imported["workbuddyAuths"] = wbAuths
 	}
 	if wbCfg {

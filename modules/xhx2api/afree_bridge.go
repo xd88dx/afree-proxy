@@ -32,6 +32,7 @@ import (
 
 type (
 	Auth        = auth.Auth
+	AuthData    = auth.Data
 	XHXConfig   = config.Config
 	Panel       = panel.Panel
 	PanelConfig = panel.Config

@@ -6,6 +6,7 @@ import (
 	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/gwconfig"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/reqlog"
 
 	"afree-proxy/internal/cline"
@@ -36,6 +37,11 @@ import (
 // 与 zone 声明（代理域配置，随备份迁移）。zen 全出厂复位为既有口径（连
 // baseURL/压缩设置一并复位）。
 func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
+	// ONLY_ROUTER 副本只读（2026-12-12 审计 P1-7）：全量删除会清空本地凭据/绑定，副本禁止。
+	if kit.OnlyRouter() {
+		WriteAPI(w, http.StatusConflict, apiResponse{Error: "ONLY_ROUTER=true: data delete is disabled on read-only replica"})
+		return
+	}
 	if r.Method != http.MethodPost {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
@@ -51,8 +57,15 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 	platformCounts := clearAllPlatformDataForDelete()
 
 	// 非平台凭据类数据：仍显式调用（它们不属于任何平台的凭据）。
-	sessions := clearZenSessionsForDataDelete()
-	endpoints := clearZenEndpointsForDataDelete()
+	// 独享守卫（2026-12-12 审计 P1-1）：zen 被隐藏时其 sessions/endpoints
+	// 与代理池重置（内含 setZenConfig(defaultZenConfig()) 全量复位）一律
+	// 跳过——此前循环跳过了 zen 的 ClearFn，这三项却无条件执行，等于在
+	// 备用节点上把独享 zen 的凭据/端点学习结果删光，与「完全不碰」矛盾。
+	sessions, endpoints := 0, 0
+	if !exclusive.IsHidden("zen") {
+		sessions = clearZenSessionsForDataDelete()
+		endpoints = clearZenEndpointsForDataDelete()
+	}
 	proxies := clearProxyPoolForDataDelete()
 	combos := clearCombosForDataDelete()
 	streamLearned := clearClineStreamLearnedForDataDelete()
@@ -230,9 +243,17 @@ func clearWorkbuddyAccountsForDataDelete() int {
 func clearProxyPoolForDataDelete() int {
 	n := len(getProxyPool().Proxies)
 	setProxyPool(defaultProxyPoolConfig())
-	setZenConfig(defaultZenConfig())
-	clearAllAccountProxies()
-	clearAllKeyProxies()
+	// zen 隐藏时不复位 zen 配置（P1-1）：setZenConfig(default) 会把独享
+	// zen 的 keys/绑定静默清零。代理池本身是全局域，照常重置。
+	if !exclusive.IsHidden("zen") {
+		setZenConfig(defaultZenConfig())
+		clearAllKeyProxies()
+	}
+	// cline 隐藏时不清空其账号绑定（同口径）：clearAllAccountProxies 只动
+	// cline 账号的 ProxyMain/Backup 字段，隐藏平台数据保留不碰。
+	if !exclusive.IsHidden("cline") {
+		clearAllAccountProxies()
+	}
 	// 出口健康统计（独立 proxy-state.json）随代理池一并清空：列表已换，
 	// 旧出口的成败样本没有保留价值（与编辑池即清零同一决策口径）。
 	resetProxyHealthStats()

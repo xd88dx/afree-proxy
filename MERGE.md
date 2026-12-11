@@ -9,7 +9,7 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OpenCode             | `internal/app/zen*.go`、`admin_zen.go`、面板 `oc*` 字段（OpenCode 区块）、`ZEN_*` 配置、`internal/kit/http.go`（`DecodeResponse` 只被 `zen.go` 调用） |
 | Cline                | Cline 账号池（`internal/app/proxy.go` 的池/轮换/冷却）、`/v1` 通用转发与方言转换                                                                      |
-| TraeWork / WorkBuddy | 各自子系统（`internal/app/trae*`、`internal/workbuddy/**`）                                                                                           |
+| TraeWork / WorkBuddy | 各自子系统（`internal/traework/**`、`internal/workbuddy/**`、`internal/app/trae*.go` 历史桥接已收敛至域包；wb 面板 `internal/workbuddy/panel_tab.html`） |
 
 ## Cline
 

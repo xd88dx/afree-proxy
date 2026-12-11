@@ -152,25 +152,25 @@ func StartProxy(host string, port int) error {
 	if workbuddySub != nil {
 		// WorkBuddy 面板挂在 /admin/workbuddy/：复用管理会话 Cookie（Path=/admin）
 		// 统一鉴权；面板自身 api_key 置空，避免出现第二套密钥门。
-		mux.Handle("/admin/workbuddy/", panel.AdminAuthMiddleware(hiddenPanelGate("workbuddy", (*workbuddySub).AdminHandler())))
-		mux.HandleFunc("/admin/api/workbuddy/proxy", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyProxyList)))
-		mux.HandleFunc("/admin/api/workbuddy/proxy/set", panel.AdminCORS(panel.AdminAuthMiddleware(bindingWriteOnly(handleWorkbuddyProxySet))))
-		mux.HandleFunc("/admin/api/workbuddy/proxy/clear", panel.AdminCORS(panel.AdminAuthMiddleware(bindingWriteOnly(handleWorkbuddyProxyClear))))
-		mux.HandleFunc("/admin/api/workbuddy/enabled", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyPoolSetEnabled)))
-		mux.HandleFunc("/admin/api/workbuddy/account-enabled", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyAccountSetEnabled)))
-		mux.HandleFunc("/admin/api/workbuddy/reorder", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyPoolReorder)))
-		mux.HandleFunc("/admin/api/workbuddy/nickname", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyNickname)))
+		mux.Handle("/admin/workbuddy/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("workbuddy", (*workbuddySub).AdminHandler()))))
+		mux.HandleFunc("/admin/api/workbuddy/proxy", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyProxyList))))
+		mux.HandleFunc("/admin/api/workbuddy/proxy/set", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(bindingWriteOnly(handleWorkbuddyProxySet)))))
+		mux.HandleFunc("/admin/api/workbuddy/proxy/clear", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(bindingWriteOnly(handleWorkbuddyProxyClear)))))
+		mux.HandleFunc("/admin/api/workbuddy/enabled", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyPoolSetEnabled))))
+		mux.HandleFunc("/admin/api/workbuddy/account-enabled", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyAccountSetEnabled))))
+		mux.HandleFunc("/admin/api/workbuddy/reorder", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyPoolReorder))))
+		mux.HandleFunc("/admin/api/workbuddy/nickname", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyNickname))))
 		// 凭据权重优化（2026-11-15）：按快过期积分日均需耗计算占比写入
 		// pool.account_share（见 workbuddy_share.go）。当前占比不设查询端点：
 		// overview 的 accounts[].share 已透出（Status.Share 配置自证透出），
 		// 权重列直接用行数据。
-		mux.HandleFunc("/admin/api/workbuddy/share-optimize", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyShareOptimize)))
-		mux.HandleFunc("/admin/api/workbuddy/account-share", panel.AdminCORS(panel.AdminAuthMiddleware(handleWorkbuddyShareSet)))
+		mux.HandleFunc("/admin/api/workbuddy/share-optimize", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyShareOptimize))))
+		mux.HandleFunc("/admin/api/workbuddy/account-share", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWorkbuddyShareSet))))
 		// 凭据权重优化定时任务（2026-11-15 立项，2026-11-17 配置迁 wkbd-config.json）：
 		// 开关与 cron 住 afree 侧 wkbd 段。此前 handler 存在但路由从未注册——面板
 		// GET 回显 404 被前端静默吞掉（显示为未配置）、POST 保存恒 404，配置从未
 		// 成功落盘过（2026-11-19 用户实测「保存失败 HTTP 404」暴露）。
-		mux.HandleFunc("/admin/api/workbuddy/wkbd/share-optimize", panel.AdminCORS(panel.AdminAuthMiddleware(handleWkbdShareOptimize)))
+		mux.HandleFunc("/admin/api/workbuddy/wkbd/share-optimize", panel.AdminCORS(panel.AdminAuthMiddleware(adminHiddenGuard(handleWkbdShareOptimize))))
 	}
 	// modelsHandler：/v1/models 输出（servedModelEntries + 字段归一化）。
 	mux.HandleFunc("/v1/models", gateway.APIKeyAuth(gateway.HandleModels))

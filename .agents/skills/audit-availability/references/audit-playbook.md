@@ -20,7 +20,7 @@ print(len(targets), sorted(targets))
 
 陷阱：
 - sqlite URI 的 Windows 路径写 `file:D:/...` 形态会 `unable to open`——直接 shutil.copy 后用普通路径连接。
-- `channels.key` 是 newapi 侧对 afree 的 key（不是上游凭据），审计 afree 用 compose 里的 `8008208820`。
+- `channels.key` 是 newapi 侧对 afree 的 key（不是上游凭据），审计 afree 用 compose 里的 `<AFREE_API_KEY>`。
 
 ## 2. 凭据盘点（一行一平台）
 
@@ -37,7 +37,7 @@ print(len(targets), sorted(targets))
 
 ```python
 import json, time, urllib.request, urllib.error
-GW = "http://127.0.0.1:3457"; KEY = "8008208820"
+GW = "http://127.0.0.1:3457"; KEY = "<AFREE_API_KEY>"
 def probe(model):
     body = json.dumps({"model": model, "messages": [{"role":"user","content":"Reply with exactly: OK"}], "max_tokens": 32}).encode()
     req = urllib.request.Request(f"{GW}/v1/chat/completions", data=body, method="POST",
@@ -75,7 +75,7 @@ def probe(model):
 
 ```bash
 TOKEN=$(curl -s -X POST http://127.0.0.1:3457/admin/api/login -H 'Content-Type: application/json' \
-  -d '{"password":"pass1234"}' | python -c "import json,sys; print(json.load(sys.stdin)['data']['token'])")
+  -d '{"password":"<ADMIN_PASSWORD>"}' | python -c "import json,sys; print(json.load(sys.stdin)['data']['token'])")
 curl -s http://127.0.0.1:3457/admin/api/models/blacklist -H "Authorization: Bearer $TOKEN"
 curl -s http://127.0.0.1:3457/admin/api/models -H "Authorization: Bearer $TOKEN"   # cline 目录（feed 原样 ID：cline-free/* 自带、其余裸名；对外 cline: 前缀只在 /v1/models）
 # 手动封禁/解禁/批量封禁：POST /admin/api/models/blacklist/{ban,unblock,batch-ban}

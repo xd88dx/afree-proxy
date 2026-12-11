@@ -57,6 +57,9 @@ const patOpen = "[调用工具"
 // DefaultMaxPerResponse 是单响应转换数的默认上限。
 const DefaultMaxPerResponse = 30
 
+// maxPendingCapture 未闭合文本调用捕获上限（与 DSML/XML 的 256KiB 同型）：超限视为正文回吐退出，防病态流无限扣留。
+const maxPendingCapture = 256 * 1024
+
 // wrapperTagLines 是模型把工具调用包进 XML 包装标记时的整行特征。
 // 空格形态（<tool calls>）为 2026-11-13/14 生产实测形态；其余为同族变体，
 // 与 workbuddy server/narration.go 的标记表对齐。
@@ -141,6 +144,14 @@ func (f *Filter) Feed(delta string) (released string) {
 		raw, name, args, consumed, st := parseTextCall(f.pending)
 		switch st {
 		case tcIncomplete:
+			if len(f.pending) > maxPendingCapture {
+				// 未闭合捕获超限（2026-12-12 审计）：不是工具调用而是病态正文，原文回吐并退出捕获态，与 DSML/XML 同型上限（256KiB）。绝不无限扣留。
+				f.reject("捕获超限（未闭合），已回吐正文", "", string(f.pending))
+				f.writeProse(&sb, f.pending)
+				f.pending = nil
+				f.capture = false
+				return sb.String()
+			}
 			return sb.String() // 数据还没到齐，等下一个增量
 		case tcMalformed:
 			// 不是调用：按普通正文原样下发（内容无损，只是晚了一点）。

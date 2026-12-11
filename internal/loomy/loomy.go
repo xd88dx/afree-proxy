@@ -143,6 +143,24 @@ func XConfigPath() string { return lmStore.Path() }
 // ResetRoutingForDataDelete 清空 routing/bindings（清空数据端点专用）：保留
 // useProxies 等平台行为设置，并同步落盘（避免下一次 SetRouting* 把内存零值
 // 写成 useProxies=nil）。
+// DisableAllRoutingForImport 导入护栏专用（2026-12-12 审计 P1-8）：把 ids
+// 逐个显式落 false 并同步落盘——清表语义下缺项=参与路由（RoutingEnabled
+// 缺项兼容），护栏必须写显式假值而非删记录。引擎停机时经意志文件直写，
+// 不依赖活池枚举；ids 由导入侧按 auth 文件名派生（见 misakano_backup）。
+func DisableAllRoutingForImport(ids []string) {
+	lmStore.Mutate(func(c *lmConfigData) {
+		if c.Routing == nil {
+			c.Routing = map[string]bool{}
+		}
+		for _, id := range ids {
+			if id != "" {
+				c.Routing[id] = false
+			}
+		}
+		c.Bindings = nil
+	})
+}
+
 func ResetRoutingForDataDelete() {
 	lmStore.Mutate(func(c *lmConfigData) {
 		c.Routing = map[string]bool{}

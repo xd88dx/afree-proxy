@@ -29,7 +29,7 @@
 - 平台配置：`/config{,/update}`、`/opencode/config{,/update}`、`/opencode/models{,/refresh}`（`/opencode/stats` 与 `/opencode/sessions` 已删）
 - key 管理（zen）：`/opencode/keys/routing{,/all}`、`/opencode/keys/reorder`、`/opencode/keys/delete`、`/opencode/keys/proxy{,/clear}`、`/zen/keys/test`（zen 的端点有 opencode/zen 双前缀别名——历史遗留，新平台别复制；config/models 也有 /zen/ 别名）
 - key 池平台（other）：19 条路由（admin.go:137-155），含 `/<x>/keys/update`（添加凭据入口）、`/<x>/keys/get`（明文查询）、`/<x>/chat`（真实会话）、`/<x>/models/manual{,/delete}`、`/<x>/models/selected`——skill 此前只列 12 条，漏 6 条
-- FreePI：14 条路由（admin.go:159-172），含 `keys/update`、`sticky/clear`
+- FreePI：16 条路由（admin.go registerAdminRoutes 内 freepi 段，以符号检索为准，行号会漂移），含 `keys/update`、`sticky/clear`
 - misakano 三平台：各 11 条（admin.go:177-209），handler = `misakanoFamily` 表泛型 handler 变量（`handleTraeworkAccounts` 等，B2 表驱动）
 - WorkBuddy：10 条 app 层路由（proxy.go:156-173）+ `/admin/workbuddy/api/*`（vendor 面板 API，`wbCall()` 消费）。app 层路由含 proxy/proxy/set/proxy/clear/enabled/account-enabled/reorder/nickname/share-optimize/account-share/wkbd/share-optimize——**不只是 enabled 一条**，绑定/启停/改名/排序/权重优化全在 app 层
 - 别名：`/combos{,/create,/delete}`
@@ -80,7 +80,7 @@ WB 特例：app 层路由段与 vendor 面板 API 是**两个前缀双轨制**�
 - save 侧：先 POST wkbd 补丁，再 `wbCall('config',…,collectWorkbuddyConfig())` → 保留磁盘未提交键 + 原子落盘 + 热应用 + restartRequired。
 - **misakano 家族单通道**：`data-<x>-path` + `xconfig.Store` 的 Mutate/Use（B3 收敛），无第二通道。
 
-**备份导入导出**：新平台必须同步补 config/export 导出段与导入分支。导入护栏：一切上游身份落盘即禁用。导入版本仅接受 v3。**改段名的铁律**：段名漂移=旧备份静默清空该平台配置。
+**备份导入导出**：新平台必须同步补 config/export 导出段与导入分支。导入护栏：一切上游身份落盘即禁用。导入版本仅接受 v4（`ConfigBackupVersion=4`，平台数据只走 `platforms.<kind>` 段，具名字段 `json:"-"`）。**改段名的铁律**：段名漂移=旧备份静默清空该平台配置。
 
 ## 6. 代理池与出口绑定
 
@@ -196,7 +196,7 @@ misakano 面板族（2026-11-30 起）与 workbuddy 形态 C 的区别在于：*
 **TraeTest 模拟走查发现的 Skill 缺陷**（2026-12-06 修正）：
 - backend.md 原来没有 misakano 家族克隆配方段（本节即修正）
 - frontend.md 没提 MK_PLATFORMS 是前端唯一注册点（修正）
-- backend.md §2 "六平台" 过时（实为 8 平台）
+- §2 计数以现行 8 平台为准（2026-12-12 文档审计订正）
 - backend.md §6 说"在 platform_proxies.go 加分支"——B3 后 misakano 走 xconfig.Store 的 UseProxies，且 platform_proxies.go 本身已改为查表实现（gateway/platform_proxies.go:5-7）
 
 ## 11. zen 形态配方（形态 A：app 层桥接面 + Host 注入）

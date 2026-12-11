@@ -1,9 +1,11 @@
 package other
 
 import (
+	"afree-proxy/internal/platform"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -95,15 +97,30 @@ type Model struct {
 	ToolCall bool   `json:"toolCall,omitempty"`
 }
 
-// ReservedPrefixes 内置平台前缀（与各平台模块的对外前缀保持一致：
-// opcd / wbcn / wbgb / cline / twcn / twgb / stxhx / loomy / freepi；
-// tacn / tagb 是旧 TraeWork 线前缀，2026-11-30 换线后随线保留防抢占）。
-// 旧形态 zen: / cline-free/ 一并保留——存量分类仍识别它们，Other 子平台
-// 前缀同样不得抢占。历史前缀（含 2026-11-30 下线的 tacn:/tagb:）防御性
-// 保留：防止存量 combo target / 黑名单条目里的旧前缀与运营子平台撞名。
-// cn:/global: 是 WorkBuddy 的引擎 realm 前缀（VendorRealmPrefix*），
-// RoutePlatformKeyOf 会按 WB 分类，Other 抢占即归属错乱（2026-12-03 补）。
-var ReservedPrefixes = []string{"opcd:", "zen:", "wbcn:", "wbgb:", "cn:", "global:", "cline:", "cline-free/", "tacn:", "tagb:", "freepi:", "twcn:", "twgb:", "stxhx:", "loomy:"}
+// ReservedPrefixes 内置平台前缀保留表（2026-12-12 审计 P2-11）：由
+// platform.PrefixTable 派生（单一事实源，此前手工双写易漂移），仅追加
+// 历史前缀（zen:/tacn:/tagb: 防抢占，见各注）。顺序无关，仅做集合判定。
+var ReservedPrefixes = reservedPrefixesFromTable()
+
+func reservedPrefixesFromTable() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, po := range platform.PrefixTable {
+		add(po.Prefix)
+	}
+	// 历史前缀：引擎旧形态与已下线 TraeWork 线，防 Other 子平台抢占。
+	add("zen:")
+	add("tacn:")
+	add("tagb:")
+	return out
+}
 
 // DefaultConfig 出厂配置：无子平台、并发/重试默认值在平台 normalize 时补齐。
 func DefaultConfig() *Config {
@@ -158,6 +175,20 @@ func (c *Config) PrefixConflict(p, skipSlug string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ValidateBaseURL 校验子平台上游根：空 = 允许（创建后补配，同步/转发显式报错）；
+// 非空必须是可解析 http(s) URL 且 host 非空（与 exitpool.NormalizeTestTarget 同口径）。
+func ValidateBaseURL(raw string) error {
+	b := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if b == "" {
+		return nil
+	}
+	u, err := url.Parse(b)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("baseURL must be an http(s) URL with a host")
+	}
+	return nil
 }
 
 // normalize 常规化：每平台 key 去重、baseURL 去尾斜杠、并发/重试下限修正、

@@ -83,8 +83,6 @@ func HiddenPlatformOf(model string) string {
 	return plat
 }
 
-// RoutePlatformKeyOf / ModelRoutePlatformKey / BannedPlatformOf 导出面
-// （装配_root 封禁端点与备份消费）。
-func RoutePlatformKeyOfExport(model string) string    { return RoutePlatformKeyOf(model) }
-func ModelRoutePlatformKeyExport(model string) string { return ModelRoutePlatformKey(model) }
-func BannedPlatformOfExport(model string) string      { return BannedPlatformOf(model) }
+// BannedPlatformOfExport 装配根封禁端点消费面（2026-12-12 审计：另两个
+// *_Export 零引用已删；本函数保留为唯一跨包导出）。
+func BannedPlatformOfExport(model string) string { return BannedPlatformOf(model) }

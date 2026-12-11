@@ -42,6 +42,8 @@ import (
 //
 // 导入：同一格式的 JSON，**按段替换** —— 文件中存在的段整体替换当前值，
 // 文件中没有的段保持不动；导入后各缓存/持久化文件同步重建。
+// 例外：Headers 段是合并语义（本地旧头先装、备份头覆盖同名，见
+// stepStrategyHeaders）——源机已删的请求头会在目标机复活，执行时记日志留痕。
 //
 // **隔离护栏（v2 起）**：导入的一切上游身份（Cline 账号、zen/th key、
 // WorkBuddy 账号）默认一律置为禁用——备份里的启用状态属于导出方部署，其绑定
@@ -176,10 +178,10 @@ type ConfigBackup struct {
 	ModelBlacklist map[string]*gwconfig.ModelBlacklistEntry `json:"modelBlacklist,omitempty"`
 	// PlatformBlacklist 平台封禁表（afree-config.json 的 platformBlacklist 段）：
 	// 整平台退出会话路由的管理操作，与模型封禁同性质，随配置迁移。
-	PlatformBlacklist map[string]*gwconfig.PlatformBanEntry `json:"platformBlacklist,omitempty"`
+	PlatformBlacklist map[string]*gwconfig.PlatformBanEntry `json:"platformBlacklist"`
 	// ExclusivePlatforms 独享平台键列表（afree-config.json 的 exclusivePlatforms
 	// 段）：随配置迁移，恢复「备用实例上隐藏」的部署语义。
-	ExclusivePlatforms []string `json:"exclusivePlatforms,omitempty"`
+	ExclusivePlatforms []string `json:"exclusivePlatforms"`
 	// ZenDepAliases zen 死模型别名表（zen-config.json 的 modelAliases 段）：弃用 ID ->
 	// 继任模型映射，与 sessions/endpoints 同性质的学习结果持久化。
 	ZenDepAliases map[string]*zen.ZenDepEntry `json:"zen.DepAliasesExport,omitempty"`
@@ -361,15 +363,17 @@ func ExportModelBlacklist() map[string]*gwconfig.ModelBlacklistEntry {
 func ImportModelBlacklist(in map[string]*gwconfig.ModelBlacklistEntry) {
 	blacklist.EnsureModelBlacklistLoaded()
 	added, updated := 0, 0
-	next := make(map[string]*gwconfig.ModelBlacklistEntry, len(blacklist.ModelBlacklistItems)+len(in))
+	// 合并全程持 ModelBlacklistMu（2026-12-12 审计 BK-3）：此前锁外合并、
+	// 锁内赋值，窗口内并发 BlacklistHit 写进旧 map 并已 Flush 落盘，随后被
+	// 快照 next 整体覆盖（内存+磁盘双丢）。持锁合并后赋值无窗口。
 	blacklist.ModelBlacklistMu.Lock()
+	next := make(map[string]*gwconfig.ModelBlacklistEntry, len(blacklist.ModelBlacklistItems)+len(in))
 	for k, v := range blacklist.ModelBlacklistItems {
 		if k == "" || v == nil {
 			continue
 		}
 		next[k] = v
 	}
-	blacklist.ModelBlacklistMu.Unlock()
 	for k, v := range in {
 		if k == "" || v == nil || v.Platform == "" || v.Model == "" {
 			continue
@@ -386,7 +390,6 @@ func ImportModelBlacklist(in map[string]*gwconfig.ModelBlacklistEntry) {
 			updated++
 		}
 	}
-	blacklist.ModelBlacklistMu.Lock()
 	blacklist.ModelBlacklistItems = next
 	blacklist.ModelBlacklistMu.Unlock()
 	blacklist.FlushModelBlacklist()
@@ -409,8 +412,10 @@ func ImportClineStreamRequired(in map[string]string) { cline.ReplaceStream(in) }
 // 时禁用全部账号（隔离护栏），true 时保留凭据文件内的原始启用状态。
 // includeStats 控制统计层（本机统计 + usage 台账）：true = 随备份还原；
 // false = 保留本机现值（账号事实无论如何都应用，2026-11-03 三层口径）。
-// 返回 (导入账号数, config 是否已应用)；子系统未运行时返回 (-1, false)——
-// 此时凭据文件仍写盘（重启后生效），config/state/usage 因需要运行期句柄而跳过。
+// 返回 (导入账号数, config 是否已应用)；子系统未运行时返回 (-1, false) 且
+// 整段跳过、不写任何凭据文件（2026-12-12 审计 BK-2 纠正原注释：Cfg 为 nil
+// 时 AuthDir 未知，无法落盘——原“凭据仍写盘”从未发生，误导排障）。调用方
+// 须把 (-1,false) 计入 skipped 并向用户明示 wb 段未导入。
 func ImportWorkbuddyBackup(wb *WorkbuddyBackup, keepWbEnabled, includeStats bool) (int, bool) {
 	sub := workbuddy.WorkbuddySub
 	if workbuddy.WorkbuddySub == nil || sub.Cfg == nil {

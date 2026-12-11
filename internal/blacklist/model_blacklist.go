@@ -2,7 +2,6 @@ package blacklist
 
 import (
 	"afree-proxy/internal/gwconfig"
-	"afree-proxy/internal/workbuddy"
 
 	"log"
 	"sort"
@@ -104,6 +103,9 @@ func FlushModelBlacklist() {
 	ModelBlacklistMu.Lock()
 	out := make(map[string]*gwconfig.ModelBlacklistEntry, len(ModelBlacklistItems))
 	for k, e := range ModelBlacklistItems {
+		if e == nil {
+			continue
+		}
 		cp := *e
 		out[k] = &cp
 	}
@@ -111,6 +113,13 @@ func FlushModelBlacklist() {
 
 	gwconfig.MutateGlobalConfig(func(g *gwconfig.GlobalConfigData) { g.ModelBlacklist = out })
 }
+
+// modelBlacklistDirty 合批落盘器（2026-12-12 审计 BL-1）：存量命中每失败
+// 一次即整文件重写 afree-config.json，在 GlobalCfgMu 内做文件 IO 阻塞每
+// 请求读锁。Hits/LastAt 变更走合批（10s），新条目与管理写仍即时 Flush。
+var modelBlacklistDirty = kit.NewDirtyFlusher(10*time.Second, FlushModelBlacklist)
+
+func markModelBlacklistDirty() { modelBlacklistDirty.Mark() }
 
 // BlacklistModel 把「平台 + 对外模型 ID」加入黑名单（自动拉黑路径，reason 传
 // 统一文案 BanReasonAuto，detail 传上游原始报文）。已存在时只累加命中次数与
@@ -149,9 +158,15 @@ func BlacklistHit(platform, model, code, reason, detail string) {
 	}
 	EnsureModelBlacklistLoaded()
 	ModelBlacklistMu.Lock()
-	BlacklistHitLocked(BlacklistKey(platform, model), platform, model, code, reason, detail)
+	k := BlacklistKey(platform, model)
+	isNew := ModelBlacklistItems[k] == nil
+	BlacklistHitLocked(k, platform, model, code, reason, detail)
 	ModelBlacklistMu.Unlock()
-	FlushModelBlacklist()
+	if isNew {
+		FlushModelBlacklist()
+	} else {
+		markModelBlacklistDirty()
+	}
 }
 
 // BlacklistHitLocked 实际写入（调用方须持有 ModelBlacklistMu）。
@@ -281,29 +296,14 @@ func IsModelPermissionDenied(status int, body string) bool {
 // 的模型全部加入黑名单。已在名单里的条目保持原样（不覆盖自动封禁原因）。
 // 返回命中数与新封禁的 ID 列表。
 func PlatformOfModel(model string) string {
-	switch {
-	case strings.HasPrefix(model, workbuddy.WbRealmPrefixCN), strings.HasPrefix(model, workbuddy.WbRealmPrefixGlobal),
-		strings.HasPrefix(model, workbuddy.VendorRealmPrefixCN), strings.HasPrefix(model, workbuddy.VendorRealmPrefixGlobal):
-		return PlatWorkBuddy
-	case strings.HasPrefix(model, "opcd:"), strings.HasPrefix(model, "zen:"):
-		// opcd: 现行前缀（2026-11-28 由 zen: 改名）；zen: 旧形态仅用于存量
-		// 分类。裸名仍不猜。
-		return PlatZen
-	case strings.HasPrefix(model, "cline:"):
-		// cline: 新对外前缀（2026-11-28 由 cline-free/ 改名）。
-		return PlatCline
-	case strings.HasPrefix(model, "cline-free/"):
-		// cline 改名前的旧对外前缀（feed 数据键仍在用）。裸名
-		// （z-ai/glm-5.3-flash 等 live feed 直出的 ID）仍返回空串不猜。
-		return PlatCline
-	case strings.HasPrefix(model, "freepi:"):
-		return PlatFreepi
-	case strings.HasPrefix(model, "twcn:"), strings.HasPrefix(model, "twgb:"):
-		return PlatTraework
-	case strings.HasPrefix(model, "stxhx:"):
-		return PlatXhxwork
-	case strings.HasPrefix(model, "loomy:"):
-		return PlatLoomy
+	// 单一事实源（2026-12-12 审计 PL-1）：内置前缀归属走 platform.PrefixTable
+	// 纯表，新增平台只改 prefixes.go 一处；本函数仅保留两处表外补充：
+	// ① WorkBuddy 引擎 realm 前缀（cn:/global:）与对外 wbcn:/wbgb: 同平台
+	//（PrefixTable 已含现行对外前缀，引擎前缀在此补齐存量分类）；
+	// Other 子平台运营前缀走运行期查表。裸名（无冒号）仍不猜，返回空串。
+	// （引擎 realm 前缀 cn:/global: 已在 PrefixTable 内，无需在此重复。）
+	if k := platform.MatchPrefix(model); k != "" {
+		return k
 	}
 	if i := strings.IndexByte(model, ':'); i > 0 {
 		if p := other.PlatformByPrefix(model[:i]); p != nil {

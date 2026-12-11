@@ -126,6 +126,80 @@ func GetBinding() *BindingConfig {
 	return loadBindingLocked()
 }
 
+// cloneBindingConfig 深拷贝绑定段（指针与 map/slice 全量复制），供写时复制使用：
+// MutateBinding 先克隆再回调，避免 fn 就地改活配置时 GetBinding 读者看到半改态。
+func cloneBindingConfig(c *BindingConfig) *BindingConfig {
+	if c == nil {
+		return &BindingConfig{}
+	}
+	cp := *c
+	if c.ProxyIsolation != nil {
+		v := *c.ProxyIsolation
+		cp.ProxyIsolation = &v
+	}
+	if c.BackupProxyEnabled != nil {
+		v := *c.BackupProxyEnabled
+		cp.BackupProxyEnabled = &v
+	}
+	if c.ProxyAutoFailover != nil {
+		v := *c.ProxyAutoFailover
+		cp.ProxyAutoFailover = &v
+	}
+	if c.ProxyExclusions != nil {
+		m := make(map[string][]string, len(c.ProxyExclusions))
+		for k, v := range c.ProxyExclusions {
+			m[k] = append([]string(nil), v...)
+		}
+		cp.ProxyExclusions = m
+	}
+	if c.ProxyExclusionsAll != nil {
+		cp.ProxyExclusionsAll = append([]string(nil), c.ProxyExclusionsAll...)
+	}
+	if c.ProxyBindCaps != nil {
+		m := make(map[string]int, len(c.ProxyBindCaps))
+		for k, v := range c.ProxyBindCaps {
+			m[k] = v
+		}
+		cp.ProxyBindCaps = m
+	}
+	if c.ProxyExclusionStamps != nil {
+		m := make(map[string]string, len(c.ProxyExclusionStamps))
+		for k, v := range c.ProxyExclusionStamps {
+			m[k] = v
+		}
+		cp.ProxyExclusionStamps = m
+	}
+	if c.ZoneRealms != nil {
+		cp.ZoneRealms = append([]string(nil), c.ZoneRealms...)
+	}
+	return &cp
+}
+
+// MutateBinding 持 bindingMu 在锁内完成 Get→fn→Set（2026-12-12 审计 EP-4）：
+// 差分写路径此前是锁外 Get→改→Set，与面板整体替换交错会丢更新。此原语把
+// 读改写收进同一临界区：fn 在锁内执行，只应做纯内存改写（不得再调 Get/Set）。
+func MutateBinding(fn func(*BindingConfig)) {
+	bindingMu.Lock()
+	work := cloneBindingConfig(loadBindingLocked())
+	fn(work)
+	cp := *work
+	bindingCfg = &cp
+	bindingLoadedPath = ConfigPath()
+	bindingMu.Unlock()
+	MutateFile(func(f *FileData) {
+		f.ProxyIsolation = cp.ProxyIsolation
+		f.BackupProxyEnabled = cp.BackupProxyEnabled
+		f.ProxyExclusions = cp.ProxyExclusions
+		f.ProxyExclusionsAll = cp.ProxyExclusionsAll
+		f.ProxyExclusionsAllMigrated = cp.ProxyExclusionsAllMigrated
+		f.ProxyBindCaps = cp.ProxyBindCaps
+		f.ReorderKeepSec = cp.ReorderKeepSec
+		f.ProxyAutoFailover = cp.ProxyAutoFailover
+		f.ProxyExclusionStamps = cp.ProxyExclusionStamps
+		f.ZoneRealms = cp.ZoneRealms
+	})
+}
+
 // SetBinding 整体替换隔离/绑定段并落盘(只覆盖本段,不动代理池/健康统计)。
 func SetBinding(c *BindingConfig) {
 	bindingMu.Lock()

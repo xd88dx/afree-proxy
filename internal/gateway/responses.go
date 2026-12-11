@@ -14,6 +14,7 @@ import (
 
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/toolrename"
+	"afree-proxy/internal/zen"
 )
 
 // ============================================================================
@@ -670,6 +671,10 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 // ============ /v1/responses 入口 ============
 
 func handleResponses(w http.ResponseWriter, r *http.Request) {
+	// 终局冲刷（2026-12-12 审计 G3）：闭包捕获当前 w，任一分发返回前冲刷
+	// 还原出口扣留字节；此前仅 HandleChat 接线，responses/messages 零接线，
+	// 改名平台流式尾字节在假名中途分片时永久丢失。与 HandleChat 同口径。
+	defer func() { FinishRestoreWriter(w) }()
 	if r.Method != "POST" {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
@@ -733,7 +738,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "zen" {
 		// 工具改名一期：zen 在域包出站 body 处改写，这里只包还原出口。
-		if m := toolrename.Build(toolrename.KindZen, toolNamesOfChat(chat)); m != nil {
+		if m := toolrename.Build(toolrename.KindZen, zen.ZenRenameCandidates(chat)); m != nil {
 			w = toolrename.NewRestoreWriter(w, m)
 		}
 		// 与管理面板的 zen 开关一致：关掉后 /v1/responses 也不得继续往 zen 打

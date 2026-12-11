@@ -89,7 +89,7 @@ docker run -d --name afree-proxy \
 | `API_KEY` / `API_KEY_FILE`               | 空            | `/v1` 唯一有效 key（`Authorization: Bearer` 或 `x-api-key`）                                                                                                                                                                                                                |
 | `ADMIN_PASSWORD` / `ADMIN_PASSWORD_FILE` | 空            | 管理面板密码；设置后所有 `/admin/*` 需登录                                                                                                                                                                                                                                  |
 | `PROXY_ISOLATION`                        | 未设置        | 身份↔出口绑定：`true` 强制开启（面板只读）；`false` 默认改为关（面板可改）；未设置默认开启。只接受 true/false                                                                                                                                                               |
-| `STRICT_MODEL_MATCH`                     | `true`        | 未知模型名 400 而非静默兜底                                                                                                                                                                                                                                                 |
+| `STRICT_MODEL_MATCH`                     | `true`        | 未知模型名显式拒绝而非静默兜底：Cline strict 闸命中回 `400 model … is not available`；目录外裸名/旧前缀由目录精确匹配闸回 `404`（2026-11-28 前缀硬切后无特判）                                                                                                                                                                                                                                                 |
 | `ZEN_ORG_ID`                             | 空            | OAuth 账户组织 ID,写入 `x-opencode-org-id` 头;原始 API key 流量不需要(官方 CLI 也只对 OAuth 账户发该头)。面板可改,env 设置时以 env 为准                                                                                                                                     |
 | `ZEN_PIN_KEY`                            | 空            | 排障:所有 zen 上游请求固定用第 n 个 key(1 起)而非轮转                                                                                                                                                                                                                       |
 | `POOL_STRATEGY`                          | `round_robin` | Cline / OpenCode zen / Other / FreePI 共用的凭据调度策略：`round_robin` / `fill` / `random`。**设置即以 env 为准**——网关设置页「账号轮转策略」下拉（位于「封禁平台」上方）随之置只读并给出提示；未设置时用面板保存值（落 `afree-config.json`）。WorkBuddy、TraeWork、XhxWork、Loomy 用各自引擎的调度策略，不走本变量 |
@@ -104,7 +104,10 @@ docker run -d --name afree-proxy \
 | `APPLY_SYSTEM_PROMPT_OVERRIDE`           | `false`       | `true` 启用工作目录下 `override.md` 作为系统提示词替换（容器内即 `/app/override.md`；默认保留客户端自己的提示词）                                                                                                                                                           |
 | `CLINE_FORCE_STREAM`                     | `false`       | `true` 时 Cline 上游一律走流式：客户端要非流式也由网关把 SSE 聚合回普通 JSON；默认按模型元数据/自学习逐模型判定。其余平台恒为上游流式（客户端要非流式时由网关聚合），不受此开关影响。 |
 | `CLINE_HEADER_TIMEOUT`                   | `60`          | Cline 上游「等响应头」看门狗秒数（0 = 关闭），超时换号重试；不影响头到达之后的流式 body                                                                                                                                                                                     |
-| `ZEN_HEADER_TIMEOUT`                     | `60`          | zen 上游「等响应头」看门狗秒数（0 = 关闭），超时按上游错误处理；同上不影响流式 body                                                                                                                                                                                          |
+| `ZEN_HEADER_TIMEOUT`                     | `60`          | zen 上游「等响应头」看门狗秒数（0 = 关闭），超时按上游错误处理；同上不影响流式 body
+| `ZEN_ALLOW_PRIVATE_BASE`                 | `false`       | 放行 zen 面板自定义 BaseURL 指向私网/回环（本地 mock 上游排障用）；默认拒绝并回错误，开启后仍有日志留痕 |
+| `ZEN_CAPTURE_DIR`                        | 空            | zen 请求抓包落盘目录（排障取证）；空 = 完全不写盘零 IO。目录格式与上限见 `internal/zen/zen_capture.go` |
+| `KILL_PORT_ON_START`                     | `false`       | `true` 时启动前强杀占用监听端口的进程（仅本机开发）；默认关闭，生产勿开（会误杀未知进程） |                                                                                                                                                                                          |
 | `TEXTCALL_MAX_PER_RESPONSE`              | `30`          | 单响应文本工具调用转换上限（DSML/XML 还原器共用），超限按正文放行                                                                                                                                                                                                            |
 | `PROXY_COOLDOWN_STRIKES`                 | `3`           | 同一出口在 60 秒窗口内连续失败多少次才触发冷却；默认 3，非法值（<1）回落默认。启动期读取一次。 |
 | `UNABLE_FORCE`                           | `false`       | 全冷却兜底开关（全平台统一）。`false`（默认）：平台凭据**全部冷却**时一律拒绝（冷却凭据绝不参与路由），拒绝消息统一为 `no <platform> ... routable` 模板；`true`：全平台统一从冷却中的凭据里选**最早到期者**顶班，保持请求流动。禁用/暂停/session 失效/额度耗尽的凭据绝不参与兜底。 |
@@ -131,7 +134,7 @@ Fail-closed 启动：绑定非环回地址时，未设 `API_KEY` **或**未设 `
 
 ### OpenCode zen 会话 ID
 
-zen 会话 ID 在**本地铸造**——上游免费层格式门是无状态检查（`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`），网关为每个 key 首次使用时铸造兼容 ID 并持久化到数据卷（`zen-config.json` 的 `sessions` 段），无内嵌 CLI、无收割机。请求级 ID（`x-opencode-request`）与注入的 gate 工具参数 schema 同样对齐官方 CLI 形态。FreeTier 403 会在**本请求内**换新会话重试一次，仍 403 则该 key 冷却 15 分钟；**会话每次 API 调用新铸**（2026-10-27 对齐 CLI v2.1.4 行为——旧版粘性会话的复用形态会被上游影子封禁到 UTC 午夜），同一调用的重试沿用同一会话。旧的 `ZEN_SESSION_ROTATE_MINUTES` 轮换机制随之作废，env 不再被读取。
+zen 会话 ID 在**本地铸造**——上游免费层格式门是无状态检查（`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`），网关为每个 key 首次使用时铸造兼容 ID 并持久化到数据卷（`zen-state.json` 的 `sessions` 段，2026-11-15 自 zen-config 迁入），无内嵌 CLI、无收割机。请求级 ID（`x-opencode-request`）与注入的 gate 工具参数 schema 同样对齐官方 CLI 形态。FreeTier 403 会在**本请求内**换新会话重试一次，仍 403 则该 key 冷却 15 分钟；**会话每次 API 调用新铸**（2026-10-27 对齐 CLI v2.1.4 行为——旧版粘性会话的复用形态会被上游影子封禁到 UTC 午夜），同一调用的重试沿用同一会话。旧的 `ZEN_SESSION_ROTATE_MINUTES` 轮换机制随之作废，env 不再被读取。
 
 ### OpenCode zen 上游基地址与 429 行为
 
@@ -161,7 +164,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 **Claude Code / Cline** — Anthropic 方言 `POST /v1/messages`，同 Base URL 同 key。
 **OpenAI Responses 方言** — `POST /v1/responses`（工具调用、流式事件、usage 全翻译）。
 
-`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output，缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen/freepi/other/traework/xhxwork/loomy 统一由 `internal/catalog` 调度：启动即刷 + 每 5min 一轮，冷启动/失败重试按平台声明；traework 动态拉取失败先回放未超龄（1h）的上次成功目录、仅冷启动回落静态表，loomy 冷缓存回落兜底表；wb 按需 10min TTL 探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
+`GET /v1/models` 列出全部可服务模型（含 Combos）。对外目录统一为基础 7 字段 id/object/created/status/cost/context/output（HandleModels 出口再补 `context_length`/`max_output_tokens` 一对兼容别名，与基础字段同值，零值不透出），缺失置 null 不给假信息（2026-11-28；`owned_by`/`source` 随归一化一并剥离，下游勿再依赖该字段分桶；平台富元数据只在管理端点输出）。免费目录自动同步（cline/zen/freepi/other/traework/xhxwork/loomy 统一由 `internal/catalog` 调度：启动即刷 + 每 5min 一轮，冷启动/失败重试按平台声明；traework 动态拉取失败先回放未超龄（1h）的上次成功目录、仅冷启动回落静态表，loomy 冷缓存回落兜底表；wb 按需 10min TTL 探测；同步走凭据绑定的出口，无可用出口时跳过本轮绝不直连）；线上列表是权威，内置种子只覆盖冷启动/离线启动，下架/新免费模型自动增删；上游返回模型级永久错误时自动穿透拉黑摘除（cline 404/计费、zen RegionError——2026-11-04 全平台审计补齐 zen 接线；openrouter 的同族接线已随 2026-11-16 平台删除移除）。**对外目录 = 各平台管理页可见的模型**（2026-11-03）：WorkBuddy 的出图模型在 app 层按**费率同源筛选**进出目录（与面板前端 `wbRate`/`wbModelMatchesFilter` 同构：promo 生效取 `promo_credits`，否则取 `credits`；缺失/不可解析一律不透出——缺失 ≠ 免费；≤ 对应域 `pool.model_rate_filter_cn`（过滤 `wbcn:`）/ `pool.model_rate_filter_global`（过滤 `wbgb:`）阈值才放行），目录与请求闸同源。当前出图模型上游目录不给 credits 牌价，全部挡住；将来上游给某个出图模型发了牌价且 ≤ 阈值时会自动进目录，无需改代码。注意 vendor 的 `/v1/images` 网关层未注册（生产实测 404）——目录放行只解决「可见」，专用出图调用入口仍不存在。
 
 ### Combos（别名模型）
 
@@ -297,7 +300,7 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，
 │   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额快照、上游 slow_tier 降级惩罚视同冷却
 │   ├── exitpool/            代理域：出口池/隔离绑定/健康/探测（proxy-config/proxy-state）
 │   ├── blacklist/           模型黑名单 + 平台封禁（存储与判定）
-│   ├── panel/               管理面板：认证、html.go 共享骨架（约 8600 行，I18N 词典已迁 i18n.go）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
+│   ├── panel/               管理面板：认证、html.go 共享骨架（约 8800 行，I18N 词典已迁 i18n.go）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
 │   ├── backup/              配置备份导出/导入
 │   ├── reqlog/              请求日志与 per-route 统计
 │   ├── gwconfig/            afree 全局配置、env 解析、config-manifest

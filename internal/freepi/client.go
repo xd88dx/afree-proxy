@@ -91,8 +91,12 @@ func BuildBody(params map[string]any, modelID string, stream bool) map[string]an
 }
 
 // clientProvider 按代理 URL 取 HTTP client 的工厂（由主包注入：Chrome
-// 指纹栈 + 出口冷却/健康统计钩子，other 同款口径）。
-var clientProvider func(proxyURL string) *http.Client
+// 指纹栈 + 出口冷却/健康统计钩子，other 同款口径）。走本包统一的 RWMutex
+// 快照模式（2026-12-12 审计 FP-4：此前裸读写，装配后注入/测试直写即 race）。
+var (
+	clientProviderMu sync.RWMutex
+	clientProvider   func(proxyURL string) *http.Client
+)
 
 // attemptObserver 请求日志观测钩子（主包注入）：仅观测，不参与路由。
 var (
@@ -108,7 +112,18 @@ var (
 )
 
 // SetClientProvider 注入 HTTP client 工厂（主包装配期调用）。
-func SetClientProvider(f func(proxyURL string) *http.Client) { clientProvider = f }
+func SetClientProvider(f func(proxyURL string) *http.Client) {
+	clientProviderMu.Lock()
+	clientProvider = f
+	clientProviderMu.Unlock()
+}
+
+// getClientProvider 快照读工厂（测试另走 SetClientProvider 注入，不直写变量）。
+func getClientProvider() func(proxyURL string) *http.Client {
+	clientProviderMu.RLock()
+	defer clientProviderMu.RUnlock()
+	return clientProvider
+}
 
 // SetAttemptObserver 注入「命中 key + 出口」观测钩子（主包装配期调用）。
 // Chat 每次选定 key 并解析出出口后回调一次，供网关填请求日志的
@@ -147,8 +162,8 @@ func observeProxy(proxyURL string, ok bool, err error, hsMs int64) {
 }
 
 func httpClientFor(proxyURL string) *http.Client {
-	if clientProvider != nil {
-		return clientProvider(proxyURL)
+	if p := getClientProvider(); p != nil {
+		return p(proxyURL)
 	}
 	return http.DefaultClient
 }
@@ -598,8 +613,8 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			if rotateOnCompact && !rotateRefusedMatches(e.RotateRefused, anchorIn, msgCount) && compactedSince(e, anchorIn, msgCount) {
 				if next := PickKeyExcluding(strategy, boundRoutable, e.Key); next != "" {
 					rotateOld = e
+					// beginMigration 同临界区记链+解绑（FP-1）：调用方不再单独解绑。
 					beginMigration(thread, e, anchorIn, msgCount)
-					stickyUnbind(thread)
 					rotating = true
 					rotateFrom = e.Key
 					stuckKey = ""
@@ -678,8 +693,10 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		if key == "" {
 			if rotating {
 				// 换号中无号可抽：恢复旧绑定（基线一并回退），下轮再试。
+				// 置已恢复标志，defer 兜底不再重复写一遍（FP-2 双重恢复）。
 				stickyPut(thread, rotateOld)
 				clearMigration(thread)
+				rotateCommitted = true
 				log.Printf("  freepi compact rotate aborted: thread=%q restored key#%d (no alternative routable)",
 					thread, KeyIndex(rotateFrom))
 			}
@@ -701,7 +718,16 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 					return nil, rateLimited, fmt.Errorf("%s", kit.BoundProbeBlockedMsg(ModelPrefix, key,
 						fmt.Sprintf("key#%d bound proxies unavailable (cooling or removed); probe aborted by proxy isolation", KeyIndex(key))))
 				}
+				// 出口全不可用时计入 retries 预算（FP-3）：未绑定 key 的
+				// boundRoutable 恒 true，选号会反复递回同一批 key；无预算
+				// 的 continue 在 UNABLE_FORCE 下忙循环且不看 ctx。
 				Cooldown(key, 2*time.Minute)
+				if attempt >= retries {
+					return nil, rateLimited, fmt.Errorf("no usable egress for freepi key#%d (bound exits down or pool exits all cooling)", KeyIndex(key))
+				}
+				if ctx.Err() != nil {
+					return nil, rateLimited, fmt.Errorf("client aborted: %w", ctx.Err())
+				}
 				continue
 			}
 			proxyURL = url

@@ -52,7 +52,7 @@ const (
 	KindLoomy    = "loomy"
 )
 
-// renamePrefix 当前生效前缀（2026-12-11 审计）：Build/FakeMap 共享一份解析。
+// renamePrefix 当前生效前缀（2026-12-11 审计）：Build 共享一份解析。
 func renamePrefix() string {
 	if p := gwconfig.GetToolRename().Prefix; p != "" {
 		return p
@@ -94,17 +94,6 @@ func Build(platform string, toolNames []string) *Mapping {
 		return nil
 	}
 	return m
-}
-
-// FakeMap 返回 names 在 platform 下真正发出的假名→真名映射（与 Build 同
-// 范围）：文本/XML 转换层只认本次请求真正发出的假名，不再无条件造假名
-// （2026-12-11 审计 G1：此前文本层会认领从未发出的假名）。
-func FakeMap(platform string, names []string) map[string]string {
-	m := Build(platform, names)
-	if m == nil {
-		return nil
-	}
-	return m.FakeToReal
 }
 
 // FakeOf 确定性假名：prefix + "_" + SHA256(原名) 前 12 位 hex。确定性保证

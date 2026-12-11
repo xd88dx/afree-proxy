@@ -295,7 +295,7 @@ func (s *BindingStore) EgressRT(id string) (http.RoundTripper, bool) {
 		if kit.DisableDirect() {
 			return nil, false
 		}
-		return bindingDirectRT{}, true
+		return s.egressRTWrap(bindingDirectRT{}), true
 	}
 	tr := ClientForProfile(url, ProfileChrome).Transport
 	s.mu.Lock()
@@ -304,21 +304,22 @@ func (s *BindingStore) EgressRT(id string) (http.RoundTripper, bool) {
 	if record == nil {
 		return s.egressRTWrap(tr), true
 	}
-	return s.egressRTWrap(bindingObservedRT{store: s, url: url, tr: tr}), true
+	return s.egressRTWrap(bindingObservedRT{store: s, url: url, tr: tr, record: record}), true
 }
 
 // bindingObservedRT 绑定出口的成败观测（与平台级 egressRoundTripper 同口径：
 // 写出口健康表）。直连 RT 不观测（与平台级直连口径一致）。
 type bindingObservedRT struct {
-	store *BindingStore
-	url   string
-	tr    http.RoundTripper
+	store  *BindingStore
+	url    string
+	tr     http.RoundTripper
+	record func(kind, url string, ok bool, err error, hsMs int64)
 }
 
 func (o bindingObservedRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	start := time.Now()
 	resp, err := o.tr.RoundTrip(req)
-	if record := o.store.recordFn; record != nil && o.url != "" {
+	if record := o.record; record != nil && o.url != "" {
 		record(o.store.kind, o.url, err == nil, err, time.Since(start).Milliseconds())
 	}
 	// 绑定路径响应解压（2026-12-06 审计 M3）：vendor 显式声明 Accept-Encoding

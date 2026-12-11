@@ -24,7 +24,7 @@ description: 同步 afree-proxy 各平台上游线的完整流程与陷阱清单
 
 判别口诀：提到 cline/Nimbus/win → cline-proxy 主线；提到 WorkBuddy 面板/wb → workbuddy2api-panel 主线；提到 opencode/zen → cline-proxy 主线 + opencode2api 副线两条；提到 traework 引擎/vendor/TraeWork 网关 → misakano7545/traework2api-panel 主线；提到 xhxwork → misakano7545/xiaohuanxiong2api-panel 主线；提到 loomy → misakano7545/loomy2api-panel 主线；提到 freepi/freepi.ai/FreePI → pingmike2/freepi-magpie-plugin 移植参考线；提到 magpie/某平台的现成实现 → 参考线。
 
-**多条线都要更新时**：先做 fork 主线（改动大冲突多），再做两条 vendor 主线，最后做 Trae helper 比对、freepi 移植线与 opencode2api/magpie 副线评估。副线与移植参考线绝不 merge、不 vendor，只做「看近期更新、评估吸纳有价值逻辑」：读提交/源码，零吸纳写结论并记基线（MERGE.md 对应平台节），有价值的单点移植到本仓架构。
+**多条线都要更新时**：先做 fork 主线（改动大冲突多），再做四条 vendor 主线（workbuddy + misakano 三平台），最后做 freepi 移植线与 opencode2api/magpie 副线评估（旧 Trae helper 比对线随 2026-11-30 换线退役，见 §2.5）。副线与移植参考线绝不 merge、不 vendor，只做「看近期更新、评估吸纳有价值逻辑」：读提交/源码，零吸纳写结论并记基线（MERGE.md 对应平台节），有价值的单点移植到本仓架构。
 
 ## 2.5 副线与参考线（opencode2api / Trae2api-cn / yetone/magpie）
 
@@ -122,7 +122,7 @@ Go 侧旧引擎（原 `internal/trae/`，Trae2api-cn 的 Go 重写）已于 2026
 
 ```bash
 # 本机 Go 直跑（首选；go1.27.2 已在 PATH）
-GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...' && go build $GOALL && go vet $GOALL && go test $GOALL -count=1 && go test -race ./internal/app/  # 2026-11-27 对齐 PROJECT.md §4：./... 不穿透 modules/ 两子 module，漏列即假绿
+GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...' && go build $GOALL && go vet $GOALL && go test $GOALL -count=1 && go test -race $GOALL  # 2026-11-27 对齐 PROJECT.md §4：./... 不穿透 modules/ 四子 module，漏列即假绿
 # race 本机直跑（2026-10-30 起）：gcc 已在全局 PATH（C:\AppSelf\Mingw\bin），CGO_ENABLED=1 即可，不再跳过
 # 同步引入/触及并发代码（goroutine/共享 struct）时 race 必跑——上游「不 join 的 goroutine 直写共享 struct」普通模式测不出（webagent.go 教训）
 

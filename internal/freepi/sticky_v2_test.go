@@ -198,9 +198,11 @@ func TestPickKeyAvoidsBusyKeys(t *testing.T) {
 // 返回 200 + 拒绝正文，客户端会把拒绝句当正常回答、会话中途断掉。这里必须
 // 保持绑定并返回可重试 429，一次上游都不打。
 func TestChatStickyCoolingPinnedNoRotation(t *testing.T) {
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
+	savedProvider := getClientProvider()
+	t.Cleanup(func() { SetClientProvider(savedProvider) })
 	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		cfg, usage, UsagePath = savedCfg, savedUsage, savedPath
 		resetStickyRuntime()
 	})
 	UsagePath = ""
@@ -210,7 +212,7 @@ func TestChatStickyCoolingPinnedNoRotation(t *testing.T) {
 	cfg = &Config{Keys: []string{"k1", "k2"}, MaxConcurrency: 8, WeightOptimize: &off}
 
 	var keys []string
-	clientProvider = func(string) *http.Client {
+	SetClientProvider(func(string) *http.Client {
 		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
 			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 				return stickyResp(200, "{}"), nil
@@ -218,7 +220,7 @@ func TestChatStickyCoolingPinnedNoRotation(t *testing.T) {
 			keys = append(keys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			return stickyResp(200, `{"choices":[]}`), nil
 		})}
-	}
+	})
 	first := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
 	cont := map[string]any{"messages": []any{
 		map[string]any{"role": "user", "content": "task"},
@@ -406,9 +408,11 @@ func TestTaskMarkerEpoch(t *testing.T) {
 // rotFixture 构造压缩测试的配置与上游：记录每次上游调用的 key 与请求体。
 func rotFixture(t *testing.T, keys []string, rotate bool, status int, body string) (*[]string, *[]string) {
 	t.Helper()
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
+	savedProvider := getClientProvider()
+	t.Cleanup(func() { SetClientProvider(savedProvider) })
 	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		cfg, usage, UsagePath = savedCfg, savedUsage, savedPath
 		resetStickyRuntime()
 	})
 	UsagePath = ""
@@ -417,7 +421,7 @@ func rotFixture(t *testing.T, keys []string, rotate bool, status int, body strin
 	off := false
 	cfg = &Config{Keys: keys, MaxConcurrency: 8, WeightOptimize: &off, RotateOnCompact: &rotate}
 	var seenKeys, seenBodies []string
-	clientProvider = func(string) *http.Client {
+	SetClientProvider(func(string) *http.Client {
 		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
 			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 				return stickyResp(200, "{}"), nil
@@ -427,7 +431,7 @@ func rotFixture(t *testing.T, keys []string, rotate bool, status int, body strin
 			seenBodies = append(seenBodies, string(raw))
 			return stickyResp(status, body), nil
 		})}
-	}
+	})
 	return &seenKeys, &seenBodies
 }
 

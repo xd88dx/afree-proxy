@@ -506,7 +506,8 @@ func callAPIWithAccount(ctx context.Context, params map[string]any, stream bool,
 	}
 
 	if resp.StatusCode != 200 {
-		bodyBytes, _ := io.ReadAll(resp.Body)
+		// 错误体有界读（2026-12-12 审计 P1）：诊断只需截断前缀，整读无界会让异常上游吃穿内存。
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
 		resp.Body.Close()
 		// Mark account on cooldown on rate limits
 		if resp.StatusCode == 429 {

@@ -2,9 +2,11 @@ package xconfig
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"afree-proxy/internal/kit"
 )
@@ -71,12 +73,15 @@ func (s *Store[T]) Mutate(fn func(*T)) {
 func (s *Store[T]) Path() string { return s.pathFn() }
 
 // loadLocked latch 载入：旧子目录迁移（可选 preMigrate 钩子）后读文件。
-// 文件不存在/解析失败 = 全零结构（与原实现同口径，不报错）。
+// 文件不存在 = 全零结构（首次启动正常态）。解析失败（截断/损坏）：改名
+// .corrupt-<stamp> 留档（与 other/zen 配置同口径），打大声日志并保持
+// loaded=false——下一次 Use/Mutate 重试读文件，禁止以零值 latch 后被
+// 下一次保存静默覆盖原文件（2026-12-12 审计 P1-3：零值 routing 空表会
+// 让全部账号缺项=参与路由，且 Mutate 落盘覆盖损坏原文，数据双丢）。
 func (s *Store[T]) loadLocked() {
 	if s.loaded {
 		return
 	}
-	s.loaded = true
 	path := s.pathFn()
 	if s.legacyFn != nil {
 		if s.preMig != nil {
@@ -86,14 +91,38 @@ func (s *Store[T]) loadLocked() {
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		if os.IsNotExist(err) {
+			s.loaded = true
+		}
 		return
 	}
-	_ = json.Unmarshal(raw, &s.cfg)
+	if err := json.Unmarshal(raw, &s.cfg); err != nil {
+		stamp := time.Now().Format("20060102-150405")
+		if renErr := os.Rename(path, path+".corrupt-"+stamp); renErr == nil {
+			log.Printf("xconfig corrupt JSON; moved to %s.corrupt-%s (parse: %v)", path, stamp, err)
+		} else {
+			log.Printf("xconfig corrupt JSON at %s; rename to .corrupt failed: %v (parse: %v)", path, renErr, err)
+		}
+		var zero T
+		s.cfg = zero
+		return // 不 latch：下次读重试（文件已被改名，下次走不存在分支落零值）
+	}
+	s.loaded = true
 }
 
 // saveLocked 落盘（调用方持锁）：与原 save*ConfigLocked 逐字节同格式。
+// 失败必须大声留痕（P1-3）：静默吞错会让内存态与落盘态无声分叉。
 func (s *Store[T]) saveLocked() {
-	raw, _ := json.MarshalIndent(&s.cfg, "", "  ")
-	_ = os.MkdirAll(filepath.Dir(s.pathFn()), 0o700)
-	_ = os.WriteFile(s.pathFn(), raw, 0o600)
+	raw, err := json.MarshalIndent(&s.cfg, "", "  ")
+	if err != nil {
+		log.Printf("xconfig marshal failed (%s): %v", s.pathFn(), err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(s.pathFn()), 0o700); err != nil {
+		log.Printf("xconfig mkdir failed (%s): %v", s.pathFn(), err)
+		return
+	}
+	if err := os.WriteFile(s.pathFn(), raw, 0o600); err != nil {
+		log.Printf("xconfig save failed (%s): %v", s.pathFn(), err)
+	}
 }

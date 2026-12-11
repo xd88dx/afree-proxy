@@ -397,24 +397,6 @@ func dsmlMessageToolCalls(calls []dsmlCall) []any {
 	return out
 }
 
-// dsmlToolCalls 把还原出的调用转成流式 delta.tool_calls。index 用 float64：
-// 上游帧经 json.Unmarshal 进来数值一律 float64，下游按 float64 读。
-func dsmlToolCalls(calls []dsmlCall, base int) []any {
-	out := make([]any, 0, len(calls))
-	for i, call := range calls {
-		out = append(out, map[string]any{
-			"index": float64(base + i),
-			"id":    dsmlCallID(base + i),
-			"type":  "function",
-			"function": map[string]any{
-				"name":      call.Name,
-				"arguments": call.Arguments,
-			},
-		})
-	}
-	return out
-}
-
 // dsmlCallID 生成形态接近 OpenAI 的 tool_call id，序号保证同一响应内互不相同。
 func dsmlCallID(idx int) string {
 	return fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), idx)
@@ -629,6 +611,8 @@ func toolSchemas(v any) map[string]toolSchema {
 }
 
 // toolRequiredFields 从 OpenAI 形态 tools 提取各工具的 required 字段名。
+// 2026-12-12 审计复核：当前仅测试引用（守卫以 schema 原表判据），保留供
+// 守卫判据演进时直接接回，避免从零再写提取器；删测试须同步删本注。
 func toolRequiredFields(v any) map[string][]string {
 	schemas := toolSchemas(v)
 	out := make(map[string][]string, len(schemas))

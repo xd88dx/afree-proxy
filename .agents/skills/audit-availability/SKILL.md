@@ -12,8 +12,8 @@ description: 评估 afree-proxy 服务真实可用性的完整配方——从本
 | 信息 | 位置 | 取用方式 |
 |---|---|---|
 | newapi 渠道映射 | `D:/DockerApp/newapi/data/one-api.db`（newapi 容器挂载） | **先复制到临时目录再读**（运行中容器的库不能直接 open）；`channels` 表：`id/type/name/base_url/status/test_model/models/model_mapping/key` |
-| afree 凭据盘点 | `D:/DockerApp/tokenapp/afree/*.json` + `workbuddy/auths/` + `workbuddy/state.json` + `traework/auths/` + `xhxwork/auths/` + `loomy/auths/`（misakano 三平台引擎凭据） | 直接读；cline/zen/trae 是 accounts，other 是 platforms[]（含 keys+keyBindings+keyNicknames），freepi 在 freepi-config.json 的 keys（freepi-state.json 是记账/冷却/credits），wb 看 state.json 的 disabled（amd/tkhb 已于 2026-11-15、oprt 已于 2026-11-16 删除） |
-| afree 网关 | `http://127.0.0.1:3457` | `/health`、`/v1/models`、`/v1/chat/completions`；API key `8008208820`（compose）；面板 `POST /admin/api/login {password:pass1234}`，**token 在响应 `data.token` 层** |
+| afree 凭据盘点 | `D:/DockerApp/tokenapp/afree/*.json` + `workbuddy/auths/` + `workbuddy/state.json` + `traework/auths/` + `xhxwork/auths/` + `loomy/auths/`（misakano 三平台引擎凭据） | 直接读；cline/zen/traework(acct)/xhxwork/loomy 是 accounts（trae 为已下线旧线，盘点以 traework 为现行），other 是 platforms[]（含 keys+keyBindings+keyNicknames），freepi 在 freepi-config.json 的 keys（freepi-state.json 是记账/冷却/credits），wb 看 state.json 的 disabled（amd/tkhb 已于 2026-11-15、oprt 已于 2026-11-16 删除） |
+| afree 网关 | `http://127.0.0.1:3457` | `/health`、`/v1/models`、`/v1/chat/completions`；API key `<AFREE_API_KEY>`（compose）；面板 `POST /admin/api/login {password:<ADMIN_PASSWORD>}`，**token 在响应 `data.token` 层** |
 | 容器日志 | `docker logs afree` | 失败根因的第一现场（EOF/冷却/blacklist/gate reject） |
 | 上游代码 | 本地 git 对象（merge 历史里有上游哈希） | `git show <上游哈希>:<文件>` 对比 |
 
@@ -50,7 +50,7 @@ newapi 的渠道全部指向 afree 网关（`host.docker.internal:3457`），用
 
 ```python
 POST http://127.0.0.1:3457/v1/chat/completions
-Authorization: Bearer 8008208820
+Authorization: Bearer <AFREE_API_KEY>
 {"model":"<目标>","messages":[{"role":"user","content":"Reply with exactly: OK"}],"max_tokens":32}
 # 超时 150s（有的平台慢）；结果落 JSON；控制台逐行 PASS/FAIL
 ```
@@ -106,9 +106,9 @@ git show <上游哈希>:internal/app/models.go | grep -n "muse\|seed\|prune"
 ## 4. 修复与验证
 
 发现项目缺陷就修（用户默认授权），修完：
-1. `go build ./... && go vet ./... && gofmt -w <改动文件>`；
+1. `GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...' && go build $GOALL && go vet $GOALL && gofmt -w <改动文件>`（`./...` 不穿透四 vendor module，漏列 skill 旧口径已订正）；
 2. 补回归测试（模板见 `model_blacklist_test.go` 的 `TestClineModelNotFoundAutoBan`/`TestServedModelGate`/`TestClineAutoBanPaidUsage`——httptest 假 handler 穿中间件断言拉黑）；
-3. 全量 `go test ./... -count=1`（对照既有失败基线）+ `-race ./internal/app/`；
+3. 全量 `go test $GOALL -count=1`（对照既有失败基线）+ `go test -race ./internal/app/`；
 4. 按 PROJECT.md §6 构建测试镜像部署本机容器，**端到端复测**：触发请求 → 日志确认 → `/v1/models` 摘除 → 正常模型无误伤；
 5. 面板改动浏览器实测（zh 模式截图）。
 

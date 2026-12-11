@@ -19,7 +19,7 @@
 | loomy          | `modules/loomy2api/`（vendor 独立 module，**misakano7545/loomy2api-panel**，零依赖）+ 根门面；域 `internal/loomy/`，桥接同上；面板 `internal/loomy/panel_*.html` | `loomy*`；对外前缀 `loomy:`（模型名原样透传上游，含 imodel/ provider 前缀） |
 | WorkBuddy      | `modules/workbuddy2api/`（vendor 独立 module）+ 其根门面 `afree_bridge.go`；域 `internal/workbuddy/`，桥接 `internal/app/wb_bridge.go`、面板 `internal/app/wb_handlers.go` | `wb*`               |
 | FreePI         | `internal/freepi/`（key 池四件套，单平台形态）；桥接 `internal/app/freepi.go`、网关 `internal/gateway/freepi_serve.go` | `freepi*`           |
-| Other          | `internal/other/`（用户自定义子平台，8 件套：config/kinds/models/state/tokens/pool/handlers/panel）；桥接 `internal/app/other.go`、网关前缀由 `ReservedPrefixes` 排除内置前缀后按配置放行 | 用户自定义前缀（`other:<slug>` 管理键） |
+| Other          | `internal/other/`（用户自定义子平台，config/models/pool/usage/client（+ panel_embed 与 panel_nav/tab.html 片段））；桥接 `internal/app/other.go`、网关前缀由 `ReservedPrefixes` 排除内置前缀后按配置放行 | 用户自定义前缀（`other:<slug>` 管理键） |
 
 **vendor 独立 module 化（2026-11-17，2026-11-30 扩至四条线）**：四棵树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，traework=`traework2api`，xhx=`github.com/misakano7545/xiaohuanxiong2api-panel`，loomy=`github.com/misakano7545/loomy2api-panel`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-09 核对为 27 个（B3 新增 internal/xconfig、独享/额度同步新增 exclusive/quotasync），随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
 
@@ -39,7 +39,7 @@
 - **freepi（2026-11-21 立线）**：`pingmike2/freepi-magpie-plugin`（主线，freepi.ai 的 magpie/OpenCode provider 插件，单文件 index.mjs）——**Go 移植参考线**（非 vendor 非 merge）：`internal/freepi/` 按移植时点对齐插件协议逻辑，后续看上游增量、按本仓形态单点吸纳（CLIENT_VERSION 随参考插件推进——freepi.ai 服务端有最低版本闸）。台账在 `MERGE.md` FreePI 节。
 - **magpie（2026-11-06 用户立项，全平台纯参考）**：`yetone/magpie`（订阅聚合网关，覆盖约 70 agent/全主流平台）——**纯参考不合并**，按需单点吸纳 + `MERGE.md` magpie 节记基线增量回溯；也是上游行为取证的旁证源（其 gateway 测试文件质量高，zen 免费层关停即靠它定案）。详见技能 §2.5。
 
-仓库根 `MERGE.md` 按 **Cline / TraeWork / WorkBuddy / OpenCode / FreePI** 五条线（平台⇔主线一一对应）记录同步历史，另有 **副线评估与 magpie** 一节（副线吸收/零吸纳结论与 magpie 基线），格式 `### YYYY-MM-DD — <基线短哈希> → <目标短哈希>`，写明上游仓库与合并方式、基线与目标、吸收项（带原因）、丢弃项（带原因）、本地定制保留清单、验证结果。历史只追加不删改；未涉及的线写“本次未涉及上游同步”。详细流程在 `.agents/skills/sync-upstream/`，按需加载。
+仓库根 `MERGE.md` 八线（Cline / TraeWork / WorkBuddy / OpenCode / FreePI / XhxWork / Loomy / magpie 参考）分节记录同步历史，另有 **副线评估** 一节（副线吸收/零吸纳结论）（副线吸收/零吸纳结论与 magpie 基线），格式 `### YYYY-MM-DD — <基线短哈希> → <目标短哈希>`，写明上游仓库与合并方式、基线与目标、吸收项（带原因）、丢弃项（带原因）、本地定制保留清单、验证结果。历史只追加不删改；未涉及的线写“本次未涉及上游同步”。详细流程在 `.agents/skills/sync-upstream/`，按需加载。
 
 ## 4. 构建与验证
 
@@ -413,7 +413,7 @@ grep -o 'placeholder="[^"]\+"' internal/panel/html.go | sed 's/^placeholder="//;
 
 ## 9. 面板凭据表格对齐约定（2026-10-29 用户定）
 
-6 个平台的账号/key 表（tbody id：`accountTableBody` / `traeAccountsBody` / `ocKeysBody` / `wbAccountsBody` / `otherKeysBody` / `freepiKeysBody`）：**所有列的表头与内容居中，唯独账号/Key 列（各表第 2 列）表头居中、内容左对齐**。实现集中在 `internal/panel/html.go` 的 CSS 追加段（`table:has(#xxxBody) th` + `#xxxBody td` + `td:nth-child(2)` 左对齐覆盖）；flex 容器（状态列的竖排栈、签到竖徽章）`text-align` 管不到，用 `justify-content:center` 单独处理。新增平台表格时把 tbody id 加进该规则，不要逐 td 写内联样式。
+8 个平台的账号/key 表（tbody id：`accountTableBody`（cline）/ `ocKeysBody`（zen）/ `wbAccountsBody`（workbuddy）/ `traeworkAccountsBody` / `xhxworkAccountsBody` / `loomyAccountsBody`（misakano 三平台）/ `otherKeysBody` / `freepiKeysBody`，以 `PLATFORM_SPECS`/`MK_PLATFORMS` 表驱动为准）：**所有列的表头与内容居中，唯独账号/Key 列（各表第 2 列）表头居中、内容左对齐**。实现集中在 `internal/panel/html.go` 的 CSS 追加段（`table:has(#xxxBody) th` + `#xxxBody td` + `td:nth-child(2)` 左对齐覆盖）；flex 容器（状态列的竖排栈、签到竖徽章）`text-align` 管不到，用 `justify-content:center` 单独处理。新增平台表格时把 tbody id 加进该规则，不要逐 td 写内联样式。
 
 ## 10. 审计遗留台账(2026-12-02 用户定:先记录,处理方案见各条)
 

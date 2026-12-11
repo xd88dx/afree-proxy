@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/platform"
@@ -124,6 +125,13 @@ func SegmentForTest(kind string) any {
 func EncodePlatforms(cb *ConfigBackup) (map[string]json.RawMessage, error) {
 	var out map[string]json.RawMessage
 	for _, c := range platformCodecs {
+		// 独享守卫（2026-12-12 审计 P1-2）：备用节点上隐藏平台整段不导出，
+		// 备份文件不得携带其明文凭据——与导入侧跳过对称。此处是唯一收口点：
+		// 隐藏判定实时查 exclusive，handler 具名字段的过滤由导出装配层同口径补齐
+		//（见 stripHiddenPlatformsForExport），本函数只决定 platforms 段是否落键。
+		if exclusive.IsHidden(c.kind) {
+			continue
+		}
 		seg := c.encode(cb)
 		if seg == nil {
 			continue

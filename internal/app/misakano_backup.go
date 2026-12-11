@@ -23,22 +23,33 @@ import (
 	"strings"
 
 	"afree-proxy/internal/backup"
+	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/xhxwork"
 )
 
-// resetMisakanoRoutingForImport 清空指定平台的 routing/bindings（保留
-// useProxies/maxOnly）：KeepEnabled=false 时的“默认禁用”护栏。引擎在导入
-// 前已 Stop，此处只落盘意志文件，随后统一 Start。
-func resetMisakanoRoutingForImport(kind string) {
+// resetMisakanoRoutingForImport 按导入 auth 文件名逐个显式落 false 并清
+// bindings（保留 useProxies/maxOnly）：KeepEnabled=false 时的默认禁用护栏
+// （2026-12-12 审计 P1-8）。此前复用 ResetRoutingForDataDelete 的清表语义——
+// 缺项=参与路由，导入账号重启后会直接进选号，护栏形同虚设。引擎在导入前
+// 已 Stop，此处只落盘意志文件，随后统一 Start。
+func resetMisakanoRoutingForImport(kind string, accounts map[string]json.RawMessage) {
+	ids := make([]string, 0, len(accounts))
+	for name := range accounts {
+		base := filepath.Base(name)
+		if base != name || !strings.HasSuffix(base, ".json") {
+			continue
+		}
+		ids = append(ids, strings.TrimSuffix(base, ".json"))
+	}
 	switch kind {
 	case "traework":
-		traework.ResetRoutingForDataDelete()
+		traework.DisableAllRoutingForImport(ids)
 	case "xhxwork":
-		xhxwork.ResetRoutingForDataDelete()
+		xhxwork.DisableAllRoutingForImport(ids)
 	case "loomy":
-		loomy.ResetRoutingForDataDelete()
+		loomy.DisableAllRoutingForImport(ids)
 	}
 }
 
@@ -155,20 +166,50 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 		plats[1].state = cb.State.Xhxwork
 		plats[2].state = cb.State.Loomy
 	}
+	// 独享过滤（P1-2）：隐藏平台整台不导入、不停启（见 import_steps.go
+	// runImportSteps 注释）。misakano 三平台共用一步，按台在此剔除。
+	visiblePlats := plats[:0]
+	for _, p := range plats {
+		if exclusive.IsHidden(p.key) {
+			imported[p.key+"Skipped"] = 1
+			log.Printf("  config import: misakano platform %s skipped (exclusive-hidden)", p.key)
+			continue
+		}
+		visiblePlats = append(visiblePlats, p)
+	}
+	plats = visiblePlats
+	if len(plats) == 0 {
+		return 0
+	}
 	// 先停旧引擎再写盘：旧池的 flusher/usage 落盘会把导入的 state/usage
 	// 覆盖回去。写完统一重启，新池按导入文件重建（含额度/冷却/用量）。
-	traework.Stop()
-	xhxwork.Stop()
-	loomy.Stop()
+	// 只停可见台（过滤后 plats）：隐藏台引擎不碰（P1-2）；重启闭包同理。
+	for _, p := range plats {
+		switch p.key {
+		case "traework":
+			traework.Stop()
+		case "xhxwork":
+			xhxwork.Stop()
+		case "loomy":
+			loomy.Stop()
+		}
+	}
 	defer func() {
-		if _, err := traework.Start(); err != nil {
-			log.Printf("  config import: traework restart failed: %v", err)
-		}
-		if _, err := xhxwork.Start(); err != nil {
-			log.Printf("  config import: xhxwork restart failed: %v", err)
-		}
-		if _, err := loomy.Start(); err != nil {
-			log.Printf("  config import: loomy restart failed: %v", err)
+		for _, p := range plats {
+			switch p.key {
+			case "traework":
+				if _, err := traework.Start(); err != nil {
+					log.Printf("  config import: traework restart failed: %v", err)
+				}
+			case "xhxwork":
+				if _, err := xhxwork.Start(); err != nil {
+					log.Printf("  config import: xhxwork restart failed: %v", err)
+				}
+			case "loomy":
+				if _, err := loomy.Start(); err != nil {
+					log.Printf("  config import: loomy restart failed: %v", err)
+				}
+			}
 		}
 		// 新子系统的出站客户端是裸 client，必须重挂动态出口与观测钩子。
 		applyPlatformEgress()
@@ -212,9 +253,10 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 				}
 			}
 		} else if len(p.accounts) > 0 || len(p.xcfg) > 0 {
-			// 不沿用启用状态：清空 routing/bindings（本机原有的 true 记录不能
-			// 留用），但保留 useProxies/maxOnly 等平台行为设置。
-			resetMisakanoRoutingForImport(p.key)
+			// 不沿用启用状态：按导入文件名逐个显式落 false 并清 bindings
+			//（本机原有的 true 记录不得留用；清表会因缺项兼容而放行路由），
+			// 但保留 useProxies/maxOnly 等平台行为设置。
+			resetMisakanoRoutingForImport(p.key, p.accounts)
 		}
 		if p.reload != nil {
 			p.reload()

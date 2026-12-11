@@ -164,15 +164,15 @@ func TestKnownModelsSortedAndStaticFallback(t *testing.T) {
 // TestCatalogFailClosed 目录同步出口全不可用时 fail-closed（本轮跳过，
 // 绝不隐式回落直连——2026-11-09 补齐的 other 同款判据）。
 func TestCatalogFailClosed(t *testing.T) {
-	savedCfg, savedExit := cfg, catalogExit
-	t.Cleanup(func() { cfg, catalogExit = savedCfg, savedExit })
+	savedCfg, savedExit := cfg, getCatalogExit()
+	t.Cleanup(func() { cfg = savedCfg; SetCatalogExitResolver(savedExit) })
 	cfg = &Config{Keys: []string{"a"}, KeyRoutingEnabled: map[string]bool{"a": true}}
-	catalogExit = func(key string) (string, bool) { return "", false }
+	SetCatalogExitResolver(func(key string) (string, bool) { return "", false })
 	if _, _, err := catalogClientFor([]string{"a"}); err == nil {
 		t.Fatal("all exits unavailable must fail closed")
 	}
 	// 面板显式选直连（ok=true 且空 URL）才允许直连默认 client
-	catalogExit = func(key string) (string, bool) { return "", true }
+	SetCatalogExitResolver(func(key string) (string, bool) { return "", true })
 	k, _, err := catalogClientFor([]string{"a"})
 	if err != nil || k != "a" {
 		t.Fatalf("explicit direct must pass, key=%q err=%v", k, err)

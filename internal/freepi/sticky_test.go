@@ -135,9 +135,11 @@ func stickyResp(status int, body string) *http.Response {
 // TestChatStickyLocksKeyNoRetry 同会话第二轮粘在同一把 key；上游 402 时
 // 直接返回原错误，不换 key、不打第二次上游（用户 2026-11-25 定）。
 func TestChatStickyLocksKeyNoRetry(t *testing.T) {
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
+	savedProvider := getClientProvider()
+	t.Cleanup(func() { SetClientProvider(savedProvider) })
 	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		cfg, usage, UsagePath = savedCfg, savedUsage, savedPath
 	})
 	UsagePath = ""
 	usage = &usageData{}
@@ -146,7 +148,7 @@ func TestChatStickyLocksKeyNoRetry(t *testing.T) {
 
 	calls := 0
 	var keys []string
-	clientProvider = func(string) *http.Client {
+	SetClientProvider(func(string) *http.Client {
 		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
 			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 				return stickyResp(200, "{}"), nil // ads/session 端点 best-effort
@@ -158,7 +160,7 @@ func TestChatStickyLocksKeyNoRetry(t *testing.T) {
 			}
 			return stickyResp(402, `{"error":{"message":"paid only"}}`), nil
 		})}
-	}
+	})
 	params := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
 	ctx := WithStickySession(context.Background(), "agent-run-1")
 
@@ -188,9 +190,11 @@ func TestChatStickyLocksKeyNoRetry(t *testing.T) {
 // 一次上游都不打（换 key 只会再撞风控，白费调用）。首轮是唯一例外——见
 // TestChatStickyFirstTurnDetachesOnLongCooling。
 func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
+	savedProvider := getClientProvider()
+	t.Cleanup(func() { SetClientProvider(savedProvider) })
 	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		cfg, usage, UsagePath = savedCfg, savedUsage, savedPath
 	})
 	UsagePath = ""
 	usage = &usageData{}
@@ -199,7 +203,7 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 
 	calls := 0
 	var boundKey string
-	clientProvider = func(string) *http.Client {
+	SetClientProvider(func(string) *http.Client {
 		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
 			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 				return stickyResp(200, "{}"), nil
@@ -208,7 +212,7 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 			boundKey = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			return stickyResp(200, `{"choices":[]}`), nil
 		})}
-	}
+	})
 	first := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
 	cont := map[string]any{"messages": []any{
 		map[string]any{"role": "user", "content": "task"},
@@ -243,9 +247,11 @@ func TestChatStickyCoolingFailsWithoutUpstream(t *testing.T) {
 // key 的长期冷却时解绑重抽（2026-11-30）：指纹撞车让 ZCode 新任务继承旧
 // 对话的失效绑定，不解绑就会一直 502；首轮跨 key 上游不判归属，可安全换。
 func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
+	savedProvider := getClientProvider()
+	t.Cleanup(func() { SetClientProvider(savedProvider) })
 	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		cfg, usage, UsagePath = savedCfg, savedUsage, savedPath
 	})
 	UsagePath = ""
 	usage = &usageData{}
@@ -254,7 +260,7 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 
 	calls := 0
 	var keys []string
-	clientProvider = func(string) *http.Client {
+	SetClientProvider(func(string) *http.Client {
 		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
 			if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 				return stickyResp(200, "{}"), nil
@@ -263,7 +269,7 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 			keys = append(keys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			return stickyResp(200, `{"choices":[]}`), nil
 		})}
-	}
+	})
 	params := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
 	ctx := WithStickySession(context.Background(), "agent-run-3")
 	resp, _, err := Chat(ctx, params, "glm-5.3-flash", false, "fill", nil, nil)
@@ -313,14 +319,16 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 
 // TestChatStickyDisabledKeepsRotation 开关关闭时完全保留原轮转语义。
 func TestChatStickyDisabledKeepsRotation(t *testing.T) {
-	savedCfg, savedUsage, savedProvider, savedPath := cfg, usage, clientProvider, UsagePath
+	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
+	savedProvider := getClientProvider()
+	t.Cleanup(func() { SetClientProvider(savedProvider) })
 	// round_robin 游标是包级状态：固定起点并在结束时还原，避免污染 shuffle 下其他测试。
 	keyIdxMu.Lock()
 	savedIdx := keyIdx
 	keyIdx = 0
 	keyIdxMu.Unlock()
 	t.Cleanup(func() {
-		cfg, usage, clientProvider, UsagePath = savedCfg, savedUsage, savedProvider, savedPath
+		cfg, usage, UsagePath = savedCfg, savedUsage, savedPath
 		keyIdxMu.Lock()
 		keyIdx = savedIdx
 		keyIdxMu.Unlock()
@@ -331,14 +339,14 @@ func TestChatStickyDisabledKeepsRotation(t *testing.T) {
 	cfg = &Config{Keys: []string{"k1", "k2"}, MaxConcurrency: 8, WeightOptimize: &off, SessionSticky: &off}
 
 	var keys []string
-	clientProvider = func(string) *http.Client {
+	SetClientProvider(func(string) *http.Client {
 		return &http.Client{Transport: stickyRT(func(r *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(r.URL.Path, "/chat/completions") {
 				keys = append(keys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			}
 			return stickyResp(200, `{"choices":[]}`), nil
 		})}
-	}
+	})
 	params := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "task"}}}
 	ctx := WithStickySession(context.Background(), "agent-run-3")
 	for i := 0; i < 2; i++ {
