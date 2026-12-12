@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -117,6 +118,7 @@ type Model struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Context  int    `json:"context,omitempty"`
+	Output   int    `json:"output,omitempty"`
 	ToolCall bool   `json:"toolCall,omitempty"`
 }
 
@@ -384,22 +386,48 @@ func (c *Config) RotateOnCompactEnabled() bool {
 	return c.RotateOnCompact != nil && *c.RotateOnCompact
 }
 
-// EffectiveClientVersion x-client-version 头的生效值：面板覆盖值与包级默认
-// 常量取**较大者**（2026-12-09 用户定，原为「覆盖值优先」）。原因：覆盖值
-// 一旦落盘，上游同步推进 ClientVersion 常量后若面板忘改框里的值，旧覆盖值
-// 会压住新默认值，最低版本闸继续按旧版本判定——「代码同步了却没生效」。
-// 取最大值后默认值推进即自动顶上；主动想回退只能改常量，符合「默认值随
-// 参考插件推进」的口径。空/缺 = 直接用默认。非 x.y.z 形状的覆盖值（仅可能
-// 来自手工改文件，面板保存有形状闸）按 0 参与比较，不放大畸形值的权重。
-// 每次调用读当前快照——面板热改即下一次请求生效，无需重启。
+// serverVersion 服务端 /client-version 回报的版本下限与最新版取到的高水位
+// （2026-12-12 自校准）：目录拉取（5 分钟周期）与 chat 426 自愈时更新，
+// 只升不降。易失状态同 catalogSyncedAt——重启归零，冷启动首拉即恢复。
+var serverVersion atomic.Value // string
+
+// CalibrateClientVersion 把服务端回报的 min/latest 并入高水位（只升不降）。
+// min 是版本闸下限、latest 是官方当前版，任一比当前高水位大即抬升；两个都
+// 不比当前大时无变化。返回值是校准后的生效版本（若本次有抬升则为新值）。
+func CalibrateClientVersion(minV, latestV string) string {
+	cur := ""
+	if v := serverVersion.Load(); v != nil {
+		cur = v.(string)
+	}
+	for _, cand := range []string{minV, latestV} {
+		cand = strings.TrimSpace(cand)
+		if cand != "" && compareVersion(cand, cur) > 0 {
+			cur = cand
+		}
+	}
+	if cur != "" {
+		serverVersion.Store(cur)
+	}
+	return cur
+}
+
+// EffectiveClientVersion x-client-version 头的生效值：面板覆盖值、包级默认
+// 常量、服务端校准高水位三者取**较大者**（2026-12-09 用户定最大值口径，
+// 2026-12-12 增服务端校准一路）。面板忘记改框里的旧值压不住新高水位；
+// 服务端抬 min 后下一次校准（目录周期拉取或 426 自愈）即顶上，不必等发版。
+// 非 x.y.z 形状的候选（仅可能来自手工改文件）按 0 参与比较，不放大畸形值。
+// 每次调用读当前快照——面板热改或校准后即下一次请求生效，无需重启。
 func (c *Config) EffectiveClientVersion() string {
-	if c.ClientVersion == "" {
-		return ClientVersion
+	best := ClientVersion
+	if cand := strings.TrimSpace(c.ClientVersion); cand != "" && compareVersion(cand, best) > 0 {
+		best = cand
 	}
-	if compareVersion(c.ClientVersion, ClientVersion) > 0 {
-		return c.ClientVersion
+	if v := serverVersion.Load(); v != nil {
+		if cand := v.(string); compareVersion(cand, best) > 0 {
+			best = cand
+		}
 	}
-	return ClientVersion
+	return best
 }
 
 // compareVersion 逐段数值比较 x.y.z 形状的版本号：a<b 返回 -1，a==b 返回 0，

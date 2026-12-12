@@ -293,3 +293,27 @@ func TestEffectiveClientVersion(t *testing.T) {
 		t.Fatalf("whitespace-only override must fall back after trim: got %q", got)
 	}
 }
+
+// TestCalibrateClientVersion 服务端版本高水位只升不降（2026-12-12 自校准）：
+// min/latest 任一高于当前即抬升，低于当前不回退；面板覆盖与高水位并入最大值。
+func TestCalibrateClientVersion(t *testing.T) {
+	serverVersion.Store("")
+	c := &Config{}
+	if got := CalibrateClientVersion("0.6.40", "0.6.38"); got != "0.6.40" {
+		t.Fatalf("calibrate by min: got %q want 0.6.40", got)
+	}
+	if got := CalibrateClientVersion("0.6.39", "0.6.41"); got != "0.6.41" {
+		t.Fatalf("calibrate by latest: got %q want 0.6.41", got)
+	}
+	if got := CalibrateClientVersion("0.6.30", ""); got != "0.6.41" {
+		t.Fatalf("must never downgrade: got %q want 0.6.41", got)
+	}
+	if got := c.EffectiveClientVersion(); got != "0.6.41" {
+		t.Fatalf("effective must include server high-water: got %q", got)
+	}
+	c.ClientVersion = "0.6.50"
+	if got := c.EffectiveClientVersion(); got != "0.6.50" {
+		t.Fatalf("panel override above high-water must win: got %q", got)
+	}
+	serverVersion.Store("")
+}

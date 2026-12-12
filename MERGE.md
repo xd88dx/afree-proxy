@@ -1308,6 +1308,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-12（续）— 参考插件 `858bddca` 移植：版本自校准 + 思考兜底 + 420K 声明 + 广告节流（用户拍板逐项）
+
+- 范围：`954750cf → 858bddca` 共 5 提交（版本自校准 `5d1431483`、模型 ID 修复 `d387c492c`/`accfb6ba4`、逐模型 reasoning `1799080e1`、420K 声明 `858bddca5b`）。前条「零吸纳」结论当日经用户复核推翻，本节为落地记录（前条原文保留）。
+- **① 版本自校准（移植）**：`FetchModels` 顺带解析 `/client-version` 的 `min/latest` 喂 `CalibrateClientVersion`（只升不降的 atomic 高水位）；`EffectiveClientVersion()` 改为面板覆盖、包级默认、服务端高水位三者取大；`attemptWithGates` 遇 426 时 `TrySync` 校准一次、高水位抬升才用新版本重试一次（防死循环由 `upgraded` 一次性闩收口）。未照搬插件的 12 小时定时器：本仓目录刷新器每 5 分钟已在拉同一端点。
+- **③ 逐模型 reasoning（改形态：网关兜底）**：上游按模型声明 `reasoning`/`variants`；本仓对外目录是统一 7 字段口径无此维度，改为网关侧兜底——两张实测名单进 `internal/freepi/client.go`（不思考 6 个、可调档 2 个，2026-12-11 一词 prompt 采样结论）；`BuildBody` 对思考模型把 `max_tokens` 缺失/过小抬到 4096 下限（防思考吃光额度空回复），`reasoning_effort` 只对可调档模型下发为 `reasoning.effort`，其余不下发。对外目录口径不变。
+- **② 420K 声明（移植）**：`Model` 补 `Output` 字段；fetched 目录与静态兜底统一填 `420000/32768`（仅 solar-pro-4 例外 32000/8192，依据为插件引用的 2026-12-12 live relay 实测）；`freepiModelList` 出口补出 `context`/`output`（`normalizeModelEntry` 已认此二键，对外不再是 null）；旧落盘目录经 `normModelWindow` 在展示与变更判定两处归一。声明值未经本仓独立复测，依据为上游实测记录（relay 不在 200K 截断、248K 针找回正确）。
+- **⑤ 广告预热节流（同批移植）**：`attemptWithGates` 预热改非阻塞触发（`go maybeWarmAds`）+ 按 key 60 秒节流（`adsLastAt`/`adsInFlight` 双 map + 锁，窗口只在打完后记、403 路径同步强打并记窗口）；消除每请求前 0.6–1.5 秒阻塞面（插件同款实测）。
+- **④ 模型 ID 修复（不移植，已免疫）**：入口 `freepi:` 前缀已在网关剥离、出站写裸 ID（`BuildBody`），未知模型 `ResolveModel` 直接拒绝不回落默认，目录逐条构造无模板 `api.id` 串味——上游两根因在本仓均不存在，仅记原则：未知模型 ID 绝不回落默认模型。
+- **验证**：新增 `TestCalibrateClientVersion`、`TestBuildBodyThinkingFloor` 两例回归；GOALL build/vet 全绿、`go test $GOALL -count=1` 无新增失败、`go test -race ./internal/freepi/` 绿；三审计脚本 0 缺口。
+
 ### 2026-12-12 — 上游核对（954750cf → 858bddca，共 5 提交逻辑增量，本仓零吸纳）
 
 - 上游 `pingmike2/freepi-magpie-plugin`：`954750cf` → `858bddca`（5 提交，`index.mjs` +289/-52，`package.json` 仅版本行）。逐项评估：

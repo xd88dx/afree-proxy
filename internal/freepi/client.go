@@ -61,9 +61,40 @@ var chatBodyKeys = []string{
 	"response_format", "user", "n", "seed", "stream_options",
 }
 
+// 逐模型思考形态（2026-12-12 自参考插件实测名单移植）：
+//   - noReasoningModels：不做独立思考的一遍（2026-12-11 一词 prompt 全目录
+//     采样，其余模型都回 reasoning_content、仅这六个不回）；
+//   - effortModels：真正吃 reasoning_effort 档位的只有两个（glm 实测
+//     low→0 字思考、high→207 字）；其余会思考的模型固定深度思考。
+//
+// 名单只影响网关侧兜底（见 BuildBody），不进对外目录声明——对外 7 字段
+// 口径（2026-11-28 用户定）没有 reasoning 维度，硬塞会破坏全平台目录契约。
+var noReasoningModels = map[string]bool{
+	"gemini-4-hydrogen": true,
+	"gemini-4-neon":     true,
+	"gpt-6.2-astra":     true,
+	"solar-mini-4":      true,
+	"solar-pro-4":       true,
+	"uncensored-1.2":    true,
+}
+
+var effortModels = map[string]bool{
+	"deepseek-v4.1-flash": true,
+	"glm-5.3-flash":       true,
+}
+
+// thinkingMinTokens 会思考模型的输出额度下限：思考吃 max_tokens，客户端
+// 预留太小会把整个预算烧在思考上、正文为空（上游 502 原文即此形态）。
+const thinkingMinTokens = 4096
+
 // BuildBody 构造 chat/completions 请求体：白名单字段透传 + model/messages/
-// max_tokens，model 改写为目标模型 ID。reasoning_effort 映射为上游
-// reasoning 字段（与 key 池平台同口径）。
+// max_tokens，model 改写为目标模型 ID。
+//
+// 思考兜底（2026-12-12，插件 1799080e1 同源实测）：会思考的模型若客户端
+// 没给 max_tokens（或给得过小），抬到 thinkingMinTokens——两键
+// （max_tokens/max_completion_tokens）谁在场抬谁，都不在场补 max_tokens；
+// 不思考模型原样。reasoning_effort 只对 effortModels 下发为 reasoning.effort，
+// 其余模型（固定深度思考与不思考）一律不下发，避免给不支持的模型塞档位。
 func BuildBody(params map[string]any, modelID string, stream bool) map[string]any {
 	body := map[string]any{}
 	for _, k := range chatBodyKeys {
@@ -82,12 +113,38 @@ func BuildBody(params map[string]any, modelID string, stream bool) map[string]an
 	}
 	body["model"] = modelID
 	body["stream"] = stream
-	if eff, ok := params["reasoning_effort"].(string); ok && eff != "" {
-		body["reasoning"] = map[string]any{"effort": eff}
-	} else if eff, ok := params["reasoningEffort"].(string); ok && eff != "" {
-		body["reasoning"] = map[string]any{"effort": eff}
+	if !noReasoningModels[modelID] {
+		floorThinkingBudget(body)
+	}
+	if effortModels[modelID] {
+		if eff, ok := params["reasoning_effort"].(string); ok && eff != "" {
+			body["reasoning"] = map[string]any{"effort": eff}
+		} else if eff, ok := params["reasoningEffort"].(string); ok && eff != "" {
+			body["reasoning"] = map[string]any{"effort": eff}
+		}
 	}
 	return body
+}
+
+// floorThinkingBudget 把会思考模型的输出额度抬到下限（就地改 body）。
+// 额度来源计数：float64（JSON 数字默认形态）小于下限、或缺失时抬升；
+// 非数字形态（如字符串）视为客户端显式值不动。两键都有时各自钳——
+// 上游两个键同义以其一为准，双钳不改变谁生效。
+func floorThinkingBudget(body map[string]any) {
+	floored := false
+	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
+		v, ok := body[k]
+		if !ok {
+			continue
+		}
+		floored = true
+		if f, isNum := v.(float64); isNum && f < thinkingMinTokens {
+			body[k] = float64(thinkingMinTokens)
+		}
+	}
+	if !floored {
+		body["max_tokens"] = thinkingMinTokens
+	}
 }
 
 // clientProvider 按代理 URL 取 HTTP client 的工厂（由主包注入：Chrome
@@ -269,6 +326,57 @@ func adsNextHeaders(token, sessionID, turnID string) map[string]string {
 		"x-ad-trigger":      "user_message",
 		"x-ad-layout":       "2",
 	}
+}
+
+// 广告预热节流状态（2026-12-12 自参考插件同批移植）：CLI 的 banner 一分钟
+// 一刷、且从不重叠两次曝光对；闸门只需要「这个账号近期打过曝光」，不必每
+// 请求阻塞等曝光对（实测阻塞在每次调用前放 0.6-1.5 秒）。
+// adsLastAt 按 key 记上次成功打曝光的时刻，adsInFlight 防同 key 并发重叠。
+var (
+	adsThrottleMu sync.Mutex
+	adsLastAt     = map[string]time.Time{}
+	adsInFlight   = map[string]bool{}
+)
+
+const adsMinInterval = 60 * time.Second
+
+// maybeWarmAds 非阻塞预热（请求 goroutine 触发）：60 秒内打过则直接返回；
+// 正在打时直接返回；打成功才记窗口时刻（失败不消费窗口，下次请求可补打）。
+// 调用方须自己起 goroutine（本函数内部不阻塞等待曝光对）。
+func maybeWarmAds(client *http.Client, token, sessionID, turnID string) {
+	adsThrottleMu.Lock()
+	if adsInFlight[token] {
+		adsThrottleMu.Unlock()
+		return
+	}
+	if last, ok := adsLastAt[token]; ok && time.Since(last) < adsMinInterval {
+		adsThrottleMu.Unlock()
+		return
+	}
+	adsInFlight[token] = true
+	adsThrottleMu.Unlock()
+	defer func() {
+		adsThrottleMu.Lock()
+		delete(adsInFlight, token)
+		adsThrottleMu.Unlock()
+	}()
+	// warmAds 无返回值：打完即记窗口——成败由 403 ads_required 自愈兜底，
+	// 节流的约束目标只是「一分钟内别重复打」，不是精确对账（与插件一致）。
+	warmAds(client, token, sessionID, turnID)
+	noteAdsLanded(token)
+}
+
+func adsLandedAt(token string) time.Time {
+	adsThrottleMu.Lock()
+	defer adsThrottleMu.Unlock()
+	return adsLastAt[token]
+}
+
+// noteAdsLanded 记一次成功曝光对的时刻（force 路径与节流路径共用）。
+func noteAdsLanded(token string) {
+	adsThrottleMu.Lock()
+	adsLastAt[token] = time.Now()
+	adsThrottleMu.Unlock()
 }
 
 // warmAds 打一次广告曝光对（CLI 每次前台 chat 前的 banner 广告，保持账号
@@ -489,9 +597,12 @@ func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key
 	client := httpClientFor(proxyURL)
 	attemptCtx, attemptCancel := context.WithCancel(ctx)
 	sessionID, turnID := uuid4(), uuid4()
-	warmAds(client, key, sessionID, turnID)
+	// 预热非阻塞节流：同 key 60 秒内只打一次曝光对（CLI banner 一分钟一刷），
+	// 失败不消费窗口（下次请求仍可补打）；403 ads_required 同步强打一次。
+	go maybeWarmAds(client, key, sessionID, turnID)
 	adsLeft := 1
 	sessTry := 0
+	upgraded := false // 426 只校准重试一次，防死循环
 	for {
 		at := sendChat(attemptCtx, client, endpoint, bodyJSON, key, sessionID, turnID)
 		if at.err != nil {
@@ -503,10 +614,21 @@ func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key
 			return at.resp, nil
 		}
 		text := string(at.body)
+		// 版本闸 426：先按服务端 min/latest 校准高水位，再用新版本重试一次；
+		// 校准没抬上去（网络失败/版本已是最高）就不再空转，走原错误路径。
+		if at.status == http.StatusUpgradeRequired && !upgraded {
+			upgraded = true
+			before := Get().EffectiveClientVersion()
+			_, _ = TrySync()
+			if Get().EffectiveClientVersion() != before {
+				continue
+			}
+		}
 		if at.status == http.StatusForbidden && strings.Contains(text, "ads_required") && adsLeft > 0 {
 			adsLeft--
-			// 曝光对与 chat 共享 session/turn：同 id 重打一次再试
+			// 曝光对与 chat 共享 session/turn：同 id 同步强打一次再试
 			warmAds(client, key, sessionID, turnID)
+			noteAdsLanded(key)
 			continue
 		}
 		if isSessionGate(at.status, text) && sessTry < len(resetWaits) {

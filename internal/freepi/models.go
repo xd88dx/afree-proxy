@@ -18,6 +18,15 @@ import (
 // 拉不到回落 staticModels（2026-11-10 目录快照，参考 plugin MODELS）。
 // 勾选暴露机制刻意没有（other 有）：目录即上游真值，全量暴露。
 
+// 上下文/输出声明与参考插件同口径（2026-12-12）：CLI 自行配置
+// CONTEXT_WINDOW=420000、MAX_OUTPUT_TOKENS=32768，且对 live relay 实测
+// 不在 200K 截断（savant-1.4 吃下 993657 tokens、glm-5.3-flash 248408 且
+// 针找回正确）。目录端点不暴露逐模型窗口，故统一声明；仅 solar-pro-4 例外。
+const (
+	modelContextLimit = 420000
+	modelOutputLimit  = 32768
+)
+
 // staticModels 静态兜底目录（plugin 2026-11-10 抓取的 17 条）。
 var staticModels = []Model{
 	{ID: "particle", Name: "Particle · ~1x", Context: 128000},
@@ -124,6 +133,10 @@ func FetchModels() ([]Model, error) {
 		return nil, &http.ProtocolError{ErrorString: "catalog status " + resp.Status}
 	}
 	var payload struct {
+		// Min/Latest 为版本闸：min = 最低可用版本、latest = 官方当前版
+		// （2026-12-12 自校准顺带取，不另发请求）。
+		Min    string `json:"min"`
+		Latest string `json:"latest"`
 		Models []struct {
 			ID          string `json:"id"`
 			Name        string `json:"name"`
@@ -133,6 +146,8 @@ func FetchModels() ([]Model, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil, err
 	}
+	// 版本高水位只升不降：旧服务端不带这两个字段时为空串、无动作。
+	CalibrateClientVersion(payload.Min, payload.Latest)
 	out := make([]Model, 0, len(payload.Models))
 	seen := map[string]bool{}
 	for _, e := range payload.Models {
@@ -145,7 +160,12 @@ func FetchModels() ([]Model, error) {
 		if name == "" {
 			name = id
 		}
-		out = append(out, Model{ID: id, Name: name})
+		// 目录端点不暴露窗口，统一按 CLI 配置声明（solar-pro-4 与静态表同例外）。
+		ctxLim, outLim := modelContextLimit, modelOutputLimit
+		if id == "solar-pro-4" {
+			ctxLim, outLim = 32000, 8192
+		}
+		out = append(out, Model{ID: id, Name: name, Context: ctxLim, Output: outLim})
 	}
 	if len(out) == 0 {
 		// 上游返回空集合：视为无变化，保留现有目录
@@ -167,7 +187,9 @@ func KnownModels() []Model {
 			continue
 		}
 		seen[m.ID] = true
-		out = append(out, m)
+		// 旧落盘目录无 Output/零 Context：展示层按当前声明口径补齐
+		// （与 SetFetched 的 normModelWindow 判定同源）。
+		out = append(out, normModelWindow(m))
 	}
 	for _, m := range staticModels {
 		if seen[m.ID] {
@@ -225,7 +247,14 @@ func SetFetched(fetched []Model) int {
 	}
 	changed := 0
 	for _, m := range fetched {
-		if c, ok := cur[m.ID]; !ok || c != m {
+		// 旧落盘目录无 Output/Context 字段：按当前声明口径归一后再比对，
+		// 否则每次同步都会误判「变更」并多走一次白名单修剪（窗口声明升级）。
+		curM, existed := cur[m.ID]
+		if !existed {
+			changed++
+			continue
+		}
+		if normModelWindow(curM) != normModelWindow(m) {
 			changed++
 		}
 	}
@@ -252,6 +281,28 @@ func SetFetched(fetched []Model) int {
 	cfg = &next
 	catalogSyncedAt = time.Now()
 	return changed
+}
+
+// normModelWindow 把目录条目的窗口字段归一到当前声明口径：上游拉取与
+// 静态表都已填好声明值，旧落盘目录（无 Output/零 Context）在此补齐，使
+// SetFetched 的变更判定与 KnownModels 的展示口径一致。
+func normModelWindow(m Model) Model {
+	if m.ID == "solar-pro-4" {
+		if m.Context <= 0 {
+			m.Context = 32000
+		}
+		if m.Output <= 0 {
+			m.Output = 8192
+		}
+		return m
+	}
+	if m.Context <= 0 {
+		m.Context = modelContextLimit
+	}
+	if m.Output <= 0 {
+		m.Output = modelOutputLimit
+	}
+	return m
 }
 
 // catalogSyncedAt 最近一次成功拉到上游目录的时刻（易失，重启归零——启动

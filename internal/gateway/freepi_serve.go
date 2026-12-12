@@ -43,13 +43,22 @@ func freepiModelList() []map[string]any {
 		if !c.ModelRouted(m.ID) {
 			continue
 		}
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"id":      freepi.ModelPrefix + ":" + m.ID,
 			"object":  "model",
 			"created": time.Now().UnixMilli(),
 			"status":  "active",
 			"cost":    "free",
-		})
+		}
+		// 窗口声明随目录下发（2026-12-12）：normalizeModelEntry 已认
+		// context/output 键，出站 7 字段即带真实窗口而非 null。
+		if m.Context > 0 {
+			entry["context"] = m.Context
+		}
+		if m.Output > 0 {
+			entry["output"] = m.Output
+		}
+		out = append(out, entry)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["id"].(string) < out[j]["id"].(string) })
 	return out
