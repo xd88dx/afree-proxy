@@ -144,21 +144,11 @@ func SaveWorkbuddyConfig(
 	if newCfg.CN.ChatBase != "" {
 		up.ChatBaseCN = newCfg.CN.ChatBase
 	}
-	// cn.billing_base 同口径：billingBase() 对 CN 无空值回退，仅在显式非空时覆盖。
-	if newCfg.CN.BillingBase != "" {
-		up.BillingBaseCN = newCfg.CN.BillingBase
-	}
-	// cn.billing_fallback 热应用（与上游 applyCNChatBase 同条件）：只在
-	// realm=cn 且主域 401 时按序换域；显式指定 billing_base 时恒关（关停
-	// 优先于序列赋值，须放在最后）。注：上游 restart 清单仍把该键列为
-	// 「需重启」（其请求路径并发读共享切片，不热改）；本仓同步时直接整表
-	// 赋值、旧切片不回写，与启动装配同形。
-	if len(newCfg.CN.BillingFallback) > 0 {
-		up.BillingFallbackCN = newCfg.CN.BillingFallback
-	}
-	if newCfg.CN.BillingBase != "" {
-		up.BillingFallbackCN = nil
-	}
+	// cn.billing_base / cn.billing_fallback 不在热路径写入（2026-12-12 审计）：
+	// vendor 的 billingBases()/billingBase() 在请求 goroutine 无锁读这两个字段，
+	// 保存协程裸赋值是 DATA RACE（slice/string 头可能撕裂）。上游 restart 清单
+	// 同样把 billing_fallback 列为需重启。两者列入 RestartRequired，保存后
+	// 面板提示重启；启动装配（workbuddy.go）在服务开始前一次性写入。
 	wbbridge.AuthSetGlobalEnabled(newCfg.Global.Enabled)
 
 	p.SetBreaker(newCfg.Pool.BreakerThreshold, newCfg.BreakerCooldownDur, newCfg.BreakerCooldownMaxD)
@@ -187,9 +177,9 @@ func SaveWorkbuddyConfig(
 		}
 	}
 	p.SetCreditFloorMaxRate(newCfg.Pool.CreditFloorMaxRate)
-	p.SetModelQuotaSkipPercent(newCfg.Pool.ModelQuotaSkipPercent) // 模型 24h 窗口百分比阈值热生效（#305，0 关）
-	p.SetBalanceWindow(newCfg.BalanceWindowDur)                   // 窗口用量调度热生效（0 关停）
-	p.SetDailyCreditLimit(newCfg.Pool.DailyCreditLimit)           // 每账号每日积分预算热生效（0 = 关闭）
+	p.SetModelQuotaSkipPercent(newCfg.Pool.ModelQuotaSkipPercent)                                            // 模型 24h 窗口百分比阈值热生效（#305，0 关）
+	p.SetBalanceWindow(newCfg.BalanceWindowDur)                                                              // 窗口用量调度热生效（0 关停）
+	p.SetDailyCreditLimit(newCfg.Pool.DailyCreditLimit)                                                      // 每账号每日积分预算热生效（0 = 关闭）
 	p.SetDispatchGate(newCfg.MinDispatchIntervalDur, newCfg.MinDispatchJitterDur, newCfg.DispatchMaxWaitDur) // 出站节拍热生效（缺省关）
 	sch.SetTaskSweepInterval(newCfg.TaskSweepInterval)
 	// 主动配额扫描周期/条数/阈值热生效（0 = 关闭；开关本身要重启建/销毁状态机）。
@@ -239,9 +229,10 @@ func SaveWorkbuddyConfig(
 // afree 与上游字段集差异（均为有意）：
 //   - listen/auth_dir/state_file/api_key 被 afree 固定回写部署值，永不变化，不列；
 //   - upstream.*（UA/版本/超时/tls_fingerprint 等）、global.*、cn.chat_base、
-//     cn.billing_base、models.hidden、pool.balance_window、prompt.keep_recent_rounds、
+//     models.hidden、pool.balance_window、prompt.keep_recent_rounds、
 //     logging.request_archive_context、schedule.web_activity_enabled 在
-//     SaveWorkbuddyConfig 中热应用，不列；
+//     SaveWorkbuddyConfig 中热应用，不列；cn.billing_base/cn.billing_fallback
+//     不热写（请求路径无锁读），列入重启清单；
 //   - admin/alerting 在 afree 部署中无消费方（未接线，重启也不生效），不列，
 //     避免诱导用户无效重启。
 func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
@@ -254,6 +245,7 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 			"metrics",
 			"logging.request_archive_enabled", "logging.request_retention_days", "logging.request_archive_max_mb",
 			"pool.quota_scan_enabled", "pool.quota_scan_models",
+			"server.pseudo_stream", "cn.billing_base", "cn.billing_fallback",
 		}
 	}
 	var out []string
@@ -290,6 +282,10 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 	changed("pool.quota_scan_models", cur.Pool.QuotaScanModels, next.Pool.QuotaScanModels)
 	// 伪流式：ServerConfig 装配期读取（NewHandler），无热改路径——改动需重启。
 	changed("server.pseudo_stream", cur.Server.PseudoStream, next.Server.PseudoStream)
+	// CN billing 主机：请求路径无锁读（upstream.report/mp_events），热写是
+	// DATA RACE；与上游 restart 清单同口径，保存后提示重启。
+	changed("cn.billing_base", cur.CN.BillingBase, next.CN.BillingBase)
+	changed("cn.billing_fallback", cur.CN.BillingFallback, next.CN.BillingFallback)
 	return out
 }
 

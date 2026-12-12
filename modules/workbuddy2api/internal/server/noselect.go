@@ -58,8 +58,12 @@ func (h *Handler) logNoSelectable(realm, model string, status int, code string, 
 		// 号没坏、只是都在跑别的请求。此前这条日志的 healthy=0 与 in_flight_full=N
 		// 并排出现，读者会以为账号出事（issue #316）。
 		tail += "（全池在途占满，账号本身没有故障）"
+	} else if why.DailyCapped > 0 {
+		// 满额号在 pick 里先于 healthy 被预算拒绝，Healthy 计数为 0，单独给一句，
+		// 免得运维按「号全挂了」方向排查（次日 CST 零点重置）。
+		tail += "（部分账号当日积分预算已用完，等次日重置）"
 	} else if why.Healthy > 0 {
-		tail += "；healthy>0 说明是全被在途/积分保底/保留积分/冷却挡住"
+		tail += "；healthy>0 说明是全被在途/积分保底/保留积分/冷却/每日预算挡住"
 	}
 	log.Printf("WARN: [pool] no selectable account realm=%q model=%q no_pick{%s} —— %s",
 		realm, model, why.String(), tail)

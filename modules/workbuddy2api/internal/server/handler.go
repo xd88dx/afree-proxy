@@ -1502,9 +1502,16 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					if nb, merr := json.Marshal(obj); merr == nil {
 						body = nb
 						realm, bareModel = resolveModel(target)
+						// target 不带 cn:/global: 前缀 = 只换名、域按现状（realmroute.go
+						// 的约定）。resolveModel 对裸名恒回 cn，会把 models.bare_realm
+						// 选出的 global/auto 覆盖成 cn（2026-12-12 审计）；这里按裸名
+						// 域偏好重选，显式前缀仍以 target 为准。
+						if !strings.HasPrefix(target, "cn:") && !strings.HasPrefix(target, "global:") {
+							realm = h.bareRealmRoute(bareModel)
+						}
 						routeModel = target
 						routed = true
-						log.Printf("INFO: [server] model route applied: %s -> %s", peek.Model, target)
+						log.Printf("INFO: [server] model route applied: %s -> %s (realm=%s)", peek.Model, target, realm)
 					}
 				}
 			}
@@ -4554,7 +4561,7 @@ func applyCORS(h http.Header, origin string, authRequired bool) bool {
 	}
 	h.Set("Access-Control-Allow-Origin", origin)
 	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Api-Key, Anthropic-Version, Anthropic-Beta, anthropic-dangerous-direct-browser-access")
-	h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 	h.Set("Access-Control-Max-Age", "600")
 	h.Add("Vary", "Origin") // 响应随 Origin 变化，避免被共享缓存串用
 	return true

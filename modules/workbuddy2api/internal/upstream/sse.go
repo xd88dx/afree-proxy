@@ -98,6 +98,7 @@ func Aggregate(r io.Reader) (map[string]any, error) {
 		created       float64
 		content       strings.Builder
 		reasoning     strings.Builder
+		refusal       strings.Builder
 		role          = "assistant"
 		finishReason  = "stop"
 		usage         map[string]any
@@ -204,6 +205,10 @@ func Aggregate(r io.Reader) (map[string]any, error) {
 		if rc, ok := msg["reasoning_content"].(string); ok {
 			reasoning.WriteString(rc)
 		}
+		// refusal 是客户端可见的拒绝正文，非流式聚合不能丢（2026-12-12 审计）。
+		if rv, ok := msg["refusal"].(string); ok {
+			refusal.WriteString(rv)
+		}
 		if tcs, ok := msg["tool_calls"].([]any); ok {
 			mergeToolCallsChunk(tcs)
 		}
@@ -275,6 +280,9 @@ func Aggregate(r io.Reader) (map[string]any, error) {
 								if rc, ok := delta["reasoning_content"].(string); ok {
 									reasoning.WriteString(rc)
 								}
+								if rv, ok := delta["refusal"].(string); ok {
+									refusal.WriteString(rv)
+								}
 								if tcs, ok := delta["tool_calls"].([]any); ok {
 									mergeToolCallsChunk(tcs)
 								}
@@ -306,7 +314,7 @@ func Aggregate(r io.Reader) (map[string]any, error) {
 	//
 	// 判据只认「正文/推理/工具调用全空」：只要上游真的产出过任何一项，就把内容
 	// 交给客户端（迟到错误帧最多记日志），绝不因为一个错误帧丢掉已生成的内容。
-	if frameErr != nil && !gotAnyContent && reasoning.Len() == 0 && len(toolOrder) == 0 {
+	if frameErr != nil && !gotAnyContent && reasoning.Len() == 0 && refusal.Len() == 0 && len(toolOrder) == 0 {
 		return nil, frameErr
 	}
 	// 断流如实上报：既没给 finish_reason 也没给 data: [DONE] 就 EOF（上游连接中断），
@@ -329,6 +337,9 @@ func Aggregate(r io.Reader) (map[string]any, error) {
 	}
 	if reasoning.Len() > 0 {
 		message["reasoning_content"] = reasoning.String()
+	}
+	if refusal.Len() > 0 {
+		message["refusal"] = refusal.String()
 	}
 	if len(toolOrder) > 0 {
 		sort.Ints(toolOrder)
@@ -577,6 +588,21 @@ func frameHasClientOutput(obj map[string]any) bool {
 			}
 			if v, _ := m["reasoning_content"].(string); v != "" {
 				return true
+			}
+			// refusal 是客户端可见交付（2026-12-12 审计）：不认它会把拒绝正文
+			// 当成零字节首帧否决，内容与换号窗口一起丢。
+			if v, _ := m["refusal"].(string); v != "" {
+				return true
+			}
+			// 旧式 function_call（normalizeFrame 原样放行）：name/arguments 非空
+			// 同样已是产出，不能按空帧处理。
+			if fc, _ := m["function_call"].(map[string]any); fc != nil {
+				if name, _ := fc["name"].(string); name != "" {
+					return true
+				}
+				if args, _ := fc["arguments"].(string); args != "" {
+					return true
+				}
 			}
 			if tcs, _ := m["tool_calls"].([]any); len(tcs) > 0 {
 				return true

@@ -581,8 +581,25 @@ func misakanoReorderHandler(p *misakanoPlatform) http.HandlerFunc {
 			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "order is required"})
 			return
 		}
-		p.setDisplayOdr(order)
-		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ordered": len(order)}})
+		// 只落当前池里仍存在的 id（与列表同源），已删除账号/前端旧快照的
+		// id 不写进意志表——否则 displayOrder 会随删号无限增长。
+		rows, _ := p.listRows()
+		valid := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			valid[row.ID] = true
+		}
+		kept := order[:0]
+		for _, id := range order {
+			if valid[id] {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) == 0 {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "no known account id in order"})
+			return
+		}
+		p.setDisplayOdr(kept)
+		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ordered": len(kept)}})
 	}
 }
 

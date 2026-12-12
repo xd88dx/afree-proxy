@@ -733,7 +733,7 @@ func (s *Scheduler) runCheckin(ctx context.Context, spread bool) {
 		// credit_floor 判定与面板额度展示的唯一数据源）。
 		if a.SupportsPersonalEndpoints() {
 			done, cerr := s.checkinOne(a, st.UID)
-			if !done && cerr != nil && upstream.IsTransientBilling(cerr) {
+			if !done && cerr != nil && !errors.Is(cerr, errCheckinActivityClosed) && upstream.IsTransientBilling(cerr) {
 				// 只有「过一会儿再试可能好」的失败才值得排补签。业务拒绝（企业号、
 				// 参数错）重试必然同样失败，排进去只会每天多打几轮无效请求。
 				retryUIDs = append(retryUIDs, st.UID)
@@ -1151,17 +1151,34 @@ func (s *Scheduler) runBalanceRefresh(dueOnly bool) {
 	}
 	wg.Wait()
 	// 轮末统一记连击：本轮有任一成功即清零；整轮全 429 才 +1（见 noteRealm 注释）。
+	// 手动全量刷新（dueOnly=false）只允许「成功清零」，不允许把 429 连击推高：
+	// 手动入口本就绕过退避，用户连点两次不应替后台自动刷新装上 10 分钟停刷
+	//（2026-12-12 审计）。
 	for realm, o := range outcomes {
 		switch {
 		case o.ok:
 			s.noteBalanceQueryResult(realm, false, time.Now())
-		case o.limited:
+		case o.limited && dueOnly:
 			if until := s.noteBalanceQueryResult(realm, true, time.Now()); !until.IsZero() {
 				log.Printf("WARN: balance 域 %s 连续 %d 轮 429 → 停刷余额 %s（上游已在限流，继续按分钟级刷只会延长封锁）",
 					realm, balanceRateLimitStreak, balanceRateLimitBackoff)
 			}
 		}
 	}
+	// 清理已不在池中的 uid（账号热重载/删除后 balanceDueAt 只增不删会缓慢增长；
+	// 2026-12-12 审计）。读 Pool.List 不加锁组合，删键在 balanceDueMu 内。
+	accounts := s.cfg.Pool.List()
+	live := make(map[string]struct{}, len(accounts))
+	for _, st := range accounts {
+		live[st.UID] = struct{}{}
+	}
+	s.balanceDueMu.Lock()
+	for uid := range s.balanceDueAt {
+		if _, ok := live[uid]; !ok {
+			delete(s.balanceDueAt, uid)
+		}
+	}
+	s.balanceDueMu.Unlock()
 	s.lastBalanceRefresh.Store(time.Now().UnixNano())
 }
 

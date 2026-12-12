@@ -130,7 +130,7 @@ Fail-closed 启动：绑定非环回地址时，未设 `API_KEY` **或**未设 `
 
 ### WorkBuddy（vendored 上游）环境变量
 
-`WB2A_*` 前缀的 40+ 个变量属于 vendored 的 WorkBuddy 上游子系统（`modules/workbuddy2api/internal/config/config.go` 集中读取），覆盖监听/超时/指纹/思考档位/调度抖动/预算告警等，详见该文件头部注释。常用：`WB2A_LISTEN`（独立监听地址，通常不需要）、`WB2A_SOFT_RATE`（软冷却时长）、`WB2A_SCHEDULE_JITTER_MINUTES`（调度抖动）、`WB2A_ADMIN_ENABLED`（上游管理端点，缺省关）。其余 `ZEN_PIN_KEY`（zen 排障钉定）见上表与对应章节（旧引擎的 `TRAE_REMOTE_DEBUG` 随 2026-11-04 换线退役）；`INVOCATION_ID` / `NOTIFY_SOCKET` / `RC_SVCNAME` / `LAUNCH_JOBKEY_LABEL` 是 updater 的服务管理器探测（systemd/OpenRC/launchd），不是配置项。
+`WB2A_*` 前缀的 40+ 个变量属于 vendored 的 WorkBuddy 上游子系统（`modules/workbuddy2api/internal/config/config.go` 集中读取，个别在 `server/` 包读取），覆盖监听/超时/指纹/思考档位/调度抖动/预算等，详见该文件头部注释。常用：`WB2A_LISTEN`（独立监听地址，通常不需要）、`WB2A_SOFT_RATE`（软冷却时长）、`WB2A_SCHEDULE_JITTER_MINUTES`（调度抖动）、`WB2A_ADMIN_ENABLED`（上游管理端点，缺省关）；`WB2A_SHAPE_MAX_BYTES` / `WB2A_SHAPE_MAX_IMAGES` 控制大请求体图片整形（缺省关，见 `server/shape.go`）。其余 `ZEN_PIN_KEY`（zen 排障钉定）见上表与对应章节（旧引擎的 `TRAE_REMOTE_DEBUG` 随 2026-11-04 换线退役）；`INVOCATION_ID` / `NOTIFY_SOCKET` / `RC_SVCNAME` / `LAUNCH_JOBKEY_LABEL` 是 updater 的服务管理器探测（systemd/OpenRC/launchd），不是配置项。
 
 ### OpenCode zen 会话 ID
 

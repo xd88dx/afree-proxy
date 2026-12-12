@@ -507,6 +507,13 @@ PRESERVE_RELATIVE = (
     Path("server/handler_test.go"),
     Path("server/logging.go"),
     Path("server/logging_test.go"),
+    # 2026-12-12 审计：裸名路由的目录未知闸（realmroute.go）与 Responses
+    # 有状态回程（responses.go）各有 afree 修复；整文件保留，上游更新走三方合并。
+    Path("server/realmroute.go"),
+    Path("server/responses.go"),
+    Path("scheduler/windowprobe.go"),
+    Path("upstream/sse.go"),
+    Path("upstream/sse_refusal_test.go"),
     Path("server/slotlease_test.go"),
     Path("server/toolonly.go"),
     Path("session/session.go"),

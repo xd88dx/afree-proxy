@@ -3,6 +3,8 @@ package workbuddy
 import (
 	"reflect"
 	"testing"
+
+	wbbridge "github.com/misakano7545/workbuddy2api-panel"
 )
 
 // account_share 整体替换特例（2026-11-18 修复）：占比表是「完整集合」语义，
@@ -81,5 +83,26 @@ func TestMergeWorkbuddyConfigMapsShareSemantics(t *testing.T) {
 	got := pool["account_share"].(map[string]any)
 	if !reflect.DeepEqual(got, map[string]any{"B": 40.0}) {
 		t.Fatalf("account_share 应整体替换为提交集合, got %v", got)
+	}
+}
+
+// TestRestartRequiredBillingFields CN billing 主机不可热写（2026-12-12 审计）：
+// vendor 请求路径无锁读 BillingBaseCN/BillingFallbackCN，保存时裸赋值是
+// DATA RACE；变化必须进重启清单，不能静默「已生效」。
+func TestRestartRequiredBillingFields(t *testing.T) {
+	cur := &wbbridge.WBConfig{}
+	next := &wbbridge.WBConfig{}
+	next.CN.BillingBase = "https://billing.example"
+	next.CN.BillingFallback = []string{"https://alt.example"}
+	got := RestartRequiredWorkbuddyFields(cur, next)
+	want := map[string]bool{"cn.billing_base": true, "cn.billing_fallback": true}
+	for _, f := range got {
+		delete(want, f)
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing restart-required fields: %v (got %v)", want, got)
+	}
+	if again := RestartRequiredWorkbuddyFields(next, next); len(again) != 0 {
+		t.Fatalf("unchanged config must not ask for restart: %v", again)
 	}
 }

@@ -331,7 +331,8 @@ func adsNextHeaders(token, sessionID, turnID string) map[string]string {
 // 广告预热节流状态（2026-12-12 自参考插件同批移植）：CLI 的 banner 一分钟
 // 一刷、且从不重叠两次曝光对；闸门只需要「这个账号近期打过曝光」，不必每
 // 请求阻塞等曝光对（实测阻塞在每次调用前放 0.6-1.5 秒）。
-// adsLastAt 按 key 记上次成功打曝光的时刻，adsInFlight 防同 key 并发重叠。
+// adsLastAt 按 key 记上次尝试打曝光的时刻（打完即记，失败也消费窗口——
+// 防止上游抖动时每个请求都补打），adsInFlight 防同 key 并发重叠。
 var (
 	adsThrottleMu sync.Mutex
 	adsLastAt     = map[string]time.Time{}
@@ -341,7 +342,8 @@ var (
 const adsMinInterval = 60 * time.Second
 
 // maybeWarmAds 非阻塞预热（请求 goroutine 触发）：60 秒内打过则直接返回；
-// 正在打时直接返回；打成功才记窗口时刻（失败不消费窗口，下次请求可补打）。
+// 正在打时直接返回。打完即记窗口（失败也记，避免上游抖动时每个请求都补打；
+// 真正的 403 ads_required 自愈走同步强打，不受本窗口限制）。
 // 调用方须自己起 goroutine（本函数内部不阻塞等待曝光对）。
 func maybeWarmAds(client *http.Client, token, sessionID, turnID string, headers map[string]string) {
 	adsThrottleMu.Lock()
@@ -355,27 +357,24 @@ func maybeWarmAds(client *http.Client, token, sessionID, turnID string, headers 
 	}
 	adsInFlight[token] = true
 	adsThrottleMu.Unlock()
-	defer func() {
-		adsThrottleMu.Lock()
-		delete(adsInFlight, token)
-		adsThrottleMu.Unlock()
-	}()
-	// warmAds 无返回值：打完即记窗口——成败由 403 ads_required 自愈兜底，
-	// 节流的约束目标只是「一分钟内别重复打」，不是精确对账（与插件一致）。
 	warmAdsWithHeaders(client, token, sessionID, turnID, headers)
-	noteAdsLanded(token)
+	noteAdsLanded(token) // 同一临界区释放 adsInFlight，防中途 panic 卡死
 }
 
-func adsLandedAt(token string) time.Time {
-	adsThrottleMu.Lock()
-	defer adsThrottleMu.Unlock()
-	return adsLastAt[token]
-}
-
-// noteAdsLanded 记一次成功曝光对的时刻（force 路径与节流路径共用）。
+// noteAdsLanded 记一次曝光对的时刻（force 路径与节流路径共用）。调用方须
+// 已在临界区外确认 adsInFlight[token]（见 maybeWarmAds）：本函数是一次曝光
+// 对的终点，顺手释放 in-flight，不另设 defer。顺带按 adsMinInterval 清掉
+// 过期条目（2026-12-12 审计：两张表按 key 只增不删，删 key 后永久驻留）。
 func noteAdsLanded(token string) {
+	now := time.Now()
 	adsThrottleMu.Lock()
-	adsLastAt[token] = time.Now()
+	adsLastAt[token] = now
+	delete(adsInFlight, token)
+	for k, t := range adsLastAt {
+		if now.Sub(t) >= adsMinInterval {
+			delete(adsLastAt, k)
+		}
+	}
 	adsThrottleMu.Unlock()
 }
 

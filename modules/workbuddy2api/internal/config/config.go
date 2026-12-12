@@ -310,9 +310,9 @@ type Config struct {
 		// 默认值已对齐官方 WorkBuddy 桌面形态（三段式），用户仍可配完全自定义值改写。
 		UserAgent string `json:"user_agent"`
 		// ClientVersion WorkBuddy 客户端版本段（出站 UA 的 `WorkBuddy/<ver>` 与归属头
-		// X-IDE-Version）。空 = 内置默认（对齐官方 CN 5.12.3 / GL 5.11.7 分发包）。
+		// X-IDE-Version）。空 = 内置默认（对齐官方 CN 5.12.3 / GL 5.12.4 分发包）。
 		ClientVersion string `json:"client_version"`
-		// CliVersion 出站 UA 中 `CLI/<ver>` 段的版本。空 = 内置默认（CN 分发包内置 CLI 2.181.0，GL 为 2.176.0）。
+		// CliVersion 出站 UA 中 `CLI/<ver>` 段的版本。空 = 内置默认（CN 5.12.3 / GL 5.12.4 分发包均内置 CLI 2.181.0）。
 		CliVersion string `json:"cli_version"`
 		// ClientName 用量归属头取值（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）。
 		// 空 = 旧行为 X-Product="SaaS" 不设 X-IDE-*；配 "WorkBuddy" 则四头跟随。
@@ -518,10 +518,10 @@ type Config struct {
 		// Strategy / AccountOrder 旧上游（linguo 线）「按地区独立配置轮询与顺序耗尽
 		// 调度」的配置（afree 装配层 SetScheduling 消费）。接续上游（misakano 线）
 		// 无此功能；零值 = 完全旁路，行为与未配置一致。
-		Strategy           pool.RegionStrategies   `json:"strategy"`
-		AccountOrder       pool.RegionAccountOrder `json:"account_order,omitempty"`
-		MaxInFlight        int                     `json:"max_in_flight"`        // 单账号最大在途请求数，0 = 不限
-		MaxInFlightGlobal  int                     `json:"max_in_flight_global"` // global 域单账号在途上限（WAF 风控紧域压低并发），0 = 回落默认 2
+		Strategy          pool.RegionStrategies   `json:"strategy"`
+		AccountOrder      pool.RegionAccountOrder `json:"account_order,omitempty"`
+		MaxInFlight       int                     `json:"max_in_flight"`        // 单账号最大在途请求数，0 = 不限
+		MaxInFlightGlobal int                     `json:"max_in_flight_global"` // global 域单账号在途上限（WAF 风控紧域压低并发），0 = 回落默认 2
 		// MinDispatchInterval 同一账号两次出站的最小间隔（Go 时长，如 "300ms"）；
 		// 空 / "0" = 关闭（默认）。只约束出站起点，不约束流式响应时长。
 		MinDispatchInterval string `json:"min_dispatch_interval"`

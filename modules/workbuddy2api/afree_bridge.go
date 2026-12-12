@@ -93,6 +93,7 @@ type (
 	// server 域
 	Handler      = server.Handler
 	ServerConfig = server.Config
+	ShapeOptions = server.ShapeOptions
 	// upstream 域
 	UpClient     = upstream.Client
 	EffortPolicy = upstream.EffortPolicy
@@ -123,6 +124,7 @@ var (
 	ServerResolveModel             = server.ResolveModel
 	ServerSetChatLogOutput         = server.SetChatLogOutput
 	ServerInvalidateModelsCache    = server.InvalidateDynamicModelsCache
+	ShapeOptionsFromEnv            = server.ShapeOptionsFromEnv
 	PanelSetModelsCacheInvalidator = panel.SetServerModelsCacheInvalidator
 	UpNew                          = upstream.New
 	UpNewDNSDialer                 = upstream.NewDNSDialer

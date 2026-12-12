@@ -82,16 +82,16 @@ func (h *Handler) routeModelTarget(bare string) (string, bool) {
 // 的规则只改这类名字：目录里已有的模型是调用方明确点到的，不该被一条 `*` 规则劫持。
 //
 // 目录未知时不改（返回 false）：判断不了就不动，宁可维持现状——否则上游目录探测
-// 故障期间，一条 "*" 兜底规则会把整池请求打到规则目标上。两域目录都未知才算
-// 「判断不了」；只缺一个域时，缺的那域按「没有」处理（且 global 目录只在已启用
-// global 时才需要）。
+// 故障期间，一条 "*" 兜底规则会把整池请求打到规则目标上（2026-12-12 审计：此前
+// 只要求 CN 目录非空，CN 拉取失败且 global 目录已知时把 CN 当「没有」，通配规则
+// 劫持目录里真实存在的 CN 模型）。任一启用域的目录未知即不改写。
 func (h *Handler) routeCandidate(bare string) bool {
 	if h.cfg.Upstream == nil {
 		return false
 	}
 	cn := h.fetchDynamicModels()
-	if len(cn) == 0 && !h.cfg.GlobalEnabled {
-		return false
+	if len(cn) == 0 {
+		return false // CN 目录未知：不能断定裸名不在 CN，不改写
 	}
 	for _, mi := range cn {
 		if mi.ID == bare {
@@ -103,8 +103,8 @@ func (h *Handler) routeCandidate(bare string) bool {
 		if len(names) == 0 {
 			names, _ = h.fetchGlobalModels()
 		}
-		if len(names) == 0 && len(cn) == 0 {
-			return false
+		if len(names) == 0 {
+			return false // global 目录未知：同样不能断言缺失
 		}
 		for _, name := range names {
 			if name == bare {

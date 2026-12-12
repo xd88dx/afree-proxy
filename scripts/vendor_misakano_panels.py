@@ -70,6 +70,22 @@ ASSET_SUFFIXES = (".go", ".md", ".json", ".html", ".js", ".css", ".txt", ".mjs")
 # afree 自有文件（vendor 树根层，上游没有；re-vendor 从活树保留）。
 EXTRA_ROOT_PRESERVE = ("afree_bridge.go",)
 
+# 活树整文件保留（internal/ 下相对路径）：这些文件含上游尚未合并的本地修复或
+# PR，重放脚本无法从上游原文重建，必须在整树重建后按活树字节写回。
+#   - egresslimit/*：2026-12-12 审计的 FIFO 公平性/分桶/观测修复（上游未合并）；
+#   - panel/login.go、ops.go、login_identity_test.go：上游 PR #33（设备身份
+#     格式对齐，NightCalc fork）未合并，按整文件保留；上游合并后从本表移除，
+#     改走正常 vendor 流程。
+LIVE_PRESERVE = {
+    "traework2api": (
+        "egresslimit/egress.go",
+        "egresslimit/egress_test.go",
+        "panel/login.go",
+        "panel/ops.go",
+        "panel/login_identity_test.go",
+    ),
+}
+
 # panel app.js fetch 基址改写（wb 同款）：上游面板挂在自身 /panel/ 前缀下，
 # afree 挂到 /admin/<x>/ 经路径重写转发，前端改相对路径。
 PANEL_FETCH_REWRITE = ("fetch('/panel/api/", "fetch('api/")
@@ -730,6 +746,76 @@ def apply_traework_panel_config_test_path(pkg: Path) -> None:
         raise RuntimeError("traework config badge test path anchor not unique")
     text = text.replace(old, new, 1)
     path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
+def apply_traework_billing_restart_field(pkg: Path) -> None:
+    """RestartFields 补 billing 段（2026-12-11 审计）：Billing 回查的 Client
+    在启动装配时创建并注入限流，ApplyRuntime 不接管，改开关/超时/并发须重启。
+    上游未修，re-vendor 会丢；这里幂等补回。"""
+    path = pkg / "config" / "config.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "next.Billing != bound.Billing" in text:
+        return
+    old = (
+        "\tif next.Upstream.HostDiscoveryHours != bound.Upstream.HostDiscoveryHours {\n"
+        "\t\tout = append(out, \"upstream.host_discovery_hours\")\n"
+        "\t}\n"
+        "\treturn out\n"
+        "}\n"
+    )
+    new = (
+        "\tif next.Upstream.HostDiscoveryHours != bound.Upstream.HostDiscoveryHours {\n"
+        "\t\tout = append(out, \"upstream.host_discovery_hours\")\n"
+        "\t}\n"
+        "\t// Billing 回查在启动装配时建 Client 并注入限流（ApplyRuntime 不收它），\n"
+        "\t// 改开关/超时/并发须重启才生效——如实上报，不谎报已生效。\n"
+        "\tif next.Billing != bound.Billing {\n"
+        "\t\tout = append(out, \"billing\")\n"
+        "\t}\n"
+        "\treturn out\n"
+        "}\n"
+    )
+    if text.count(old) != 1:
+        raise RuntimeError("traework config.go RestartFields anchor != 1")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+
+def apply_traework_egress_note_comments(pkg: Path) -> None:
+    """2026-12-12 出口分桶修复的注记（纯注释，上游未修）：说明 vendor 独立运行
+    路径的无 Key 构造落 DirectKey 单桶属有意保守，afree 运行时由装配层替换。
+    re-vendor 会丢，幂等补回。"""
+    for rel, anchor, note in (
+        (
+            "billing/billing.go",
+            "\tc.http.Transport = &egresslimit.Transport{Base: base, Limiter: l}\n",
+            "\t// 无 Key 落 DirectKey 单桶：billing 无出口维度可分，有意保守多算\n"
+            "\t// （2026-12-12 出口分桶修复注记）。\n",
+        ),
+        (
+            "upstream/client.go",
+            "\tlim := egresslimit.New(0, 1)\n",
+            "\t// afree 运行时整体替换 HTTP/StreamHTTP/BalanceCli 为出口分桶接线\n"
+            "\t// （2026-12-12）：这里的无 Key 构造仅保留给 vendor 独立运行路径，\n"
+            "\t// 落 DirectKey 单桶属有意保守多算，不代表 afree 运行时行为。\n",
+        ),
+        (
+            "upstream/domains.go",
+            "\t\thc.Transport = &egresslimit.Transport{Base: http.DefaultTransport, Limiter: c.EgressLimiter}\n",
+            "\t\t// 无 Key 落 DirectKey 单桶：发现流量 afree 运行时经注入钩子走\n"
+            "\t\t// 出分桶路径（2026-12-12），此处仅 vendor 独立运行兜底。\n",
+        ),
+    ):
+        path = pkg / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if note in text:
+            continue
+        if text.count(anchor) != 1:
+            raise RuntimeError(f"traework egress note anchor != 1: {rel}")
+        path.write_text(text.replace(anchor, note + anchor, 1), encoding="utf-8", newline="\n")
 
 
 def apply_traework_fixed_clock_race_fix(pkg: Path) -> None:
@@ -1724,7 +1810,11 @@ TRAE_RATE_POOL_APPLY_REWRITE = (
 
 
 def _vendor_into_module(
-    name: str, source_root: Path, module_dir: Path, root_preserved: dict[str, bytes]
+    name: str,
+    source_root: Path,
+    module_dir: Path,
+    root_preserved: dict[str, bytes],
+    live_preserved: dict[str, bytes],
 ) -> int:
     pkg = module_dir / "internal"
     missing = [p for p in PACKAGES if not (source_root / "internal" / p).is_dir()]
@@ -1882,6 +1972,10 @@ def _vendor_into_module(
         apply_traework_lane_cap_test_fix(pkg)
         # 配置徽标测试读 cmd/server（vendor 树未拷）→ 改读 internal/config 拷贝件。
         apply_traework_panel_config_test_path(pkg)
+        # RestartFields 补 billing 段（2026-12-11 审计，上游未修）。
+        apply_traework_billing_restart_field(pkg)
+        # 出口分桶修复的注释注记（2026-12-12 审计，纯注释）。
+        apply_traework_egress_note_comments(pkg)
         # 限流测试 fixture 的无锁 fixedClock（-race DATA RACE，上游未修）。
         apply_traework_fixed_clock_race_fix(pkg)
         # 粘性丢弃测试第二段的等待者计数（队列已有阻塞者，期望 1 永假）。
@@ -1922,6 +2016,14 @@ def _vendor_into_module(
         apply_xhx_dojsonfor(pkg)
         apply_xhx_poll_code_retain(pkg)
 
+    # 本地未合并修复/PR：整文件写回（放在 gofmt 之前，仍走统一格式化）。
+    preserved = 0
+    for rel_name, content in live_preserved.items():
+        target_file = pkg / rel_name
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_bytes(content)
+        preserved += 1
+
     for rel_name, content in root_preserved.items():
         (pkg.parent / rel_name).write_bytes(content)
     _gofmt_tree(pkg)
@@ -1940,7 +2042,10 @@ def _vendor_into_module(
                 break
         (pkg.parent / fname).write_text("".join(lines), encoding="utf-8", newline="\n")
 
-    print(f"[{name}] copied {copied} files into modules/{name} ({rewritten} rewritten)")
+    print(
+        f"[{name}] copied {copied} files into modules/{name} "
+        f"({rewritten} rewritten, {preserved} live-preserved)"
+    )
     return 0
 
 
@@ -1957,10 +2062,15 @@ def vendor_one(name: str, source_root: Path, target_root: Path) -> int:
         src = live / rel_name
         if src.is_file():
             root_preserved[rel_name] = src.read_bytes()
+    live_preserved: dict[str, bytes] = {}
+    for rel_name in LIVE_PRESERVE.get(name, ()):
+        src = live / "internal" / rel_name
+        if src.is_file():
+            live_preserved[rel_name] = src.read_bytes()
     if staging.exists():
         shutil.rmtree(staging)
     try:
-        rc = _vendor_into_module(name, source_root, staging, root_preserved)
+        rc = _vendor_into_module(name, source_root, staging, root_preserved, live_preserved)
         if rc != 0:
             return rc
         if backup.exists():
@@ -2419,6 +2529,65 @@ def apply_xhx_dojsonfor(pkg):
         raise RuntimeError("xhx models.go do call != 1")
     mtext = mtext.replace(old_m, "resp, err := c.doFor(a, req)", 1)
     mpath.write_text(mtext, encoding="utf-8", newline="\n")
+
+
+def apply_xhx_poll_code_retain(pkg):
+    """upstream/account.go DeviceLogin.Poll：授权码在换票成功后才清除（2026-12-12）。
+    先清码再换票时，一次网络抖动就永久丢码；保留到成功为止，瞬时失败由下一轮
+    poll 重试。已失效码（CodeExpired）由调用方置会话终态，不靠清码止损。"""
+    path = pkg / "upstream" / "account.go"
+    text = path.read_text(encoding="utf-8")
+    if "授权码只在换票成功后才清除" in text:
+        return
+    old = (
+        "// Poll 还没收到回调 → (nil,false,nil)；收到了 → 换票并返回凭证（授权码一次性，取走即清）。\n"
+        "func (d *DeviceLogin) Poll(context.Context) (*auth.Auth, bool, error) {\n"
+        "\td.mu.Lock()\n"
+        "\tcode := d.code\n"
+        "\td.code = \"\"\n"
+        "\td.mu.Unlock()\n"
+    )
+    new = (
+        "// Poll 还没收到回调 → (nil,false,nil)；收到了 → 换票并返回凭证。\n"
+        "// 授权码只在换票成功后才清除（2026-12-12 修复）：先清码再换票时，网络抖动\n"
+        "// 一次就会把码永久丢掉，前端再轮询也永远收不到号；保留到成功为止，瞬时\n"
+        "// 失败可由下一轮 poll 重试（与 loginPoll「5xx 继续重试」契约一致）。\n"
+        "// 已失效的码（CodeExpired）由调用方把会话置终态，不靠清码止损。\n"
+        "func (d *DeviceLogin) Poll(context.Context) (*auth.Auth, bool, error) {\n"
+        "\td.mu.Lock()\n"
+        "\tcode := d.code\n"
+        "\td.mu.Unlock()\n"
+    )
+    if text.count(old) != 1:
+        raise RuntimeError("xhx account.go Poll head anchor != 1")
+    text = text.replace(old, new, 1)
+    old_tail = (
+        "\tif creds != nil && d.machine != \"\" {\n"
+        "\t\tif err := creds.CompleteIdentity(d.machine); err != nil {\n"
+        "\t\t\treturn nil, false, err\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\treturn creds, true, nil\n"
+        "}\n"
+    )
+    new_tail = (
+        "\tif creds != nil && d.machine != \"\" {\n"
+        "\t\tif err := creds.CompleteIdentity(d.machine); err != nil {\n"
+        "\t\t\treturn nil, false, err\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\td.mu.Lock()\n"
+        "\tif d.code == code {\n"
+        "\t\td.code = \"\"\n"
+        "\t}\n"
+        "\td.mu.Unlock()\n"
+        "\treturn creds, true, nil\n"
+        "}\n"
+    )
+    if text.count(old_tail) != 1:
+        raise RuntimeError("xhx account.go Poll tail anchor != 1")
+    text = text.replace(old_tail, new_tail, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def apply_loomy_chatonce_egress(pkg):

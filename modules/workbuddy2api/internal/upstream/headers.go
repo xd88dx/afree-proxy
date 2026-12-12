@@ -184,11 +184,11 @@ func (c *Client) dropClientIdentityHeaders(req *http.Request) {
 //
 // 首段**恒为驼峰 `WorkBuddy`**，只有第二段随 realm 换品牌：
 //
-//	CN 5.11.3    → WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0
-//	global 5.8.4 → WorkBuddy/5.8.4 workbuddy-ai/5.8.4 CLI/2.165.0
+//	CN 5.12.3    → WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0
+//	global 5.12.4 → WorkBuddy/5.12.4 workbuddy-ai/5.12.4 CLI/2.181.0
 //
-// 2026-10-28 国内版 **5.9.3** 真机抓包复核（/v2/chat/completions ×7）实测仍是上式，
-// 客户端与 CLI 版本段同步升到 5.12.3 / 2.181.0。
+// 2026-10-28 国内版 5.9.3 真机抓包（/v2/chat/completions ×7）确认了形态；版本段
+// 2026-12-12 按当前分发包升到 5.12.3 / 2.181.0（形态不变，未重抓）。
 //
 // 2026-10-21 国际版 5.8.4 GUI 真机抓包（/v2/chat/completions，主对话 + 标题生成
 // 两条）实测即为上式：官方 chat 走 OpenAI SDK（请求带 x-stainless-* 头），SDK 的
@@ -235,11 +235,11 @@ func (c *Client) defaultWorkBuddyUA() string {
 //
 // 2026-10-30 双版本真机抓包（当时国际 5.9.4 / 国内 5.9.3）**两版同一形态**：
 //
-//	CN 5.11.3    → WorkBuddy/5.12.3 CLI/2.181.0
+//	CN 5.12.3     → WorkBuddy/5.12.3 CLI/2.181.0
 //	global 5.12.4 → WorkBuddy/5.12.4 CLI/2.181.0
 //
-// 形态结论（两段、单品牌）来自那轮；版本段按当前分发包走，2026-12-02 本机
-// 5.12.4 抓包的 /v3/config 实测即上表 global 行。
+// 形态结论（两段、单品牌）来自那轮；版本段按当前分发包走（2026-12-12 静态重采；
+// 2026-12-02 本机 5.11.7 抓包的 /v3/config 用于确认形态）。
 // 都是两段、单品牌。旧实现在 CN 下发三段重复品牌（`WorkBuddy/<ver> WorkBuddy/<ver>
 // CLI/<cli>`），依据是 5.8.3 时代的抓包——那条结论在 5.9.3 上已不成立：同一账号
 // 同一 token 用三段 / 两段分别打 /v3/config，返回**逐字节相同**的 64866 字节
@@ -271,8 +271,8 @@ func (c *Client) v3ProbeUALite(a *auth.Auth) string {
 // RPC 族覆盖 /v2/report、/v2/chat/busy、/console/as/*、/v2/plugin/auth/token/refresh、
 // /v2/as/scheduler/tasks、/v2/user-asset/*、/portal/*：
 //
-//	CN 5.11.3    → WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0
-//	global 5.9.4 → workbuddy-ai/5.9.4 workbuddy-ai/5.9.4 CLI/2.165.0
+//	CN 5.12.3     → WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0
+//	global 5.12.4 → workbuddy-ai/5.12.4 workbuddy-ai/5.12.4 CLI/2.181.0
 //
 // CN 下与 userAgent() 同值（品牌段本来就是驼峰），只有 global 会分叉——旧实现让
 // global 的 RPC 请求也发 `WorkBuddy/…` 首段，与真机不符。
@@ -615,11 +615,11 @@ func (c *Client) ChatHeaders(req *http.Request, a *auth.Auth, clientIP string, m
 	// `WorkBuddy/<ver>`，第二段才是品牌 slug——与 RPC/REST 层（首段即 slug，见
 	// rpcUAFor）不同。CommonHeaders 已按 RPC 形态设过，这里按 chat 形态覆盖。
 	//
-	//	CN 5.11.3    → WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0
-	//	global 5.9.4 → WorkBuddy/5.9.4 workbuddy-ai/5.9.4 CLI/2.165.0
+	//	CN 5.12.3     → WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0
+	//	global 5.12.4 → WorkBuddy/5.12.4 workbuddy-ai/5.12.4 CLI/2.181.0
 	//
-	// 2026-10-30 双版本真机 /v2/chat/completions 实测即上式（同一会话里 RPC 族
-	// 首段是 slug，两族并存本身就是官方形态）。
+	// 形态由 2026-10-30 双版本真机 /v2/chat/completions 确认（同一会话里 RPC 族
+	// 首段是 slug，两族并存本身就是官方形态）；版本段 2026-12-12 按当前分发包。
 	req.Header.Set("User-Agent", c.userAgent(a))
 	// AccessToken 加锁快照：keepalive 定时刷新会在 a.mu 内改写它，锁外直读构成数据竞争
 	// （见 auth.AccessTokenValue 注释）。

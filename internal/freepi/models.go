@@ -27,25 +27,36 @@ const (
 	modelOutputLimit  = 32768
 )
 
-// staticModels 静态兜底目录（plugin 2026-11-10 抓取的 17 条）。
+// staticModels 静态兜底目录（plugin 2026-11-10 抓取的 17 条）。窗口字段不在此
+// 重复声明：统一由 modelWindow 给出（2026-12-12 审计，避免静态表与 fetched
+// 目录两套口径——静态表曾把 128K 写死，目录拉取失败时对外声明回退）。
 var staticModels = []Model{
-	{ID: "particle", Name: "Particle · ~1x", Context: 128000},
-	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash · 1x", Context: 128000},
-	{ID: "glm-5.3-flash", Name: "GLM 5.3 Flash · ~1.5x", Context: 128000},
-	{ID: "gpt-6-luna", Name: "GPT-6 Luna · ~2x", Context: 128000},
-	{ID: "gpt-6-luna-flex", Name: "GPT-6 Luna Flex · ~2x · slower", Context: 128000},
-	{ID: "mimo-v2.6-flash", Name: "MiMo V2.6 Flash · ~2.8x", Context: 128000},
-	{ID: "qwen3.5-35b-darkbloom", Name: "Qwen3.5 35B Darkbloom · ~2.9x", Context: 128000},
-	{ID: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash · ~3x", Context: 128000},
-	{ID: "gpt-oss-120b-speed", Name: "GPT-OSS 120B · ~3x", Context: 128000},
-	{ID: "muse-spark-1.3-contributor", Name: "Muse Spark 1.3 Contributor (trains on your data) · ~2x", Context: 128000},
-	{ID: "solar-pro-4", Name: "Solar Pro 4 · ~0.6x (cheapest)", Context: 32000},
-	{ID: "laguna-s-2.1", Name: "Laguna S 2.1 · free preview then ~1.8x", Context: 128000},
-	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro · ~18x", Context: 128000},
-	{ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra · ~20x", Context: 128000},
-	{ID: "gpt-6.1-terra-flex", Name: "GPT-6.1 Terra Flex · ~20x · slower", Context: 128000},
-	{ID: "gpt-6.1-sol-flex", Name: "GPT-6.1 Sol Flex · ~41x", Context: 128000},
-	{ID: "kimi-k3.1-pro", Name: "Kimi K3.1 Pro · daily limit · ~41x", Context: 128000},
+	{ID: "particle", Name: "Particle · ~1x"},
+	{ID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash · 1x"},
+	{ID: "glm-5.3-flash", Name: "GLM 5.3 Flash · ~1.5x"},
+	{ID: "gpt-6-luna", Name: "GPT-6 Luna · ~2x"},
+	{ID: "gpt-6-luna-flex", Name: "GPT-6 Luna Flex · ~2x · slower"},
+	{ID: "mimo-v2.6-flash", Name: "MiMo V2.6 Flash · ~2.8x"},
+	{ID: "qwen3.5-35b-darkbloom", Name: "Qwen3.5 35B Darkbloom · ~2.9x"},
+	{ID: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash · ~3x"},
+	{ID: "gpt-oss-120b-speed", Name: "GPT-OSS 120B · ~3x"},
+	{ID: "muse-spark-1.3-contributor", Name: "Muse Spark 1.3 Contributor (trains on your data) · ~2x"},
+	{ID: "solar-pro-4", Name: "Solar Pro 4 · ~0.6x (cheapest)"},
+	{ID: "laguna-s-2.1", Name: "Laguna S 2.1 · free preview then ~1.8x"},
+	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro · ~18x"},
+	{ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra · ~20x"},
+	{ID: "gpt-6.1-terra-flex", Name: "GPT-6.1 Terra Flex · ~20x · slower"},
+	{ID: "gpt-6.1-sol-flex", Name: "GPT-6.1 Sol Flex · ~41x"},
+	{ID: "kimi-k3.1-pro", Name: "Kimi K3.1 Pro · daily limit · ~41x"},
+}
+
+// modelWindow 逐模型上下文/输出声明（单一事实源，2026-12-12）：fetched 目录、
+// 静态兜底与旧落盘目录的归一都走这里。solar-pro-4 是插件实测的例外。
+func modelWindow(id string) (ctx, out int) {
+	if id == "solar-pro-4" {
+		return 32000, 8192
+	}
+	return modelContextLimit, modelOutputLimit
 }
 
 // catalogExit 目录同步的出站解析（主包装配期注入），语义同 Chat 的 exitFn：
@@ -160,11 +171,8 @@ func FetchModels() ([]Model, error) {
 		if name == "" {
 			name = id
 		}
-		// 目录端点不暴露窗口，统一按 CLI 配置声明（solar-pro-4 与静态表同例外）。
-		ctxLim, outLim := modelContextLimit, modelOutputLimit
-		if id == "solar-pro-4" {
-			ctxLim, outLim = 32000, 8192
-		}
+		// 目录端点不暴露窗口，统一按 modelWindow 声明。
+		ctxLim, outLim := modelWindow(id)
 		out = append(out, Model{ID: id, Name: name, Context: ctxLim, Output: outLim})
 	}
 	if len(out) == 0 {
@@ -196,7 +204,9 @@ func KnownModels() []Model {
 			continue
 		}
 		seen[m.ID] = true
-		out = append(out, m)
+		// 静态表不再写死窗口（2026-12-12）：与 fetched 目录同源归一，
+		// 目录拉取失败时对外声明仍是当前口径，而不是 2026-11-10 的 128K。
+		out = append(out, normModelWindow(m))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -287,20 +297,12 @@ func SetFetched(fetched []Model) int {
 // 静态表都已填好声明值，旧落盘目录（无 Output/零 Context）在此补齐，使
 // SetFetched 的变更判定与 KnownModels 的展示口径一致。
 func normModelWindow(m Model) Model {
-	if m.ID == "solar-pro-4" {
-		if m.Context <= 0 {
-			m.Context = 32000
-		}
-		if m.Output <= 0 {
-			m.Output = 8192
-		}
-		return m
-	}
+	ctxLim, outLim := modelWindow(m.ID)
 	if m.Context <= 0 {
-		m.Context = modelContextLimit
+		m.Context = ctxLim
 	}
 	if m.Output <= 0 {
-		m.Output = modelOutputLimit
+		m.Output = outLim
 	}
 	return m
 }

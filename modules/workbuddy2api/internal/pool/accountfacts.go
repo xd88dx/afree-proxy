@@ -192,9 +192,12 @@ func (e *entry) applyAccountFactsLocked(s stateAccount, now time.Time) bool {
 	}
 	// 每账号每日积分预算：只恢复「当日」的计数；跨天的旧账丢弃（重启后当天已用
 	// 不归零，否则重启即绕过预算——与上游 applyAccountsLocked 同款语义）。
+	// 只升不降（2026-12-12 审计）：同日恢复一份更早的备份时，用备份值覆盖会把
+	// 已用积分改小、预算凭空退回；取本号现值与备份值的较大者。
 	if s.DailyCreditDay == cst.Day(now) && s.DailyCreditSpent > 0 {
-		e.dailyDay = s.DailyCreditDay
-		e.dailySpent = s.DailyCreditSpent
+		if e.dailyDay != s.DailyCreditDay || s.DailyCreditSpent > e.dailySpent {
+			e.dailyDay, e.dailySpent = s.DailyCreditDay, s.DailyCreditSpent
+		}
 	}
 	return migrated
 }

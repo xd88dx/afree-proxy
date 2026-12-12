@@ -247,6 +247,9 @@ func (p *Pool) WindowProbeBlocked(uid, model string) string {
 		return "余额触及保留积分"
 	case p.floorBlockedForRealmModel(e, model, e.a.Realm(), time.Now()):
 		return "余额低于积分保底且模型收费"
+	case p.dailyCapped(e, time.Now()):
+		// 探针是真扣费请求：当日预算已满的号不再打（与 selectable 同口径）。
+		return "当日积分预算已用完"
 	case p.exclusiveBlockedForRealmModel(e, model, e.a.Realm()):
 		return "免费号调不通该模型"
 	}

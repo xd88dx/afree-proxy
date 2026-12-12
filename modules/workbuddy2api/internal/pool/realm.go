@@ -82,6 +82,9 @@ func (p *Pool) WeightedAvailableUIDsForModelRealm(model, realm string) []string 
 		if !e.healthyForModel(now, model) {
 			continue
 		}
+		if p.dailyCapped(e, now) {
+			continue // 当日积分预算已满：与 pick/selectable 同口径，不参与粘性绑定
+		}
 		if p.inFlightFull(e) {
 			continue
 		}
@@ -120,6 +123,9 @@ func (p *Pool) AvailableUIDsForModelRealm(model, realm string) []string {
 		}
 		if !e.healthyForModel(now, model) {
 			continue
+		}
+		if p.dailyCapped(e, now) {
+			continue // 当日积分预算已满：不对外宣称该号可用
 		}
 		if p.inFlightFull(e) {
 			continue

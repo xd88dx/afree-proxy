@@ -393,22 +393,31 @@ var serverVersion atomic.Value // string
 
 // CalibrateClientVersion 把服务端回报的 min/latest 并入高水位（只升不降）。
 // min 是版本闸下限、latest 是官方当前版，任一比当前高水位大即抬升；两个都
-// 不比当前大时无变化。返回值是校准后的生效版本（若本次有抬升则为新值）。
+// 不比当前大时无变化。返回值是校准后的高水位。并发安全：chat 请求协程与
+// 目录刷新协程会同时校准，用 CAS 收敛（2026-12-12 审计：先 Load 再 Store
+// 是读-改-写，并发时低值可能覆盖高值，违背「只升不降」）。
 func CalibrateClientVersion(minV, latestV string) string {
-	cur := ""
-	if v := serverVersion.Load(); v != nil {
-		cur = v.(string)
-	}
-	for _, cand := range []string{minV, latestV} {
-		cand = strings.TrimSpace(cand)
-		if cand != "" && compareVersion(cand, cur) > 0 {
-			cur = cand
+	for {
+		cur := ""
+		var old any // atomic.Value 未写过时是 nil，CAS 必须按 nil 比较
+		if v := serverVersion.Load(); v != nil {
+			cur = v.(string)
+			old = cur
+		}
+		next := cur
+		for _, cand := range []string{minV, latestV} {
+			cand = strings.TrimSpace(cand)
+			if cand != "" && compareVersion(cand, next) > 0 {
+				next = cand
+			}
+		}
+		if next == cur {
+			return cur
+		}
+		if serverVersion.CompareAndSwap(old, next) {
+			return next
 		}
 	}
-	if cur != "" {
-		serverVersion.Store(cur)
-	}
-	return cur
 }
 
 // EffectiveClientVersion x-client-version 头的生效值：面板覆盖值、包级默认

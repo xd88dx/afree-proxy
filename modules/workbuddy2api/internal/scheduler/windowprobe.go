@@ -433,6 +433,12 @@ func scanProbeStream(r io.Reader, mode probeMode, token string) (opened, limited
 			if s, _ := delta["content"].(string); s != "" {
 				sawContent = true
 			}
+			// 思考模型的 16-token 探针可能只回 reasoning_content（正文被额度截断为
+			// 空），窗口其实已经打开；不认它会把探针误判为失败、删掉窗口台账并
+			// 让 6004 冷却继续生效（2026-12-12 审计）。
+			if s, _ := delta["reasoning_content"].(string); s != "" {
+				sawContent = true
+			}
 			accumulateProbeToolCalls(toolCalls, delta)
 			if mode == probeForCapability {
 				if probeToolMatched(toolCalls, token) {

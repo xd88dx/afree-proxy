@@ -204,6 +204,11 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	p.SetDispatchGate(cfg.MinDispatchIntervalDur, cfg.MinDispatchJitterDur, cfg.DispatchMaxWaitDur)
 
 	up := wbbridge.UpNew()
+	// 出站节拍钩子（上游 PR #348）：BeforeDispatch 在 vendor do() 的每个账号
+	// 出站点调用，上游默认 nil = 不节流，必须由装配层注入才生效（2026-12-12
+	// 审计：此前 SetDispatchGate 只写参数、钩子从未接线，面板三项是死配置）。
+	// 参数快照由 DispatchWait 每次读取，SetDispatchGate 热改即时生效。
+	up.BeforeDispatch = p.DispatchWait
 	up.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	up.HeaderTimeout = time.Duration(cfg.Upstream.HeaderTimeoutSeconds) * time.Second
 	if tr, ok := up.ChatHTTP.Transport.(*http.Transport); ok {
@@ -563,6 +568,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 伪流式（上游 PR #359，server.pseudo_stream，默认关）：装配期读取，
 		// 改动需重启——面板不暴露开关（本仓无该配置面，键只走手写 JSON）。
 		PseudoStream: cfg.Server.PseudoStream,
+		// 大请求体图片整形（上游 2.3.x shape.ts）：上游由 cmd/server 调
+		// ShapeOptionsFromEnv 装配，afree 无该入口（2026-12-12 审计：此前
+		// 恒零值 = 整形永不生效）。默认关（未设 WB2A_SHAPE_MAX_BYTES）。
+		Shape: wbbridge.ShapeOptionsFromEnv(),
 	})
 	gwRef = h
 

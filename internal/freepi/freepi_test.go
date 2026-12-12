@@ -159,6 +159,18 @@ func TestKnownModelsSortedAndStaticFallback(t *testing.T) {
 	if _, ok := ResolveModel("totally-unknown"); ok {
 		t.Fatal("unknown model must not resolve")
 	}
+	// 静态兜底条目与 fetched 同源声明窗口（2026-12-12 审计）：目录拉取失败时
+	// 不能回退成静态表历史的 128K/无 output。
+	for _, id := range []string{"glm-5.3-flash", "solar-pro-4", "zzz-live"} {
+		m, ok := ResolveModel(id)
+		if !ok {
+			t.Fatalf("%s must resolve", id)
+		}
+		ctxLim, outLim := modelWindow(id)
+		if m.Context != ctxLim || m.Output != outLim {
+			t.Fatalf("%s window = %d/%d, want %d/%d", id, m.Context, m.Output, ctxLim, outLim)
+		}
+	}
 }
 
 // TestCatalogFailClosed 目录同步出口全不可用时 fail-closed（本轮跳过，

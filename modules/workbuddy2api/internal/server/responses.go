@@ -102,17 +102,19 @@ func (h *Handler) responses(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(ctx, budgetAdmittedKey{}, true)
 	}
 	// 声明了托管 web_search → 网关侧执行（探测→检索→结果注入，同 /v1/messages）。
+	// 用带 cancel 的 ctx（而非 r.Context()）：/responses/{id}/cancel 只取消了派生 ctx，
+	// 用原始 ctx 会让检索/出图前置段无视 cancel 跑完并扣费（2026-12-12 审计）。
 	if len(srv) > 0 {
-		if augmented, _ := h.searchAugment(r.Context(), chat, srv[0]); augmented != nil {
+		if augmented, _ := h.searchAugment(ctx, chat, srv[0]); augmented != nil {
 			chat = augmented
 		}
 	}
 	// 声明了托管 image_generation → 网关出图，成品作为输出项补进回程（见 imagetool.go）。
 	if meta.imageTool {
-		if augmented, items := h.imageAugment(r.Context(), chat); augmented != nil {
+		if augmented, items := h.imageAugment(ctx, chat); augmented != nil {
 			chat, meta.preItems = augmented, items
 		}
-		if r.Context().Err() != nil { // 探测或出图期间客户端走了：不再跑对话，也不写任何回程
+		if ctx.Err() != nil { // 探测/出图期间客户端走了或被 cancel：不再跑对话，也不写回程
 			rw.abort(499)
 			return
 		}
@@ -1330,10 +1332,12 @@ func (w *responsesWriter) archiving() bool {
 	return w.store != nil && w.state != nil && w.state.enabled
 }
 
-// responseID 回给客户端的 id：有状态请求一律用网关自己生成的那个（cancel 要在首个
-// chunk 前就有 id，上游 id 跨账号轮转时还可能重复）。
+// responseID 回给客户端的 id：只有真正落库的请求（store=true / previous_response_id
+// 续链）才用网关自己生成的那个——cancel 要在首个 chunk 前就有 id，上游 id 跨账号
+// 轮转时还可能重复。无状态请求保留上游 id（2026-12-12 审计：此前 state 恒非 nil，
+// 无状态请求也被换成一个查不到的网关 id，与其自身语义不符）。
 func (w *responsesWriter) responseID() string {
-	if w.state != nil && w.state.id != "" {
+	if w.archiving() && w.state.id != "" {
 		return w.state.id
 	}
 	return respID(w.x.id)
@@ -1444,12 +1448,30 @@ func (w *responsesWriter) finish() {
 	}
 	// 已被 cancel 抢先置为终态：回程到此为止，不再补 completed/failed（cancel 端点已经
 	// 把 status=cancelled 的对象交给了调用方，这里再写一条会让同一条响应有两个终态）。
+	// 非流式请求没有可写的事件流，必须把 cancel 端点构造的 cancelled 对象作为本次
+	// POST 的响应写回；否则原始请求会以 200 + 零字节结束（2026-12-12 审计）。
 	if w.cancelled() {
+		if !w.stream && w.archiving() {
+			if raw, ok := w.store.body(w.state.id); ok {
+				w.Header().Set("Content-Type", "application/json")
+				w.ResponseWriter.WriteHeader(http.StatusOK)
+				_, _ = w.ResponseWriter.Write(raw)
+			}
+		}
 		return
 	}
 	if w.stream {
 		if strings.Contains(w.Header().Get("Content-Type"), "event-stream") || w.hdrSent {
 			if w.x.created && !w.x.completed && !w.x.failed {
+				// 既无 finish_reason 也无 [DONE]：客户端中断或上游断流。不能按
+				// completed 归档——半截 output 会被下一轮 previous_response_id 当
+				// 完整历史（2026-12-12 审计）。标 incomplete 如实落库。
+				if w.archiving() && !w.x.sawFinish && !w.x.sawDone {
+					w.x.status = "incomplete"
+					if w.x.incompleteDetails == nil {
+						w.x.incompleteDetails = map[string]any{"reason": "interrupted"}
+					}
+				}
 				_ = w.closeOpenItems()
 				_ = w.emitCompleted()
 			}
@@ -1485,8 +1507,9 @@ func (w *responsesWriter) flushJSON() {
 		return
 	}
 	resp := chatCompletionToResponse(obj, w.meta)
-	// 有状态请求的 id 用网关生成的那个（与流式侧 response.created 同一个 id）。
-	if w.state != nil && w.state.id != "" {
+	// 有状态请求的 id 用网关生成的那个（与流式侧 response.created 同一个 id）；
+	// 无状态请求保留上游 id（见 responseID 注释）。
+	if w.archiving() {
 		resp["id"] = w.state.id
 	}
 	raw, err := json.Marshal(resp)

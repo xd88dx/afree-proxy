@@ -66,13 +66,14 @@ func (p *Pool) NoPickForRealm(model, realm string, tried map[string]bool) NoPick
 		case model != "" && e.blockedByRules(model):
 			// 规则拒绝不是冷却：混进 Cooling 会让「我把这个模型拉黑了」显示成「号全挂了」（issue #304）。
 			n.RulesBlocked++
+		case p.dailyCapped(e, now):
+			// 每日预算与 selectable 同序（先于 healthy）：满额号即使同时在冷却，
+			// pick 也先按预算拒绝，这里跟着报 DailyCapped 而不是 Cooling。
+			n.DailyCapped++
 		case !healthy:
 			n.Cooling++
 		case p.floorBlockedForRealmModel(e, model, realm, now):
 			n.Floor++
-		case p.dailyCapped(e, now):
-			// 满额不是冷却：混进 Cooling 会让运维按「号挂了」去查（同 RulesBlocked 口径）。
-			n.DailyCapped++
 		default:
 			n.Healthy++
 		}

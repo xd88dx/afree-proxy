@@ -69,6 +69,21 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-12 — 接入未合并 PR #33（设备身份格式对齐，修 4011；源树 eaa6500）
+
+- 上游 PR：`misakano7545/traework2api-panel#33`（head `NightCalc:fix/device-id-shape`，提交 `eaa6500`，截至接入日上游未合并）。改动 3 文件：`internal/panel/login.go`、`internal/panel/ops.go`、新增 `internal/panel/login_identity_test.go`。
+- **吸收项**：
+  - 新增 `loginIdentity`：machineId 改为 32 字节（64 位小写 hex）、deviceId 改为首位非零的 16 位十进制，对齐 Trae CN 官方客户端形态；此前两者都是 `randHex(16)`（32 位 hex），上游实测稳定触发 `solo error code=4011`（429「超出速率限制」）。
+  - Web 登录、refreshToken 登录、账号导入三条路径统一走 `loginIdentity`；`loginSession`/`callbackCreds` 携带 `DevicePrivateKey`/`DeviceCredSource`。
+  - 完整凭证 JSON 导入时保留文件自带的 machine/device/device private key；只有回调链接或纯 refreshToken 导入才生成新身份。
+  - 不读取本机 Trae 客户端 `storage.json`，Linux 服务器可独立运行。
+- **接入方式**：源树 `D:\下载\Github\traework2api-panel-misakano` 以 `git fetch origin pull/33/head` 后快进到 `eaa6500`，再跑 `python scripts/vendor_misakano_panels.py traework2api`（263 文件，3 处既有 rewrite），PR 文件由脚本整树重建直接产出。
+- **vendor 脚本补线（本次一并修复的登记缺口）**：
+  - 新增 `LIVE_PRESERVE`（活树整文件保留，rmtree 前读、staging 写回）：登记 `panel/login.go`、`panel/ops.go`、`panel/login_identity_test.go`（PR 未合并上游，整文件保留；上游合并后从表移除）与 `egresslimit/egress.go`、`egresslimit/egress_test.go`（2026-12-12 审计的 FIFO/分桶/观测修复，此前只改活树未登记，re-vendor 会静默回退）。
+  - 新增 `apply_traework_billing_restart_field`：`RestartFields` 补 `billing` 段（2026-12-11 审计，上游未修），幂等锚点。
+  - 新增 `apply_traework_egress_note_comments`：billing/client/domains 三处出口分桶注记（纯注释，上游未修），幂等锚点。
+  - 验证方式：连续两次 `vendor_misakano_panels.py traework2api` 后 `git diff --stat modules/traework2api` 只剩 PR 的 3 文件（login.go/ops.go/login_identity_test.go），本地补丁零回退；`go build traework2api/...`、`go test traework2api/internal/panel -count=1` 通过。
+
 ### 2026-12-11（二次）— 47cde36 → 6f32acf（13 提交；面板 UI 升级 + 账号池/出站限流；vendor 整树重建）
 
 - 上游 `misakano7545/traework2api-panel`：`47cde36` → `6f32acf`（含 leonsong09 fork 的面板 UI 升级 + 一套限流：keyed 渲染/行详情/配置生效徽标/日志级别筛选、聚合出站速率闸、账号池活动账号数与单账号 RPM、idle_ttl 热项修正、时序图刻度）。

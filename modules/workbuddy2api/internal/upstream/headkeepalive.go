@@ -91,6 +91,11 @@ func (h *headHeartbeat) readLine(tick func()) (string, error) {
 // stop 让辅助协程退出（只调一次）。
 func (h *headHeartbeat) stop() { close(h.quit) }
 
+// pseudoKeepaliveWriteTimeout 单次心跳写的上限。客户端半开（NAT/CDN 丢弃、移动端挂起）时
+// 无 deadline 的 Write 会永久阻塞，stop() 的 wg.Wait() 跟着卡死，连带占住 handler 协程与
+// 账号在途租约；设一个远大于正常 RTT 的上限让写自行失败退出（2026-12-12 审计）。
+const pseudoKeepaliveWriteTimeout = 30 * time.Second
+
 // PseudoKeepalive 在伪流式聚合期间每 every 写一条 SSE 注释帧，返回 stop。
 // 所有写都在这个协程里；stop 会等待协程退出，之后调用方才可以写合成帧。
 // every<=0 时返回空 stop（关掉心跳）。
@@ -100,6 +105,7 @@ func PseudoKeepalive(w http.ResponseWriter, every time.Duration) func() {
 	}
 	setSSEHeaders(w.Header())
 	fl, _ := w.(http.Flusher)
+	rc := http.NewResponseController(w)
 	done := make(chan struct{})
 	var once sync.Once
 	var wg sync.WaitGroup
@@ -113,6 +119,9 @@ func PseudoKeepalive(w http.ResponseWriter, every time.Duration) func() {
 			case <-done:
 				return
 			case <-t.C:
+				// 支持 deadline 的 ResponseWriter（net/http）在客户端不读时让写失败；
+				// 不支持时退化为无 deadline（行为与旧版一致）。
+				_ = rc.SetWriteDeadline(time.Now().Add(pseudoKeepaliveWriteTimeout))
 				if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 					return
 				}
@@ -126,6 +135,8 @@ func PseudoKeepalive(w http.ResponseWriter, every time.Duration) func() {
 		once.Do(func() {
 			close(done)
 			wg.Wait()
+			// 心跳协程已退出：清掉 deadline，后续合成帧由调用方正常写。
+			_ = rc.SetWriteDeadline(time.Time{})
 		})
 	}
 }

@@ -404,7 +404,9 @@ func (w *archiveWriter) conversations(filter Filter, limit int) (ConversationRep
 			continue
 		}
 		// 读过一个文件之后再判预算：保证至少推进一档，同时不把超出部分算成「已覆盖」。
-		if rep.ScannedEvents > 0 && rep.ScannedBytes+f.size > conversationScanMaxBytes {
+		// 判据必须是「已扫描字节」（ScannedBytes），不能用命中行数 ScannedEvents——
+		// 过滤后 0 命中时后者恒为 0，预算永不触发，一次查询就会读完整个归档。
+		if rep.ScannedBytes > 0 && rep.ScannedBytes+f.size > conversationScanMaxBytes {
 			rep.Partial = true
 			break
 		}
