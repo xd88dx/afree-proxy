@@ -108,6 +108,8 @@ func SaveWorkbuddyConfig(
 		BareRealm: newCfg.Models.BareRealm,
 		// 统计层模型别名归并开关（上游 2026-12-09）：聚合时读快照，保存即生效。
 		MergeAliasesInUsage: newCfg.Models.MergeAliasesInUsage,
+		// 模型路由表热应用（同启动装配点，漏填 = 面板改路由保存后不生效）。
+		ModelRoutes: newCfg.Models.Routes,
 	})
 	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
 	up.SanitizeBrandScope.Store(newCfg.Features.SanitizeBrandScope)
@@ -146,6 +148,17 @@ func SaveWorkbuddyConfig(
 	if newCfg.CN.BillingBase != "" {
 		up.BillingBaseCN = newCfg.CN.BillingBase
 	}
+	// cn.billing_fallback 热应用（与上游 applyCNChatBase 同条件）：只在
+	// realm=cn 且主域 401 时按序换域；显式指定 billing_base 时恒关（关停
+	// 优先于序列赋值，须放在最后）。注：上游 restart 清单仍把该键列为
+	// 「需重启」（其请求路径并发读共享切片，不热改）；本仓同步时直接整表
+	// 赋值、旧切片不回写，与启动装配同形。
+	if len(newCfg.CN.BillingFallback) > 0 {
+		up.BillingFallbackCN = newCfg.CN.BillingFallback
+	}
+	if newCfg.CN.BillingBase != "" {
+		up.BillingFallbackCN = nil
+	}
 	wbbridge.AuthSetGlobalEnabled(newCfg.Global.Enabled)
 
 	p.SetBreaker(newCfg.Pool.BreakerThreshold, newCfg.BreakerCooldownDur, newCfg.BreakerCooldownMaxD)
@@ -162,6 +175,7 @@ func SaveWorkbuddyConfig(
 	// 占比（issue #62）、保底倍率上限、补领清扫间隔。
 	p.SetReserveCredits(*newCfg.Pool.ReserveCredits)
 	p.SetReserveCreditsByRealm(newCfg.Pool.ReserveCreditsByRealm) // 按域覆盖保留积分热生效（issue #147）
+	p.SetReserveCreditsByUID(newCfg.Pool.ReserveCreditsByUID)     // 账号级覆盖保留积分热生效（上游 #68）
 	p.SetAccountPriority(newCfg.Pool.AccountPriority)
 	p.SetAccountShare(newCfg.Pool.AccountShare)
 	// 权重优化调度热值（住 wkbd-config.json shareOptimize 段，2026-11-17 迁出
@@ -175,6 +189,8 @@ func SaveWorkbuddyConfig(
 	p.SetCreditFloorMaxRate(newCfg.Pool.CreditFloorMaxRate)
 	p.SetModelQuotaSkipPercent(newCfg.Pool.ModelQuotaSkipPercent) // 模型 24h 窗口百分比阈值热生效（#305，0 关）
 	p.SetBalanceWindow(newCfg.BalanceWindowDur)                   // 窗口用量调度热生效（0 关停）
+	p.SetDailyCreditLimit(newCfg.Pool.DailyCreditLimit)           // 每账号每日积分预算热生效（0 = 关闭）
+	p.SetDispatchGate(newCfg.MinDispatchIntervalDur, newCfg.MinDispatchJitterDur, newCfg.DispatchMaxWaitDur) // 出站节拍热生效（缺省关）
 	sch.SetTaskSweepInterval(newCfg.TaskSweepInterval)
 	// 主动配额扫描周期/条数/阈值热生效（0 = 关闭；开关本身要重启建/销毁状态机）。
 	if sch != nil && newCfg.Pool.QuotaScanEnabled {
@@ -272,6 +288,8 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 	// afree 侧自有一份清单（面板 namespace 不同），漏列的表现是「提示已生效但没扫」。
 	changed("pool.quota_scan_enabled", cur.Pool.QuotaScanEnabled, next.Pool.QuotaScanEnabled)
 	changed("pool.quota_scan_models", cur.Pool.QuotaScanModels, next.Pool.QuotaScanModels)
+	// 伪流式：ServerConfig 装配期读取（NewHandler），无热改路径——改动需重启。
+	changed("server.pseudo_stream", cur.Server.PseudoStream, next.Server.PseudoStream)
 	return out
 }
 

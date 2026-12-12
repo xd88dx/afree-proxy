@@ -221,6 +221,11 @@ func applyConnectionHeader(req *http.Request) {
 // fail-closed 的账号出口（短 RPC 记账走 doHTTP、chat 走 doChat 带握手观测）；
 // 未挂时保持上游语义（ProxyPool 或直连）。
 func (c *Client) do(req *http.Request, a *auth.Auth, chat bool) (*http.Response, error) {
+	// 账号级出站节拍：所有账号感知出站都收敛到本函数，挂这里即全覆盖。
+	// a == nil 的公共请求（无账号身份的目录/探测）不节流。
+	if a != nil && c.BeforeDispatch != nil {
+		c.BeforeDispatch(req.Context(), a.UID)
+	}
 	req = normalizeHeaderSpelling(req)
 	applyConnectionHeader(req)
 	if c.ProxyFor != nil && a != nil {

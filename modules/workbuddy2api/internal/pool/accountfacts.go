@@ -17,6 +17,8 @@ import (
 	"encoding/json"
 	"math"
 	"time"
+
+	"github.com/misakano7545/workbuddy2api-panel/internal/cst"
 )
 
 // StateSnapshotJSON 全量状态快照（配置备份 workbuddy.state 段）：与 state.json
@@ -187,6 +189,12 @@ func (e *entry) applyAccountFactsLocked(s stateAccount, now time.Time) bool {
 			}
 			e.modelCost[m] = modelCostEntry{CostPer1k: mc.CostPer1k, LastSeen: mc.LastSeen, Samples: mc.Samples, CreditVerified: mc.CreditVerified}
 		}
+	}
+	// 每账号每日积分预算：只恢复「当日」的计数；跨天的旧账丢弃（重启后当天已用
+	// 不归零，否则重启即绕过预算——与上游 applyAccountsLocked 同款语义）。
+	if s.DailyCreditDay == cst.Day(now) && s.DailyCreditSpent > 0 {
+		e.dailyDay = s.DailyCreditDay
+		e.dailySpent = s.DailyCreditSpent
 	}
 	return migrated
 }

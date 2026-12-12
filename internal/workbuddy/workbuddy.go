@@ -27,7 +27,7 @@ import (
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
 // 与同步日期；基线 misakano/main 0d040ef7（2026-12-11 同步）。
-const WorkbuddyVersion = "2026.12.11-misakano+afree"
+const WorkbuddyVersion = "2026.12.12-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -185,6 +185,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	//（issue #62）、保底倍率上限——与 SaveWorkbuddyConfig 热应用同键。
 	p.SetReserveCredits(*cfg.Pool.ReserveCredits)
 	p.SetReserveCreditsByRealm(cfg.Pool.ReserveCreditsByRealm) // 按域覆盖保留积分（issue #147）
+	p.SetReserveCreditsByUID(cfg.Pool.ReserveCreditsByUID)     // 账号级覆盖保留积分（上游 #68，空表 = 不启用）
 	p.SetAccountPriority(cfg.Pool.AccountPriority)
 	p.SetAccountShare(cfg.Pool.AccountShare)
 	p.SetCreditFloorMaxRate(cfg.Pool.CreditFloorMaxRate)
@@ -195,6 +196,12 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 窗口用量调度（上游 40d98f9 / issue #112）：按 (账号, 模型) 窗口消费 token
 	// 反比降权打散热点；缺省 1h，"0" 关停。热路径同键。
 	p.SetBalanceWindow(cfg.BalanceWindowDur)
+	// 每账号每日积分预算（上游 PR #364，pool.daily_credit_limit，默认关）：
+	// 当日实扣跨模型求和达阈值即停选号，次日（CST）自动恢复。热路径同键。
+	p.SetDailyCreditLimit(cfg.Pool.DailyCreditLimit)
+	// 每账号出站最小间隔节拍（上游 PR #348，默认关）：同一账号两次出站的
+	// 最小间隔 + 抖动 + 单次排队上限。热路径同键。
+	p.SetDispatchGate(cfg.MinDispatchIntervalDur, cfg.MinDispatchJitterDur, cfg.DispatchMaxWaitDur)
 
 	up := wbbridge.UpNew()
 	up.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
@@ -245,6 +252,15 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// codebuddy.cn 时手工填该键。
 	if cfg.CN.BillingBase != "" {
 		up.BillingBaseCN = cfg.CN.BillingBase
+	}
+	// cn.billing_fallback 主域 401 时的备用 billing 主机序列（上游 PR #360）：
+	// 默认空 = 不换域（把 token 发到另一台官方主机须运维显式决定）；显式指定了
+	// billing_base（自建/反代）时关掉换域（上游 applyCNChatBase 同款语义）。
+	if len(cfg.CN.BillingFallback) > 0 {
+		up.BillingFallbackCN = cfg.CN.BillingFallback
+	}
+	if cfg.CN.BillingBase != "" {
+		up.BillingFallbackCN = nil
 	}
 	// dns_servers / WB2A_DNS（上游 eacee47）：仅作用于 WorkBuddy 出站解析。
 	// 不动 http.DefaultTransport——afree 多平台共进程，改全局会波及其他平台出站。
@@ -381,6 +397,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 统计层模型别名归并（上游 models.merge_aliases_in_usage，默认关）：
 		// 聚合时才读快照，开关与 aliases 改动都热生效。漏填=面板开关静默失效。
 		MergeAliasesInUsage: cfg.Models.MergeAliasesInUsage,
+		// 模型路由表（上游 PR #350，models.routes）：顺序即优先级，只作用于裸名请求；
+		// 漏填 = 路由表恒为空（面板配置静默失效）。热更新同键（workbuddy_config.go）。
+		ModelRoutes: cfg.Models.Routes,
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
 	// vendor 子目录 workbuddy/usage.json 到 data 根，与 trae2api/tokens.json 同（README 曾误记 trae-state.json，2026-11-27 勘误）
@@ -541,6 +560,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 缺省 1800s；0 = 关闭该闸）。此前漏填 → 该保护在 afree 恒不生效，
 		// 面板设置成死配置（2026-12-09 连同「一键解除」端点一并接线）。
 		RestrictionHold: time.Duration(cfg.Upstream.RestrictionHoldSeconds) * time.Second,
+		// 伪流式（上游 PR #359，server.pseudo_stream，默认关）：装配期读取，
+		// 改动需重启——面板不暴露开关（本仓无该配置面，键只走手写 JSON）。
+		PseudoStream: cfg.Server.PseudoStream,
 	})
 	gwRef = h
 

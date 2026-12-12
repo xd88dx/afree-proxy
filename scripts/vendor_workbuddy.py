@@ -54,6 +54,7 @@ PACKAGES = (
     "ratelimit",   # 2026-11-29 上游新增：模型限流映射页与请求路径限流（PR #300，server/handler 引用）
     "quotascan",   # 2026-12-05 上游新增：上游模型额度主动扫描（PR #323，panel/server 引用）
     "taskhist",    # 2026-12-05 上游新增：账号任务历史落盘（PR #326）
+    "agentcfg",    # 2026-12-12 上游新增：面板「客户端接入」页配置生成（PR #372，panel/agentconfig.go 引用）
 )
 
 ASSET_SUFFIXES = (".go", ".md", ".json", ".html", ".js", ".css", ".txt")

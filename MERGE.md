@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-12 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- 上游 `foxy1402/cline-proxy` main 仍 `ecee2d04`（经代理 `ls-remote` 直查确认），零新提交；本次无动作。
+
 ### 2026-12-11 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - `foxy1402/cline-proxy` main 仍为 `ecee2d04`（2026-12-09 二次基线），零新提交；Cline 与 OpenCode 两线本次均无动作。
@@ -420,6 +424,31 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-12 — 0d040ef7 → 04a6f267（43 提交；指纹跟版 5.12.3/5.12.4 + responses 有状态归档 + 伪流式/出站节拍/每日预算/模型路由等新键 + 客户端接入页；vendor 三方合并 6 冲突并集解决）
+
+- 上游 `misakano7545/workbuddy2api-panel`：`0d040ef7` → `04a6f267`（43 提交，86 文件 +8790/-375，含十余个 autobot 逐 PR 吸收）。源树 `workbuddy2api-panel-misakano` 先 `fetch misakano main` 再快进。
+- 方式：`python scripts/sync_workbuddy.py` 三方合并，干净 95 / 冲突 6 / 上游新增 8（`agentcfg` 新包 + panel/agentconfig 三件 + 时长校验前端测试 + server/advisory·shape + upstream/advisory·zz_live_377 探针测试）；冲突全为并集型逐块解决（config 三块导入/Pool 字段/Default 缺省、config_test 双保留、checkin_retry 导入双保留、logging 字段双保留、handler 注释与 outcome 开关双保留、persist 取本地分层结构）。
+- **吸收项**：
+  - 指纹跟版：CN 5.12.3 + GL 5.12.4 静态拆包、`x-client-version` 归入版本族对拍门禁（`04a6f26`/`6986f7a`/`64d2457`；#377 加油站真机探针结论：UA 不是门槛、axios 头族能领积分）。
+  - `/v1/responses` 有状态（PR #367）：store 归档 + `previous_response_id` 回放 + 单条上限提前到 begin 判；会话成本归集（PR #369，归档带 conversation key + usage/conversations 端点）。
+  - 伪流式 `server.pseudo_stream`（PR #359，默认关）：流式先完整聚合、成功后合成 SSE，流内断流可无损换号。
+  - 每账号出站节拍 `pool.min_dispatch_{interval,jitter}` + `pool.dispatch_max_wait`（PR #348，默认关）；时长校验正则接受裸 `"0"`（#348 三默认值形态，`00dd4ed`）。
+  - 每账号每日积分预算 `pool.daily_credit_limit`（PR #364，默认关）+ 保留积分账号级覆盖 `pool.reserve_credits_by_uid`（上游 #68）。
+  - `models.routes` 有序路由表（PR #350）：裸模型名按序通配改写到目标域/模型，`override_catalog` 强制改写；校验在保存期点名（`normalizeModelRoutes` + 测试）。
+  - 面板「客户端接入」页（PR #372）：按客户端生成可粘贴配置（新包 `agentcfg`，脚本 PACKAGES 已登记）；「测试」改为真实能力探针（PR #371，必须真调一次 Read）；X-BuddyHub-Session-ID 稳定会话键与 429 可重试信息（PR #356）；CN 计费 401 换兄弟域改为显式配置默认关（PR #360，`cn.billing_fallback`）。
+  - Codex 指令首句中性化 + 面板按模型清冷却（PR #354；vendor 新增双参 `ClearCooldown(uid, model)`，与本仓既有单参账号级解冷却同名撞车——本地单参改名 `ClearAccountCooldown` 并改面板/测试两处调用点，语义不变）；CORS 的 null/file:// 来源仅启用 API Key 时放行（`1388446`）；Anthropic `models.list` 本机页面跨域读取（PR #363）；导入接受裸 token、导出带备注、CN 签到活动结束后不再写（PR #373）；非流式 200 内错误帧换号、流式转号窗口延后、余额刷新按活跃分档（PR #366）；11-128 改为同号同 body 重发（PR #358）；已产出内容的流出现错误帧时仍罚号（handler 冲突块 THEIRS 侧）；预留积分阈值 + 两个只读 MCP 预检工具（PR #352）；`cached_tokens` 为 null 时不再伪造 0（PR #355）。
+- **本地补丁重锚**：
+  - `pool/persist.go` 冲突取本地分层（`applyAccountFactsLocked` 事实层 + 本机统计段）；上游新增的每日积分当日计数恢复（`DailyCreditDay/DailyCreditSpent`）补进 `applyAccountFactsLocked` 尾部（此前本地恢复路径漏此字段，重启即绕过预算），并补 `cst` 导入。
+  - `server/handler.go` outcome 开关：保留本地「客户端先走 → interrupted / 合成截断终态 → truncated」两分支（先于 success 判定），上游错误帧罚号块并入 SawErrorFrame 分支；`ctx`/`convKey` 两字段在 logging.go 双保留；models 端点注释合并（stale 回放语义 + 双协议说明）。
+  - `config/config.go`：导入双保留（`livecfg` + `pool`）；Pool 字段并集（本地 Strategy/AccountOrder + 上游节拍三键）；Default 缺省并集（节拍关闭缺省 + 倍率筛选 0.2）。
+- **afree 装配接线（漏接即死配置）**：
+  - 启动 + 热更新成对补：`SetDailyCreditLimit(pool.daily_credit_limit)`、`SetDispatchGate(MinDispatch{Interval,Jitter}Dur, DispatchMaxWaitDur)`、`SetReserveCreditsByUID(pool.reserve_credits_by_uid)`（workbuddy.go / workbuddy_config.go）。
+  - `cn.billing_fallback`：启动与热更新双填 `up.BillingFallbackCN`，显式 `billing_base` 时恒关（与上游 `applyCNChatBase` 同序同语义）；整表替换赋值（旧切片不回写）。
+  - livecfg 快照双填 `ModelRoutes`（启动 + 保存热应用），漏填 = 路由表恒空。
+  - `PseudoStream` 经 `ServerConfig` 装配期填入（`cfg.Server.PseudoStream`），并补进 `RestartRequiredWorkbuddyFields`（`server.pseudo_stream` 改动需重启）；本仓面板不暴露该开关（键只走手写 JSON，避免死控件）。
+- **丢弃项**：无（上游全量吸收；新增面板页/端点随 vendor 树进原版入口，afree 自有面板不新增对应控件面）。
+- **验证**：GOALL build/vet 绿；`go test $GOALL -count=1` 全绿；三审计脚本（i18n 正/反向、endpoint）0 缺口；基线已 `--seal` 至 `04a6f267`（`scripts/workbuddy-vendor-baseline.json`），`WorkbuddyVersion` → `2026.12.12-misakano+afree`。
 
 ### 2026-12-11 — eab03247 → 0d040ef7（3 提交；账号显示名回落昵称 + 积分副标题区分；vendor 三方合并零冲突）
 
@@ -1279,6 +1308,15 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-12 — 上游核对（954750cf → 858bddca，共 5 提交逻辑增量，本仓零吸纳）
+
+- 上游 `pingmike2/freepi-magpie-plugin`：`954750cf` → `858bddca`（5 提交，`index.mjs` +289/-52，`package.json` 仅版本行）。逐项评估：
+  - 版本自校准（`5d1431483`）：从 `/client-version` 读 `min/latest` 自动跟版（加载时 + 每 12h + 遇 426）。本仓沿用「包级默认常量 + 面板覆盖取较大者」口径（`EffectiveClientVersion`），不引入运行时自动跟版（会让指纹随服务端静默漂移，且本仓无插件宿主生命周期面）；零吸纳留档。
+  - 模型 ID 修复（`d387c492c` 剥 `freepi/` 前缀、`accfb6ba4` 每模型自有 api id）：插件宿主（magpie）命名形态，本仓网关直接以裸模型 ID 出站（`BuildBody` 写 `body["model"]`），问题域不存在；零吸纳。
+  - 逐模型 reasoning 声明（`1799080e1`）+ CLI 420K 上下文声明（`858bddca5b`，实测 relay 不在 200K 截断）：本仓静态目录为 128000 上下文 + 16384 输出。此为上游插件的模型能力声明面（喂给宿主客户端的目录元数据），本仓目录以服务端 `/client-version` 真值与倍率为准，改声明值需实测各模型真实窗口（当前目录声明保守，不直接跟随插件声明放大）；零吸纳留档，待真机扩窗实测再议。
+- 本仓 `ClientVersion` 仍 `0.6.35`，与参考插件导入基线（`954750cf`）一致；本节仅记评估结论，基线推进至 `858bddca`（下次增量从此之后看）。
+- **丢弃项**：以上全部（理由见上）。**验证**：本轮零代码改动；`git diff` 核对仅台账落盘。
+
 ### 2026-12-11 — 2264b415（0.6.34）→ 954750cf（0.6.35）（纯版本推进）
 
 - 上游 `pingmike2/freepi-magpie-plugin`：`2264b415` → `954750cf`，区间 1 提交，`index.mjs`/`package.json` 各仅版本一行（**无逻辑变更**）。
@@ -1387,6 +1425,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-12 — 副线复核（opencode2api 零新增；magpie 151 提交零吸纳，基线推进至 a4080bf1）
+
+- opencode2api（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增。
+- magpie（`yetone/magpie`，纯参考）：已推进基线 `6bb3bedf`（2026-12-11）→ `a4080bf1`（compare ahead_by=151）。平台关键词命中项逐条看与本仓形态的交集，均为 magpie 自有面，**零吸纳**：
+  - `37d1288d8`/`83881e9f4` CodeBuddy 5 读 `WORKBUDDY_CONFIG_DIR`/settings.json 归属——magpie 回写桌面端登录文件的自有面，本仓不写桌面端登录文件。
+  - `d924231b7` DeepSeek 搜索结果在并行 web_fetch 后保留——magpie 自有 DeepSeek provider 工具面，本仓无对应路由（wb `/v1/fetch` 未挂主 mux）。
+  - `899fd170a`/`07a98a9e7` Codex 单体 Responses 请求透传、未到达 magpie 的 Codex 请求代理而非绕过——magpie 自有网关路由形态，本仓无 Codex 平台。
+  - `e8b70f935` release 内嵌市场清单与 Codex 指令 gzip——发布体积优化自有面，不适用。
+- 基线推进：magpie 记到 `a4080bf1`（2026-12-12）。
 
 ### 2026-12-11 — 副线复核（opencode2api 零新增；magpie 81 提交零吸纳）
 

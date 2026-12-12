@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
+	"github.com/misakano7545/workbuddy2api-panel/internal/cst"
 	"github.com/misakano7545/workbuddy2api-panel/internal/safefile"
 )
 
@@ -214,14 +215,14 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 		if int64(s.ErrCount) > errTotal {
 			errTotal = int64(s.ErrCount)
 		}
-		e.errTotal = errTotal
-		e.successCount = s.SuccessCount
-		e.lastErr = s.LastErr
-		e.lastSuccess = s.LastSuccess
-		e.tokenUsage = s.TokenUsage
-		// 规则引用先落地（落 state.json 的引用表）；规则本体由装载期
-		// applyRulesLocked/recomputeRulesLocked 展开（顺序反了会把引用当成脏数据）。
-		e.ruleIDs = append([]string(nil), s.ModelRules...)
+			e.errTotal = errTotal
+			e.successCount = s.SuccessCount
+			e.lastErr = s.LastErr
+			e.lastSuccess = s.LastSuccess
+			e.tokenUsage = s.TokenUsage
+			// 规则引用先落地（落 state.json 的引用表）；规则本体由装载期
+			// applyRulesLocked/recomputeRulesLocked 展开（顺序反了会把引用当成脏数据）。
+			e.ruleIDs = append([]string(nil), s.ModelRules...)
 		p.byUID[uid] = e
 	}
 	// 账号引用先落地，再按规则本体展开（顺序反了会把引用当成脏数据）。
@@ -358,6 +359,11 @@ func stateOf(e *entry, now time.Time) stateAccount {
 		CreditsEarliestRemaining: e.creditsEarliestRemaining,
 		CreditsExpiryBuckets:     append([]ExpiryBucket(nil), e.expiryBuckets...),
 		ModelRules:               append([]string(nil), e.ruleIDs...),
+	}
+	// 日预算计数：只落当天的数（跨天不落，重启时同口径丢弃）。
+	if e.dailyDay == cst.Day(now) && e.dailySpent > 0 {
+		s.DailyCreditSpent = e.dailySpent
+		s.DailyCreditDay = e.dailyDay
 	}
 	// 账号级冷却字段：仅禁用或仍在冷却时限内落盘（与熔断/降权同款惰性清洗）。
 	// 软冷却按墙钟到期、字段本身不清理，无条件落盘会让过期 reason 在 state.json 里
