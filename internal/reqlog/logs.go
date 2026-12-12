@@ -96,6 +96,32 @@ func SetUpstreamInfo(ctx context.Context, label string) {
 	}
 }
 
+// cachedBodyCtxKey 请求体缓存槽位：外层 RequestLogMiddleware 读一次后把
+// 字节与 model 共享进来，内层网关闸（blacklist）复用同一份，避免大 body
+// 双读双拷贝（2026-12-13）。未命中（日志关闭/单独挂载）时内层回落自读。
+type cachedBodyCtxKey struct{}
+
+type cachedBody struct {
+	body  []byte
+	model string
+}
+
+func withCachedBody(ctx context.Context, body []byte, model string) context.Context {
+	return context.WithValue(ctx, cachedBodyCtxKey{}, &cachedBody{body: body, model: model})
+}
+
+// CachedBody 取外层中间件共享的请求体与 model（未共享返回 nil,false）。
+func CachedBody(ctx context.Context) ([]byte, string, bool) {
+	if ctx == nil {
+		return nil, "", false
+	}
+	cb, ok := ctx.Value(cachedBodyCtxKey{}).(*cachedBody)
+	if !ok || cb == nil {
+		return nil, "", false
+	}
+	return cb.body, cb.model, true
+}
+
 // SetUpstreamExit 记录本次请求实际使用的出口代理类型（绑定主/备）。
 // 覆盖规则同 SetUpstreamInfo：多次尝试时后写覆盖先写。
 func SetUpstreamExit(ctx context.Context, exit string) {
@@ -561,6 +587,10 @@ func RequestLogMiddleware(next http.Handler, classify RouteClassifier) http.Hand
 						model = probe.Model
 					}
 				}
+				// 共享给内层 blacklist 闸复用同一份字节+model（同口径：
+				// model 只在非 admin 路径解出，与闸的探测面一致）；
+				// 字节只读引用，下游各自持有独立 Reader 位置不冲突。
+				r = r.WithContext(withCachedBody(r.Context(), bodyBytes, model))
 			}
 		}
 

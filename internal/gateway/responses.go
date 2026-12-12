@@ -694,6 +694,19 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "model is required", "invalid_request_error")
 		return
 	}
+	// 有状态（store / previous_response_id）显式拒绝（2026-12-13）：网关
+	// 转 chat 时这两个字段会被静默丢掉，模型只看到最后一轮、答非所问且
+	// 客户端无从察觉——宁可显式报错。WorkBuddy vendor 的 respStore 完整
+	// 实现在 vendor 内（透传方案 B 未立项），其余平台本就不支持。
+	// 无状态请求（不带两字段、或 store 显式 false 且无 previous）不受影响。
+	if st, _ := params["store"].(bool); st {
+		writeAPIError(w, http.StatusNotImplemented, "stateful responses (store=true) are not supported by this gateway; send the full input on every request instead", "invalid_request_error")
+		return
+	}
+	if prev, _ := params["previous_response_id"].(string); strings.TrimSpace(prev) != "" {
+		writeAPIError(w, http.StatusNotImplemented, "previous_response_id is not supported by this gateway; send the full input on every request instead", "invalid_request_error")
+		return
+	}
 	isStream, _ := params["stream"].(bool)
 	log.Printf("  responses: model=%s stream=%v", model, isStream)
 

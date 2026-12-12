@@ -6,6 +6,7 @@ import (
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/platform"
+	"afree-proxy/internal/reqlog"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -47,16 +48,29 @@ func WithModelBlacklistScan(h http.HandlerFunc) http.HandlerFunc {
 			h(w, r)
 			return
 		}
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
-		if err != nil {
-			h(w, r)
-			return
+		// 优先复用外层 reqlog 已读的请求体（同一份字节+model，免双读双拷贝，
+		// 2026-12-13）；日志关/单独挂载未共享时回落自读（闸限走全局口径，
+		// 此前写死 32MB，与外层 MaxBytesReader 不一致会静默截断大 body）。
+		var raw []byte
+		var probeModel string
+		if cached, m, ok := reqlog.CachedBody(r.Context()); ok {
+			raw, probeModel = cached, m
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+		} else {
+			var err error
+			raw, err = io.ReadAll(io.LimitReader(r.Body, gwconfig.MaxRequestBodyBytes()))
+			if err != nil {
+				h(w, r)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			var probe struct {
+				Model string `json:"model"`
+			}
+			_ = json.Unmarshal(raw, &probe)
+			probeModel = probe.Model
 		}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		var probe struct {
-			Model string `json:"model"`
-		}
-		_ = json.Unmarshal(raw, &probe)
+		probe := struct{ Model string }{Model: probeModel}
 		// 独享平台闸（2026-12-07）：备用实例（BACKUP_NODE=true）上独享列表
 		// 内的平台完全不存在——按未知模型 404，优先于封禁（503）。
 		if plat := HiddenPlatformOf(probe.Model); plat != "" {
