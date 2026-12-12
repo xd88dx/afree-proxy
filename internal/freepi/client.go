@@ -343,7 +343,7 @@ const adsMinInterval = 60 * time.Second
 // maybeWarmAds 非阻塞预热（请求 goroutine 触发）：60 秒内打过则直接返回；
 // 正在打时直接返回；打成功才记窗口时刻（失败不消费窗口，下次请求可补打）。
 // 调用方须自己起 goroutine（本函数内部不阻塞等待曝光对）。
-func maybeWarmAds(client *http.Client, token, sessionID, turnID string) {
+func maybeWarmAds(client *http.Client, token, sessionID, turnID string, headers map[string]string) {
 	adsThrottleMu.Lock()
 	if adsInFlight[token] {
 		adsThrottleMu.Unlock()
@@ -362,7 +362,7 @@ func maybeWarmAds(client *http.Client, token, sessionID, turnID string) {
 	}()
 	// warmAds 无返回值：打完即记窗口——成败由 403 ads_required 自愈兜底，
 	// 节流的约束目标只是「一分钟内别重复打」，不是精确对账（与插件一致）。
-	warmAds(client, token, sessionID, turnID)
+	warmAdsWithHeaders(client, token, sessionID, turnID, headers)
 	noteAdsLanded(token)
 }
 
@@ -379,12 +379,16 @@ func noteAdsLanded(token string) {
 	adsThrottleMu.Unlock()
 }
 
-// warmAds 打一次广告曝光对（CLI 每次前台 chat 前的 banner 广告，保持账号
-// 广告窗口活着）：GET /ads/next → GET 曝光像素（trygravity）→ POST
-// /ads/impression。全程 best-effort：闸门的 403 会点名 ads_required，请求
-// 路径据此自愈。曝光对与 chat 共享 session/turn id——闸门按 turn id 对账
-// （plugin 0.6.19 实测注释）。
+// warmAds 同步打一次广告曝光对（403 强打与会话闸重试路径用）：头在当前
+// 协程现场取——同步路径无跨协程生命周期问题。
 func warmAds(client *http.Client, token, sessionID, turnID string) {
+	warmAdsWithHeaders(client, token, sessionID, turnID, adsNextHeaders(token, sessionID, turnID))
+}
+
+// warmAdsWithHeaders 同 warmAds，但头集由调用方预先快照传入：异步预热路径
+// 必须在请求协程里先取好头（EffectiveClientVersion 读全局配置），后台协程
+// 只做网络 IO——否则请求返回后调用方（如测试清理）写 cfg 会与协程读 cfg 竞争。
+func warmAdsWithHeaders(client *http.Client, token, sessionID, turnID string, headers map[string]string) {
 	defer func() { _ = recover() }() // 纯预热：任何异常不影响主请求
 	if client == nil {
 		client = http.DefaultClient
@@ -395,7 +399,7 @@ func warmAds(client *http.Client, token, sessionID, turnID string) {
 	if err != nil {
 		return
 	}
-	for k, v := range adsNextHeaders(token, sessionID, turnID) {
+	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	resp, err := client.Do(req)
@@ -599,7 +603,10 @@ func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key
 	sessionID, turnID := uuid4(), uuid4()
 	// 预热非阻塞节流：同 key 60 秒内只打一次曝光对（CLI banner 一分钟一刷），
 	// 失败不消费窗口（下次请求仍可补打）；403 ads_required 同步强打一次。
-	go maybeWarmAds(client, key, sessionID, turnID)
+	// 头快照必须在请求协程里、起后台协程之前取（读全局配置的
+	// Get().EffectiveClientVersion）：后台协程只做网络 IO，不再碰 cfg——
+	// 协程存活可横跨请求返回，与调用方后续写 cfg（-race 实测）无竞争面。
+	go maybeWarmAds(client, key, sessionID, turnID, adsNextHeaders(key, sessionID, turnID))
 	adsLeft := 1
 	sessTry := 0
 	upgraded := false // 426 只校准重试一次，防死循环
