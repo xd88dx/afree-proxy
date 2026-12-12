@@ -145,7 +145,16 @@ git -c core.sshCommand='ssh -o IdentitiesOnly=yes -o IdentityFile="C:/Users/dxin
 `id_ed25519_vps`、`id_ed25519_nat` 无 GitHub 权限。早前"xd88dx 未注册成功"是 22
 端口被重置造成的误判。隧道脚本用完即删。
 
-## 11. iStore 生产环境只读（2026-10-29 用户定）
+## 11. 开发防弯路硬规则（2026-12-13 立，完整清单见 `.agents/skills/dev-guardrails/`）
+
+1. **vendor 活改同登记**：活树手改必须同次落重放脚本（misakano→`vendor_misakano_panels.py` 的 `apply_*`；WorkBuddy→保留清单/三方合并），否则重建静默回退。锚点用 `repr()` 从 HEAD/活树切片生成，禁止手抄与 shell 引号传递；须幂等 guard + 双侧计数。
+2. **装配核消费点**：新配置键/setter/钩子必须 grep 核到消费点，只写参数不接线 = 死配置；门面 setter 转发真消费点且启动早期单次。
+3. **同源改全**：三平台同构面（保存协议、排序、日志序号、目录口径、守卫）改一处全平台核；保存语义分整表替换与指针 patch，显式 0 不得被默认误杀。
+4. **终局与竞态**：半截流不得当成功（SSE 见终局/`[DONE]`）；异步不得读活全局；包级可变状态用原子/CAS/单飞/快照。
+5. **闸与目录同口径**：`/v1/models` 与请求闸共用 `servedModelEntries`；目录失败语义统一 TTL 10min / 负缓存 5min / 陈旧回放 1h。
+6. **审计先去重**：`docs/` 本机被忽略不入仓（3 份历史例外保留），报告文件名用显式短哈希、禁用 `HEAD`；修复声明带提交 + 验证命令。事后复核走 `audit-review`，开发期用 `dev-guardrails`。
+
+## 12. iStore 生产环境只读（2026-10-29 用户定）
 
 iStore（`root@10.10.10.5`，SSH 密钥 `~/.ssh/id_ed25519_nat`）上跑着生产容器（当前是 `afree`，未来可能有其他），**未经用户显式同意，禁止做任何修改性操作**。允许的操作：
 

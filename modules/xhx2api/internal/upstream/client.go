@@ -258,6 +258,10 @@ type Client struct {
 	catMu   sync.RWMutex
 	catalog []ModelInfo
 	catAt   time.Time
+	// catFail 上次拉目录失败时刻（2026-12-13）：5 分钟负缓存期内不再打
+	// 上游，与 traework modelsFetchFailCooldown 同口径。失败时仍回放旧
+	// catalog（Catalog() 既有语义），只是不再每轮 handler 请求都重试。
+	catFail time.Time
 
 	flightMu sync.Mutex
 	flights  map[string]*refreshFlight

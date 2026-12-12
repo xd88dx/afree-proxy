@@ -98,9 +98,11 @@ type ModelRoute struct {
 
 // IPBlacklist 归一化后的入站 IP 黑名单。
 //
-// 单个 IP 与 CIDR 混写：裸 IP 存成 /32（v4）或 /128（v6），CIDR 原样（Masked 掉
-// 主机位——写 1.2.3.4/24 时按 1.2.3.0/24 判，避免「以为只封一个地址」）。零值安全，
-// 调 nil 的方法返回 false。
+// 单个 IP 与 CIDR 混写：裸 IP 存成 /32（v4）或 /128（v6），CIDR 先 Masked 掉
+// 主机位（写 1.2.3.4/24 时按 1.2.3.0/24 判，避免「以为只封一个地址」），
+// 4-in-6 CIDR 归一为 IPv4 前缀（2026-12-13 审计 R1：此前 CIDR 分支没 Unmap，
+// 写 ::ffff:1.2.3.0/120 时 Blocks 里 Unmap 后的地址与原前缀 Is4 不一致恒不命中）。
+// 零值安全，调 nil 的方法返回 false。
 type IPBlacklist []netip.Prefix
 
 // NormalizeIPBlacklist 把配置里的原始条目归一化。非法条目跳过（配置校验
@@ -113,7 +115,15 @@ func NormalizeIPBlacklist(in []string) IPBlacklist {
 			continue
 		}
 		if p, err := netip.ParsePrefix(s); err == nil {
-			out = append(out, p.Masked())
+			p = p.Masked()
+			if a := p.Addr().Unmap(); a != p.Addr() {
+				// 4-in-6 前缀（::ffff:a.b.c.d/x）归一为等价 IPv4 前缀：
+				// 掩码长度同步扣掉 96 位映射头，1.2.3.0/120 → 1.2.3.0/24。
+				out = append(out, netip.PrefixFrom(a,
+					max(0, p.Bits()-96)).Masked())
+			} else {
+				out = append(out, p)
+			}
 			continue
 		}
 		if a, err := netip.ParseAddr(s); err == nil {

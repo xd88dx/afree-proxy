@@ -480,6 +480,13 @@ var staticModels = []map[string]any{
 	{"id": "qwen-3.7-plus", "object": "model", "created": 1753600000, "owned_by": "trae-solo", "context_length": 200000},
 }
 
+// dynFetchMu 目录拉取单飞（2026-12-13，收尾 12-06 S12）：冷缓存/过期时刻的
+// 并发 /v1/models 与请求校验此前各自全量拉一遍上游（每地区多账号）。这里用
+// 一把进程内互斥把同时在途的拉取合并成一次：锁内先复查 fresh/cooling，
+// 命中则直接回放，不重复打上游。单独一把锁（不复用 dynamicModelsCache 的
+// RWMutex）是为了不让拉取期间的网络 IO 占住缓存读锁。
+var dynFetchMu sync.Mutex
+
 // dynamicModelsCache 动态模型缓存（成功 10min / 失败负缓存 5min）。
 // 10min 与 WorkBuddy 同口径：此前 1h 让面板与 /v1/models 最多滞后一小时。
 var dynamicModelsCache struct {
@@ -637,6 +644,15 @@ func (h *Handler) modelList() []map[string]any {
 // 池里出现过的每个地区（realm）各拉一份并合并：国内版与国际版的模型表不是同一张，
 // 只拉一边会让另一边的模型在 /v1/models 与 mapModel 校验里凭空消失。
 func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
+	// 单飞（2026-12-13 S12）：锁内复查一遍 fresh/cooling，后到者直接回放
+	// 先到者刚拉好的结果，不再并发打上游。等待者不持缓存锁。
+	dynFetchMu.Lock()
+	defer dynFetchMu.Unlock()
+	return h.fetchDynamicModelsLocked()
+}
+
+// fetchDynamicModelsLocked 拉取本体；调用方必须持 dynFetchMu。
+func (h *Handler) fetchDynamicModelsLocked() []upstream.ModelInfo {
 	dynamicModelsCache.RLock()
 	fresh := len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL
 	staleOK := len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < modelsServeStaleMax

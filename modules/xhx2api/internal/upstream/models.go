@@ -70,13 +70,35 @@ func (c *Client) ResolveModel(model, _ string) (ModelInfo, bool) {
 	return ModelInfo{}, false
 }
 
+// catalogTTL 目录新鲜窗口（与 traework dynamicModelsTTL 同为 10 分钟）。
+const catalogTTL = 10 * time.Minute
+
+// catalogFailCooldown 拉取失败负缓存（与 traework modelsFetchFailCooldown 同口径）。
+const catalogFailCooldown = 5 * time.Minute
+
+// catalogStaleMax 失败时允许回放陈旧快照的上限（与 traework
+// modelsServeStaleMax 同口径）：上游/代理瞬断不该把已服务的模型从目录抹掉。
+const catalogStaleMax = time.Hour
+
 // RefreshModels 拉一次上游目录；force=false 时 10 分钟内复用缓存。
+// 失败负缓存 5 分钟内直接回放（不打上游）；快照超过 catalogStaleMax 后
+// 失败仍回错但目录回落静态兜底表（Catalog() 既有语义，此处只加负缓存与上限）。
 func (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {
 	c.catMu.RLock()
-	fresh := len(c.catalog) > 0 && time.Since(c.catAt) < 10*time.Minute
+	fresh := len(c.catalog) > 0 && time.Since(c.catAt) < catalogTTL
+	failed := !c.catFail.IsZero() && time.Since(c.catFail) < catalogFailCooldown
+	staleOK := len(c.catalog) > 0 && time.Since(c.catAt) < catalogStaleMax
 	c.catMu.RUnlock()
 	if fresh && !force {
 		return c.Catalog(), nil
+	}
+	if failed && !force {
+		if staleOK {
+			return c.Catalog(), nil
+		}
+		// 快照已超龄：负缓存期内仍回错，不再打上游（与 traework 超龄语义一致：
+		// 超龄后回落静态表并保持失败上报，供刷新器记日志）。
+		return c.Catalog(), &Error{Kind: ErrClient, Status: 502, Msg: "模型目录拉取失败（负缓存期内）"}
 	}
 	if a == nil {
 		return c.Catalog(), &Error{Kind: ErrClient, Status: 400, Msg: "没有可用账号，无法拉取模型目录"}
@@ -92,20 +114,31 @@ func (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {
 	}
 	resp, err := c.doFor(a, req)
 	if err != nil {
+		c.markCatalogFail()
 		return c.Catalog(), err
 	}
 	if resp.Status < 200 || resp.Status >= 300 {
+		c.markCatalogFail()
 		return c.Catalog(), &Error{Kind: Classify(resp.Status, string(resp.Body)), Status: resp.Status,
 			Msg: fmt.Sprintf("拉取模型目录失败（HTTP %d）: %s", resp.Status, truncate(errorText(resp.Body), 200))}
 	}
 	models, err := parseCatalog(resp.Body)
 	if err != nil {
+		c.markCatalogFail()
 		return c.Catalog(), err
 	}
 	c.catMu.Lock()
 	c.catalog, c.catAt = models, time.Now()
+	c.catFail = time.Time{}
 	c.catMu.Unlock()
 	return models, nil
+}
+
+// markCatalogFail 记录一次拉目录失败，供 RefreshModels 负缓存判定。
+func (c *Client) markCatalogFail() {
+	c.catMu.Lock()
+	c.catFail = time.Now()
+	c.catMu.Unlock()
 }
 
 // parseCatalog 平铺 categories[].models；同名首次出现者胜；空 name 丢弃。

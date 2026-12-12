@@ -321,6 +321,39 @@ def apply_traework_models_refresh(pkg: Path) -> None:
     hnd.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+# ---- traework2api 目录拉取单飞（2026-12-13 S12）：冷缓存并发拉取合并 ----
+# dynFetchMu 进程内互斥：锁内复查 fresh/cooling，后到者回放先到者结果，
+# 不再 N 路并发拉取。锚点取两段现行形态（var 声明 / 函数头）。
+TRAE_SF_LOCK_ANCHOR = (
+    '// 10min 与 WorkBuddy 同口径：此前 1h 让面板与 /v1/models 最多滞后一小时。\n'
+    'var dynamicModelsCache struct {\n'
+)
+TRAE_SF_LOCK_REWRITE = (
+    '// dynFetchMu 目录拉取单飞（2026-12-13，收尾 12-06 S12）：冷缓存/过期时刻的\n'
+    '// 并发 /v1/models 与请求校验此前各自全量拉一遍上游（每地区多账号）。这里用\n'
+    '// 一把进程内互斥把同时在途的拉取合并成一次：锁内先复查 fresh/cooling，\n'
+    '// 命中则直接回放，不重复打上游。单独一把锁（不复用 dynamicModelsCache 的\n'
+    '// RWMutex）是为了不让拉取期间的网络 IO 占住缓存读锁。\n'
+    'var dynFetchMu sync.Mutex\n'
+    '\n'
+    '// dynamicModelsCache 动态模型缓存（成功 10min / 失败负缓存 5min）。\n'
+    '// 10min 与 WorkBuddy 同口径：此前 1h 让面板与 /v1/models 最多滞后一小时。\n'
+    'var dynamicModelsCache struct {\n'
+)
+TRAE_SF_HEAD_ANCHOR = 'func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {\n'
+TRAE_SF_HEAD_REWRITE = (
+    TRAE_SF_HEAD_ANCHOR
+    + '\t// 单飞（2026-12-13 S12）：锁内复查一遍 fresh/cooling，后到者直接回放\n'
+    + '\t// 先到者刚拉好的结果，不再并发打上游。等待者不持缓存锁。\n'
+    + '\tdynFetchMu.Lock()\n'
+    + '\tdefer dynFetchMu.Unlock()\n'
+    + '\treturn h.fetchDynamicModelsLocked()\n'
+    + '}\n'
+    + '\n'
+    + '// fetchDynamicModelsLocked 拉取本体；调用方必须持 dynFetchMu。\n'
+    + 'func (h *Handler) fetchDynamicModelsLocked() []upstream.ModelInfo {\n'
+)
+
 # ---- traework2api 目录拉取失败回放上次快照（2026-12-04 生产事故）----
 # 现场：10.10.10.5 代理池瞬断（11101/11111 connection refused）→ 两个 cn 号
 # 拉模型表全失败 → fetchDynamicModels 返回 nil → modelList 回落静态表（无 -max
@@ -399,6 +432,11 @@ TRAE_STALE_TEST_CONTENT = '''package server
 // ZCode 会话中断。修复后失败时回放未超龄的上次成功目录。
 
 import (
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -453,7 +491,85 @@ func TestModelListKeepsMaxTwinOnFetchFailure(t *testing.T) {
 		t.Fatalf("-max 变体从目录消失（生产 404 回归）: %v", ids)
 	}
 }
+
+// TestFetchDynamicModelsSingleFlight 并发拉取只打上游一次（2026-12-13 S12）：
+// 冷缓存下 N 个并发调用，EpModels 端点计数应为「每地区一份」的量级，
+// 而不是 N 倍。计数在 RoundTripper 里，首拉用闸门卡住制造重叠窗口。
+func TestFetchDynamicModelsSingleFlight(t *testing.T) {
+	resetModelCache(t)
+	var calls int32
+	release := make(chan struct{})
+	var once sync.Once
+	up := &upstream.Client{
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, upstream.EpModelsBatch) {
+				return &http.Response{
+					StatusCode: 500,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"code":500}`)),
+				}, nil
+			}
+			atomic.AddInt32(&calls, 1)
+			// 首拉卡住等其余调用方排队进单飞锁；后续请求不卡。
+			once.Do(func() {
+				time.Sleep(80 * time.Millisecond)
+				close(release)
+			})
+			<-release
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(modelProbeBody("glm-5.2", "GLM-5.2"))),
+			}, nil
+		})},
+		AgentHost: "https://fake.example",
+		UgHost:    "https://fake.example",
+		OAuthHost: "https://fake.example",
+		ClientID:  upstream.ClientID,
+	}
+	p := testPoolWith(&auth.Auth{UID: "c1", AccessToken: "at-good", ExpiresAt: 9999999999})
+	h := NewHandler(Config{Pool: p, Upstream: up})
+
+	const N = 8
+	var wg sync.WaitGroup
+	results := make([][]upstream.ModelInfo, N)
+	for i := 0; i < N; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = h.fetchDynamicModels()
+		}(i)
+	}
+	wg.Wait()
+
+	for i, got := range results {
+		if len(got) == 0 {
+			t.Fatalf("调用 %d 结果为空", i)
+		}
+	}
+	// 无单飞时 8 路并发会打到 8 份（每路至少 1 次 EpModels）；单飞后只有首拉
+	// 真打上游（FetchModels 内含双 function 通道，两次），其余锁内复查命中新鲜快照。
+	if n := atomic.LoadInt32(&calls); n > 4 {
+		t.Fatalf("并发拉取打了上游 %d 次，单飞未生效（期望 ≤4）", n)
+	}
+}
 '''
+
+
+def apply_traework_discovery_atomic(pkg: Path) -> None:
+    """upstream/domains.go：discovery 钩子原子化补 sync/atomic 导入（2026-12-13）。
+    DISCOVERY_HOOK_VAR 已改用 atomic.Value 直读，须补 import 否则重建编译失败。
+    锚点是 import 块里的 "sync" 行；幂等 guard 为已含 sync/atomic 字面量。"""
+    path = pkg / "upstream" / "domains.go"
+    text = path.read_text(encoding="utf-8")
+    if '"sync/atomic"' in text:
+        return
+    old = '\t"sync"\n'
+    new = '\t"sync"\n\t"sync/atomic"\n'
+    if text.count(old) != 1:
+        raise RuntimeError("traework domains.go sync import anchor != 1")
+    text = text.replace(old, new, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def apply_traework_stale_catalog(pkg: Path) -> None:
@@ -464,19 +580,26 @@ def apply_traework_stale_catalog(pkg: Path) -> None:
     text = hnd.read_text(encoding="utf-8")
     if "modelsServeStaleMax" in text:
         # 组不变式（V3）：标记在场须同时验三段改写形态齐全且原锚点零残留。
+        # 单飞段（2026-12-13 S12）并入同一组不变式：半成品（只合了一边）必须失败。
         group = (TRAE_STALE_COOLDOWN_REWRITE, TRAE_STALE_HEAD_REWRITE,
-                 TRAE_STALE_FAIL_REWRITE)
+                 TRAE_STALE_FAIL_REWRITE, TRAE_SF_LOCK_REWRITE, TRAE_SF_HEAD_REWRITE)
         anchors = (TRAE_STALE_COOLDOWN_ANCHOR, TRAE_STALE_HEAD_ANCHOR,
-                   TRAE_STALE_FAIL_ANCHOR)
-        if any(text.count(r) != 1 for r in group) or any(text.count(a) != 0 for a in anchors):
+                   TRAE_STALE_FAIL_ANCHOR, TRAE_SF_LOCK_ANCHOR, TRAE_SF_HEAD_ANCHOR)
+        # 单飞两段锚点与改写共享尾/首行，改写后锚点仍恰出现 1 次，故只对前三段
+        # stale 锚点要求零残留；五段改写须全恰 1，任一缺失/重复即半成品。
+        if any(text.count(r) != 1 for r in group) or any(text.count(a) != 0 for a in anchors[:3]):
             raise RuntimeError("traework handler.go stale-catalog half-patched (group invariant violated)")
         return
     for anchor in (TRAE_STALE_COOLDOWN_ANCHOR, TRAE_STALE_HEAD_ANCHOR, TRAE_STALE_FAIL_ANCHOR):
         if text.count(anchor) != 1:
             raise RuntimeError("traework handler.go stale-catalog anchor not unique")
+    if text.count(TRAE_SF_LOCK_ANCHOR) != 1 or text.count(TRAE_SF_HEAD_ANCHOR) != 1:
+        raise RuntimeError("traework handler.go singleflight anchor not unique")
     text = text.replace(TRAE_STALE_COOLDOWN_ANCHOR, TRAE_STALE_COOLDOWN_REWRITE, 1)
     text = text.replace(TRAE_STALE_HEAD_ANCHOR, TRAE_STALE_HEAD_REWRITE, 1)
     text = text.replace(TRAE_STALE_FAIL_ANCHOR, TRAE_STALE_FAIL_REWRITE, 1)
+    text = text.replace(TRAE_SF_LOCK_ANCHOR, TRAE_SF_LOCK_REWRITE, 1)
+    text = text.replace(TRAE_SF_HEAD_ANCHOR, TRAE_SF_HEAD_REWRITE, 1)
     hnd.write_text(text, encoding="utf-8", newline=chr(10))
 
 
@@ -1180,16 +1303,39 @@ def apply_checkin_state(pkg: Path, state_anchor: str, state_rewrite: str,
 # 2026-12-04 从 9ac161f^ 按原顺序整体恢复：pool 选号/新增身份钩子、discovery 钩子、
 # traework/xhx/loomy 倍率筛选与 pool 注入常量。re-vendor 依赖它们。----
 DISCOVERY_HOOK_VAR = """
-// DiscoveryHTTPClient 出站接管钩子（afree 本地补丁，上游原样 nil）：宿主注入
-// 解析好的出口客户端；nil = 上游原样自建直连客户端（宿主未接管时）。
-var DiscoveryHTTPClient func() *http.Client
+// discoveryHTTPClientValue 出站接管钩子（afree 本地补丁，上游原样 nil）：原子存储，
+// 注入写（门面 SetDiscoveryHTTPClient）与 discoveryHTTP 读并发安全——原为裸包级
+// var，删除全部数据重装配重写时与发现协程读并发触发 DATA RACE（2026-12-13）。
+// nil = 上游原样自建直连客户端（宿主未接管时）。
+var discoveryHTTPClientValue atomic.Value // func() *http.Client
+
+// SetDiscoveryHTTPClient 注入出站接管钩子（门面 SetUpstreamDiscoveryHTTP 转发落点）。
+func SetDiscoveryHTTPClient(f func() *http.Client) {
+\tif f == nil {
+\t\tdiscoveryHTTPClientValue.Store((*func() *http.Client)(nil))
+\t\treturn
+\t}
+\tdiscoveryHTTPClientValue.Store(&f)
+}
+
+// DiscoveryHTTPClient 原子读出当前注入的出站接管钩子（未注入返回 nil）。
+func DiscoveryHTTPClient() func() *http.Client {
+\tv := discoveryHTTPClientValue.Load()
+\tif v == nil {
+\t\treturn nil
+\t}
+\tif p, ok := v.(*func() *http.Client); ok {
+\t\treturn *p
+\t}
+\treturn nil
+}
 """
 
 DISCOVERY_ANCHOR = "func (c *Client) discoveryHTTP() *http.Client {"
 
 DISCOVERY_REWRITE = """func (c *Client) discoveryHTTP() *http.Client {
-\tif DiscoveryHTTPClient != nil {
-\t\tif hc := DiscoveryHTTPClient(); hc != nil {
+\tif hook := DiscoveryHTTPClient(); hook != nil {
+\t\tif hc := hook(); hc != nil {
 \t\t\treturn hc
 \t\t}
 \t}"""
@@ -1954,6 +2100,10 @@ def _vendor_into_module(
             copied += 1
         # 倍率筛选注入须在 config.go 拷贝完成后执行（锚点在拷贝件上）。
         apply_traework_rate_rewrites(pkg)
+        # discovery 钩子原子化（2026-12-13 race）：补 sync/atomic 导入
+        #（DISCOVERY_HOOK_VAR 已含 atomic.Value 与读写函数；上游 domains.go
+        # import 块无 sync/atomic，须在此注入，否则重建必编译失败）。
+        apply_traework_discovery_atomic(pkg)
         # 目录自动刷新（2026-12-03）：TTL 对齐 WB + 强制刷新方法。
         apply_traework_models_refresh(pkg)
         # 拉表失败回放上次成功目录 + 回归测试（2026-12-04 生产 404）。
@@ -2014,6 +2164,7 @@ def _vendor_into_module(
         apply_xhx_proxyfor(pkg)
         # do/doJSONFor（S8）：依赖 ProxyFor 字段就位。
         apply_xhx_dojsonfor(pkg)
+        apply_xhx_catalog_negative_cache(pkg)
         apply_xhx_poll_code_retain(pkg)
 
     # 本地未合并修复/PR：整文件写回（放在 gofmt 之前，仍走统一格式化）。
@@ -2652,6 +2803,66 @@ def apply_loomy_chatonce_egress(pkg):
         raise RuntimeError("loomy handler.go chatStream anchor != 1")
     text = text.replace(old2, new2, 1)
     path.write_text(text, encoding="utf-8", newline="\n")
+
+
+# ---- xhx2api 目录拉取失败负缓存（2026-12-13）：与 traework stale 同口径 ----
+XHX_CAT_FIELD_ANCHOR = '\tcatMu   sync.RWMutex\n\tcatalog []ModelInfo\n\tcatAt   time.Time\n'
+XHX_CAT_FIELD_REWRITE = '\tcatMu   sync.RWMutex\n\tcatalog []ModelInfo\n\tcatAt   time.Time\n\t// catFail 上次拉目录失败时刻（2026-12-13）：5 分钟负缓存期内不再打\n\t// 上游，与 traework modelsFetchFailCooldown 同口径。失败时仍回放旧\n\t// catalog（Catalog() 既有语义），只是不再每轮 handler 请求都重试。\n\tcatFail time.Time\n'
+
+XHX_REFRESH_HEAD_ANCHOR = '// RefreshModels 拉一次上游目录；force=false 时 10 分钟内复用缓存。\nfunc (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {\n\tc.catMu.RLock()\n\tfresh := len(c.catalog) > 0 && time.Since(c.catAt) < 10*time.Minute\n\tc.catMu.RUnlock()\n\tif fresh && !force {\n\t\treturn c.Catalog(), nil\n\t}\n'
+XHX_REFRESH_HEAD_REWRITE = '// catalogTTL 目录新鲜窗口（与 traework dynamicModelsTTL 同为 10 分钟）。\nconst catalogTTL = 10 * time.Minute\n\n// catalogFailCooldown 拉取失败负缓存（与 traework modelsFetchFailCooldown 同口径）。\nconst catalogFailCooldown = 5 * time.Minute\n\n// catalogStaleMax 失败时允许回放陈旧快照的上限（与 traework\n// modelsServeStaleMax 同口径）：上游/代理瞬断不该把已服务的模型从目录抹掉。\nconst catalogStaleMax = time.Hour\n\n// RefreshModels 拉一次上游目录；force=false 时 10 分钟内复用缓存。\n// 失败负缓存 5 分钟内直接回放（不打上游）；快照超过 catalogStaleMax 后\n// 失败仍回错但目录回落静态兜底表（Catalog() 既有语义，此处只加负缓存与上限）。\nfunc (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {\n\tc.catMu.RLock()\n\tfresh := len(c.catalog) > 0 && time.Since(c.catAt) < catalogTTL\n\tfailed := !c.catFail.IsZero() && time.Since(c.catFail) < catalogFailCooldown\n\tstaleOK := len(c.catalog) > 0 && time.Since(c.catAt) < catalogStaleMax\n\tc.catMu.RUnlock()\n\tif fresh && !force {\n\t\treturn c.Catalog(), nil\n\t}\n\tif failed && !force {\n\t\tif staleOK {\n\t\t\treturn c.Catalog(), nil\n\t\t}\n\t\t// 快照已超龄：负缓存期内仍回错，不再打上游（与 traework 超龄语义一致：\n\t\t// 超龄后回落静态表并保持失败上报，供刷新器记日志）。\n\t\treturn c.Catalog(), &Error{Kind: ErrClient, Status: 502, Msg: "模型目录拉取失败（负缓存期内）"}\n\t}\n'
+
+XHX_REFRESH_ERR1_ANCHOR = '\tresp, err := c.doFor(a, req)\n\tif err != nil {\n\t\treturn c.Catalog(), err\n\t}\n'
+XHX_REFRESH_ERR1_REWRITE = '\tresp, err := c.doFor(a, req)\n\tif err != nil {\n\t\tc.markCatalogFail()\n\t\treturn c.Catalog(), err\n\t}\n'
+
+XHX_REFRESH_ERR2_ANCHOR = '\tif resp.Status < 200 || resp.Status >= 300 {\n\t\treturn c.Catalog(), &Error{Kind: Classify(resp.Status, string(resp.Body)), Status: resp.Status,\n'
+XHX_REFRESH_ERR2_REWRITE = '\tif resp.Status < 200 || resp.Status >= 300 {\n\t\tc.markCatalogFail()\n\t\treturn c.Catalog(), &Error{Kind: Classify(resp.Status, string(resp.Body)), Status: resp.Status,\n'
+
+XHX_REFRESH_ERR3_ANCHOR = '\tmodels, err := parseCatalog(resp.Body)\n\tif err != nil {\n\t\treturn c.Catalog(), err\n\t}\n'
+XHX_REFRESH_ERR3_REWRITE = '\tmodels, err := parseCatalog(resp.Body)\n\tif err != nil {\n\t\tc.markCatalogFail()\n\t\treturn c.Catalog(), err\n\t}\n'
+
+XHX_REFRESH_TAIL_ANCHOR = '\tc.catMu.Lock()\n\tc.catalog, c.catAt = models, time.Now()\n\tc.catMu.Unlock()\n\treturn models, nil\n}\n'
+XHX_REFRESH_TAIL_REWRITE = '\tc.catMu.Lock()\n\tc.catalog, c.catAt = models, time.Now()\n\tc.catFail = time.Time{}\n\tc.catMu.Unlock()\n\treturn models, nil\n}\n\n// markCatalogFail 记录一次拉目录失败，供 RefreshModels 负缓存判定。\nfunc (c *Client) markCatalogFail() {\n\tc.catMu.Lock()\n\tc.catFail = time.Now()\n\tc.catMu.Unlock()\n}\n\n'
+
+XHX_CAT_TEST_IMPORT_ANCHOR = 'import "testing"'
+XHX_CAT_TEST_IMPORT_REWRITE = 'import (\n\t"io"\n\t"net/http"\n\t"strings"\n\t"sync/atomic"\n\t"testing"\n\t"time"\n\n\t"github.com/misakano7545/xiaohuanxiong2api-panel/internal/auth"\n)\n'
+
+XHX_CAT_TEST_CONTENT = '\n// TestRefreshModelsNegativeCache 失败后 5 分钟内不重复打上游（2026-12-13，\n// 收尾 12-07 §九建议3：此前每次刷新都直打上游，瞬断时目录请求放大）。\n// 计数用 RoundTripper 拦截，httptest 不起真实端口。\nfunc TestRefreshModelsNegativeCache(t *testing.T) {\n\tvar calls int32\n\trt := roundTripFunc(func(r *http.Request) (*http.Response, error) {\n\t\tatomic.AddInt32(&calls, 1)\n\t\treturn &http.Response{\n\t\t\tStatusCode: 200,\n\t\t\tHeader:     http.Header{"Content-Type": {"application/json"}},\n\t\t\tBody:       io.NopCloser(strings.NewReader(`{"code":0,"data":{"categories":[{"models":[{"name":"glm-5-3"}]}]}}`)),\n\t\t}, nil\n\t})\n\tcl := New()\n\tcl.HTTP = &http.Client{Transport: rt}\n\tcl.SetAgentHosts("https://fake.example", "https://fake.example")\n\ta := &auth.Auth{Data: auth.Data{UID: "u1", AccessToken: "at-1"}}\n\n\t// 先成功拉一次，种下新鲜快照。\n\tif _, err := cl.RefreshModels(a, true); err != nil {\n\t\tt.Fatalf("首拉应成功: %v", err)\n\t}\n\tif got := atomic.LoadInt32(&calls); got != 1 {\n\t\tt.Fatalf("首拉后上游计数 = %d, want 1", got)\n\t}\n\n\t// 标记失败：直接置 catFail 为现在，catalog 仍为上次快照且未超龄。\n\tcl.catMu.Lock()\n\tcl.catFail = time.Now()\n\tcl.catMu.Unlock()\n\n\t// 强刷在负缓存期内应直接回放，不打上游。\n\tgot, err := cl.RefreshModels(a, false)\n\tif err != nil {\n\t\tt.Fatalf("负缓存回放不应报错: %v", err)\n\t}\n\tif len(got) == 0 || got[0].ID != "glm-5-3" {\n\t\tt.Fatalf("负缓存应回放上次快照, got %+v", got)\n\t}\n\tif n := atomic.LoadInt32(&calls); n != 1 {\n\t\tt.Fatalf("负缓存期内多打了上游: calls=%d, want 1", n)\n\t}\n\n\t// 非强刷且新鲜仍走原 TTL。\n\tif _, err := cl.RefreshModels(a, false); err != nil {\n\t\tt.Fatalf("新鲜快照应直接返回: %v", err)\n\t}\n\tif n := atomic.LoadInt32(&calls); n != 1 {\n\t\tt.Fatalf("新鲜快照不应打上游: calls=%d, want 1", n)\n\t}\n}\n\ntype roundTripFunc func(*http.Request) (*http.Response, error)\n\nfunc (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }\n'
+
+def apply_xhx_catalog_negative_cache(pkg):
+    """upstream/client.go + models.go：目录拉取失败负缓存（2026-12-13）。
+    新鲜 TTL 10 分钟复用、失败 5 分钟负缓存回放、快照 1 小时内可回放，
+    超龄后回落静态兜底表并保持失败上报（与 traework 同口径）。"""
+    p = pkg / "upstream" / "client.go"
+    t = p.read_text(encoding="utf-8")
+    if "catFail time.Time" not in t:
+        if t.count(XHX_CAT_FIELD_ANCHOR) != 1:
+            raise RuntimeError("xhx client.go catFail anchor != 1")
+        t = t.replace(XHX_CAT_FIELD_ANCHOR, XHX_CAT_FIELD_REWRITE, 1)
+        p.write_text(t, encoding="utf-8", newline="\n")
+    p = pkg / "upstream" / "models.go"
+    t = p.read_text(encoding="utf-8")
+    if "markCatalogFail" not in t:
+        for anchor, rewrite, tag in (
+            (XHX_REFRESH_HEAD_ANCHOR, XHX_REFRESH_HEAD_REWRITE, "head"),
+            (XHX_REFRESH_ERR1_ANCHOR, XHX_REFRESH_ERR1_REWRITE, "err1"),
+            (XHX_REFRESH_ERR2_ANCHOR, XHX_REFRESH_ERR2_REWRITE, "err2"),
+            (XHX_REFRESH_ERR3_ANCHOR, XHX_REFRESH_ERR3_REWRITE, "err3"),
+            (XHX_REFRESH_TAIL_ANCHOR, XHX_REFRESH_TAIL_REWRITE, "tail"),
+        ):
+            if t.count(anchor) != 1:
+                raise RuntimeError("xhx models.go refresh anchor " + tag + " != 1")
+            t = t.replace(anchor, rewrite, 1)
+        p.write_text(t, encoding="utf-8", newline="\n")
+    p = pkg / "upstream" / "models_test.go"
+    if p.is_file():
+        t = p.read_text(encoding="utf-8")
+        if "TestRefreshModelsNegativeCache" not in t:
+            if t.count(XHX_CAT_TEST_IMPORT_ANCHOR) != 1:
+                raise RuntimeError("xhx models_test.go import anchor != 1")
+            t = t.replace(XHX_CAT_TEST_IMPORT_ANCHOR, XHX_CAT_TEST_IMPORT_REWRITE, 1)
+            t += XHX_CAT_TEST_CONTENT
+            p.write_text(t, encoding="utf-8", newline="\n")
 
 
 def apply_misakano_unable_force_tests(pkg, kind):

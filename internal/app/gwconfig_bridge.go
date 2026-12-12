@@ -10,16 +10,6 @@ import (
 	"afree-proxy/internal/gwconfig"
 )
 
-// ---- 类型别名（全局段数据形态，P4 类型归配置主人）----
-
-type Combo = gwconfig.Combo
-
-type modelBlacklistEntry = gwconfig.ModelBlacklistEntry
-
-type globalConfigData = gwconfig.GlobalConfigData
-
-type platformBanEntry = gwconfig.PlatformBanEntry
-
 // ---- 锁与单例（指针别名）----
 
 var globalCfgMu = &gwconfig.GlobalCfgMu

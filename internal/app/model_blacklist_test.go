@@ -23,7 +23,7 @@ func resetModelBlacklistForTest(t *testing.T) {
 	t.Helper()
 	reset := func(loaded bool) {
 		modelBlacklistMu.Lock()
-		*modelBlacklistItems = map[string]*modelBlacklistEntry{}
+		*modelBlacklistItems = map[string]*gwconfig.ModelBlacklistEntry{}
 		*modelBlacklistLoaded = loaded
 		modelBlacklistMu.Unlock()
 		// 全局配置里的黑名单段同样要清：FlushModelBlacklist 把名单写进
@@ -122,7 +122,7 @@ func TestModelBlacklistLifecycle(t *testing.T) {
 		t.Fatalf("blacklist file not written: %v", err)
 	}
 	modelBlacklistMu.Lock()
-	*modelBlacklistItems = map[string]*modelBlacklistEntry{}
+	*modelBlacklistItems = map[string]*gwconfig.ModelBlacklistEntry{}
 	*modelBlacklistLoaded = false
 	modelBlacklistMu.Unlock()
 	if !IsModelBlacklisted("wbgb:gpt-6-luna") {
@@ -454,12 +454,12 @@ func TestImportModelBlacklistMerges(t *testing.T) {
 	resetModelBlacklistForTest(t)
 
 	// 本机已有两条：旧记录 + 新记录。
-	old := &modelBlacklistEntry{Platform: platZen, Model: "zen:GLM-5.3-Flash",
+	old := &gwconfig.ModelBlacklistEntry{Platform: platZen, Model: "zen:GLM-5.3-Flash",
 		Reason: BanReasonManual, CreatedAt: time.Date(2026, 10, 27, 14, 10, 16, 0, time.UTC)}
-	recent := &modelBlacklistEntry{Platform: platZen, Model: "zen:MiMo-V2.6-Flash",
+	recent := &gwconfig.ModelBlacklistEntry{Platform: platZen, Model: "zen:MiMo-V2.6-Flash",
 		Reason: BanReasonManual, CreatedAt: time.Date(2026, 11, 4, 23, 16, 18, 0, time.UTC)}
 	modelBlacklistMu.Lock()
-	*modelBlacklistItems = map[string]*modelBlacklistEntry{
+	*modelBlacklistItems = map[string]*gwconfig.ModelBlacklistEntry{
 		blacklistKey(platZen, "zen:GLM-5.3-Flash"):   old,
 		blacklistKey(platZen, "zen:MiMo-V2.6-Flash"): recent,
 	}
@@ -467,7 +467,7 @@ func TestImportModelBlacklistMerges(t *testing.T) {
 
 	// 备份带三条：GLM 同 key 但更旧（应被本机新记录保留）、MiMo 同 key 且更
 	// 新（应覆盖本机）、wbgb 为备份新增（应吸收）。
-	in := map[string]*modelBlacklistEntry{
+	in := map[string]*gwconfig.ModelBlacklistEntry{
 		blacklistKey(platZen, "zen:GLM-5.3-Flash"): {
 			Platform: platZen, Model: "zen:GLM-5.3-Flash", Reason: BanReasonManual,
 			CreatedAt: time.Date(2026, 10, 27, 14, 10, 16, 0, time.UTC).Add(-time.Hour),
@@ -580,12 +580,12 @@ func TestAllowBannedSkipsBanGates(t *testing.T) {
 func resetPlatformBanForTest(t *testing.T) {
 	t.Helper()
 	platformBanMu.Lock()
-	*platformBanItems = map[string]*platformBanEntry{}
+	*platformBanItems = map[string]*gwconfig.PlatformBanEntry{}
 	*platformBanLoaded = true
 	platformBanMu.Unlock()
 	t.Cleanup(func() {
 		platformBanMu.Lock()
-		*platformBanItems = map[string]*platformBanEntry{}
+		*platformBanItems = map[string]*gwconfig.PlatformBanEntry{}
 		*platformBanLoaded = false
 		platformBanMu.Unlock()
 	})

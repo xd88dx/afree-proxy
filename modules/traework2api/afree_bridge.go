@@ -33,26 +33,22 @@ import (
 // ---- 类型别名（alias 携带全部方法与字段）----
 
 type (
-	Auth          = auth.Auth
-	TWConfig      = config.Config
-	Panel         = panel.Panel
-	PanelConfig   = panel.Config
-	Pool          = pool.Pool
-	PoolStatus    = pool.Status
-	SessionRouter = session.Router
-	SessionCfg    = session.Config
-	UsageRec      = usage.Recorder
-	Sched         = scheduler.Scheduler
-	SchedCfg      = scheduler.Config
-	Handler       = server.Handler
-	ServerCfg     = server.Config
-	UpClient      = upstream.Client
-	ReqlogCfg     = reqlog.Config
-	ReqlogRec     = reqlog.Recorder
-	PanelRing     = panel.Ring
-	TWRuntime     = server.Runtime
-	TWLimit       = pool.Limits
-	TWBalance     = pool.Balance
+	Auth        = auth.Auth
+	TWConfig    = config.Config
+	Panel       = panel.Panel
+	PanelConfig = panel.Config
+	Pool        = pool.Pool
+	SessionCfg  = session.Config
+	UsageRec    = usage.Recorder
+	SchedCfg    = scheduler.Config
+	Handler     = server.Handler
+	ServerCfg   = server.Config
+	UpClient    = upstream.Client
+	ReqlogCfg   = reqlog.Config
+	ReqlogRec   = reqlog.Recorder
+	TWRuntime   = server.Runtime
+	TWLimit     = pool.Limits
+	TWBalance   = pool.Balance
 	// BillingClient 计费账单回查客户端（2026-12-11 审计）：按 enabled 构造
 	// 并注入聚合限流，此前 afree 从不装配——billing.enabled 是静默假开关。
 	BillingClient = billing.Client
@@ -79,8 +75,6 @@ var (
 
 var (
 	AuthLoadDir      = auth.LoadDir
-	AuthRealmCN      = auth.RealmCN
-	AuthRealmIntl    = auth.RealmIntl
 	ConfigDefault    = config.Default
 	ConfigLoad       = config.Load
 	ConfigParseBody  = config.ParseBody
@@ -118,9 +112,10 @@ func SetPanelOnlyRouter(f func() bool) { panel.OnlyRouter = f }
 // 时全冷却选号回落到最早到期的冷却账号；nil/false = 拒绝（2026-12-05 统一）。
 func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
 
-// SetUpstreamDiscoveryHTTP 注入发现出站钩子（upstream.DiscoveryHTTPClient）：
-// host 发现请求经宿主解析的出口客户端发出。
-func SetUpstreamDiscoveryHTTP(f func() *http.Client) { upstream.DiscoveryHTTPClient = f }
+// SetUpstreamDiscoveryHTTP 注入发现出站钩子：host 发现请求经宿主解析的
+// 出口客户端发出。转发到 upstream.SetDiscoveryHTTPClient（原子存储，
+// 消除注入写与 discoveryHTTP 读的 DATA RACE，2026-12-13）。
+func SetUpstreamDiscoveryHTTP(f func() *http.Client) { upstream.SetDiscoveryHTTPClient(f) }
 
 // SetAfreeAccountObserver 注入选号观测钩子（server.AfreeAccountObserver）：
 // 每次选中账号后回调宿主，填统一请求日志的账号/出口列。nil = 上游原样。

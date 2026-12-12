@@ -107,10 +107,18 @@ class P(HTMLParser):
         self.stack = [self.root]
 
     def handle_starttag(self, tag, attrs):
+        # VOID 节点只挂树不入栈：HTMLParser 对 <input ...> 不会再发 endtag，
+        # 入栈会吞掉后续兄弟节点；挂树供第四遍扫 placeholder/title 属性。
         n = Node(tag, attrs)
         self.stack[-1].children.append(n)
         if tag not in VOID:
             self.stack.append(n)
+
+    def handle_startendtag(self, tag, attrs):
+        # 自闭合标签（<input ... />）：HTMLParser 默认会再调 handle_endtag，
+        # VOID 又不在栈里——显式只挂节点不入栈，避免 endtag 误删父层。
+        n = Node(tag, attrs)
+        self.stack[-1].children.append(n)
 
     def handle_endtag(self, tag):
         for i in range(len(self.stack) - 1, 0, -1):
@@ -205,6 +213,14 @@ def attr_is_translatable(v):
     # 工具名枚举列表（CronCreate CreateWorkflow …）
     if re.fullmatch(r"[A-Z][A-Za-z0-9_]+( [A-Z][A-Za-z0-9_]+)+", v):
         return False
+    # 单 token 标识符示例值（VOID 输入框新露的 mygw/acme/freepi-main/
+    # user@example.com 等）：是格式示例不是可译文案，翻译反而误导；
+    # 带空格的英文句（含 Acme Cloud 这类双词示例）仍由上方规则检出，
+    # 不在此豁免。title 属性的单 token 若属句中词条缺失，由词典命中兜底。
+    if " " not in v and "@" not in v and "/" not in v:
+        return False
+    if re.fullmatch(r"[\w.\-]+@[\w.\-]+", v):
+        return False
     return True
 
 
@@ -212,7 +228,11 @@ attr_gaps = []
 for part_name, part_src, _parser in html_trees:
   for mm in re.finditer(r'<([a-z][a-z0-9]*)\b[^>]*?((?:title|placeholder)="[^"]*")[^>]*>', part_src):
     tag, attr = mm.group(1), mm.group(2)
-    if tag in SKIP or tag in VOID:
+    # 2026-12-13 修 R8 盲区：VOID 标签（input）的 placeholder/title 同样要译，
+    # 此前 `tag in VOID: continue` 让全部输入框属性逃检。SKIP 仍跳过
+    # script/style/svg/title 等结构标签；纯数字/技术形态由下方
+    # attr_is_translatable 与词典命中兜底，不会误报占位示例值。
+    if tag in SKIP:
         continue
     am = re.match(r'(title|placeholder)="([^"]*)"', attr)
     if not am:

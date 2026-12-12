@@ -32,10 +32,8 @@ type (
 	Panel       = panel.Panel
 	Pool        = pool.Pool
 	Account     = pool.Account
-	Identity    = account.Identity
 	Handler     = server.Handler
 	UpClient    = upstream.Client
-	UpResponse  = upstream.Response
 	UpQuota     = upstream.Quota
 	AccClient   = account.Client
 	UsageLedger = usage.Ledger
@@ -53,16 +51,12 @@ var (
 	PoolNew           = pool.New
 	PoolLoadAccs      = pool.LoadAccounts
 	PoolSaveAccount   = pool.SaveAccount
-	// PoolFlush (*Pool).Flush：强制写 state.json 快照。额度刷新只改账号字段
-	// 不会让 pool 变脏，不显式 Flush 则 state.json 的 quotaAt 永远停在上一
-	// 次变脏时刻，重启时 ApplyState 会用旧额度覆盖 auths 里的新快照。
-	PoolFlush   = (*pool.Pool).Flush
-	PoolOptions = panel.PoolOptions
-	PanelNew    = panel.New
-	ServerNew   = server.New
-	UpstreamNew = upstream.NewClient
-	AccountNew  = account.NewClient
-	UsageNew    = usage.New
+	PoolOptions       = panel.PoolOptions
+	PanelNew          = panel.New
+	ServerNew         = server.New
+	UpstreamNew       = upstream.NewClient
+	AccountNew        = account.NewClient
+	UsageNew          = usage.New
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

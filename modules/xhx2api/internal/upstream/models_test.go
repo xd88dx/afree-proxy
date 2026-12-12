@@ -1,6 +1,15 @@
 package upstream
 
-import "testing"
+import (
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/auth"
+)
 
 // 限免口径：上游用 billing_status=limited_free + billing_effective_multiplier=0 标记，
 // 面板要靠这两个字段画「限免」徽标并把倍率显示成 0×（原倍率划掉）。
@@ -57,3 +66,59 @@ func TestNormalizeEntryLimitedFree(t *testing.T) {
 		t.Fatalf("折扣名兜底失效: note=%q", mn.FreeNote)
 	}
 }
+
+// TestRefreshModelsNegativeCache 失败后 5 分钟内不重复打上游（2026-12-13，
+// 收尾 12-07 §九建议3：此前每次刷新都直打上游，瞬断时目录请求放大）。
+// 计数用 RoundTripper 拦截，httptest 不起真实端口。
+func TestRefreshModelsNegativeCache(t *testing.T) {
+	var calls int32
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		atomic.AddInt32(&calls, 1)
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":0,"data":{"categories":[{"models":[{"name":"glm-5-3"}]}]}}`)),
+		}, nil
+	})
+	cl := New()
+	cl.HTTP = &http.Client{Transport: rt}
+	cl.SetAgentHosts("https://fake.example", "https://fake.example")
+	a := &auth.Auth{Data: auth.Data{UID: "u1", AccessToken: "at-1"}}
+
+	// 先成功拉一次，种下新鲜快照。
+	if _, err := cl.RefreshModels(a, true); err != nil {
+		t.Fatalf("首拉应成功: %v", err)
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("首拉后上游计数 = %d, want 1", got)
+	}
+
+	// 标记失败：直接置 catFail 为现在，catalog 仍为上次快照且未超龄。
+	cl.catMu.Lock()
+	cl.catFail = time.Now()
+	cl.catMu.Unlock()
+
+	// 强刷在负缓存期内应直接回放，不打上游。
+	got, err := cl.RefreshModels(a, false)
+	if err != nil {
+		t.Fatalf("负缓存回放不应报错: %v", err)
+	}
+	if len(got) == 0 || got[0].ID != "glm-5-3" {
+		t.Fatalf("负缓存应回放上次快照, got %+v", got)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("负缓存期内多打了上游: calls=%d, want 1", n)
+	}
+
+	// 非强刷且新鲜仍走原 TTL。
+	if _, err := cl.RefreshModels(a, false); err != nil {
+		t.Fatalf("新鲜快照应直接返回: %v", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("新鲜快照不应打上游: calls=%d, want 1", n)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -20,7 +20,6 @@ import (
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/config"
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/panel"
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/pool"
-	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/reqlog"
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/scheduler"
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/server"
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/session"
@@ -37,18 +36,12 @@ type (
 	Panel       = panel.Panel
 	PanelConfig = panel.Config
 	Pool        = pool.Pool
-	PoolStatus  = pool.Status
-	SessionHub  = session.Router
 	SessionCfg  = session.Config
 	UsageRec    = usage.Recorder
-	Sched       = scheduler.Scheduler
 	SchedCfg    = scheduler.Config
 	Handler     = server.Handler
 	ServerCfg   = server.Config
 	UpClient    = upstream.Client
-	ReqlogCfg   = reqlog.Config
-	ReqlogRec   = reqlog.Recorder
-	PanelRing   = panel.Ring
 	XHXRuntime  = server.Runtime
 	XHXLimit    = pool.Limits
 	XHXBalance  = pool.Balance
@@ -58,8 +51,6 @@ type (
 
 var (
 	AuthLoadDir      = auth.LoadDir
-	AuthRealmCN      = auth.RealmCN
-	AuthRealmIntl    = auth.RealmIntl
 	ConfigDefault    = config.Default
 	ConfigLoad       = config.Load
 	ConfigParseBody  = config.ParseBody
@@ -67,7 +58,6 @@ var (
 	PanelNew         = panel.New
 	PanelNewRing     = panel.NewRing
 	PoolNew          = pool.New
-	ReqlogNew        = reqlog.New
 	SessionNew       = session.New
 	UsageNew         = usage.New
 	SchedNew         = scheduler.New

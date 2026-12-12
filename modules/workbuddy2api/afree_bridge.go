@@ -59,10 +59,9 @@ type (
 	SessionRouter = session.Router
 	SessionConfig = session.Config
 	// usage 域
-	UsageRecorder   = usage.Recorder
-	UsageDelta      = usage.Delta
-	UsageWindow     = usage.Window
-	UsageModelUsage = usage.ModelUsage
+	UsageRecorder = usage.Recorder
+	UsageDelta    = usage.Delta
+	UsageWindow   = usage.Window
 	// ratelimit 域（2026-11-29 上游 PR #300：模型限流映射页与请求路径限流）
 	RatelimitTracker       = ratelimit.Tracker
 	RatelimitTrackerConfig = ratelimit.TrackerConfig
@@ -76,8 +75,7 @@ type (
 	LivecfgSnapshot = livecfg.Snapshot
 	// balance / credithist 域（原版面板 /admin/workbuddy/ 的余额趋势与积分历史
 	// 视图；afree 自己的面板不展示，但原版入口必须完整可用）
-	BalanceRecorder  = balance.Recorder
-	CredithistLedger = credithist.Ledger
+	BalanceRecorder = balance.Recorder
 	// quotascan/taskhist 存储类型（Stop 时显式关闭后台写盘）
 	TaskhistStore = taskhist.Store
 	// redisstore 域
@@ -93,7 +91,6 @@ type (
 	// server 域
 	Handler      = server.Handler
 	ServerConfig = server.Config
-	ShapeOptions = server.ShapeOptions
 	// upstream 域
 	UpClient     = upstream.Client
 	EffortPolicy = upstream.EffortPolicy
@@ -148,11 +145,6 @@ var (
 )
 
 func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
-
-// SchedSetQuotaScanInterval 主动配额扫描周期热改（0 = 关闭）。
-func SchedSetQuotaScanInterval(sch *Scheduler, d time.Duration) {
-	sch.SetQuotaScanInterval(d)
-}
 
 // SchedSetQuotaScanParams 周期 + 每轮条数 + 连续失败阈值一起热改（上游 PR #343）。
 // 只调周期时，面板改 batch/maxFails 会「保存成功但不生效」。

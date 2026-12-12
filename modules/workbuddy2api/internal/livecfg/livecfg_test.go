@@ -168,3 +168,35 @@ func TestModelAliasesHotReload(t *testing.T) {
 		t.Error("替换快照后新映射应生效")
 	}
 }
+
+// TestIPBlacklistMappedCIDR 4-in-6 CIDR 必须与裸 IP 同口径归一：
+// 写 ::ffff:1.2.3.0/120 时应封 1.2.3.0/24（含 1.2.3.9），而不是永不命中。
+func TestIPBlacklistMappedCIDR(t *testing.T) {
+	bl := NormalizeIPBlacklist([]string{"::ffff:1.2.3.0/120"})
+	if len(bl) != 1 {
+		t.Fatalf("normalized = %v, want 1 entry", bl)
+	}
+	if got := bl[0].String(); got != "1.2.3.0/24" {
+		t.Fatalf("mapped CIDR normalized to %q, want 1.2.3.0/24", got)
+	}
+	if !bl.Blocks("1.2.3.9") {
+		t.Fatal("1.2.3.9 must be blocked by mapped /120")
+	}
+	if bl.Blocks("1.2.4.9") {
+		t.Fatal("1.2.4.9 must not be blocked by 1.2.3.0/24")
+	}
+	// 普通 v4/v6 与裸 IP 归一不变。
+	bl2 := NormalizeIPBlacklist([]string{"1.2.3.4/24", "2001:db8::/32", "::ffff:9.9.9.9"})
+	if len(bl2) != 3 {
+		t.Fatalf("normalized = %v, want 3 entries", bl2)
+	}
+	if got := bl2[0].String(); got != "1.2.3.0/24" {
+		t.Fatalf("v4 CIDR = %q, want 1.2.3.0/24", got)
+	}
+	if !bl2.Blocks("2001:db8::1") || bl2.Blocks("2001:db9::1") {
+		t.Fatal("v6 CIDR semantics changed")
+	}
+	if !bl2.Blocks("9.9.9.9") {
+		t.Fatal("mapped bare IP must block its v4 form")
+	}
+}

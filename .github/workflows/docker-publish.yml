@@ -50,6 +50,16 @@ jobs:
       - name: Endpoint audit
         run: python3 scripts/endpoint_audit.py
 
+      # 门面零消费审计（2026-12-13）：四桥接门面导出全消费 + vendor apply_* 定义闭合，
+      # 防死导出与“只加调用未定义”错修回潮。判据与豁免见脚本头。
+      - name: Facade audit
+        run: python3 scripts/facade_audit.py
+
+      # vendor 脚本语法校验（2026-12-13）：重放逻辑改动只做 py_compile 级校验，
+      # 不做全量重建——上游源树不在 CI 运行时可达范围，全量重放留给本地同步流程。
+      - name: Vendor script syntax
+        run: python3 -m py_compile scripts/vendor_misakano_panels.py scripts/vendor_workbuddy.py scripts/sync_workbuddy.py
+
       # -shuffle：测试套件曾经是顺序依赖的（包级 zenModels/
       # clineStreamLearned 被替换后不恢复），默认顺序永远绿、换序必红。
       # seed 必须写成 -shuffle=<n>：go 没有 -shuffle.seed 这个 flag，传了会让

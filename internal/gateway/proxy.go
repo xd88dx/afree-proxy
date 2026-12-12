@@ -3510,12 +3510,49 @@ func servedModelGate(model string) (int, string) {
 // cline-free/ 不在目录即拒；2026-11-30 TraeWork 换线，旧 tacn:/tagb: 同口径移除），
 // 请求侧精确匹配即可（2026-10-31 用户定：不做裸名拼写兼容，
 // 不在 models api 输出里的形态一律拒）。
+//
+// 性能（2026-12-13，收尾 12-07 §九建议1）：不再每请求全平台聚合后线性扫。
+// 先按路由归属定平台，只查该平台一段（PlatformModelEntries 与全量共用
+// EntriesFn+visible 过滤，口径不变）；combo 别名额外查别名表；裸名归
+// Cline、未知前缀/other 动态前缀回落全量（other 子平台靠运行时前缀表，
+// 不能静态短路）。cline 段保留 ensureModelsFresh 预热（冷缓存拉取语义）。
 func modelIsServed(model string) bool {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return true
 	}
-	for _, m := range servedModelEntries() {
+	if servedInPlatformSegment(model) {
+		return true
+	}
+	// combo 别名只在别名表里，不在任一平台段的 EntriesFn 结果中：
+	// 全量口径里其可见性 = 平台可路由，路由归属平台即声明平台。
+	if c := resolveCombo(model); c != nil && platformHasRoutableCredential(c.Platform) {
+		// 别名本身还要过通用可见性（封禁/黑名单在闸前已判，这里只问在册）。
+		return HiddenPlatformOf(model) == "" && BannedPlatformOf(model) == "" && !IsModelBlacklisted(model)
+	}
+	return false
+}
+
+// servedInPlatformSegment 按路由归属平台只查一段目录；归属为空（未知/
+// 动态 other 前缀）返回 false 由上层全量兜底判定。
+func servedInPlatformSegment(model string) bool {
+	kind := ModelRoutePlatformKey(model)
+	if kind == "" {
+		// 无法静态归属（未知前缀/空）：全量同口径兜底，保证不漏 other 动态前缀。
+		for _, m := range servedModelEntries() {
+			if id, _ := m["id"].(string); id == model {
+				return true
+			}
+		}
+		return false
+	}
+	if isPlatformHidden(kind) {
+		return false
+	}
+	if kind == platform.KindCline {
+		ensureModelsFresh()
+	}
+	for _, m := range visibleModelEntries(platformCatalogEntriesFor(kind)) {
 		if id, _ := m["id"].(string); id == model {
 			return true
 		}

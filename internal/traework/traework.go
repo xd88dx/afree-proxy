@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"afree-proxy/internal/exclusive"
@@ -67,6 +68,14 @@ type Subsystem struct {
 	Usage  *twbridge.UsageRec
 	Rlog   *twbridge.ReqlogRec
 	Cancel context.CancelFunc
+	// discoveryCtx/discoveryPending 存 host 发现待启动参数（2026-12-13）：
+	// Start 时 SetUpstreamDiscoveryHTTP 尚未注入（接管在 Start 之后由
+	// initMisakanoPanels 的 applyPlatformEgress 完成），若立即启动首轮
+	// 发现会绕开出口闸。改为注入到达时由 SetDiscoveryHTTP 据此启动一次。
+	discoveryCtx     context.Context
+	discoveryEnabled bool
+	discoveryHours   int
+	discoveryStarted atomic.Bool
 }
 
 var (
@@ -136,10 +145,44 @@ func IsPlatformModel(id string) bool {
 // discoveryResolver app 层注入的 host 发现出口客户端构造器（nil = 引擎回落
 // 直连）。chat/续期/签到等主出站由 app 层整体替换 upstream.HTTP/StreamHTTP/
 // BalanceCli 字段接管，无需域包钩子；发现客户端是私有字段自建，走本钩子。
-var discoveryResolver func() *http.Client
+// 本变量是从未被读的孤儿：真正消费点在 vendor discoveryHTTP() 读门面变量
+// upstream.DiscoveryHTTPClient（domains.go）。SetDiscoveryHTTP 改直写门面
+// 变量，消除「注入了却不生效」的静默假接线（2026-12-13）；域包变量仅保留
+// 赋值兼容既有引用面，自身不再被读。
+// 注意时序：SetDiscoveryHTTP 由 applyPlatformEgress 在 Start 之后调用，
+// 而 host 发现 goroutine 在 Start 内已启动——注入到达时首轮发现可能已用
+// 直连客户端跑完。Start 把待启动参数存 Subsystem 并推迟启动，
+// SetDiscoveryHTTP 在桥接完成后据此补启动一次（见 startPendingDiscovery）。
+var discoveryResolver atomic.Value // func() *http.Client
 
 // SetDiscoveryHTTP app 装配点注入（internal/app/traework_egress.go）。
-func SetDiscoveryHTTP(f func() *http.Client) { discoveryResolver = f }
+// 原子存储 + 转发到 vendor 门面变量（discoveryHTTP 的唯一消费点），
+// 并补启动 Start 推迟的 host 发现（见 Subsystem.discoveryCtx 注）。
+func SetDiscoveryHTTP(f func() *http.Client) {
+	discoveryResolver.Store(f)
+	twbridge.SetUpstreamDiscoveryHTTP(f)
+	startPendingDiscovery()
+}
+
+// startPendingDiscovery 若 Start 已把 host 发现推迟，注入到达后启动一次；
+// 子系统未装配/已启动/已停止均无操作。多次调用幂等（atomic 竞争）。
+func startPendingDiscovery() {
+	startDiscoveryFor(Current())
+}
+
+// startDiscoveryFor 在已拿到子系统指针时启动推迟的 host 发现（幂等）。
+// Start 末尾持 subMu 调用 Current() 会自死锁（Mutex 非重入），故 Start
+// 内直接传 s 走本函数，ctx 生命周期仍以子系统为准。
+func startDiscoveryFor(s *Subsystem) {
+	if s == nil || s.discoveryCtx == nil {
+		return
+	}
+	if !s.discoveryStarted.CompareAndSwap(false, true) {
+		return
+	}
+	s.Up.StartHostDiscovery(s.discoveryCtx, s.discoveryEnabled,
+		time.Duration(s.discoveryHours)*time.Hour)
+}
 
 // ============ 路由参与表（tw-config.json 的 routing 段）============
 
@@ -554,11 +597,11 @@ func Start() (*Subsystem, error) {
 	// 调用，afree 无入口——面板 host_discovery 旋钮是死配置、SetDiscoveryHTTP
 	// 注入链悬空。真装配：引擎 Client 上启动周期发现，ctx 随子系统生命周期）。
 	// 备用实例隐藏平台时不启动（零上游调用）。
+	// 时序（2026-12-13）：出站接管（applyPlatformEgress→SetDiscoveryHTTP）
+	// 在 Start 之后执行，若这里立即启动，首轮发现会用直连客户端绕过出口闸；
+	// 故只存待启动参数，由 SetDiscoveryHTTP 注入到达时补启动（见其注）。
 	hidden := exclusive.IsHidden("traework")
-	if !hidden {
-		up.StartHostDiscovery(ctx, cfg.Upstream.HostDiscovery,
-			time.Duration(cfg.Upstream.HostDiscoveryHours)*time.Hour)
-	}
+	pendingDiscovery := !hidden
 	if kit.OnlyRouter() || hidden {
 		if hidden {
 			log.Printf("[backup-node] traework hidden on backup node: maintenance/upstream discovery disabled")
@@ -570,7 +613,16 @@ func Start() (*Subsystem, error) {
 	}
 
 	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Rlog: rlog, Cancel: cancel}
+	if pendingDiscovery {
+		s.discoveryCtx = ctx
+		s.discoveryEnabled = cfg.Upstream.HostDiscovery
+		s.discoveryHours = cfg.Upstream.HostDiscoveryHours
+	}
 	sub = s
+	// 若接管已先行注入（重入 Start 路径），立即补启动推迟的发现。
+	// Start 持 subMu（defer 解锁在本函数返回时），不能走 Current() 取锁版，
+	// 直接传 s 给 startDiscoveryFor（2026-12-13 自死锁修复）。
+	startDiscoveryFor(s)
 	return s, nil
 }
 

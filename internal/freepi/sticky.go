@@ -594,13 +594,6 @@ func stickyBusyKeysLocked() map[string]bool {
 	return out
 }
 
-// stickyBusyKeys 供测试/只读路径使用（自持 keyMu）。
-func stickyBusyKeys() map[string]bool {
-	keyMu.Lock()
-	defer keyMu.Unlock()
-	return stickyBusyKeysLocked()
-}
-
 // activeBindingCountsLocked 每个 key 当前活跃绑定数（LastSeen <
 // stickyBusyWindow）。调用方必须已持 keyMu。
 func activeBindingCountsLocked() map[string]int {

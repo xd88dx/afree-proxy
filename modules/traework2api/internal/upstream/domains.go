@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"traework2api/internal/auth"
@@ -315,13 +316,36 @@ func (c *Client) StartHostDiscovery(ctx context.Context, enabled bool, interval 
 // （复审 P2）。量极小（启动一轮 + 周期一轮，每轮几条），不会挤占正常流量；
 // 挂上去换来的是「配置值 == 真实出站量」这条口径成立。
 
-// DiscoveryHTTPClient 出站接管钩子（afree 本地补丁，上游原样 nil）：宿主注入
-// 解析好的出口客户端；nil = 上游原样自建直连客户端（宿主未接管时）。
-var DiscoveryHTTPClient func() *http.Client
+// discoveryHTTPClientValue 出站接管钩子（afree 本地补丁，上游原样 nil）：原子存储，
+// 注入写（门面 SetDiscoveryHTTPClient）与 discoveryHTTP 读并发安全——原为裸包级
+// var，删除全部数据重装配重写时与发现协程读并发触发 DATA RACE（2026-12-13）。
+// nil = 上游原样自建直连客户端（宿主未接管时）。
+var discoveryHTTPClientValue atomic.Value // func() *http.Client
+
+// SetDiscoveryHTTPClient 注入出站接管钩子（门面 SetUpstreamDiscoveryHTTP 转发落点）。
+func SetDiscoveryHTTPClient(f func() *http.Client) {
+	if f == nil {
+		discoveryHTTPClientValue.Store((*func() *http.Client)(nil))
+		return
+	}
+	discoveryHTTPClientValue.Store(&f)
+}
+
+// DiscoveryHTTPClient 原子读出当前注入的出站接管钩子（未注入返回 nil）。
+func DiscoveryHTTPClient() func() *http.Client {
+	v := discoveryHTTPClientValue.Load()
+	if v == nil {
+		return nil
+	}
+	if p, ok := v.(*func() *http.Client); ok {
+		return *p
+	}
+	return nil
+}
 
 func (c *Client) discoveryHTTP() *http.Client {
-	if DiscoveryHTTPClient != nil {
-		if hc := DiscoveryHTTPClient(); hc != nil {
+	if hook := DiscoveryHTTPClient(); hook != nil {
+		if hc := hook(); hc != nil {
 			return hc
 		}
 	}
