@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,59 @@ import (
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/reqlog"
 	"github.com/misakano7545/xiaohuanxiong2api-panel/internal/upstream"
 )
+
+// TestLoginPollRetainsCodeOnExchangeFailure 换票瞬时失败不得把授权码永久丢掉
+// （2026-12-12 修复）：Poll 首次失败后保留 code，下一轮 poll 仍能换票成功。
+// 此前先清码再换票，一次抖动就让前端永远收不到号（「提交回调后无反应」）。
+func TestLoginPollRetainsCodeOnExchangeFailure(t *testing.T) {
+	var failNext atomic.Bool
+	failNext.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login_with_authorization_code":
+			if failNext.CompareAndSwap(true, false) {
+				http.Error(w, "connection reset", http.StatusBadGateway)
+				return
+			}
+			_, _ = io.WriteString(w, `{"code":0,"data":{"access_token":"code-access","user_id":"u-9",
+				"refresh_token":"code-refresh","office_org_name":"测试企业"}}`)
+		case "/user_info":
+			_, _ = io.WriteString(w, `{"code":0,"data":{"id":"u-9","name":"授权号"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	up := upstream.New()
+	up.SetAgentHosts(srv.URL, srv.URL)
+	up.SetAPIHosts(srv.URL, srv.URL)
+	p := pool.New("")
+	p.Add(&auth.Auth{Data: auth.Data{
+		AccessToken: "dt-1", RefreshToken: "drt-1",
+		ExpiresAt: time.Now().Add(48 * time.Hour).UnixMilli(),
+		MachineID: "m-1", UID: "u-1", Nickname: "测试号",
+	}})
+	pn := New(Config{
+		Pool: p, Upstream: up, AuthDir: t.TempDir(), Version: "test",
+		CallbackBase: "http://127.0.0.1:17867",
+	})
+
+	_, body := call(t, pn, http.MethodPost, "/panel/api/login/start", `{"realm":"cn"}`)
+	state := fmt.Sprint(body["id"])
+	if code, _ := call(t, pn, http.MethodGet, "/auth/callback?state="+state+"&code=ac_retry", ""); code != http.StatusOK {
+		t.Fatalf("回调页 status = %d", code)
+	}
+	if code, _ := call(t, pn, http.MethodGet, "/panel/api/login/poll?id="+state, ""); code != http.StatusBadGateway {
+		t.Fatalf("首次 poll 应 502，得到 %d", code)
+	}
+	code, res := call(t, pn, http.MethodGet, "/panel/api/login/poll?id="+state, "")
+	if code != http.StatusOK || res["done"] != true {
+		t.Fatalf("重试 poll = %d %v（授权码被首次失败丢掉时永远收不到号）", code, res)
+	}
+	if _, ok := p.Status("u-9"); !ok {
+		t.Errorf("重试成功后账号应进池")
+	}
+}
 
 // newTestPanel 组装一个带单账号、指向假上游的面板。
 func newTestPanel(t *testing.T) (*Panel, *upstream.Client, *pool.Pool) {
@@ -322,7 +376,6 @@ func TestLoginCodePaste(t *testing.T) {
 	}
 }
 
-// 面板监听端口不在环回可用范围时，login/start 如实报错并指向「导入账号」。
 func TestLoopbackUnsupported(t *testing.T) {
 	pn, _, _ := newTestPanel(t)
 	pn.cfg.CallbackBase = "" // 例如 listen 端口 <1024 或拿不到端口

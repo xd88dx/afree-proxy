@@ -643,11 +643,14 @@ func (d *DeviceLogin) AcceptCallback(state, code string) error {
 	return nil
 }
 
-// Poll 还没收到回调 → (nil,false,nil)；收到了 → 换票并返回凭证（授权码一次性，取走即清）。
+// Poll 还没收到回调 → (nil,false,nil)；收到了 → 换票并返回凭证。
+// 授权码只在换票成功后才清除（2026-12-12 修复）：先清码再换票时，网络抖动
+// 一次就会把码永久丢掉，前端再轮询也永远收不到号；保留到成功为止，瞬时
+// 失败可由下一轮 poll 重试（与 loginPoll「5xx 继续重试」契约一致）。
+// 已失效的码（CodeExpired）由调用方把会话置终态，不靠清码止损。
 func (d *DeviceLogin) Poll(context.Context) (*auth.Auth, bool, error) {
 	d.mu.Lock()
 	code := d.code
-	d.code = ""
 	d.mu.Unlock()
 	if code == "" {
 		return nil, false, nil
@@ -661,6 +664,11 @@ func (d *DeviceLogin) Poll(context.Context) (*auth.Auth, bool, error) {
 			return nil, false, err
 		}
 	}
+	d.mu.Lock()
+	if d.code == code {
+		d.code = ""
+	}
+	d.mu.Unlock()
 	return creds, true, nil
 }
 

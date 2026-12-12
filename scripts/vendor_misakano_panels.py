@@ -1920,6 +1920,7 @@ def _vendor_into_module(
         apply_xhx_proxyfor(pkg)
         # do/doJSONFor（S8）：依赖 ProxyFor 字段就位。
         apply_xhx_dojsonfor(pkg)
+        apply_xhx_poll_code_retain(pkg)
 
     for rel_name, content in root_preserved.items():
         (pkg.parent / rel_name).write_bytes(content)
