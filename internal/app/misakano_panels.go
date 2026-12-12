@@ -511,29 +511,19 @@ func misakanoAccountsHandler(p *misakanoPlatform) http.HandlerFunc {
 		// 顺序内 id 按拖拽序优先，未列出的（新增账号/意志残缺）保持引擎原序
 		// 附后。仅影响面板展示，不参与选号路由。
 		if order := p.displayOrder(); len(order) > 0 {
-			rank := make(map[string]int, len(order))
-			for i, id := range order {
-				if _, dup := rank[id]; !dup {
-					rank[id] = i
-				}
-			}
-			prev := make(map[string]int, len(rows))
+			// 排序语义在 kit.RankIDs（与请求日志「账号 #N」共用同一实现，
+			// 保证面板序号与日志序号不再漂移）：意志内 id 按拖拽序优先，
+			// 未列出的（新增账号/意志残缺）保持引擎原序附后。
+			ids := make([]string, len(rows))
 			for i, row := range rows {
-				prev[row.ID] = i
+				ids[i] = row.ID
+			}
+			pos := make(map[string]int, len(rows))
+			for i, id := range kit.RankIDs(order, ids) {
+				pos[id] = i
 			}
 			sort.SliceStable(rows, func(i, j int) bool {
-				ri, oki := rank[rows[i].ID]
-				rj, okj := rank[rows[j].ID]
-				switch {
-				case oki && okj:
-					return ri < rj
-				case oki:
-					return true
-				case okj:
-					return false
-				default:
-					return prev[rows[i].ID] < prev[rows[j].ID]
-				}
+				return pos[rows[i].ID] < pos[rows[j].ID]
 			})
 		}
 		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"accounts": rows, "routable": routable}})

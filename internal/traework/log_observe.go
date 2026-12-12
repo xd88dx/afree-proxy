@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/reqlog"
 
 	twbridge "traework2api"
@@ -40,13 +41,19 @@ func TraeworkObserveAccount(ctx context.Context, a *twbridge.Auth) {
 }
 
 // TraeworkUpstreamLabel 日志「账号/Key」列：与面板 # 列同序号的 account #N
-// (面板按 Pool.List() 排序渲染，这里同一口径；0 = 账号已不在池中)。
+// (面板按 displayOrder 意志序渲染，这里同一口径；0 = 账号已不在池中)。
+// 2026-12-13 修：此前按 Pool.List() 的 uid 升序，拖拽排序后与面板序号错位。
 func TraeworkUpstreamLabel(uid string) string {
 	uid = strings.TrimSpace(uid)
 	n := 0
 	if s := Current(); s != nil && s.Pool != nil {
-		for i, st := range s.Pool.List() {
-			if st.UID == uid {
+		list := s.Pool.List()
+		ids := make([]string, len(list))
+		for i, st := range list {
+			ids[i] = st.UID
+		}
+		for i, id := range kit.RankIDs(DisplayOrder(), ids) {
+			if id == uid {
 				n = i + 1
 				break
 			}

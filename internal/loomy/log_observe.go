@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/reqlog"
 
 	lmbridge "github.com/misakano7545/loomy2api-panel"
@@ -40,13 +41,21 @@ func LoomyObserveAccount(ctx context.Context, name string) {
 }
 
 // LoomyUpstreamLabel 日志「账号/Key」列：与面板 # 列同序号的 account #N
-// (面板按 Pool.All() 顺序渲染，这里同一口径；0 = 账号已不在池中)。
+// (面板按 displayOrder 意志序渲染，这里同一口径；0 = 账号已不在池中)。
+// 2026-12-13 修：此前按 Pool.All() 原序，拖拽排序后与面板序号错位。
 func LoomyUpstreamLabel(name string) string {
 	name = strings.TrimSpace(name)
 	n := 0
 	if s := Current(); s != nil && s.Pool != nil {
-		for i, a := range s.Pool.All() {
-			if a != nil && a.Name == name {
+		all := s.Pool.All()
+		ids := make([]string, 0, len(all))
+		for _, a := range all {
+			if a != nil {
+				ids = append(ids, a.Name)
+			}
+		}
+		for i, id := range kit.RankIDs(DisplayOrder(), ids) {
+			if id == name {
 				n = i + 1
 				break
 			}
