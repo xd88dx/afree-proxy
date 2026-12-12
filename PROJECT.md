@@ -656,10 +656,15 @@ afree → `freepi:deepseek-v4.1-flash`）的回答正文末尾多出 FreePI 广�
 
 **实现**：
 - `internal/freepi/promo.go`：`StripPromoFooter(text)`——校验文本**最后一行**是
-  广告锚点（`Using free-pi from another tool?` + `freepi.ai/dashboard/api`
-  + `inference.freepi.ai/api/v1`，两个 URL 必须在同一行内），且锚点之后除
-  空白/零宽字符外没有正文；命中才连带前导空行与尾部不可见字符一并剥掉。正文中段
-  引用该句、或锚点漂移（上游改 URL）时不剥——宁可漏剥不可误删。
+  广告锚点，兼容两代 house ad 形态：
+  - 旧版：`Using free-pi from another tool?` + `freepi.ai/dashboard/api`
+    + `inference.freepi.ai/api/v1`；
+  - 新版（2026-12-13 实测）：`Note from Freepi:` 开头 + 带 `?ref=` 的
+    `freepi.ai/dashboard/api` + `inference.freepi.ai[/api]/v1` + 尾句
+    `Requests from other tools to this endpoint will be blocked later`。
+  两代都要求各片段在同一行内按序出现，且锚点之后除空白/零宽字符/句点外没有
+  正文；命中才连带前导空行与尾部不可见字符一并剥掉。正文中段引用该句、或锚点
+  漂移（上游改 URL/首尾句）时不剥——宁可漏剥不可误删。
 - 出口接线（7 处调用点）：`gateway/proxy.go`（非流式 1407 / 缓冲 SSE 856）、
   `cross_endpoint.go`（/v1/messages、/v1/responses 非流式两处 + `guardBufferedChatSSE`
   一条覆盖两端点流式）、`stream_mode.go`、`misakano_serve.go`，全部复用既有 freepi

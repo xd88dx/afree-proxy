@@ -32,6 +32,25 @@ var promoStarts = []string{
 	"Using free pi from another tool?",
 }
 
+// 新版 house ad（2026-12-13 实测，ref 每次请求不同）：
+//
+//	"Note from Freepi: this endpoint is for Freepi's own apps. To keep using
+//	 Freepi from your own tool, create a free API key at
+//	 https://freepi.ai/dashboard/api?ref=<token>, then set the base URL to
+//	 https://inference.freepi.ai/v1 and the model to <model>. Requests from
+//	 other tools to this endpoint will be blocked later."
+//
+// 与旧版差异：开头句、URL1 带 ?ref=、URL2 是 /v1（无 /api）、多一句封禁预告。
+// 判据仍取窄：固定首句 + 两个 URL + 固定尾句，四者顺序一致且尾句之后无正文。
+var promoNoteStarts = []string{"Note from Freepi:"}
+
+// promoNoteTail 新版尾句；结尾句点不纳入锚点——line 进入匹配前已去掉尾部
+// 句点类字符（promoTrail），句点由 promoTrail 校验兜住。
+const promoNoteTail = "Requests from other tools to this endpoint will be blocked later"
+
+// promoNoteURL2s 新版第二个 URL 的两种形态（有无 /api 都见过）。
+var promoNoteURL2s = []string{"inference.freepi.ai/api/v1", "inference.freepi.ai/v1"}
+
 const (
 	// promoURL1 / promoURL2 推广文案里必须同时出现的两个固定字串。
 	promoURL1 = "freepi.ai/dashboard/api"
@@ -77,6 +96,66 @@ func trimPromoSet(s, set string) string {
 	}
 }
 
+// legacyPromoStart 旧版尾注在 line 内的起始位置；不匹配返回 -1。
+func legacyPromoStart(line string) int {
+	start := -1
+	for _, s := range promoStarts {
+		if i := indexFold(line, s); i >= 0 && (start < 0 || i < start) {
+			start = i
+		}
+	}
+	if start < 0 {
+		return -1
+	}
+	tail := line[start:]
+	u1 := indexFold(tail, promoURL1)
+	u2 := indexFold(tail, promoURL2)
+	if u1 < 0 || u2 < 0 || u2 < u1 {
+		return -1
+	}
+	rest := tail[u2+len(promoURL2):]
+	if strings.Trim(rest, promoWrap) != "" {
+		return -1
+	}
+	return start
+}
+
+// notePromoStart 新版尾注在 line 内的起始位置；不匹配返回 -1。
+func notePromoStart(line string) int {
+	start := -1
+	for _, s := range promoNoteStarts {
+		if i := indexFold(line, s); i >= 0 && (start < 0 || i < start) {
+			start = i
+		}
+	}
+	if start < 0 {
+		return -1
+	}
+	tail := line[start:]
+	u1 := indexFold(tail, promoURL1)
+	if u1 < 0 {
+		return -1
+	}
+	u2 := -1
+	for _, s := range promoNoteURL2s {
+		if i := indexFold(tail, s); i >= 0 && (u2 < 0 || i < u2) {
+			u2 = i
+		}
+	}
+	if u2 < 0 || u2 < u1 {
+		return -1
+	}
+	t := indexFold(tail, promoNoteTail)
+	if t < 0 || t < u2 {
+		return -1
+	}
+	// 尾句之后只允许句点/空白/不可见字符，防止尾随正文被连带删除。
+	if strings.Trim(tail[t+len(promoNoteTail):], promoTrail) != "" {
+		return -1
+	}
+	return start
+}
+
 // StripPromoFooter 若 text 末尾是 FreePI 推广尾注，返回去掉它的文本；否则
 // 原样返回。只在最后一行匹配，且要求尾注之后除空白/句点/不可见字符外没有
 // 任何正文——保证正文里引用这句话不被误删。
@@ -90,23 +169,11 @@ func StripPromoFooter(text string) string {
 	}
 	lineStart := strings.LastIndexByte(t, '\n') + 1
 	line := t[lineStart:]
-	start := -1
-	for _, s := range promoStarts {
-		if i := indexFold(line, s); i >= 0 && (start < 0 || i < start) {
-			start = i
-		}
+	start := legacyPromoStart(line)
+	if n := notePromoStart(line); n >= 0 && (start < 0 || n < start) {
+		start = n
 	}
 	if start < 0 {
-		return text
-	}
-	tail := line[start:]
-	u1 := indexFold(tail, promoURL1)
-	u2 := indexFold(tail, promoURL2)
-	if u1 < 0 || u2 < 0 || u2 < u1 {
-		return text
-	}
-	rest := tail[u2+len(promoURL2):]
-	if strings.Trim(rest, promoWrap) != "" {
 		return text
 	}
 	// 尾注前的空行/不可见包裹字符一并退掉，句点仍视为正文标点保留。
