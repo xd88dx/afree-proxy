@@ -16,6 +16,7 @@ import (
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gwconfig"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/other"
 	"afree-proxy/internal/workbuddy"
 	"afree-proxy/internal/zen"
@@ -426,29 +427,69 @@ func ImportWorkbuddyBackup(wb *WorkbuddyBackup, keepWbEnabled, includeStats bool
 	if wb.AuthFiles != nil {
 		importedAuths = 0
 		authDir := sub.Cfg.AuthDir
-		// 整体替换：清掉本目录全部凭据文件再写导入文件（按段替换语义，
-		// 与确认弹窗文案一致）。文件名取 Base 防路径穿越，且必须落在
-		// LoadDir 的扫描模式内，否则白写。
-		old, _ := filepath.Glob(filepath.Join(authDir, "workbuddy*.json"))
-		for _, f := range old {
-			_ = os.Remove(f)
+		// 整体替换（P2-e 改原子切换）：先在同级 staging 目录写全量新凭据
+		// 并做最小可解析校验（JSON 合法即可），全部就绪后再删旧目录内文件
+		// 并移入新文件——此前先删后直写，崩溃/写失败窗口内 auths 为空或
+		// 半截，重启丢号。文件名取 Base 防路径穿越，且必须落在 LoadDir
+		// 的扫描模式内，否则白写。staging 写失败则整体放弃、旧凭据不动。
+		stagingDir := authDir + ".import-staging"
+		_ = os.RemoveAll(stagingDir)
+		stagingOK := true
+		newNames := map[string]bool{}
+		if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+			log.Printf("  config import: workbuddy auth staging mkdir failed: %v", err)
+			stagingOK = false
 		}
-		for name, b64 := range wb.AuthFiles {
-			base := filepath.Base(name)
-			if base != name || !strings.HasPrefix(base, "workbuddy") || !strings.HasSuffix(base, ".json") {
-				continue
+		if stagingOK {
+			for name, b64 := range wb.AuthFiles {
+				base := filepath.Base(name)
+				if base != name || !strings.HasPrefix(base, "workbuddy") || !strings.HasSuffix(base, ".json") {
+					continue
+				}
+				raw, err := base64.StdEncoding.DecodeString(b64)
+				if err != nil {
+					log.Printf("  config import: workbuddy auth %s decode failed: %v", base, err)
+					continue
+				}
+				if !json.Valid(raw) {
+					log.Printf("  config import: workbuddy auth %s not valid JSON, skipped", base)
+					continue
+				}
+				if err := kit.AtomicWriteFileErr(filepath.Join(stagingDir, base), raw); err != nil {
+					log.Printf("  config import: workbuddy auth %s staging write failed: %v", base, err)
+					stagingOK = false
+					break
+				}
+				newNames[base] = true
 			}
-			raw, err := base64.StdEncoding.DecodeString(b64)
-			if err != nil {
-				log.Printf("  config import: workbuddy auth %s decode failed: %v", base, err)
-				continue
-			}
-			if err := os.WriteFile(filepath.Join(authDir, base), raw, 0o600); err != nil {
-				log.Printf("  config import: workbuddy auth %s write failed: %v", base, err)
-				continue
-			}
-			importedAuths++
 		}
+		if stagingOK {
+			old, _ := filepath.Glob(filepath.Join(authDir, "workbuddy*.json"))
+			for _, f := range old {
+				if newNames[filepath.Base(f)] {
+					continue // 同名新文件随后覆盖（rename），先留旧的兜崩溃
+				}
+				_ = os.Remove(f)
+			}
+			for base := range newNames {
+				if err := os.Rename(filepath.Join(stagingDir, base), filepath.Join(authDir, base)); err != nil {
+					// 跨卷/占用兜底：读 staging 内容原子写回目标。
+					raw, rerr := os.ReadFile(filepath.Join(stagingDir, base))
+					if rerr != nil {
+						log.Printf("  config import: workbuddy auth %s move failed: %v (read staging: %v)", base, err, rerr)
+						continue
+					}
+					if werr := kit.AtomicWriteFileErr(filepath.Join(authDir, base), raw); werr != nil {
+						log.Printf("  config import: workbuddy auth %s write failed: %v", base, werr)
+						continue
+					}
+				}
+				importedAuths++
+			}
+		} else {
+			log.Printf("  config import: workbuddy auth staging failed, old credentials untouched")
+		}
+		_ = os.RemoveAll(stagingDir)
 		auths, err := wbbridge.AuthLoadDir(authDir)
 		if err != nil {
 			log.Printf("  config import: workbuddy auth rescan failed: %v", err)

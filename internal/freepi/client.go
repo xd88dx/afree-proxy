@@ -596,6 +596,31 @@ func sendChat(ctx context.Context, client *http.Client, endpoint string, bodyJSO
 // （body 已挂流中空闲监控，attemptCancel 所有权随 body 转移给调用方，
 // Close 即取消）或错误：网络/取消原样上抛，闸门穷尽后返回携带状态码与
 // 体片段的 *HTTPError（外层据此冷却换 key）。
+// heldBody 响应头到达后的持有转移包装（2026-12-13 B5）：Chat 成功返回时
+// defer 立即 ReleaseKey/releaseSem 会让流式 body 传输期间该 key 提前变空闲，
+// 第二请求同选之撞上游 concurrent 429。成功腿把释放所有权移交本包装——
+// body 读尽（EOF）或 Close 时经 sync.Once 触发一次释放；调用方均 defer
+// resp.Body.Close()，Close 钩子可达。失败/重试腿不经此包装，走原 defer。
+type heldBody struct {
+	body    io.ReadCloser
+	release func()
+	once    sync.Once
+}
+
+func (h *heldBody) Read(p []byte) (int, error) {
+	n, err := h.body.Read(p)
+	if err == io.EOF {
+		h.once.Do(h.release)
+	}
+	return n, err
+}
+
+func (h *heldBody) Close() error {
+	err := h.body.Close()
+	h.once.Do(h.release)
+	return err
+}
+
 func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key, proxyURL string) (*http.Response, error) {
 	client := httpClientFor(proxyURL)
 	attemptCtx, attemptCancel := context.WithCancel(ctx)
@@ -680,7 +705,12 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	if !ok {
 		return nil, 0, fmt.Errorf("client aborted: %w", ctx.Err())
 	}
-	defer releaseSem(sem)
+	transferred := false // 成功腿已把释放所有权移交 resp.Body（B5）
+	defer func() {
+		if !transferred {
+			releaseSem(sem)
+		}
+	}()
 	// 0 是合法显式值（面板写 0 = 不重试）；负数防御归 3（2026-12-12）。
 	retries := Get().Retries
 	if retries < 0 {
@@ -696,7 +726,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	rotateCommitted := false
 	thread := ""
 	defer func() {
-		if held != "" {
+		if held != "" && !transferred {
 			ReleaseKey(held)
 		}
 	}()
@@ -809,6 +839,10 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 		return PickKey(strategy, boundRoutable)
 	}
 
+	// 换 key 重试的捷径（next != key 即 continue）同样受 retries 预算与 ctx 约束：
+	// UNABLE_FORCE 下全池冷却时 pick 的兜底恒返回另一把冷却 key，无预算的
+	// continue 是不看 ctx 的忙循环——每轮一次真实上游请求加一次冷却写盘
+	// （2026-12-13 审计）。预算耗尽后自然落到各分支原有的「重试耗尽」返回。
 	for attempt := 0; ; attempt++ {
 		var key string
 		switch {
@@ -892,6 +926,20 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 					clearMigration(thread) // 普通续轮：陈旧链不跨成功请求生效
 				}
 			}
+			// 成功腿移交持有（B5）：响应头已到但 body 流式传输才开始——把
+			// ReleaseKey/releaseSem 的所有权交给 resp.Body（读尽/Close 触发），
+			// 此后 defer 不再释放（held 已置空标记 transferred）。
+			{
+				k := held
+				semCh := sem
+				release := func() {
+					ReleaseKey(k)
+					releaseSem(semCh)
+				}
+				hb := &heldBody{body: resp.Body, release: release}
+				resp.Body = hb
+				transferred = true
+			}
 			return resp, rateLimited, nil
 		}
 		apiErr, isAPI := gerr.(*HTTPError)
@@ -930,7 +978,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			if stickyLocked {
 				return nil, rateLimited, apiErr // 冷却让其他会话避开，本会话不换 key
 			}
-			if next := pick(); next != "" && next != key {
+			if next := pick(); attempt < retries && ctx.Err() == nil && next != "" && next != key {
 				continue
 			}
 			if attempt < retries {
@@ -955,7 +1003,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 				return nil, rateLimited, apiErr
 			}
 			// 换一个未冷却的 key 立即重试（不睡眠）
-			if next := pick(); next != "" && next != key {
+			if next := pick(); attempt < retries && ctx.Err() == nil && next != "" && next != key {
 				continue
 			}
 			if attempt < retries {
@@ -980,7 +1028,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			if stickyLocked {
 				return nil, rateLimited, apiErr
 			}
-			if next := pick(); next != "" && next != key {
+			if next := pick(); attempt < retries && ctx.Err() == nil && next != "" && next != key {
 				continue
 			}
 			return nil, rateLimited, apiErr

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 )
 
 // envBool 环境变量布尔解析：1/true/yes/y/on（大小写不敏感）为真，
@@ -33,6 +34,8 @@ func envBool(name string) bool {
 // 重启即生效，也无测试隔离问题。
 func UnableForce() bool { return envBool("UNABLE_FORCE") }
 
+var disableDirectWarnOnce sync.Once
+
 // DisableDirect 直连禁用开关（环境变量 DISABLE_DIRECT，默认 false）。
 //
 //   - true：出口解析结果为直连的凭据一律视为不可路由——绑定直连哨兵的凭据
@@ -42,7 +45,21 @@ func UnableForce() bool { return envBool("UNABLE_FORCE") }
 //     Loomy 的登录/短信/用户信息等账号服务请求同样经 afree 出口解析，
 //     无可用出口时按直连禁用报错（fail-closed）。
 //   - false（默认）：与既有行为相同，直连是合法出口。
-func DisableDirect() bool { return envBool("DISABLE_DIRECT") }
+func DisableDirect() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("DISABLE_DIRECT")))
+	switch v {
+	case "1", "true", "yes", "y", "on":
+		return true
+	case "", "0", "false", "no", "off":
+		return false
+	}
+	// 非法值 fail-closed（2026-12-13 P2-d）：安全开关拼错不得 fail-open 放行
+	// 直连；警告只打一次（此前每请求一条 WARNING 刷屏）。
+	disableDirectWarnOnce.Do(func() {
+		fmt.Printf("  WARNING: unrecognized boolean %q for DISABLE_DIRECT, treating as true (fail-closed)\n", v)
+	})
+	return true
+}
 
 // OnlyRouter 仅会话路由开关（环境变量 ONLY_ROUTER，默认 false）。
 //

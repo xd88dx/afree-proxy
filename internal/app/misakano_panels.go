@@ -595,6 +595,10 @@ func misakanoReorderHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoRoutingHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		id, enabled, ok := misakanoParseIDEnabled(r, p.idJSON)
 		if !ok {
 			writeAPI(w, http.StatusBadRequest, apiResponse{Error: p.idsMissing})
@@ -607,6 +611,10 @@ func misakanoRoutingHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoEnableHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		if !p.enableNickNoSub && !misakanoRequireSub(w, p) {
 			return
 		}
@@ -625,6 +633,10 @@ func misakanoEnableHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoNicknameHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		if !p.enableNickNoSub && !misakanoRequireSub(w, p) {
 			return
 		}
@@ -648,6 +660,10 @@ func misakanoNicknameHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoProxyHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		if !misakanoRequireSub(w, p) {
 			return
 		}
@@ -677,6 +693,10 @@ func misakanoProxyHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoRoutingAllHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		var body struct {
 			Enabled *bool `json:"enabled"`
 		}
@@ -691,6 +711,10 @@ func misakanoRoutingAllHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoDeleteHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		if !misakanoRequireSub(w, p) {
 			return
 		}
@@ -723,6 +747,10 @@ func misakanoConfigHandler(p *misakanoPlatform) http.HandlerFunc {
 
 func misakanoConfigUpdateHandler(p *misakanoPlatform) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
+			return
+		}
 		if !misakanoRequireSub(w, p) {
 			return
 		}

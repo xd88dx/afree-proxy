@@ -33,22 +33,23 @@ import (
 // ---- 类型别名（alias 携带全部方法与字段）----
 
 type (
-	Auth        = auth.Auth
-	TWConfig    = config.Config
-	Panel       = panel.Panel
-	PanelConfig = panel.Config
-	Pool        = pool.Pool
-	SessionCfg  = session.Config
-	UsageRec    = usage.Recorder
-	SchedCfg    = scheduler.Config
-	Handler     = server.Handler
-	ServerCfg   = server.Config
-	UpClient    = upstream.Client
-	ReqlogCfg   = reqlog.Config
-	ReqlogRec   = reqlog.Recorder
-	TWRuntime   = server.Runtime
-	TWLimit     = pool.Limits
-	TWBalance   = pool.Balance
+	Auth          = auth.Auth
+	TWConfig      = config.Config
+	Panel         = panel.Panel
+	PanelConfig   = panel.Config
+	Pool          = pool.Pool
+	SessionCfg    = session.Config
+	SessionRouter = session.Router
+	UsageRec      = usage.Recorder
+	SchedCfg      = scheduler.Config
+	Handler       = server.Handler
+	ServerCfg     = server.Config
+	UpClient      = upstream.Client
+	ReqlogCfg     = reqlog.Config
+	ReqlogRec     = reqlog.Recorder
+	TWRuntime     = server.Runtime
+	TWLimit       = pool.Limits
+	TWBalance     = pool.Balance
 	// BillingClient 计费账单回查客户端（2026-12-11 审计）：按 enabled 构造
 	// 并注入聚合限流，此前 afree 从不装配——billing.enabled 是静默假开关。
 	BillingClient = billing.Client

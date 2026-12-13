@@ -16,6 +16,40 @@ import (
 // shouldCooldownExit 是**纯查询**（本次算第 N 次，不写计数）：cline/zen 请求
 // 循环用它即时判定，真正的记账在 recordExitFailure（recordProxyOutcome 内）
 // 单点完成。
+// TestTitleMethodAndCaseInsensitivePrefix 钉住 TitleMethod 输出形态与
+// 判别侧双认口径（2026-12-14 strings.Title 治理）：
+//   - TitleMethod：POST→Post、GET→Get、空串原样、已小写输入归一；
+//   - IsUpstreamSideStreamFailure：Title 形态与原始大写形态均须命中，
+//     非标准方法（OPTIONS）不命中——防观测副本改写后静默 miss。
+func TestTitleMethodAndCaseInsensitivePrefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"POST": "Post", "GET": "Get", "post": "Post", "": "", "DELETE": "Delete",
+	} {
+		if got := exitpool.TitleMethod(in); got != want {
+			t.Errorf("TitleMethod(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, s := range []string{
+		`Post "https://x/y": EOF`,
+		`POST "https://x/y": EOF`,
+		`post "https://x/y": EOF`,
+		`GET "https://x/y": connection reset by peer`,
+		`DELETE "https://x/y": EOF`,
+	} {
+		if !exitpool.IsUpstreamSideStreamFailure(fmt.Errorf("%s", s)) {
+			t.Errorf("want match: %s", s)
+		}
+	}
+	for _, s := range []string{
+		`OPTIONS "https://x/y": EOF`,
+		`Post "https://x/y": dial tcp 1.2.3.4:443: connect: connection refused`,
+	} {
+		if exitpool.IsUpstreamSideStreamFailure(fmt.Errorf("%s", s)) {
+			t.Errorf("want NO match: %s", s)
+		}
+	}
+}
+
 func TestIsUpstreamSideStreamFailure(t *testing.T) {
 	yes := []string{
 		`Post "https://a/b": EOF`,

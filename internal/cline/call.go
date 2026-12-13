@@ -295,9 +295,16 @@ func CallAPI(ctx context.Context, params map[string]any, stream bool, useProxies
 			}
 		}
 		if !errors.As(err, &ce) {
-			// 网络/令牌/取消等错误：不换账号（换账号无助于网络层故障，且
-			// 取消必须立即终止）。直接返回。
-			return nil, acc, err
+			// 非 APIError（网络/令牌/取消等）：此前直接返回不换号——单账号
+			// 出口瞬时故障即整请求失败，池内其它健康账号救不了本次请求。
+			// 换号（2026-12-14 C5）：记日志后继续下一账号；只有客户端取消
+			// (ctx.Err()!=nil) 才立即终止，不冷却当前账号。
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, acc, err
+			}
+			log.Printf("  cline failover: account=%s non-API error %v, trying another account (%d/%d)",
+				AccountLabel(acc), err, i+1, clineFailoverAttempts)
+			continue
 		}
 		// 只对 429 / 5xx 换账号；4xx（400/401/403 等）重试无意义，原样返回。
 		// 例外（2026-11-05 生产实证）：403 呈 Google GFE HTML 拒绝页指纹 =
@@ -497,10 +504,15 @@ func callAPIWithAccount(ctx context.Context, params map[string]any, stream bool,
 			}
 			resp = resp2
 		} else {
-			PoolMu.Lock()
-			UsageForLocked(acc).Status = "expired"
-			SaveUsageLocked()
-			PoolMu.Unlock()
+			// C4：仅上游明确拒绝才判 expired；内层 doRefreshAccountToken
+			// 已分流（拒绝→expired、瞬时→cooldown 5m），外层无条件写
+			// expired 会把瞬时故障误判永久失效并覆盖内层口径。
+			if IsAuthRejection(rerr) {
+				PoolMu.Lock()
+				UsageForLocked(acc).Status = "expired"
+				SaveUsageLocked()
+				PoolMu.Unlock()
+			}
 			return nil, fmt.Errorf("account %s refresh failed: %w", AccountLabel(acc), rerr)
 		}
 	}
@@ -558,15 +570,6 @@ func ClineAutoBanPaidUsage(params map[string]any, u map[string]any) {
 	detail := fmt.Sprintf("usage.cost=%g (paid model served to free account)", cost)
 	blacklist.BlacklistModel(blacklist.PlatCline, id, "cost", blacklist.BanReasonFeedRemoved, detail)
 	log.Printf("  cline paid-usage ban: %s cost=%g", id, cost)
-}
-
-func splitEmail(email string) []string {
-	for i := 0; i < len(email); i++ {
-		if email[i] == '@' {
-			return []string{email[:i], email[i+1:]}
-		}
-	}
-	return []string{email}
 }
 
 func GetMsgCount(params map[string]any) int {

@@ -24,7 +24,7 @@ func handleComboCreate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
@@ -55,7 +55,7 @@ func handleComboDelete(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return

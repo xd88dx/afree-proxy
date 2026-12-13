@@ -80,7 +80,9 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	// 本端点含 keys/proxies 全量数组，合法体可达 MB 级：按全局上限（默认 32MB）
+	// 在 handler 层显式限幅，不依赖中间件单点口径。
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBodyBytes()))
 	if err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
@@ -539,7 +541,7 @@ func handleZenKeyTest(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return

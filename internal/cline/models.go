@@ -159,11 +159,10 @@ type recommendedPayload struct {
 // 实测）：直连不可达的部署上 cline 目录自重启起每轮 EOF——目录清空、整段从
 // /v1/models 摘除、探测模型退化为空串。与五平台 catalogHTTPClient 同一纪律：
 // 无可用出口时跳过本轮，绝不隐式回落直连。
-func ClineSyncClient() (*http.Client, string, error) {
-	acc := PickAccount()
-	if acc == nil {
-		acc = PickAccountAny()
-	}
+// ClineSyncClientFor 按已选定的账号解析同步出口（与 Bearer 同账号，
+// 2026-12-13 C6）：此前目录同步先取 A 换 token、再无参取 B 的绑定出口
+// （round_robin 下游标必推进），A 的 Bearer 走 B 的出口造成身份 IP 漂移。
+func ClineSyncClientFor(acc *Account) (*http.Client, string, error) {
 	if acc != nil {
 		if main, backup, bound := accountProxyBinding(acc); bound {
 			proxyURL, _, ok := exitpool.PickBoundProxyFor(exitpool.KindCline, main, backup)
@@ -266,6 +265,12 @@ func RecordModelFailure(modelID string, status int, body string) {
 	InitModelsCache()
 	ModelsMu.Lock()
 	defer ModelsMu.Unlock()
+	// 键解析（2026-12-13 C7）：客户端形态（cline:/cline-free/）先经
+	// ClineListLookupLocked 归一到缓存键再查——裸查展示形态恒 miss，
+	// HTTP 层 404 死模型永远攒不满 FailStreak。
+	if key, ok := ClineListLookupLocked(modelID); ok {
+		modelID = key
+	}
 	m, ok := modelsCache[modelID]
 	if !ok {
 		return
@@ -284,6 +289,9 @@ func RecordModelSuccess(modelID string) {
 	InitModelsCache()
 	ModelsMu.Lock()
 	defer ModelsMu.Unlock()
+	if key, ok := ClineListLookupLocked(modelID); ok {
+		modelID = key
+	}
 	if m, ok := modelsCache[modelID]; ok && m.FailStreak > 0 {
 		m.FailStreak = 0
 		m.CooldownTil = time.Time{}
@@ -560,6 +568,14 @@ func applyClineMetaLocked(entries []clineMetaEntry) int {
 	return enriched
 }
 
+func ClineSyncClient() (*http.Client, string, error) {
+	acc := PickAccount()
+	if acc == nil {
+		acc = PickAccountAny()
+	}
+	return ClineSyncClientFor(acc)
+}
+
 func syncRecommendedModels() (int, error) {
 	InitModelsCache()
 
@@ -577,7 +593,7 @@ func syncRecommendedModels() (int, error) {
 		return 0, err
 	}
 
-	client, _, err := ClineSyncClient()
+	client, _, err := ClineSyncClientFor(acc)
 	if err != nil {
 		return 0, err
 	}
@@ -866,22 +882,6 @@ func FirstActiveModel() string {
 		}
 	}
 	return best
-}
-
-// lookupFreeModel 在缓存里查模型，并且**把冷却中的模型视为不可用**。
-// 调用方必须已持有 ModelsMu。
-//
-// 为什么冷却必须在解析路径生效、而不只是在列表路径：IDE 客户端会把模型名
-// 写进配置并发起长期流量，它从来不看 /v1/models。只从列表里隐藏，等于对
-// 这类客户端毫无作用——请求照旧打到死模型，每次失败又把 CooldownTil 续期
-// 30 分钟，冷却在持续流量下永远不会到期。冷却必须在"选模型"这一步生效，
-// 死模型才会真正被绕开、计时才有机会走完。
-func lookupFreeModel(id string) (*ModelInfo, bool) {
-	m, ok := modelsCache[id]
-	if !ok || modelInCooldown(m) {
-		return nil, false
-	}
-	return m, true
 }
 
 // NormalizeRequestModel 把请求侧两种形态（带/不带 cline-free/ 前缀）解析到

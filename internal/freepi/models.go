@@ -1,6 +1,7 @@
 package freepi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -128,7 +129,12 @@ func FetchModels() ([]Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodGet, APIOrigin+"/client-version", nil)
+	// 目录拉取带总超时：出口 client 是池内共享缓存对象（无 Timeout），上游响应
+	// 头到了但 body 停滞时会永久阻塞，syncing 标记不复位，TrySync（含 426 版本
+	// 自愈）此后恒被跳过直到重启（2026-12-13 审计）。
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, APIOrigin+"/client-version", nil)
 	if err != nil {
 		return nil, err
 	}

@@ -88,7 +88,12 @@ func PickZenKeyOtherExit(curKey, curProxy string) string {
 	}
 	blocked, routingOff, noEgress := ZenKeyGate(keys)
 	for _, k := range keys {
+		// 与主选号 PickZenKey 同口径滤 parked（Z3-b）：停放 key 不在冷却
+		// 表（park 已删同类 cool 项），只滤冷却必选中它空转一轮。
 		if k == curKey || blocked[k] || routingOff[k] || noEgress[k] || ZenKeyCooling(k) {
+			continue
+		}
+		if _, parked := ZenKeyParked(k); parked {
 			continue
 		}
 		p, _, ok := Host.BoundExitFor(k)

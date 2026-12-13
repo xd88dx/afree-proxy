@@ -110,6 +110,14 @@ func SaveWorkbuddyConfig(
 		MergeAliasesInUsage: newCfg.Models.MergeAliasesInUsage,
 		// 模型路由表热应用（同启动装配点，漏填 = 面板改路由保存后不生效）。
 		ModelRoutes: newCfg.Models.Routes,
+		// 实验特性七开关热应用（同启动装配点，2026-12-13 审计补齐）：漏填 =
+		// 面板保存后仍恒回 403 / 救援恒开 / 登录恒绑。取反字段见 livecfg 注释。
+		EmbeddingsEnabled:     newCfg.Features.EmbeddingsEnabled,
+		WatermarkStripEnabled: newCfg.Features.WatermarkStripEnabled,
+		TTSEnabled:            newCfg.Features.TTSEnabled,
+		ASREnabled:            newCfg.Features.ASREnabled,
+		NarrationOff:          !newCfg.Features.NarrationEnabled,
+		LoginBindOff:          !newCfg.Features.LoginBindProxy,
 	})
 	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
 	up.SanitizeBrandScope.Store(newCfg.Features.SanitizeBrandScope)

@@ -122,7 +122,10 @@ func (s *Store[T]) saveLocked() {
 		log.Printf("xconfig mkdir failed (%s): %v", s.pathFn(), err)
 		return
 	}
-	if err := os.WriteFile(s.pathFn(), raw, 0o600); err != nil {
+	// P2-e：原子落盘（tmp+rename）：直写中途崩溃会截断整文件、重启走
+	// .corrupt 归零（虽可由 .corrupt 恢复，但本进程内存态与盘态已分叉）。
+	// AtomicWriteFileErr 失败保留在内存、下次变更再试，与上方注释口径一致。
+	if err := kit.AtomicWriteFileErr(s.pathFn(), raw); err != nil {
 		log.Printf("xconfig save failed (%s): %v", s.pathFn(), err)
 	}
 }

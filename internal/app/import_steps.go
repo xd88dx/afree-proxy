@@ -321,6 +321,20 @@ func stepOtherConfig(ic *importCtx) {
 	// 与其它 key 池平台同口径：默认导入的 key 一律禁用（启用状态属导出方
 	// 部署）；子平台在弹窗里逐个勾选沿用（key = "other:<slug>"）。
 	ocfg := cb.Other
+	// 子平台级隐藏过滤（2026-12-13 审计）：父键 "other" 未隐藏、但本实例独享
+	// 隐藏单个子平台时，备份里的该子平台不得写回（父键守卫在 runImportSteps
+	// 只看 "other"，这里按 slug 细筛，与导出侧 encodeOtherSegment 对称）。
+	kept := make([]other.Platform, 0, len(ocfg.Platforms))
+	for _, p := range ocfg.Platforms {
+		if otherSlugHidden(p.Slug) {
+			ic.imported["other:"+p.Slug+"Skipped"] = 1
+			continue
+		}
+		kept = append(kept, p)
+	}
+	ocfgCopy := *ocfg
+	ocfgCopy.Platforms = kept
+	ocfg = &ocfgCopy
 	nKeys := 0
 	for i := range ocfg.Platforms {
 		p := &ocfg.Platforms[i]
@@ -465,16 +479,27 @@ func stepState(ic *importCtx) {
 		_ = importFn(merged)
 	}
 	if len(st.Other) > 0 && !exclusive.IsHidden("other") {
-		if includeStats {
-			_ = other.ImportStateJSON(st.Other)
+		// 子平台级净化（2026-12-13 审计）：备份快照里被本实例独享隐藏的子平台
+		// slug 整段摘除后再导入，两条路径（整体替换 / 事实合并）同口径。
+		otherState := st.Other
+		if cleaned, err := backup.StripHiddenOtherStateSlugs(otherState); err == nil {
+			otherState = cleaned
 		} else {
-			// other 快照是嵌套形态 {"platforms":{slug:{cool,keyTokens}}}，
-			// 必须按 slug 合并 cool；旧的顶层 cool 合并恒为空操作。
-			merged, err := backup.MergeStateFactsNestedJSON(other.StateSnapshotJSON(), st.Other, "platforms", "cool")
-			if err != nil {
-				log.Printf("  config import: other state facts merge failed — keeping local values: %v", err)
+			log.Printf("  config import: other state hidden-slug strip failed — keeping local values: %v", err)
+			otherState = nil
+		}
+		if len(otherState) > 0 {
+			if includeStats {
+				_ = other.ImportStateJSON(otherState)
 			} else {
-				_ = other.ImportStateJSON(merged)
+				// other 快照是嵌套形态 {"platforms":{slug:{cool,keyTokens}}}，
+				// 必须按 slug 合并 cool；旧的顶层 cool 合并恒为空操作。
+				merged, err := backup.MergeStateFactsNestedJSON(other.StateSnapshotJSON(), otherState, "platforms", "cool")
+				if err != nil {
+					log.Printf("  config import: other state facts merge failed — keeping local values: %v", err)
+				} else {
+					_ = other.ImportStateJSON(merged)
+				}
 			}
 		}
 	}

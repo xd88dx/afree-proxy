@@ -266,6 +266,18 @@ func (c *ZenCallIdentity) forKey(key string) (sess, req, ua string) {
 // legacy sticky store.
 func (c *ZenCallIdentity) refresh(key string) {
 	delete(c.byKey, key)
+	// 盖被动换新戳（2026-12-13 Z4 接线）：此前 403 路径只删本请求缓存、
+	// 不写 legacy 条目的 RefreshedAt，持续性闸门 ZenSessionRefreshedRecently
+	// 在生产恒 false（仅测试直调 RefreshZenSession 才盖戳）。这里与
+	// RefreshZenSession 同口径补戳：条目不存在则不建（避免 prune 后复活），
+	// 存在则盖戳并落盘。
+	LoadZenSessions()
+	zenSessMu.Lock()
+	if e, ok := zenSessions[key]; ok {
+		e.RefreshedAt = time.Now().Unix()
+		SaveZenSessionsLocked()
+	}
+	zenSessMu.Unlock()
 }
 
 // PruneZenKeyState 配置变更后清理已移除 key 的运行时状态（会话粘性 + 403 印记）。
@@ -445,20 +457,6 @@ func SessionsSnapshot() map[string]*ZenSessionEntry {
 		}
 	}
 	return out
-}
-
-// ImportSessionsBackup 会话表整体替换（备份导入；立即落盘）。
-func ImportSessionsBackup(in map[string]*ZenSessionEntry) {
-	zenSessMu.Lock()
-	zenSessions = make(map[string]*ZenSessionEntry, len(in))
-	for k, e := range in {
-		if e != nil {
-			cp := *e
-			zenSessions[k] = &cp
-		}
-	}
-	zenSessMu.Unlock()
-	SaveZenSessionsLocked()
 }
 
 // ClearSessionsForDataDelete 清空 zen 粘性会话（内存+落盘），返回清除条数。

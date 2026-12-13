@@ -301,7 +301,9 @@ func (s *zenResponsesStreamer) handle(ev map[string]any) bool {
 		s.emitToolDelta(t, d)
 	case "response.function_call_arguments.done":
 		t := s.ensureTool(s.keyOf(ev), "", "")
-		if !t.sawDelta {
+		if !t.sawDelta && t.args.Len() == 0 {
+			// 仅当从未收到增量且无缓存时才补全量：增量已先缓存（名字未到）
+			// 时再 append 全量会拼出“增量 + 全量”双份参数（2026-12-13 F5）。
 			if a, _ := ev["arguments"].(string); a != "" {
 				s.emitToolDelta(t, a)
 			}

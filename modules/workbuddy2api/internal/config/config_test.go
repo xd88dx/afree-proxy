@@ -1272,6 +1272,7 @@ func TestFillMissingConfigKeys(t *testing.T) {
 		t.Errorf("第二次调用应无动作，实际补了 %v", again)
 	}
 }
+
 // models.routes 校验：写错的值静默跳过等于「配了不生效」，所以保存时就点名第几项。
 func TestNormalizeModelRoutes(t *testing.T) {
 	cases := []struct {

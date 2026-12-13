@@ -6,7 +6,9 @@ package zen
 // 段，内存键=明文 key）。冷却与 token 记账刻意不迁移——新 key 是上游新身
 // 份，冷却应清零；旧 key 的用量统计留在旧名下（面板不再列出，等同归档）。
 // 锁序与 zen 子系统一致：zenFileMu 独立取；EgressMu 在外 zenFileMu 在内；
-// zenOrgMu 在外 SaveZenUsage 在内。
+// zenOrgMu 只在内存改写期间持有——落盘（SaveZenUsage）移出临界区，它自己要取
+// zenOrgMu 取快照，持锁调它即自死锁（2026-11-17 实证；本函数漏改，2026-12-13
+// 审计修：面板改 key 必挂死且 zenOrgMu 永不释放）。
 func RenameZenKeyArtifacts(from, to string) {
 	if from == "" || to == "" || from == to {
 		return
@@ -35,17 +37,19 @@ func RenameZenKeyArtifacts(from, to string) {
 		SaveEgressLocked()
 	}
 	EgressMu.Unlock()
-	// 3) org 缓存与负缓存
+	// 3) org 缓存与负缓存：键是 ZenKeyID(key)（与 zen_key_org.go 全部读写点
+	// 同口径）——按明文查表恒不命中，旧键残留而新 key 白做一次 org 发现。
 	zenOrgMu.Lock()
 	LoadZenOrgOnce()
-	if v, ok := zenOrgData.Orgs[from]; ok {
-		zenOrgData.Orgs[to] = v
-		delete(zenOrgData.Orgs, from)
+	orgFrom, orgTo := ZenKeyID(from), ZenKeyID(to)
+	if v, ok := zenOrgData.Orgs[orgFrom]; ok {
+		zenOrgData.Orgs[orgTo] = v
+		delete(zenOrgData.Orgs, orgFrom)
 	}
-	if f, ok := zenOrgData.Failed[from]; ok {
-		zenOrgData.Failed[to] = f
-		delete(zenOrgData.Failed, from)
+	if f, ok := zenOrgData.Failed[orgFrom]; ok {
+		zenOrgData.Failed[orgTo] = f
+		delete(zenOrgData.Failed, orgFrom)
 	}
-	SaveZenOrgLocked()
 	zenOrgMu.Unlock()
+	SaveZenUsage()
 }

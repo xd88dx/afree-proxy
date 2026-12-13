@@ -90,7 +90,15 @@ func EnsureModelBlacklistLoaded() {
 	if len(g.ModelBlacklist) > 0 {
 		ModelBlacklistItems = make(map[string]*gwconfig.ModelBlacklistEntry, len(g.ModelBlacklist))
 		for k, e := range g.ModelBlacklist {
-			ModelBlacklistItems[k] = e
+			// 拷贝一份：条目随后在 ModelBlacklistMu 下被就地更新（BlacklistHitLocked
+			// 的 Hits/Reason…），与 GlobalCfg 共享指针时 SaveGlobalConfigLocked 在
+			// GlobalCfgMu 下 Marshal 会并发读同一对象。与 FlushModelBlacklist 的
+			// 写出侧对称（2026-12-13 审计）。nil 条目丢弃：后续遍历会解引用。
+			if e == nil {
+				continue
+			}
+			cp := *e
+			ModelBlacklistItems[k] = &cp
 		}
 	}
 	gwconfig.GlobalCfgMu.Unlock()
@@ -99,7 +107,7 @@ func EnsureModelBlacklistLoaded() {
 	}
 }
 
-func FlushModelBlacklist() {
+func FlushModelBlacklist() error {
 	ModelBlacklistMu.Lock()
 	out := make(map[string]*gwconfig.ModelBlacklistEntry, len(ModelBlacklistItems))
 	for k, e := range ModelBlacklistItems {
@@ -112,6 +120,7 @@ func FlushModelBlacklist() {
 	ModelBlacklistMu.Unlock()
 
 	gwconfig.MutateGlobalConfig(func(g *gwconfig.GlobalConfigData) { g.ModelBlacklist = out })
+	return nil
 }
 
 // modelBlacklistDirty 合批落盘器（2026-12-12 审计 BL-1）：存量命中每失败

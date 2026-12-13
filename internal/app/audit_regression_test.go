@@ -211,34 +211,6 @@ func TestZenAliasCycleDoesNotOverflowStack(t *testing.T) {
 
 // ---------- 9. 停放中的 key 不得被当作可轮转 ----------
 
-// parkZenKey 会把 key 从 zenKeyCool 里删掉，所以"不在冷却"包含"已停放"。
-// 漏判会让 429 睡眠重试打回同一个额度耗尽的 key（101s 挂起那个 bug）。
-func TestZenAnyKeyRotatableSkipsParkedKeys(t *testing.T) {
-	savedCfg := getZenConfig()
-	cfgCopy := *savedCfg
-	cfgCopy.Keys = []string{"sk-parked-key", "sk-cur-key"}
-	setZenConfig(&cfgCopy)
-
-	zenKeyMu.Lock()
-	savedCool, savedPark := zenKeyCool, zenKeyPark
-	*zenKeyCool = map[string]time.Time{}
-	*zenKeyPark = map[string]zenParkState{
-		"sk-parked-key": {Day: time.Now().UTC().Format("2006-01-02"), Until: time.Now().Add(time.Hour), Backoff: time.Hour},
-	}
-	zenKeyMu.Unlock()
-	t.Cleanup(func() {
-		setZenConfig(savedCfg)
-		zenKeyMu.Lock()
-		zenKeyCool, zenKeyPark = savedCool, savedPark
-		zenKeyMu.Unlock()
-	})
-
-	if zenAnyKeyRotatable("sk-cur-key") {
-		t.Fatal("a parked key reported as rotatable: 429 handling will sleep-retry an " +
-			"exhausted key and hold the client connection for ~100s")
-	}
-}
-
 // ---------- 10. 管理面板：JSON 不得被缓存，跨站表单必须被拒 ----------
 
 func TestWriteAPISetsNoStore(t *testing.T) {

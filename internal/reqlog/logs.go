@@ -22,6 +22,13 @@ import (
 	"afree-proxy/internal/kit"
 )
 
+// Host 装配根注入面（P1-3）：reqlog 不得 import gateway（gateway→cline→
+// reqlog 已成环），故 header-only 鉴权判定经此注入，由 app 装配根在 init
+// 时填 gateway.APIKeyValid。未注入时预检整体跳过（行为回落旧口径：照常读体）。
+var Host = struct {
+	APIKeyValid func(r *http.Request) bool
+}{}
+
 // routeStat 网关请求计数（进程生命周期，仅 /v1/ 路径）：请求数、错误数、
 // 累计耗时。落内存原子计数，供仪表盘统计区展示。
 func init() { reqStatsStart.Store(time.Now().UnixMilli()) }
@@ -217,6 +224,17 @@ func AppendReqLog(l RequestLog) {
 	if len(l.Model) > 200 {
 		l.Model = l.Model[:200] + "…"
 	}
+	// P1-3：Path/Client/Note 同口径补截断——此前 Path 不截，攻击者用超长
+	// URL 路径（header 上限内可达 ~1MB）单条即可占满数百 MB 环形（500 条）。
+	if len(l.Path) > 200 {
+		l.Path = l.Path[:200] + "…"
+	}
+	if len(l.Client) > 200 {
+		l.Client = l.Client[:200] + "…"
+	}
+	if len(l.Note) > 200 {
+		l.Note = l.Note[:200] + "…"
+	}
 	reqLogsMu.Lock()
 	reqLogs = append(reqLogs, l)
 	if len(reqLogs) > maxReqLogs {
@@ -275,6 +293,13 @@ func LoadRequestLogsFromFile() {
 		}
 		if !includeAdmin && (l.Route == "admin" || !strings.HasPrefix(l.Path, "/v1/")) {
 			continue
+		}
+		// 回载一并截断（P1-3）：盘上旧格式长 Path 不得原样进内存环。
+		if len(l.Path) > 200 {
+			l.Path = l.Path[:200] + "…"
+		}
+		if len(l.Client) > 200 {
+			l.Client = l.Client[:200] + "…"
 		}
 		reqLogs = append(reqLogs, l)
 	}
@@ -563,7 +588,15 @@ func RequestLogMiddleware(next http.Handler, classify RouteClassifier) http.Hand
 		adminPath := strings.HasPrefix(r.URL.Path, "/admin")
 		model := ""
 		tooLarge := false
-		if logEnabled {
+		// P1-3 鉴权预检：/v1/ 路径先做 header-only 判定，未通过 key 的匿名
+		// 请求跳过 ReadAll 直达内层 APIKeyAuth 回 401——此前匿名错 key 也要
+		// 先把 body 读满 32MB 再鉴权。预检只是省读体，正鉴权仍由内层执行；
+		// 日志照记（model 留空，分类不再提取）。非 /v1/ 路径（admin 等）不预检。
+		precheckFail := false
+		if logEnabled && !adminPath && strings.HasPrefix(r.URL.Path, "/v1/") && Host.APIKeyValid != nil && !Host.APIKeyValid(r) {
+			precheckFail = true
+		}
+		if logEnabled && !precheckFail {
 			// 读取请求体提取模型，并放回，避免影响后续处理
 			bodyBytes, err := io.ReadAll(r.Body)
 			if err != nil {

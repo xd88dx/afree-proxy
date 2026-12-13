@@ -856,7 +856,10 @@ func reviewExclusions() {
 		items = append(items, item{proxyURL, kind, target, since, okCount})
 	}
 	for _, it := range items {
-		idx := IdxInPool(it.proxyURL)
+		// 键为备注名（2026-11-26）：探活前解析回池内当前 URL（端口随订阅更新）。
+		// 取行与查下标须在同一份池快照里完成：本协程没有 recover，池在两次取池
+		// 之间被缩小就是越界崩进程。
+		probeRaw, idx := PoolRowByRaw(it.proxyURL)
 		if idx < 0 {
 			// 出口已不在池：条目失去意义，台账一并清（下一次 SetBinding 落盘）。
 			failoverWriteMu.Lock()
@@ -864,8 +867,6 @@ func reviewExclusions() {
 			failoverWriteMu.Unlock()
 			continue
 		}
-		// 键为备注名（2026-11-26）：探活前解析回池内当前 URL（端口随订阅更新）。
-		probeRaw := GetPool().Proxies[idx]
 		ctx, cancel := context.WithTimeout(context.Background(), failoverProbeTimeout)
 		// 复核与②旁证/③复测同口径用拦截页感知探测（2026-11-27 审计 E1）：
 		// 旧 probeURL 对"200+HTML 拦截页"判通，会把真劫持出口自动解禁——

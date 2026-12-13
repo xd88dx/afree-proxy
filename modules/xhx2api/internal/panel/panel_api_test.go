@@ -376,6 +376,7 @@ func TestLoginCodePaste(t *testing.T) {
 	}
 }
 
+// 面板监听端口不在环回可用范围时，login/start 如实报错并指向「导入账号」。
 func TestLoopbackUnsupported(t *testing.T) {
 	pn, _, _ := newTestPanel(t)
 	pn.cfg.CallbackBase = "" // 例如 listen 端口 <1024 或拿不到端口

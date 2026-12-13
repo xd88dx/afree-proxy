@@ -538,13 +538,28 @@ PRESERVE_RELATIVE = (
     Path("upstream/useragent_test.go"),
     Path("upstream/webagent.go"),
     Path("usage/usage.go"),
+    # 2026-12-13 补登记（重放干跑抓出，活树有而重放产物没有——再跑一次 re-vendor
+    # 就静默回退）：12-12 审计修复落在活树但未登记，整文件保留。
+    #   pool/window.go      探针闸门增「当日预算满不探」
+    #   pool/nopick.go      dailyCapped 归类提前到 healthy 之前（与 pick 同序）
+    #   server/noselect.go  DailyCapped 单独给提示，不混进 Cooling
+    #   upstream/headkeepalive.go  PseudoKeepalive 30s 写超时（半开客户端卡死 wg.Wait）
+    #   livecfg/livecfg_test.go    TestIPBlacklistMappedCIDR 回归测试
+    Path("pool") / "nopick.go",
+    Path("pool") / "window.go",
+    Path("server") / "noselect.go",
+    Path("upstream") / "headkeepalive.go",
+    Path("livecfg") / "livecfg_test.go",
     # 上游基线新增、活树有意不纳入的文件（re-vendor 跳过拷贝，不带入活树）：
-    #   upstream/dns_test.go
+    #   upstream/dns_test.go、panel/credit_frontend_adversarial_test.go
 )
 
 # SKIP_UPSTREAM_FILES 上游基线有、活树有意不纳入的文件（见上）：拷贝主循环跳过。
 SKIP_UPSTREAM_FILES = (
     "upstream/dns_test.go",
+    # S18 负向守卫不回灌：002dab9 删了活树文件并移出 PRESERVE_RELATIVE，但没进
+    # 本清单——重放仍会从上游拷回来（2026-12-13 干跑抓出）。
+    "panel/credit_frontend_adversarial_test.go",
 )
 
 # EXTRA_ROOT_PRESERVE module 根层的 afree 自有文件（在 internal/ 子树之外，

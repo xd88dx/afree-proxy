@@ -77,12 +77,6 @@ func DataDir() string {
 	return "data"
 }
 
-// FileExists 判断文件是否存在。
-func FileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
 // MigrateDataFile 把旧落点文件一次性搬迁到新落点(2026-12-02 L1 布局统一,
 // wb 顶层增量同款):旧文件存在且新文件不存在时 rename,其余情况 no-op——
 // 幂等,启动期调用,失败不阻断装配(旧文件保留,下次启动重试)。

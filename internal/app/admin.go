@@ -604,7 +604,7 @@ func handleAdminAccountAdd(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return
@@ -685,7 +685,7 @@ func handleAdminAccountDelete(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return
@@ -718,7 +718,9 @@ func handleSSOImport(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	// handler 层显式限幅：行数已有 500 上限，这里再把字节钉在 1MiB，
+	// 不依赖中间件的 32MB 全局上限（500 行 cookie 远用不到 1MiB）。
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return
@@ -813,6 +815,7 @@ func handleAdminDeleteAll(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /admin/api/accounts/reset  body: { accountId }
+// （handler 层显式限幅 4096：与同文件 pool/enabled 族同口径，不依赖中间件 32MB）
 // 检测限流并解除：向上游发送探测请求。若上游仍限流（429）则保持冷却，
 // 重置无效；若探测成功则清除冷却、恢复正常状态，并重置今日统计。
 func handleAdminAccountReset(w http.ResponseWriter, r *http.Request) {
@@ -820,7 +823,7 @@ func handleAdminAccountReset(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return
@@ -879,7 +882,7 @@ func handleAdminAccountTest(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return
@@ -1392,7 +1395,7 @@ func handleAdminDeleteKey(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return
@@ -1493,7 +1496,7 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
 		return

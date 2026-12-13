@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,7 @@ import (
 type DirtyFlusher struct {
 	mu    sync.Mutex
 	dirty bool
-	save  func()
+	save  func() error
 	every time.Duration
 	once  sync.Once
 }
@@ -45,7 +46,7 @@ func SuspendFlushersForTest() { suspendedForTest.Store(true) }
 
 // NewDirtyFlusher 构造落盘器。save 必须是"整体写盘"函数（内部自带串行化），
 // 且调用时不能持有调用方的配置锁——它自己会去取。
-func NewDirtyFlusher(every time.Duration, save func()) *DirtyFlusher {
+func NewDirtyFlusher(every time.Duration, save func() error) *DirtyFlusher {
 	if every <= 0 {
 		every = 10 * time.Second
 	}
@@ -64,14 +65,26 @@ func (f *DirtyFlusher) Mark() {
 }
 
 // Flush 立即写盘（外部显式触发，如优雅退出/管理操作）。无变更时直接返回。
-func (f *DirtyFlusher) Flush() {
+// 写盘失败保留脏位（2026-12-13 P2-b）：此前脏位在 save 前先清、save 签名无
+// 错误返回，磁盘满/rename 被拒时本批记账在无新 Mark 时永久丢失。
+func (f *DirtyFlusher) Flush() error {
 	f.mu.Lock()
-	dirty := f.dirty
+	if !f.dirty {
+		f.mu.Unlock()
+		return nil
+	}
+	save := f.save
+	f.mu.Unlock()
+	if save == nil {
+		return nil
+	}
+	if err := save(); err != nil {
+		return err
+	}
+	f.mu.Lock()
 	f.dirty = false
 	f.mu.Unlock()
-	if dirty && f.save != nil {
-		f.save()
-	}
+	return nil
 }
 
 func (f *DirtyFlusher) loop() {
@@ -81,6 +94,8 @@ func (f *DirtyFlusher) loop() {
 		if suspendedForTest.Load() {
 			continue // 挂起态只空转不写盘（对挂起前已启动的循环兜底）
 		}
-		f.Flush()
+		if err := f.Flush(); err != nil {
+			fmt.Printf("  dirty flush save failed (dirty retained, will retry): %v\n", err)
+		}
 	}
 }

@@ -116,7 +116,9 @@ func SerializeMsg(m map[string]any) string {
 	switch StrField(m, "role") {
 	case "user":
 		return "[User]: " + MsgText(m)
-	case "system":
+	case "system", "developer":
+		// developer 与 system 同口径（2026-12-13 Z4）：官方 CLI 以 developer
+		// role 发头部指令，摘要序列化漏掉会让压缩对该指令失明。
 		return "[System update]: " + MsgText(m)
 	case "tool":
 		return "[Tool result]: " + TruncateMsg(MsgText(m))
@@ -472,7 +474,7 @@ func MaybeCompact(params map[string]any, m *ZenModel, sessionID string) CompactO
 	// 5. 重组: [原system]+[摘要]+[recent 尾部原始消息]
 	var newMsgs []any
 	for _, msg := range messages {
-		if mm, ok := msg.(map[string]any); ok && StrField(mm, "role") == "system" {
+		if mm, ok := msg.(map[string]any); ok && (StrField(mm, "role") == "system" || StrField(mm, "role") == "developer") {
 			newMsgs = append(newMsgs, mm)
 		}
 	}
@@ -550,7 +552,7 @@ func FallbackTruncate(params map[string]any, m *ZenModel) CompactOutcome {
 	kept := []idxMsg{}
 	used := 0
 	for i, msg := range messages {
-		if mm, ok := msg.(map[string]any); ok && StrField(mm, "role") == "system" {
+		if mm, ok := msg.(map[string]any); ok && (StrField(mm, "role") == "system" || StrField(mm, "role") == "developer") {
 			kept = append(kept, idxMsg{i, msg})
 			used += EstimateText(MsgText(mm))
 		}

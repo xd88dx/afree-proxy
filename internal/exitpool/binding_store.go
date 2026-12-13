@@ -1,6 +1,7 @@
 package exitpool
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -290,48 +291,54 @@ func (s *BindingStore) RebindMain(from, to string) int {
 // GlobalExit 平台级出口回退（未绑定/隔离关路径）。
 func (s *BindingStore) GlobalExit() (string, bool) { return s.globalFn() }
 
-// ProxyForURL 按身份解析出口 URL：隔离关/未绑定/空绑定 → 平台级回退；
-// 隔离开启且有绑定 → 主优先备兜底（双不可用 fail-closed）。
-func (s *BindingStore) ProxyForURL(id string) (string, bool) {
+// proxyForURL 按身份解析出口 URL：隔离关/未绑定/空绑定 → 平台级回退；
+// 隔离开启且有绑定 → 主优先备兜底（双不可用 fail-closed）。direct 标记由
+// 本次同锁快照的 b.Main 直接判定（2026-12-14 P1-1）：此前 EgressRT 二次读
+// 绑定以 b.Main!="" 冒充哨兵判据，与本次 PickBoundProxyFor 之间存在配置
+// 热改竞态窗口（绑定中途改成代理/直连会走错分支）。boundDirect=true 仅当
+// 本次快照确实命中绑定直连哨兵（Main 为 direct、且未被 DISABLE_DIRECT
+// 拦下——拦截时 ok=false 已 fail-closed，不会进直连分支）。
+func (s *BindingStore) proxyForURL(id string) (url string, ok bool, boundDirect bool) {
 	id = strings.TrimSpace(id)
 	if id == "" || !IsolationEnabled() {
-		return s.globalFn()
+		url, ok = s.globalFn()
+		return url, ok, false
 	}
 	s.mu.Lock()
 	s.refreshLocked()
 	b, bound := s.bindings[id]
 	s.mu.Unlock()
 	if !bound || (b.Main == "" && b.Backup == "") {
-		return s.globalFn()
+		url, ok = s.globalFn()
+		return url, ok, false
 	}
 	url, _, usable := PickBoundProxyFor(s.kind, b.Main, b.Backup)
-	return url, usable
+	return url, usable, IsDirect(b.Main) && usable
+}
+
+// ProxyForURL 按身份解析出口 URL：隔离关/未绑定/空绑定 → 平台级回退；
+// 隔离开启且有绑定 → 主优先备兜底（双不可用 fail-closed）。
+func (s *BindingStore) ProxyForURL(id string) (string, bool) {
+	url, ok, _ := s.proxyForURL(id)
+	return url, ok
 }
 
 // EgressRT 绑定出口的 RT 解析：绑定 URL → Chrome 指纹缓存 transport + 成功
 // 失败观测；未绑定/隔离关 → (nil, true) 回落平台级动态出口；绑定 direct 哨兵
 // → 真直连 RT（DISABLE_DIRECT 时不放行）；双不可用 → (nil, false) fail-closed。
 func (s *BindingStore) EgressRT(id string) (http.RoundTripper, bool) {
-	url, ok := s.ProxyForURL(id)
+	// P1-1：boundDirect 与 url 同一次快照判定，不再二次重读绑定。
+	url, ok, boundDirect := s.proxyForURL(id)
 	if !ok {
 		return nil, false
 	}
 	if url == "" {
-		// 直连两种来源：未绑定（平台级直连）或绑定 direct 哨兵。未绑定回落
-		// 共享动态出口（tr=nil）；绑定 direct 用真直连 RT，DISABLE_DIRECT 时
-		// 不放行。
-		if !IsolationEnabled() {
+		// 直连两种来源：未绑定（平台级直连）回落共享动态出口（tr=nil）；
+		// 绑定 direct 哨兵（boundDirect，与 url 同快照）用真直连 RT。
+		// DISABLE_DIRECT=true 时哨兵在 PickBoundProxyFor 已 fail-closed
+		// （ok=false），不会进到这里。
+		if !boundDirect {
 			return nil, true
-		}
-		s.mu.Lock()
-		s.refreshLocked()
-		b, bound := s.bindings[strings.TrimSpace(id)]
-		s.mu.Unlock()
-		if !bound || b.Main == "" {
-			return nil, true
-		}
-		if kit.DisableDirect() {
-			return nil, false
 		}
 		return s.egressRTWrapFor(DirectKeyOf(url), bindingDirectRT{}), true
 	}
@@ -358,7 +365,15 @@ func (o bindingObservedRT) RoundTrip(req *http.Request) (*http.Response, error) 
 	start := time.Now()
 	resp, err := o.tr.RoundTrip(req)
 	if record := o.record; record != nil && o.url != "" {
-		record(o.store.kind, o.url, err == nil, err, time.Since(start).Milliseconds())
+		// P2-a：裸 transport 错误补 Method+URL 前缀形态（与 net/http
+		// Client.Do 的 `Post "...": ...` 同形态），否则
+		// IsUpstreamSideStreamFailure/failedTargetOf 恒假，隧道后流错误
+		// 会被误判为出口故障走全局冷却。只改观测副本，不改返回真错误。
+		recordErr := err
+		if err != nil && req != nil && req.URL != nil {
+			recordErr = fmt.Errorf("%s %q: %w", TitleMethod(req.Method), req.URL.String(), err)
+		}
+		record(o.store.kind, o.url, err == nil, recordErr, time.Since(start).Milliseconds())
 	}
 	// 绑定路径响应解压（2026-12-06 审计 M3）：vendor 显式声明 Accept-Encoding
 	//（指纹），Go 关闭自动解压；kit.DecodeResponse 未知编码 fail-open，失败

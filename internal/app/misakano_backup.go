@@ -24,6 +24,7 @@ import (
 
 	"afree-proxy/internal/backup"
 	"afree-proxy/internal/exclusive"
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/xhxwork"
@@ -217,38 +218,71 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 	for _, p := range plats {
 		n := 0
 		if len(p.cfg) > 0 {
-			if err := os.WriteFile(filepath.Join(p.dataDir, "config.json"), p.cfg, 0o600); err == nil {
+			if err := kit.AtomicWriteFileErr(filepath.Join(p.dataDir, "config.json"), p.cfg); err == nil {
 				n++
 			}
 		}
 		if len(p.accounts) > 0 {
 			auths := filepath.Join(p.dataDir, "auths")
 			_ = os.MkdirAll(auths, 0o700)
-			// 按段替换语义（与 wb 一致）：先清旧凭据文件再写备份内的，避免
-			// 本机多出的账号在恢复后残留。
-			if entries, err := os.ReadDir(auths); err == nil {
-				for _, e := range entries {
-					if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			// P2-e 原子切换（与 wb 同口径）：先在 auths.import-staging 写
+			// 全量新凭据并校验 JSON，再删旧目录中不在新集合内的文件、
+			// 移入新文件——此前先删后直写，崩溃窗口内 auths 为空丢号。
+			stagingDir := auths + ".import-staging"
+			_ = os.RemoveAll(stagingDir)
+			stagingOK := true
+			newNames := map[string]bool{}
+			if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+				log.Printf("  config import: %s auth staging mkdir failed: %v", p.key, err)
+				stagingOK = false
+			}
+			if stagingOK {
+				for name, raw := range p.accounts {
+					// 文件名护栏（2026-12-06 审计 M5，wb 同款判据 backup.go:429）：
+					// 备份 JSON 的 key 未净化，Base 归一拒绝 ../ 穿越，只落 .json。
+					base := filepath.Base(name)
+					if base != name || !strings.HasSuffix(base, ".json") {
 						continue
 					}
-					_ = os.Remove(filepath.Join(auths, e.Name()))
+					if err := kit.AtomicWriteFileErr(filepath.Join(stagingDir, base), raw); err != nil {
+						log.Printf("  config import: %s auth %s staging write failed: %v", p.key, base, err)
+						stagingOK = false
+						break
+					}
+					newNames[base] = true
 				}
 			}
-			for name, raw := range p.accounts {
-				// 文件名护栏（2026-12-06 审计 M5，wb 同款判据 backup.go:429）：
-				// 备份 JSON 的 key 未净化，Base 归一拒绝 ../ 穿越，只落 .json。
-				base := filepath.Base(name)
-				if base != name || !strings.HasSuffix(base, ".json") {
-					continue
+			if stagingOK {
+				if entries, err := os.ReadDir(auths); err == nil {
+					for _, e := range entries {
+						if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || newNames[e.Name()] {
+							continue
+						}
+						_ = os.Remove(filepath.Join(auths, e.Name()))
+					}
 				}
-				if err := os.WriteFile(filepath.Join(auths, base), raw, 0o600); err == nil {
+				for base := range newNames {
+					if err := os.Rename(filepath.Join(stagingDir, base), filepath.Join(auths, base)); err != nil {
+						raw, rerr := os.ReadFile(filepath.Join(stagingDir, base))
+						if rerr != nil {
+							log.Printf("  config import: %s auth %s move failed: %v (read staging: %v)", p.key, base, err, rerr)
+							continue
+						}
+						if werr := kit.AtomicWriteFileErr(filepath.Join(auths, base), raw); werr != nil {
+							log.Printf("  config import: %s auth %s write failed: %v", p.key, base, werr)
+							continue
+						}
+					}
 					n++
 				}
+			} else {
+				log.Printf("  config import: %s auth staging failed, old credentials untouched", p.key)
 			}
+			_ = os.RemoveAll(stagingDir)
 		}
 		if cb.KeepEnabled[p.key] {
 			if len(p.xcfg) > 0 {
-				if err := os.WriteFile(p.xPath, p.xcfg, 0o600); err == nil {
+				if err := kit.AtomicWriteFileErr(p.xPath, p.xcfg); err == nil {
 					n++
 				}
 			}
@@ -264,12 +298,12 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 		if p.state != nil {
 			if len(p.state.State) > 0 {
 				_ = os.MkdirAll(filepath.Dir(p.statePath), 0o700)
-				if err := os.WriteFile(p.statePath, p.state.State, 0o600); err == nil {
+				if err := kit.AtomicWriteFileErr(p.statePath, p.state.State); err == nil {
 					n++
 				}
 			}
 			if includeStats && p.state.Usage != "" {
-				if err := os.WriteFile(p.usagePath, []byte(p.state.Usage), 0o600); err == nil {
+				if err := kit.AtomicWriteFileErr(p.usagePath, []byte(p.state.Usage)); err == nil {
 					n++
 				}
 			}

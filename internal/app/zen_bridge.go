@@ -97,10 +97,6 @@ const zenRateLimitCooldown = zen.ZenRateLimitCooldown
 
 func zenKeyCooling(key string) bool { return zen.ZenKeyCooling(key) }
 
-var zenFailCount = zen.ZenFailCountPtr()
-
-var zenFailUntil = zen.ZenFailUntilPtr()
-
 var max429KeySwitches = zen.Max429KeySwitches
 
 var defaultCompactBuffer = zen.DefaultCompactBuffer
@@ -108,8 +104,6 @@ var defaultCompactBuffer = zen.DefaultCompactBuffer
 var zenSessFailedMu = zen.ZenSessFailedMuPtr()
 
 var zenSessFailed = zen.ZenSessFailedPtr()
-
-func zenAnyKeyRotatable(key string) bool { return zen.ZenAnyKeyRotatable(key) }
 
 func zenSessionRefreshedRecently(key string, now time.Time) bool {
 	return zen.ZenSessionRefreshedRecently(key, now)
@@ -259,6 +253,9 @@ func init() {
 	zen.Host.BlockedExitMessage = blockedExitMessage
 	zen.Host.GetMsgCount = cline.GetMsgCount
 	zen.Host.ZenRoutable = func() bool { return platformHasRoutableCredential(platZen) }
+	// P1-3：reqlog 中间件读体前的 header-only 鉴权预检（reqlog 不 import
+	// gateway 防环，经 Host 注入；未注入则预检整体跳过回落旧口径）。
+	reqlog.Host.APIKeyValid = gateway.APIKeyValid
 }
 
 func zenRetryDelay(d time.Duration) time.Duration { return zen.ZenRetryDelay(d) }
@@ -314,12 +311,6 @@ func StrField(m map[string]any, key string) string { return zen.StrField(m, key)
 func ToolCallIDs(m map[string]any) []string { return zen.ToolCallIDs(m) }
 
 var pool = cline.RawPool()
-
-func markZenFail() { zen.MarkZenFail() }
-
-func markZenSuccess() { zen.MarkZenSuccess() }
-
-func zenFailedNow() bool { return zen.ZenFailedNow() }
 
 func mintZenSessionEntryLocked(e *zenSessionEntry, now time.Time) {
 	zen.MintZenSessionEntryLocked(e, now)

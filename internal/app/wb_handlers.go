@@ -64,7 +64,7 @@ func handleWorkbuddyProxySet(w http.ResponseWriter, r *http.Request) {
 		Main   string `json:"main"`
 		Backup string `json:"backup"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid json: " + err.Error()})
 		return
 	}
@@ -103,7 +103,7 @@ func handleWorkbuddyPoolSetEnabled(w http.ResponseWriter, r *http.Request) {
 		UID     string `json:"uid"`
 		Enabled *bool  `json:"enabled"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid json: " + err.Error()})
 		return
 	}
@@ -148,7 +148,7 @@ func handleWorkbuddyAccountSetEnabled(w http.ResponseWriter, r *http.Request) {
 		UID     string `json:"uid"`
 		Enabled *bool  `json:"enabled"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid json: " + err.Error()})
 		return
 	}

@@ -44,6 +44,18 @@ jobs:
       - name: Vet
         run: go vet ./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...
 
+      # gofmt 门禁（2026-12-13 审计补）：此前只有 build/vet，格式漂移要靠
+      # 人工 gofmt -l 才发现（WB 同步产物曾带 pendent 缩进进仓、CI 全绿）。
+      # gofmt -l 只列文件不改文件；列表非空即在合并前红灯。
+      - name: Gofmt check
+        run: |
+          files=$(gofmt -l internal modules main.go)
+          if [ -n "$files" ]; then
+            echo "gofmt needs formatting:"
+            echo "$files"
+            exit 1
+          fi
+
       # 端点闭合性对账（2026-11-19 handleWkbdShareOptimize 漏注册事故的固化
       # 护栏）：handler 消费面 / 前端 api() 调用 / wbCall→vendor 三方向对账，
       # 死端点与 404 静默降级在合并前暴露。判据与 SKIP 口径见脚本头注释。

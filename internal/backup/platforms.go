@@ -253,10 +253,39 @@ func decodeZenSegment(cb *ConfigBackup, raw json.RawMessage) error {
 
 // ---- Other ----
 
+// otherHiddenSlug 子平台 slug 是否在当前实例被独享隐藏（other:<slug> 键形态，
+// 与 catalog_refreshers 与 app/other.go 的 otherSlugHidden 同口径）。
+func otherHiddenSlug(slug string) bool {
+	return slug != "" && exclusive.IsHidden("other:"+slug)
+}
+
 func encodeOtherSegment(cb *ConfigBackup) any {
 	seg := otherSegment{Config: cb.Other}
 	if cb.State != nil {
 		seg.State = cb.State.Other
+	}
+	// 子平台级过滤（2026-12-13 审计）：父键 "other" 只在整平台隐藏时跳过，
+	// 单个子平台被独享隐藏时仍须从导出副本摘除其配置与状态——否则备用节点导出的
+	// 备份经 import 恢复到独享实例会把隐藏子平台复活（导入侧 stepOtherConfig/
+	// stepState 同口径过滤，三面齐）。
+	if seg.Config != nil {
+		filtered := make([]other.Platform, 0, len(seg.Config.Platforms))
+		for _, p := range seg.Config.Platforms {
+			if otherHiddenSlug(p.Slug) {
+				continue
+			}
+			filtered = append(filtered, p)
+		}
+		if len(filtered) != len(seg.Config.Platforms) {
+			cp := *seg.Config
+			cp.Platforms = filtered
+			seg.Config = &cp
+		}
+	}
+	if len(seg.State) > 0 {
+		if filtered, err := StripHiddenOtherStateSlugs(seg.State); err == nil {
+			seg.State = filtered
+		}
 	}
 	if seg.Config == nil && len(seg.State) == 0 {
 		return nil

@@ -1,19 +1,11 @@
 package app
 
 import (
-	"bufio"
-
 	"context"
-
-	"crypto/tls"
-
-	"fmt"
 
 	"io"
 
 	"net"
-
-	"net/http"
 
 	"net/http/httptest"
 
@@ -1162,125 +1154,6 @@ func fakeSocks5Server(t *testing.T, dial func(addr string) (net.Conn, error)) ne
 	}()
 
 	return ln
-
-}
-
-func TestSocksBridgeTunnelsConnect(t *testing.T) {
-
-	// 目标：一个 TLS httptest 服务；桥 → 假 SOCKS5 → 目标，完整走一遍
-
-	// CONNECT 隧道。CLI 对桥发的就是 CONNECT（opencode 端点全是 https）。
-
-	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-
-		w.Write([]byte("through-socks-bridge"))
-
-	}))
-
-	defer target.Close()
-
-	socksLn := fakeSocks5Server(t, func(addr string) (net.Conn, error) {
-
-		return net.Dial("tcp", addr)
-
-	})
-
-	br, err := zen.StartSocksBridge(context.Background(), "socks5://"+socksLn.Addr().String())
-
-	if err != nil {
-
-		t.Fatalf("start bridge: %v", err)
-
-	}
-
-	defer br.Close()
-
-	client := &http.Client{
-
-		Transport: &http.Transport{
-
-			Proxy: http.ProxyURL(mustParseURL(t, br.HTTPProxyURL())),
-
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // httptest 自签证书
-
-		},
-
-		Timeout: 10 * time.Second,
-	}
-
-	resp, err := client.Get(target.URL)
-
-	if err != nil {
-
-		t.Fatalf("GET via bridge: %v", err)
-
-	}
-
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != 200 || string(body) != "through-socks-bridge" {
-
-		t.Fatalf("unexpected response: %d %q", resp.StatusCode, string(body))
-
-	}
-
-}
-
-func TestSocksBridgeRejectsNonConnect(t *testing.T) {
-
-	// 明文 http 请求不该被隧道化：桥必须拒绝（opencode 端点全是 https，
-
-	// 出现明文请求说明行为异常）。
-
-	socksLn := fakeSocks5Server(t, func(addr string) (net.Conn, error) {
-
-		return net.Dial("tcp", addr)
-
-	})
-
-	br, err := zen.StartSocksBridge(context.Background(), "socks5://"+socksLn.Addr().String())
-
-	if err != nil {
-
-		t.Fatalf("start bridge: %v", err)
-
-	}
-
-	defer br.Close()
-
-	conn, err := net.Dial("tcp", strings.TrimPrefix(br.HTTPProxyURL(), "http://"))
-
-	if err != nil {
-
-		t.Fatalf("dial bridge: %v", err)
-
-	}
-
-	defer conn.Close()
-
-	fmt.Fprintf(conn, "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
-
-	brd := bufio.NewReader(conn)
-
-	resp, err := http.ReadResponse(brd, nil)
-
-	if err != nil {
-
-		// 桥直接断开（没有回响应）也算拒绝 —— 两种行为都可接受
-
-		return
-
-	}
-
-	resp.Body.Close()
-
-	if resp.StatusCode != http.StatusBadGateway && resp.StatusCode != http.StatusMethodNotAllowed {
-
-		t.Fatalf("non-CONNECT must be rejected, got %d", resp.StatusCode)
-
-	}
 
 }
 

@@ -560,3 +560,73 @@ func TestMisakanoQuickKeysAlignment(t *testing.T) {
 		t.Fatalf("xhx strip 结果 = %s, want 保留 maxOnly、摘除 useProxies", rest)
 	}
 }
+
+// TestMisakanoWriteHandlersRejectWrongMethod（2026-12-13 审计）：九个泛型写
+// handler 此前只在 reorder/models-refresh 显式拒绝非 POST，其余七个（routing/
+// enable/nickname/proxy/routing-all/delete/config-update）无方法校验——GET
+// 带 body 即可触发写副作用，与 freepi/other 族的 405 口径不一致。本测试用假
+// 差异表锁定：错误方法一律 405 且零副作用（全部写回调计数为 0），POST 正常
+// 路径不回归（routing 成功、enable 走 404 兜底）。
+func TestMisakanoWriteHandlersRejectWrongMethod(t *testing.T) {
+	calls := map[string]int{}
+	p := &misakanoPlatform{
+		display: "Test", idJSON: "uid", idMissing: "uid is required",
+		idsMissing: "uid and enabled are required", quickKeys: []string{"useProxies"},
+		sub:           func() bool { return true },
+		listRows:      func() ([]misakanoAccountRow, int) { return nil, 0 },
+		displayOrder:  func() []string { return nil },
+		setRouting:    func(id string, enabled bool) { calls["routing"]++ },
+		setRoutingAll: func(enabled bool) int { calls["routingAll"]++; return 0 },
+		exists:        func(id string) bool { calls["exists"]++; return true },
+		setEnabled:    func(id string, enabled bool) bool { calls["enabled"]++; return true },
+		setNickname:   func(id, nick string) bool { calls["nickname"]++; return true },
+		setProxy:      func(id, main, backup string) error { calls["proxy"]++; return nil },
+		deleteAcct:    func(id string) bool { calls["delete"]++; return true },
+		setUseProxies: func(v *bool) { calls["useProxies"]++ },
+		configData:    func() map[string]any { return map[string]any{} },
+		savePatch:     func(raw []byte) ([]string, error) { calls["savePatch"]++; return nil, nil },
+	}
+	handlers := map[string]http.HandlerFunc{
+		"routing":       misakanoRoutingHandler(p),
+		"enable":        misakanoEnableHandler(p),
+		"nickname":      misakanoNicknameHandler(p),
+		"proxy":         misakanoProxyHandler(p),
+		"routing-all":   misakanoRoutingAllHandler(p),
+		"delete":        misakanoDeleteHandler(p),
+		"config-update": misakanoConfigUpdateHandler(p),
+		"reorder":       misakanoReorderHandler(p),
+	}
+	bodies := map[string]string{
+		"routing":       `{"uid":"u1","enabled":false}`,
+		"enable":        `{"uid":"u1","enabled":false}`,
+		"nickname":      `{"uid":"u1","nickname":"n"}`,
+		"proxy":         `{"uid":"u1","main":"","backup":""}`,
+		"routing-all":   `{"enabled":true}`,
+		"delete":        `{"uid":"u1"}`,
+		"config-update": `{"useProxies":false}`,
+		"reorder":       `{"order":["u1"]}`,
+	}
+	// reorder 的 POST 路径会走 listRows 过滤（空池 → no known id 400），
+	// 不在 POST 成功断言里；其余七个用 POST 断言非 405。
+	for name, h := range handlers {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, "/probe", strings.NewReader(bodies[name])))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s GET status = %d, want 405; body=%s", name, rec.Code, rec.Body.String())
+		}
+	}
+	for k, n := range calls {
+		if n != 0 {
+			t.Errorf("错误方法产生了副作用: %s 被调 %d 次", k, n)
+		}
+	}
+	// POST 对照：routing 应成功并落一次。
+	rec := httptest.NewRecorder()
+	handlers["routing"](rec, httptest.NewRequest(http.MethodPost, "/probe", strings.NewReader(bodies["routing"])))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST routing status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if calls["routing"] != 1 {
+		t.Fatalf("POST routing 应调 setRouting 一次，得 %d", calls["routing"])
+	}
+}

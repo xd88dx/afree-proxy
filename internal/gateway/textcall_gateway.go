@@ -78,6 +78,7 @@ type textCallGW struct {
 	dsmlCalls  []dsmlCall  // 本次流从 DSML 还原出的调用
 	xml        *xmlRepair  // XML 标记还原器（llama/nemotron 系工具调用文本）
 	xmlCalls   []xmlCall   // 本次流从 XML 标记还原出的调用
+	finished   bool        // finalize 已执行（[DONE] 路径与 Finish 出口共用防重）
 }
 
 // newTextCallGateway 包装引擎可见的 ResponseWriter。names 为请求声明的工具名
@@ -400,9 +401,54 @@ func (g *textCallGW) emitToolCallChunk(index int, c textcall.Call) {
 	g.emitChunkObj(env)
 }
 
+// Finish 流终局出口（2026-12-13 F6）：供 FinishRestoreWriter 在请求返回前
+// 调用。上游不发 [DONE]（finish_reason 收尾或干净 EOF 截断）时，已暂扣的
+// finish 块、heldTail 与三层过滤器尾部此前无人冲刷——这里先把 sseBuf 残余
+// （拼不齐 \n\n 的最后一帧）逐行喂进事件分发，再走 finalize。幂等：
+// [DONE] 路径已 finalize 时直接返回；json/raw 模式无 SSE 残余可冲刷。
+func (g *textCallGW) Finish() {
+	if g.finished {
+		return
+	}
+	if g.mode == "sse" && len(g.sseBuf) > 0 {
+		leftover := g.sseBuf
+		g.sseBuf = nil
+		for _, line := range bytes.SplitAfter(leftover, []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			g.sseBuf = append(g.sseBuf, line...)
+			for {
+				i := bytes.Index(g.sseBuf, []byte("\n\n"))
+				if i < 0 {
+					break
+				}
+				evt := g.sseBuf[:i+2]
+				g.sseBuf = g.sseBuf[i+2:]
+				if payload, ok := ssePayload(evt); ok && payload == "[DONE]" {
+					// 残帧恰是 [DONE]：与其事件路径一致，先 finalize 再写出。
+					g.finalize()
+					g.rawWrite(evt)
+					return
+				}
+				g.handleSSEEvent(evt)
+			}
+			if len(g.sseBuf) > 0 {
+				g.handleSSEEvent(append(append([]byte(nil), g.sseBuf...), '\n', '\n'))
+				g.sseBuf = nil
+			}
+		}
+	}
+	g.finalize()
+}
+
 // finalize 在 [DONE] 前统一收尾：补发剩余正文、转换出的调用块、被暂扣的
 // finish 块（必要时改写 finish_reason）与 finish 后暂存的事件。
 func (g *textCallGW) finalize() {
+	if g.finished {
+		return
+	}
+	g.finished = true
 	// DSML 收尾：未闭合/未判定的块原文回吐。尾块与流中链路同序——先过 XML
 	// 还原层（尾块里可能含未判定的 <function=...> 标记），剩余正文再喂
 	// textcall 过滤器，不吞字节。

@@ -50,17 +50,20 @@ func liveChatAttempt(w http.ResponseWriter, r *http.Request, plat, model string,
 
 	var lastUsage map[string]any
 	var servedModel, frameErr string
+	sawFinish := false
+	clientGone := false
 	reader := bufio.NewReader(resp.Body)
 	for {
 		line, rerr := reader.ReadString('\n')
 		if len(line) > 0 {
 			if _, werr := w.Write([]byte(line)); werr != nil {
+				clientGone = true
 				break
 			}
 			if flusher != nil {
 				flusher.Flush()
 			}
-			scanLiveSSELine(line, &lastUsage, &servedModel, &frameErr)
+			scanLiveSSELine(line, &lastUsage, &servedModel, &frameErr, &sawFinish)
 		}
 		if rerr != nil {
 			break
@@ -70,9 +73,17 @@ func liveChatAttempt(w http.ResponseWriter, r *http.Request, plat, model string,
 		usageFn(lastUsage)
 	}
 	if servedModel != "" {
-		if frameErr != "" {
+		switch {
+		case frameErr != "":
 			cline.RecordModelFailure(servedModel, http.StatusOK, frameErr)
-		} else {
+		case clientGone:
+			// 客户端断开写失败：不记 success 也不记 failure（上游无过错，信号留白）。
+		case !sawFinish:
+			// 断流无终局（无 finish_reason 也无 [DONE]）：与缓冲模式 complete
+			// 判据同口径记失败——真流式已逐帧写给客户端无法重试，但自愈
+			// 记账必须能收到“这条线不健康”的信号（2026-12-13 F2）。
+			cline.RecordModelFailure(servedModel, http.StatusOK, "stream ended without finish_reason or [DONE]")
+		default:
 			cline.RecordModelSuccess(servedModel)
 		}
 	} else if frameErr != "" {
@@ -86,14 +97,18 @@ func liveChatAttempt(w http.ResponseWriter, r *http.Request, plat, model string,
 	}
 }
 
-// scanLiveSSELine 解析一行 SSE，更新 usage / 自报 model / 帧内 error。
-func scanLiveSSELine(line string, usage *map[string]any, served *string, errMsg *string) {
+// scanLiveSSELine 解析一行 SSE，更新 usage / 自报 model / 帧内 error / 终局标记。
+func scanLiveSSELine(line string, usage *map[string]any, served *string, errMsg *string, sawFinish *bool) {
 	trimmed := strings.TrimSpace(line)
 	if !strings.HasPrefix(trimmed, "data:") {
 		return
 	}
 	payload := strings.TrimSpace(trimmed[5:])
-	if payload == "" || payload == "[DONE]" {
+	if payload == "[DONE]" {
+		*sawFinish = true
+		return
+	}
+	if payload == "" {
 		return
 	}
 	var obj map[string]any
@@ -121,6 +136,15 @@ func scanLiveSSELine(line string, usage *map[string]any, served *string, errMsg 
 		}
 		if msg != "" && msg != "<nil>" {
 			*errMsg = msg
+		}
+	}
+	// 终局标记：choices 任一帧的 finish_reason 非空即视为完整收尾
+	// （与 bufferUpstreamSSE 的 complete 判据同口径；解包形态同上）。
+	if chs, ok := obj["choices"].([]any); ok {
+		for _, c := range chs {
+			if cm, ok := c.(map[string]any); ok && cm["finish_reason"] != nil {
+				*sawFinish = true
+			}
 		}
 	}
 }

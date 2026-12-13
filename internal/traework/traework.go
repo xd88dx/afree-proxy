@@ -59,14 +59,17 @@ func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
 
 // Subsystem 进程内子系统（装配根唯一实例）。
 type Subsystem struct {
-	Mu     sync.Mutex
-	Cfg    *twbridge.TWConfig
-	Pool   *twbridge.Pool
-	Up     *twbridge.UpClient
-	Srv    *twbridge.Handler
-	Pnl    *twbridge.Panel
-	Usage  *twbridge.UsageRec
-	Rlog   *twbridge.ReqlogRec
+	Mu    sync.Mutex
+	Cfg   *twbridge.TWConfig
+	Pool  *twbridge.Pool
+	Up    *twbridge.UpClient
+	Srv   *twbridge.Handler
+	Pnl   *twbridge.Panel
+	Usage *twbridge.UsageRec
+	Rlog  *twbridge.ReqlogRec
+	// Sess 会话粘性 Router（2026-12-13 B4）：此前只存局部变量，Stop 从不
+	// 调其 Stop，每次 Stop→Start 泄漏一个 gcLoop 协程+ ticker。
+	Sess   *twbridge.SessionRouter
 	Cancel context.CancelFunc
 	// discoveryCtx/discoveryPending 存 host 发现待启动参数（2026-12-13）：
 	// Start 时 SetUpstreamDiscoveryHTTP 尚未注入（接管在 Start 之后由
@@ -342,10 +345,7 @@ func SetRoutingAll(enabled bool) int {
 func UseProxies() *bool {
 	var out *bool
 	twStore.Use(func(c *twConfigData) {
-		if c.UseProxies == nil {
-			v := true
-			out = &v
-		} else {
+		if c.UseProxies != nil {
 			copied := *c.UseProxies
 			out = &copied
 		}
@@ -428,6 +428,9 @@ func Stop() {
 	}
 	if old.Cancel != nil {
 		old.Cancel()
+	}
+	if old.Sess != nil {
+		old.Sess.Stop()
 	}
 	if old.Usage != nil {
 		old.Usage.Stop()
@@ -612,7 +615,7 @@ func Start() (*Subsystem, error) {
 		go sch.Run(ctx)
 	}
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Rlog: rlog, Cancel: cancel}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Rlog: rlog, Sess: sess, Cancel: cancel}
 	if pendingDiscovery {
 		s.discoveryCtx = ctx
 		s.discoveryEnabled = cfg.Upstream.HostDiscovery

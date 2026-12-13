@@ -215,14 +215,14 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 		if int64(s.ErrCount) > errTotal {
 			errTotal = int64(s.ErrCount)
 		}
-			e.errTotal = errTotal
-			e.successCount = s.SuccessCount
-			e.lastErr = s.LastErr
-			e.lastSuccess = s.LastSuccess
-			e.tokenUsage = s.TokenUsage
-			// 规则引用先落地（落 state.json 的引用表）；规则本体由装载期
-			// applyRulesLocked/recomputeRulesLocked 展开（顺序反了会把引用当成脏数据）。
-			e.ruleIDs = append([]string(nil), s.ModelRules...)
+		e.errTotal = errTotal
+		e.successCount = s.SuccessCount
+		e.lastErr = s.LastErr
+		e.lastSuccess = s.LastSuccess
+		e.tokenUsage = s.TokenUsage
+		// 规则引用先落地（落 state.json 的引用表）；规则本体由装载期
+		// applyRulesLocked/recomputeRulesLocked 展开（顺序反了会把引用当成脏数据）。
+		e.ruleIDs = append([]string(nil), s.ModelRules...)
 		p.byUID[uid] = e
 	}
 	// 账号引用先落地，再按规则本体展开（顺序反了会把引用当成脏数据）。

@@ -30,21 +30,22 @@ import (
 // ---- 类型别名（alias 携带全部方法与字段）----
 
 type (
-	Auth        = auth.Auth
-	AuthData    = auth.Data
-	XHXConfig   = config.Config
-	Panel       = panel.Panel
-	PanelConfig = panel.Config
-	Pool        = pool.Pool
-	SessionCfg  = session.Config
-	UsageRec    = usage.Recorder
-	SchedCfg    = scheduler.Config
-	Handler     = server.Handler
-	ServerCfg   = server.Config
-	UpClient    = upstream.Client
-	XHXRuntime  = server.Runtime
-	XHXLimit    = pool.Limits
-	XHXBalance  = pool.Balance
+	Auth          = auth.Auth
+	AuthData      = auth.Data
+	XHXConfig     = config.Config
+	Panel         = panel.Panel
+	PanelConfig   = panel.Config
+	Pool          = pool.Pool
+	SessionCfg    = session.Config
+	SessionRouter = session.Router
+	UsageRec      = usage.Recorder
+	SchedCfg      = scheduler.Config
+	Handler       = server.Handler
+	ServerCfg     = server.Config
+	UpClient      = upstream.Client
+	XHXRuntime    = server.Runtime
+	XHXLimit      = pool.Limits
+	XHXBalance    = pool.Balance
 )
 
 // ---- 函数（var 别名保持签名逐字节精确）----

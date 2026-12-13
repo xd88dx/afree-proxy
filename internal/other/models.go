@@ -1,6 +1,7 @@
 package other
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -101,7 +102,11 @@ func FetchModels(p *Platform) ([]Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodGet, base+"/models", nil)
+	// 目录拉取带总超时（freepi FetchModels 同口径）：出口 client 无 Timeout，
+	// 上游 body 停滞会永久阻塞并让 syncing 标记不复位（2026-12-13 审计）。
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -183,8 +188,13 @@ func ModelSelected(p *Platform, id string) bool {
 // SelectedModels 勾选的已知模型（按 ID 排序）。
 func SelectedModels(p *Platform) []Model {
 	known := KnownModels(p)
+	// 锁内拷贝：解锁后再查共享 map，会与写锁下的 SetFetched（delete）/勾选切换
+	// 并发读写——不可恢复的 fatal（2026-12-13 审计）。
 	mu.RLock()
-	selected := p.Models.Selected
+	selected := make(map[string]bool, len(p.Models.Selected))
+	for id, v := range p.Models.Selected {
+		selected[id] = v
+	}
 	mu.RUnlock()
 	out := make([]Model, 0, len(known))
 	for _, m := range known {

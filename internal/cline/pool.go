@@ -90,9 +90,23 @@ func loadPoolLocked() *AccountPool {
 
 	data, err := os.ReadFile(DataPath())
 	if err != nil {
-		pool = &AccountPool{Accounts: []*Account{}}
-		return pool
+		if os.IsNotExist(err) {
+			// 文件不存在才是真正的「全新部署」：空池照常可写。
+			pool, poolLoadFailed = &AccountPool{Accounts: []*Account{}}, false
+			return pool
+		}
+		// 读失败 ≠ 没有配置（数据卷未就绪 / IO 错误时启动正落在这里）：此刻返回
+		// 的是空池，任何保存都会把盘上的全部凭据覆盖掉。两道处置：
+		//   ① SavePoolLocked 被 poolLoadFailed 挡住，绝不覆盖；
+		//   ② 不缓存空池（pool 留 nil），下一次 LoadPool 重试读取——数据卷稍后
+		//      就绪即自愈，无需重启。
+		if !poolLoadFailed {
+			log.Printf("SEVERE: account pool file unreadable: %v; pool save is BLOCKED, retrying on next load", err)
+		}
+		poolLoadFailed = true
+		return &AccountPool{Accounts: []*Account{}}
 	}
+	poolLoadFailed = false
 
 	var p AccountPool
 	if err := json.Unmarshal(data, &p); err != nil {
@@ -102,7 +116,10 @@ func loadPoolLocked() *AccountPool {
 		if renErr := os.Rename(DataPath(), DataPath()+".corrupt-"+stamp); renErr == nil {
 			log.Printf("SEVERE: account pool file is corrupt JSON; moved to %s.corrupt-%s for manual recovery; starting with an EMPTY pool", DataPath(), stamp)
 		} else {
-			log.Printf("SEVERE: account pool file is corrupt JSON (quarantine rename failed: %v); starting with an EMPTY pool", renErr)
+			// 留档失败时原文件还在盘上：此刻落盘会把唯一一份（虽损坏的）凭据
+			// 覆盖掉，同样锁住落盘。
+			poolLoadFailed = true
+			log.Printf("SEVERE: account pool file is corrupt JSON (quarantine rename failed: %v); pool save is BLOCKED until restart", renErr)
 		}
 		pool = &AccountPool{Accounts: []*Account{}}
 		return pool
@@ -348,9 +365,19 @@ func SetCatalogFeedOnly(v bool) {
 	MutateConfig(func(p *AccountPool) { p.CatalogFeedOnly = &v })
 }
 
+// poolLoadFailed 配置文件读不出来（读错误，或损坏且留档失败）：此刻内存是
+// 空池，落盘会把盘上的凭据覆盖掉，置位期间 SavePoolLocked 拒绝写。读错误不
+// 缓存空池，下一次 loadPoolLocked 读成功即解除；损坏且留档失败需重启。读写均
+// 在 PoolMu 内。
+var poolLoadFailed bool
+
 // SavePoolLocked 持久化账号池；调用方必须已经持有 PoolMu。
 // 原子写: 先写临时文件再 rename，崩溃中途写入不会留下截断的 JSON。
 func SavePoolLocked() {
+	if poolLoadFailed {
+		log.Printf("account pool save skipped: config file was unreadable at startup")
+		return
+	}
 	poolSaveMu.Lock()
 	defer poolSaveMu.Unlock()
 
@@ -585,7 +612,7 @@ func doRefreshAccountToken(acc *Account) error {
 		PoolMu.Unlock()
 		return fmt.Errorf("token refresh exit unavailable: %w", cerr)
 	}
-	resp, err := RefreshClineTokenWithClient(client, acc.RefreshToken)
+	resp, err := RefreshClineTokenWithClient(boundedRefreshClient(client), acc.RefreshToken)
 	if err != nil {
 		PoolMu.Lock()
 		u := UsageForLocked(acc)
@@ -620,6 +647,10 @@ func doRefreshAccountToken(acc *Account) error {
 	u := UsageForLocked(acc)
 	u.Status = "active"
 	u.LastReason = ""
+	// 轮换后的 refreshToken 必须随配置文件落盘：它只活在内存里的话，重启后
+	// LoadPool 读到的还是添加账号时的旧 token，拿它换新会被拒 → 账号被标
+	// expired（见 RefreshAccountToken 注释：cline 的 refresh token 是轮换型）。
+	SavePoolLocked()
 	SaveUsageLocked()
 	PoolMu.Unlock()
 	return nil
@@ -895,6 +926,22 @@ func EnsureToken(acc *Account) (string, error) {
 // refreshClient token 刷新请求的出口 client：与会话请求同源——绑定主备
 // 优先（pickBoundProxy，直连哨兵受 DISABLE_DIRECT 约束），未绑定走全局规则
 // （clineUseProxies 开关决定池或直连，池空兜底直连同样受 DISABLE_DIRECT 约束）。
+// clineRefreshTimeout 单次 token 刷新的总超时（var 仅供测试调小）。
+var clineRefreshTimeout = 45 * time.Second
+
+// boundedRefreshClient 给出口 client 的副本加总超时。出口 client 是池内共享的
+// 缓存对象（无 Timeout，会话路径另靠请求级看门狗兜底），而刷新路径没有看门狗：
+// 黑洞出口下刷新永不返回，单飞表项常驻，该账号的请求协程全部卡在 <-c.done
+// （2026-12-13 审计）。只拷贝 http.Client 值、共用原 Transport，不动缓存对象。
+func boundedRefreshClient(client *http.Client) *http.Client {
+	if client == nil {
+		client = kit.JSONHTTPClient
+	}
+	c := *client
+	c.Timeout = clineRefreshTimeout
+	return &c
+}
+
 func refreshClient(acc *Account) (*http.Client, error) {
 	if acc.ProxyMain != "" || acc.ProxyBackup != "" {
 		url, _, ok := exitpool.PickBoundProxyFor(KindCline, acc.ProxyMain, acc.ProxyBackup)

@@ -253,10 +253,7 @@ func SetRoutingAll(enabled bool) int {
 func UseProxies() *bool {
 	var out *bool
 	lmStore.Use(func(c *lmConfigData) {
-		if c.UseProxies == nil {
-			v := true
-			out = &v
-		} else {
+		if c.UseProxies != nil {
 			copied := *c.UseProxies
 			out = &copied
 		}

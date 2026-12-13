@@ -405,6 +405,16 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 模型路由表（上游 PR #350，models.routes）：顺序即优先级，只作用于裸名请求；
 		// 漏填 = 路由表恒为空（面板配置静默失效）。热更新同键（workbuddy_config.go）。
 		ModelRoutes: cfg.Models.Routes,
+		// 实验特性七开关（2026-12-13 审计补装配）：此前 afree 两处快照均未填，
+		// 面板保存恒不生效（Embeddings/TTS/ASR/水印/3D 恒回 403、narration 救援
+		// 恒开、login_bind_proxy 恒绑）。注意两取反字段的零值语义见 livecfg：
+		// NarrationOff = !narration_enabled、LoginBindOff = !login_bind_proxy。
+		EmbeddingsEnabled:     cfg.Features.EmbeddingsEnabled,
+		WatermarkStripEnabled: cfg.Features.WatermarkStripEnabled,
+		TTSEnabled:            cfg.Features.TTSEnabled,
+		ASREnabled:            cfg.Features.ASREnabled,
+		NarrationOff:          !cfg.Features.NarrationEnabled,
+		LoginBindOff:          !cfg.Features.LoginBindProxy,
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
 	// vendor 子目录 workbuddy/usage.json 到 data 根，与 trae2api/tokens.json 同（README 曾误记 trae-state.json，2026-11-27 勘误）

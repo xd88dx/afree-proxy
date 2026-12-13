@@ -63,6 +63,21 @@ const (
 //
 // 各平台包有各自的 HTTPError 类型（字段一致、类型不同），这里按类型排除；
 // 其余（网络级）一律视为传输层失败。
+// TitleMethod 把 HTTP 方法标题化为 net/http *url.Error 的形态（"POST"→"Post"）。
+// 自有实现替代已弃用的 strings.Title（2026-12-14 治理）：仅 ASCII 方法名，
+// 首字母大写、其余小写，空串原样返回。与 IsUpstreamSideStreamFailure 的
+// 前缀判别同形——改此处必须保证输出形态不变，判别侧改归一后双认该形态。
+func TitleMethod(method string) string {
+	if method == "" {
+		return method
+	}
+	b := []byte(strings.ToLower(method))
+	if b[0] >= 'a' && b[0] <= 'z' {
+		b[0] -= 'a' - 'A'
+	}
+	return string(b)
+}
+
 // IsUpstreamSideStreamFailure err 是否为"隧道已建通之后"的流错误。
 //
 // 判据：Go 的 *url.Error 形如 `Post "https://host/path": <cause>` —— 出现
@@ -85,9 +100,24 @@ func IsUpstreamSideStreamFailure(err error) bool {
 		return false
 	}
 	msg := err.Error()
-	if !(strings.HasPrefix(msg, "Post \"") || strings.HasPrefix(msg, "Get \"") ||
-		strings.HasPrefix(msg, "Put \"") || strings.HasPrefix(msg, "Head \"") ||
-		strings.HasPrefix(msg, "Patch \"") || strings.HasPrefix(msg, "Delete \"")) {
+	// 前缀归一加固（2026-12-14）：方法部分提取后与大写常量 EqualFold 比较，
+	// Title 形态（"Post"）与原始大写形态（"POST"）双认——观测副本若误用
+	// 原始方法名构造也不再静默 miss。原硬编码六前缀改为同一判据。
+	space := strings.IndexByte(msg, ' ')
+	if space <= 0 {
+		return false
+	}
+	switch {
+	case strings.EqualFold(msg[:space], "POST"),
+		strings.EqualFold(msg[:space], "GET"),
+		strings.EqualFold(msg[:space], "PUT"),
+		strings.EqualFold(msg[:space], "HEAD"),
+		strings.EqualFold(msg[:space], "PATCH"),
+		strings.EqualFold(msg[:space], "DELETE"):
+	default:
+		return false
+	}
+	if !strings.HasPrefix(msg[space:], " \"") {
 		return false
 	}
 	_, cause, ok := strings.Cut(msg, "\": ")
@@ -343,8 +373,7 @@ func RecordProxyOutcome(kind, proxyURL string, ok bool, err error, hsMs int64) {
 	//     出口 IP（如 codebuddy 封 Oracle 段），绑同一出口的其它平台无感。
 	if !ok {
 		if scope := RecordExitFailure(kind, proxyURL, err); scope != "" {
-			if idx := IdxInPool(proxyURL); idx >= 0 {
-				poolURL := GetPool().Proxies[idx]
+			if poolURL, idx := PoolRowByRaw(proxyURL); idx >= 0 {
 				if scope == "global" {
 					CooldownUpstreamProxy(idx, proxyTransportCooldown)
 					log.Printf("[exit-cooldown] %s exit %s cooled %v globally (transport failure: %v)",
@@ -627,7 +656,8 @@ func FlushHealth() {
 		cp := *e
 		out.Proxies[k] = &cp
 	}
-	healthDirty = false
+	// 脏位在落盘成功后才清（2026-12-14 P2-b）：此前先清后写、无错误感知，
+	// 磁盘满/rename 被拒时本批健康变更在无新变更时永久丢失。
 	testMu.Lock()
 	if len(testStats) > 0 {
 		out.Tests = make(map[string]*TestEntry, len(testStats))
@@ -650,7 +680,13 @@ func FlushHealth() {
 		log.Printf("proxy health: marshal: %v", err)
 		return
 	}
-	kit.AtomicWriteFile(healthPath(), raw)
+	if err := kit.AtomicWriteFileErr(healthPath(), raw); err != nil {
+		log.Printf("proxy health: write: %v (dirty retained)", err)
+		return
+	}
+	healthMu.Lock()
+	healthDirty = false
+	healthMu.Unlock()
 }
 
 // proxyHealthSnapshot 面板用的每代理统计表。以当前代理池为基准逐行输出
@@ -791,7 +827,10 @@ func FlushHealthManual() {
 		log.Printf("proxy health: marshal (manual): %v", err)
 		return
 	}
-	kit.AtomicWriteFile(healthPath(), raw)
+	// P2-b 同口径：手动落盘失败靠日志感知（无脏位门控，靠面板操作重试语义）。
+	if err := kit.AtomicWriteFileErr(healthPath(), raw); err != nil {
+		log.Printf("proxy health: write (manual): %v", err)
+	}
 }
 
 // handleProxyCooldownSet POST /admin/api/proxypool/cooldown/set

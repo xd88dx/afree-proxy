@@ -25,6 +25,44 @@ import (
 // StateFactsTopKeys other 形态的账号事实键（其余键一律保留本机）。
 const StateFactsTopKeys = "cool"
 
+// StripHiddenOtherStateSlugs 从 other 状态快照（{"platforms":{slug:{...}}}）
+// 摘除当前实例独享隐藏的子平台 slug 段（2026-12-13 审计）：导出与导入两侧共用
+// ——导出防泄漏、导入防复活。无命中时原样返回，解析失败返回错误由调用方决定
+// 是否放弃（导出侧保守原样、导入侧整段放弃，避免半过滤写回）。
+func StripHiddenOtherStateSlugs(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil, err
+	}
+	parentRaw, ok := top["platforms"]
+	if !ok || len(parentRaw) == 0 {
+		return raw, nil
+	}
+	var plats map[string]json.RawMessage
+	if err := json.Unmarshal(parentRaw, &plats); err != nil {
+		return nil, err
+	}
+	changed := false
+	for slug := range plats {
+		if otherHiddenSlug(slug) {
+			delete(plats, slug)
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, nil
+	}
+	outPlats, err := json.Marshal(plats)
+	if err != nil {
+		return nil, err
+	}
+	top["platforms"] = outPlats
+	return json.Marshal(top)
+}
+
 // MergeStateFactsNestedJSON 嵌套形态的账号事实合并（other 的
 // {"platforms":{slug:{cool,keyTokens}}}）。此前 other 走 MergeStateFactsJSON
 // 只认顶层 "cool"，而它的快照顶层只有 "platforms"——合并恒为空操作，备份里

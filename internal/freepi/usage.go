@@ -80,31 +80,20 @@ func usageLocked() *usageData { return usage }
 
 // saveUsage 痕迹文件原子落盘（tmp + rename，失败降级直写）。marshal 持 keyMu
 // （痕迹表是 keyMu 域的就地写活 map），文件 IO 在锁外（与 config save 同款）。
-func saveUsage() {
+func saveUsage() error {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	if UsagePath == "" {
-		return
+		return nil
 	}
 	keyMu.Lock()
 	data, err := json.MarshalIndent(usage, "", "  ")
 	keyMu.Unlock()
 	if err != nil {
-		fmt.Printf("  freepi usage marshal failed: %v\n", err)
-		return
+		return fmt.Errorf("freepi usage marshal: %w", err)
 	}
-	tmp := UsagePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		fmt.Printf("  freepi usage save failed: %v\n", err)
-		return
-	}
-	if err := os.Rename(tmp, UsagePath); err != nil {
-		if werr := os.WriteFile(UsagePath, data, 0600); werr != nil {
-			fmt.Printf("  freepi usage replace failed: %v\n", err)
-			return
-		}
-		_ = os.Remove(tmp)
-	}
+	// kit AtomicWriteFileErr (2026-12-13 P2-f): error feeds DirtyFlusher retry.
+	return kit.AtomicWriteFileErr(UsagePath, data)
 }
 
 // loadUsage 读取痕迹文件（Load 尾部调用一次）。解析失败改名留档（与 config

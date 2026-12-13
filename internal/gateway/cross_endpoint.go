@@ -315,6 +315,10 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 		writeAPIError(w, http.StatusBadGateway, "upstream returned invalid JSON: "+err.Error(), "parse_error")
 		return
 	}
+	if msg := upstreamJSONError(chat); msg != "" {
+		writeAPIError(w, http.StatusBadGateway, "upstream error: "+msg, "upstream_error")
+		return
+	}
 	if bad := guardBadToolCallsChat(chat, openAIReq, nil); bad != "" {
 		writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 		return

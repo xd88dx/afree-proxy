@@ -863,10 +863,12 @@ func handleOtherModelsSelected(w http.ResponseWriter, r *http.Request) {
 
 // ============ 备助 ============
 
-// otherCloneConfig 写时复制：深拷贝全部子平台（含运行时表）。
+// otherCloneConfig 写时复制：深拷贝全部子平台（含运行时表）。顶层走池开关
+// 必须随拷贝带过去：此前 next 是空 Config，任何一次经本函数的 other.Set（增删
+// 改子平台 / key）都把「Other 不走池」静默复位成缺省走池（2026-12-13 审计）。
 func otherCloneConfig() (*other.Config, *other.Config) {
 	cur := other.Get()
-	next := &other.Config{}
+	next := &other.Config{UseProxies: cur.UseProxies}
 	for i := range cur.Platforms {
 		next.Platforms = append(next.Platforms, *other.ClonePlatform(&cur.Platforms[i]))
 	}

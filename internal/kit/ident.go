@@ -57,11 +57,10 @@ func RandIntn(n int) int {
 	}
 	b := make([]byte, 4)
 	mustRand(b)
-	v := int(b[0])<<24 | int(b[1])<<16 | int(b[2])<<8 | int(b[3])
-	if v < 0 {
-		v = -v
-	}
-	return v % n
+	// 无符号取模（2026-12-13 P2-c）：此前 int32 路径上 0x80000000 取负溢出
+	// 仍为负、v % n 返回负下标（仅 32 位构建可达，概率 2^-32/次）。
+	v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+	return int(v % uint32(n))
 }
 
 // FreshZenIdentity 生成一组全新客户端身份 (session, request, user-agent)。
@@ -75,15 +74,4 @@ func FreshZenIdentity() (string, string, string) {
 	return MintZenSessionID(),
 		MintZenRequestID(),
 		ZenUserAgents[RandIntn(len(ZenUserAgents))]
-}
-
-// RandAlphaNum 生成 n 个大小写字母+数字（匹配官方 CLI 的 sess_/msg_ ID 字符集）。
-func RandAlphaNum(n int) string {
-	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, n)
-	mustRand(b)
-	for i := range b {
-		b[i] = chars[int(b[i])%len(chars)]
-	}
-	return string(b)
 }

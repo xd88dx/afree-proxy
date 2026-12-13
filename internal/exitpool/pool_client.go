@@ -541,7 +541,9 @@ func DialViaProxy(ctx context.Context, raw, network, addr string) (net.Conn, err
 			auth.User = u.User.Username()
 			auth.Password, _ = u.User.Password()
 		}
-		d, err := proxy.SOCKS5("tcp", u.Host, auth, proxy.Direct)
+		// 自带拨号超时：proxy.Direct 是零值 Dialer，黑洞代理（SYN 无应答）在无
+		// deadline 的 ctx 下会一直挂到内核超时；与 dialHTTPProxy 的 30s 对齐。
+		d, err := proxy.SOCKS5("tcp", u.Host, auth, &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
 		if err != nil {
 			return nil, err
 		}
@@ -601,7 +603,13 @@ func dialHTTPProxy(ctx context.Context, u *url.URL, network, addr string) (net.C
 		Header: make(http.Header),
 	}
 	if u.User != nil {
-		cred := base64.StdEncoding.EncodeToString([]byte(u.User.String()))
+		// 用解码后的原值拼：Userinfo.String() 是 percent-encode 形态，密码含
+		// @ / ? : 等字符时会带着 %XX 发给代理，必然 407（SOCKS5 分支一直是解码值）。
+		user := u.User.Username()
+		if pw, has := u.User.Password(); has {
+			user += ":" + pw
+		}
+		cred := base64.StdEncoding.EncodeToString([]byte(user))
 		req.Header.Set("Proxy-Authorization", "Basic "+cred)
 	}
 	// CONNECT 握手阶段加截止时间: 代理接受 TCP 却不响应 CONNECT 时不能永久
@@ -805,10 +813,29 @@ func AliasOf(line string) string {
 // 入参也接受裸备注名（规则键形态，2026-11-26 备注名主键：排除/台账键不带
 // scheme——按"整串即备注名"对池内行匹配）。
 func IdxInPool(raw string) int {
-	if raw == "" {
+	return idxInPoolConfig(GetPool(), raw)
+}
+
+// PoolRowByRaw 在同一份池快照里按行/备注名查下标并取回当前 URL；不在池中返回
+// ("", -1)。「IdxInPool 取一次池、GetPool().Proxies[idx] 再取一次池」的写法，在池
+// 被替换的窗口内（订阅刷新 / 面板保存缩小池）会下标越界——请求路径被 recover
+// 兜成 500，failover 复核协程没有 recover，直接崩进程（2026-12-13 审计）。
+// 之后还要用 idx 的调用方，取行必须走这里。
+func PoolRowByRaw(raw string) (string, int) {
+	poolLock.Lock()
+	defer poolLock.Unlock()
+	idx := idxInPoolConfig(pool, raw)
+	if idx < 0 {
+		return "", -1
+	}
+	return pool.Proxies[idx], idx
+}
+
+// idxInPoolConfig 在给定池快照上求 IdxInPool（调用方保证快照期间池不被替换）。
+func idxInPoolConfig(cfg *PoolConfig, raw string) int {
+	if raw == "" || cfg == nil {
 		return -1
 	}
-	cfg := GetPool()
 	for i, p := range cfg.Proxies {
 		if p == raw {
 			return i

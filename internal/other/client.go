@@ -190,6 +190,9 @@ func Chat(ctx context.Context, p *Platform, params map[string]any, modelID strin
 	if v, ok := ctx.Value(pinKeyCtx{}).(string); ok {
 		pin = v
 	}
+	// 出口不可用与换 key 重试的捷径都计入 retries 预算并看 ctx（freepi FP-3
+	// 同源）：无预算的 continue 在 UNABLE_FORCE 下是不看 ctx 的忙循环，每轮一次
+	// 真实上游请求加一次冷却写盘（2026-12-13 审计）。
 	for attempt := 0; ; attempt++ {
 		var key string
 		if pin != "" {
@@ -209,6 +212,12 @@ func Chat(ctx context.Context, p *Platform, params map[string]any, modelID strin
 						fmt.Sprintf("key#%d bound proxies unavailable (cooling or removed); probe aborted by proxy isolation", KeyIndex(p, key))))
 				}
 				Cooldown(p, key, 2*time.Minute)
+				if attempt >= retries {
+					return nil, rateLimited, fmt.Errorf("no usable egress for %s key#%d (bound exits down or pool exits all cooling)", p.Slug, KeyIndex(p, key))
+				}
+				if ctx.Err() != nil {
+					return nil, rateLimited, fmt.Errorf("client aborted: %w", ctx.Err())
+				}
 				continue
 			}
 			proxyURL = url
@@ -265,7 +274,7 @@ func Chat(ctx context.Context, p *Platform, params map[string]any, modelID strin
 				return nil, rateLimited, apiErr
 			}
 			// 换一个未冷却的 key 立即重试（不睡眠）
-			if next := PickKey(p, strategy, boundRoutable); next != "" && next != key {
+			if next := PickKey(p, strategy, boundRoutable); attempt < retries && ctx.Err() == nil && next != "" && next != key {
 				continue
 			}
 			if attempt < retries {
@@ -290,7 +299,7 @@ func Chat(ctx context.Context, p *Platform, params map[string]any, modelID strin
 				return nil, rateLimited, apiErr
 			}
 			Cooldown(p, key, time.Hour)
-			if next := PickKey(p, strategy, boundRoutable); next != "" && next != key {
+			if next := PickKey(p, strategy, boundRoutable); attempt < retries && ctx.Err() == nil && next != "" && next != key {
 				continue
 			}
 			return nil, rateLimited, apiErr

@@ -53,16 +53,19 @@ func SaveWorkbuddyProxyBindingsLocked() {
 //   - 隔离关闭：忽略绑定，未绑定出口按全局走池开关轮转（开关关 = 直连）。
 //   - 隔离开启且账号有绑定：主代理优先、备用代理兜底，双不可用 fail-closed。
 //   - 隔离开启且账号未绑定：沿用全局走池开关；显式绑定 "direct" 才强制直连。
+//   - 无账号上下文（nil / 空 UID）同样按全局策略解析：早退直接放行直连会绕过
+//     WorkbuddyGlobalExit 里的 DISABLE_DIRECT fail-closed 守卫（与 misakano
+//     三域同位置一致；2026-12-13 审计）。
 func WorkbuddyProxyFor(a *wbbridge.Auth) (string, bool) {
 	if a == nil {
-		return "", true
+		return WorkbuddyGlobalExit()
 	}
 	if !exitpool.IsolationEnabled() {
 		return WorkbuddyGlobalExit()
 	}
 	uid := strings.TrimSpace(a.UID)
 	if uid == "" {
-		return "", true
+		return WorkbuddyGlobalExit()
 	}
 
 	WbProxyMu.Lock()

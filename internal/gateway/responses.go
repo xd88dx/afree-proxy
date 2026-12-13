@@ -841,6 +841,15 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 					writeAPIError(w, http.StatusBadGateway, kit.Truncate(bad, 300), "upstream_error")
 					return
 				}
+				// 终局闸（2026-12-13 F1）：截断无 finish/[DONE] 或纯错误帧改判 502。
+				if complete, frameErr := bufferedSSEComplete(strings.SplitAfter(string(body), "\n")); !complete {
+					why := "truncated"
+					if frameErr != "" {
+						why = frameErr
+					}
+					writeAPIError(w, http.StatusBadGateway, "upstream stream "+why, "upstream_error")
+					return
+				}
 				beginSSE(w)
 				var lastUsage map[string]any
 				chatStreamToResponses(w, sseBytesResponse(body), func(u map[string]any) { lastUsage = u })
@@ -901,13 +910,22 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	if isStream {
 		if StreamBuffered() {
 			// 缓冲模式：先读全上游 chat SSE，写 200 前过坏 tool_call 闸。
-			body, readErr := io.ReadAll(up.Body)
+			body, readErr := readBodyBounded(up.Body, sseBufferLimit)
 			if readErr != nil {
 				writeUpstreamAPIError(w, chatModel, readErr, http.StatusBadGateway)
 				return
 			}
 			if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), chat, nil); bad != "" {
 				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
+				return
+			}
+			// 终局闸（同 F1）。
+			if complete, frameErr := bufferedSSEComplete(strings.SplitAfter(string(body), "\n")); !complete {
+				why := "truncated"
+				if frameErr != "" {
+					why = frameErr
+				}
+				writeAPIError(w, http.StatusBadGateway, "upstream stream "+why, "upstream_error")
 				return
 			}
 			beginSSE(w)
@@ -952,6 +970,10 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		if d, ok := data.(map[string]any); ok {
 			out = d
 		}
+	}
+	if msg := upstreamJSONError(raw); msg != "" {
+		writeAPIError(w, http.StatusBadGateway, "upstream error: "+msg, "upstream_error")
+		return
 	}
 	// 坏 tool_call 闸（2026-11-27 审计 G3）：responses cline 直返 JSON 分支补接。
 	if bad := guardBadToolCallsChat(out, chat, nil); bad != "" {

@@ -30,12 +30,9 @@ func ZenOrgMuPtr() *sync.Mutex                      { return &zenOrgMu }
 func ZenOrgDataPtr() *ZenOrgStore                   { return &zenOrgData }
 func ZenOrgLoadedPtr() *bool                        { return &zenOrgLoaded }
 func ZenOrgFlightPtr() *map[string]*sync.WaitGroup  { return &zenOrgFlight }
-func ZenTokensFlushPtr() *interface{ Mark() }       { return nil } // 占位：flusher 经 Host
 func ZenSessFailedMuPtr() *sync.Mutex               { return &zenSessFailedMu }
 func ZenSessFailedPtr() *map[string]int             { return &zenSessFailed }
 func ZenStateMuPtr() *sync.Mutex                    { return &zenStateMu }
-func ZenFailCountPtr() *int                         { return &zenFailCount }
-func ZenFailUntilPtr() *time.Time                   { return &zenFailUntil }
 func ZenEndpointSaveMuPtr() *sync.Mutex             { return &zenEndpointSaveMu }
 func ZenNativeUAPtr() *string                       { return &zenNativeUA }
 func ZenModelPrefixPtr() *string                    { return &ZenModelPrefix }

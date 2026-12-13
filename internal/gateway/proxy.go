@@ -586,12 +586,106 @@ func readBodyBounded(r io.Reader, limit int64) ([]byte, error) {
 	return b, nil
 }
 
+// cappedSSEReader 读前计数限幅（F4）：累计读满 left 后返回错误，单行拼装
+// 在 ReadString 层面即被拦住。left 取 limit+1 与 readBodyBounded 同口径。
+type cappedSSEReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedSSEReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, fmt.Errorf("sse buffer limit %d exceeded", sseBufferLimit)
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
+// upstreamJSONError 非流式上游 JSON 的 error 键上抛（2026-12-13 F1）：
+// 与 collectStreamResponse 的非 SSE 分支同口径——否则上游 200 回
+// {"error":{...}} 会被原样当成功下发。解包后/解包前双查：外层 obj 与
+// 内层 data 都查。返回非空即错误文案。
+func upstreamJSONError(obj map[string]any) string {
+	check := func(m map[string]any) string {
+		if m == nil {
+			return ""
+		}
+		e, ok := m["error"]
+		if !ok || e == nil {
+			return ""
+		}
+		if em, ok := e.(map[string]any); ok {
+			if msg, _ := em["message"].(string); msg != "" {
+				return msg
+			}
+		}
+		return strings.TrimSpace(fmt.Sprint(e))
+	}
+	if msg := check(obj); msg != "" {
+		return msg
+	}
+	if d, ok := obj["data"].(map[string]any); ok {
+		return check(d)
+	}
+	return ""
+}
+
 // bufferUpstreamSSE 完整读一份上游 SSE，不向客户端写任何字节。
 // 返回：原始行（保持逐字透传的回放保真度）、usage（成功时记账用）、
 // complete（看到 finish_reason 非空或 [DONE]）、中断错误。
+// bufferedSSEComplete 对已缓冲（[]byte/[]string）的 SSE 体判终局完整性：
+// 见到 finish_reason 非空或 [DONE] 且无帧内 error 才算 complete。与
+// bufferUpstreamSSE 的流式判据同口径，供“先 readBodyBounded 再写的缓冲分支”
+// 在写头前上抛截断/错误帧（2026-12-13 F1）。
+func bufferedSSEComplete(lines []string) (complete bool, frameErr string) {
+	_, frameErr = scanBufferedSSE(lines)
+	for _, ln := range lines {
+		trimmed := strings.TrimSpace(ln)
+		if !strings.HasPrefix(trimmed, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(trimmed[5:])
+		if payload == "[DONE]" {
+			complete = true
+			continue
+		}
+		if payload == "" {
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal([]byte(payload), &obj) != nil {
+			continue
+		}
+		if d, ok := obj["data"].(map[string]any); ok {
+			if _, has := d["choices"]; has {
+				obj = d
+			}
+		}
+		if chs, ok := obj["choices"].([]any); ok {
+			for _, c := range chs {
+				if cm, ok := c.(map[string]any); ok && cm["finish_reason"] != nil {
+					complete = true
+				}
+			}
+		}
+	}
+	if frameErr != "" {
+		complete = false
+	}
+	// 非 SSE 首行（纯 JSON 错误体/垃圾）无任何 complete 信号 → incomplete，
+	// 由调用方按上游错误改判 502（与 collectStreamResponse 首行判据同口径）。
+	return complete, frameErr
+}
+
 func bufferUpstreamSSE(body io.Reader) (lines []string, usage map[string]any, complete bool, brk error) {
 	total := 0
-	reader := bufio.NewReader(body)
+	// 读前限幅（2026-12-13 F4）：计数 reader 在拼行前拦截——单行无换行时
+	// ReadString 会先把整行拼进内存，事后判 total 拦不住无界单行。
+	reader := bufio.NewReader(&cappedSSEReader{r: body, left: sseBufferLimit + 1})
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -972,6 +1066,10 @@ func handleNonStreamResponseWithUsage(w http.ResponseWriter, upstream *http.Resp
 		if d, ok := data.(map[string]any); ok {
 			out = d
 		}
+	}
+	if msg := upstreamJSONError(raw); msg != "" {
+		writeAPIError(w, http.StatusBadGateway, "upstream error: "+msg, "upstream_error")
+		return
 	}
 
 	if onUsage != nil {
@@ -1439,7 +1537,7 @@ type toolAccumulator struct {
 	index   int
 	id      string
 	name    string
-	args    string
+	args    strings.Builder
 	emitted bool
 }
 
@@ -1686,7 +1784,7 @@ func anthropicToOpenAI(req anthropicReq) map[string]any {
 					msgs = append(msgs, tr)
 					content, _ := tr["content"].(string)
 					id, _ := tr["tool_call_id"].(string)
-					log.Printf("  anthropic req: tool_result id=%s content_len=%d prefix=%s", id, len(content), kit.Truncate(content, 400))
+					log.Printf("  anthropic req: tool_result id=%s content_len=%d", id, len(content))
 				}
 				// 混合块中 tool_result 与 text 并存时，text 不能丢
 				//（Claude Code 在工具执行期间允许用户输入）
@@ -2179,6 +2277,16 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
 				return
 			}
+			// 终局闸（2026-12-13 F1）：缓冲体截断无 finish/[DONE] 或纯错误帧
+			// 时写头前改判 502，不让转换器对干净 EOF 合成成功终局。
+			if complete, frameErr := bufferedSSEComplete(lines); !complete {
+				why := "truncated"
+				if frameErr != "" {
+					why = frameErr
+				}
+				writeAPIError(w, http.StatusBadGateway, "upstream stream "+why, "upstream_error")
+				return
+			}
 			handleAnthropicStreamWithUsage(w, sseBytesResponse(buf), cline.NormalizeRequestModel(req.Model), toolSchemas, stopSequencesFrom(openAIReq), usageFn)
 			return
 		}
@@ -2228,6 +2336,10 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		if d, ok := data.(map[string]any); ok {
 			out = d
 		}
+	}
+	if msg := upstreamJSONError(raw); msg != "" {
+		writeAPIError(w, http.StatusBadGateway, "upstream error: "+msg, "upstream_error")
+		return
 	}
 	out = normalizeOpenAIResponse(out)
 	truncateAtStopSequences(out, stopSequencesFrom(openAIReq))
@@ -2409,6 +2521,15 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 		}
 		if bad := guardBadToolCalls(strings.SplitAfter(string(body), "\n"), openAIReq, zenGuardMapping(openAIReq)); bad != "" {
 			writeAPIError(w, http.StatusBadGateway, bad, "upstream_error")
+			return
+		}
+		// 终局闸（同 F1）：写头前拒截断/纯错误帧缓冲体。
+		if complete, frameErr := bufferedSSEComplete(strings.SplitAfter(string(body), "\n")); !complete {
+			why := "truncated"
+			if frameErr != "" {
+				why = frameErr
+			}
+			writeAPIError(w, http.StatusBadGateway, "upstream stream "+why, "upstream_error")
 			return
 		}
 		// 记账取末帧 usage，流完后记一次（逐帧记账会重复计入）。
@@ -2595,9 +2716,9 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 			id = fmt.Sprintf("toolu_%x_%d", time.Now().UnixMilli(), idx)
 			log.Printf("  tool_use missing id, generated %s", id)
 		}
-		argsObj, err := parseToolArgs(acc.args)
+		argsObj, err := parseToolArgs(acc.args.String())
 		if err != nil {
-			log.Printf("  tool args parse failed for %s: %v (raw: %s)", acc.name, err, kit.Truncate(acc.args, 300))
+			log.Printf("  tool args parse failed for %s: %v", acc.name, err)
 			argsObj = map[string]any{}
 		}
 		if inputMap, ok := argsObj.(map[string]any); ok {
@@ -2741,11 +2862,11 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 					// collectStreamResponse 同注）；非字符串对象序列化后追加
 					if args, ok := fn["arguments"].(string); ok {
 						if args != "" {
-							acc.args += args
+							acc.args.WriteString(args)
 						}
 					} else if argsRaw, ok := fn["arguments"]; ok && argsRaw != nil {
 						if bts, err := json.Marshal(argsRaw); err == nil {
-							acc.args += string(bts)
+							acc.args.Write(bts)
 						}
 					}
 				}
@@ -3597,6 +3718,39 @@ func classifyReqRoute(r *http.Request, model string) (route, labelRoute string) 
 }
 
 // ============ /v1 端点导出面（装配根注册用）============
+
+// RequestAPIKeyHeader 从请求头提取网关 API key（x-api-key 优先，其次
+// Authorization: Bearer 大小写不敏感）。P1-3 预检与正鉴权共用同一提取口径。
+func RequestAPIKeyHeader(r *http.Request) string {
+	key := r.Header.Get("x-api-key")
+	if key == "" {
+		if b := r.Header.Get("Authorization"); len(b) > 7 && strings.EqualFold(b[:7], "Bearer ") {
+			key = b[7:]
+		}
+	}
+	return key
+}
+
+// APIKeyValid header-only 鉴权判定（不读请求体）：API_KEY env 优先，其次
+// 动态 key 列表；列表为空放行（本地模式）。P1-3 鉴权预检复用本判定——
+// 预检只是「是否值得读满 body」的门，正鉴权仍由 APIKeyAuth 在内层执行并
+// 回 401，预检不通过时中间件跳过 ReadAll 直接放行内层回 401。
+func APIKeyValid(r *http.Request) bool {
+	key := RequestAPIKeyHeader(r)
+	if envKey := APIKeyEnv(); envKey != "" {
+		return subtle.ConstantTimeCompare([]byte(key), []byte(envKey)) == 1
+	}
+	keys := poolKeysSnapshot()
+	if len(keys) == 0 {
+		return true
+	}
+	for _, k := range keys {
+		if subtle.ConstantTimeCompare([]byte(key), []byte(k)) == 1 {
+			return true
+		}
+	}
+	return false
+}
 
 // APIKeyAuth /v1 三端点共享的 API key 鉴权中间件。
 func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {

@@ -367,16 +367,11 @@ type ZenConfigData struct {
 	// 推导它，空值即省略（正确）；使用 OAuth token 作 key 时，应从
 	// 账户元数据填入，否则上游看到 OAuth token 却无 org 头，与官方
 	// 客户端形态不一致。绝不编造。
-	OrgID          string `json:"orgID,omitempty"`
-	BaseURL        string `json:"baseURL"`
-	MaxConcurrency int    `json:"maxConcurrency"` // zen 上游最大并发,防 worker 瞬时超限,默认 8
-	Retries        int    `json:"retries"`        // 限流/网络错误重试次数,默认 3
-	// 故障转移阈值/窗口（上游 b8a1be0 随 MarkZenFail 组引入）：连续 FailoverCount
-	// 次失败才降级 zen，窗口 FailoverMinutes 分钟。429 恒不计数（限流不是降级）；
-	// cline 池为空时 MarkZenFail 直接忽略（无转移目标，路由过去只会 401）。
-	FailoverCount   int              `json:"failoverCount"`
-	FailoverMinutes int              `json:"failoverMinutes"`
-	Compaction      ZenCompactConfig `json:"compaction"`
+	OrgID          string           `json:"orgID,omitempty"`
+	BaseURL        string           `json:"baseURL"`
+	MaxConcurrency int              `json:"maxConcurrency"` // zen 上游最大并发,防 worker 瞬时超限,默认 8
+	Retries        int              `json:"retries"`        // 限流/网络错误重试次数,默认 3
+	Compaction     ZenCompactConfig `json:"compaction"`
 	// KeyBindings 反过来留在这里:它的键是 key 明文,属于 key 自己的数据。放进
 	// proxy-config.json 会让同一批明文 key 在 zen-config.json 的 keys 数组和
 	// 代理文件里各存一份,冗余且容易写不一致。其他平台(or/other)的绑定
@@ -536,10 +531,8 @@ var (
 
 // 并发信号量：zen 上游最大并发（maxConcurrency 配置，RebuildZenSem 重建）。
 var (
-	zenSem       chan struct{}
-	zenFailCount int       // 连续失败计数（MarkZenFail/MarkZenSuccess 维护）
-	zenFailUntil time.Time // 故障转移截止时间
-	zenStateMu   sync.Mutex
+	zenSem     chan struct{}
+	zenStateMu sync.Mutex
 )
 
 func init() {
@@ -558,54 +551,6 @@ func RebuildZenSem() {
 	zenStateMu.Lock()
 	zenSem = make(chan struct{}, n)
 	zenStateMu.Unlock()
-}
-
-func MarkZenSuccess() {
-	zenStateMu.Lock()
-	zenFailCount = 0
-	zenFailUntil = time.Time{}
-	zenStateMu.Unlock()
-}
-
-func MarkZenFail() {
-	// 故障转移只在"有地方可去"时才有意义。cline 池为空时把 zen 判为 degraded
-	// 会把请求路由到一个没有账号的池，客户端拿到 401 "No accounts in pool" ——
-	// 比原来的 429 更糟且更难懂（2026-10-30 实测：8 并发打满 3 次失败阈值后，
-	// 后续所有请求都变成 401，看起来像"zen 彻底坏了"）。
-	// 池为空时直接不记失败：zen 自己的 429/冷却逻辑仍在工作，没有可转移的目标。
-	if total, active := Host.PoolStatusSnapshot(); total == 0 || active == 0 {
-		return
-	}
-	cfg := GetZenConfig()
-	thr := cfg.FailoverCount
-	if thr <= 0 {
-		thr = 3
-	}
-	window := cfg.FailoverMinutes
-	if window <= 0 {
-		window = 5
-	}
-	zenStateMu.Lock()
-	zenFailCount++
-	if zenFailCount >= thr {
-		zenFailUntil = time.Now().Add(time.Duration(window) * time.Minute)
-	}
-	zenStateMu.Unlock()
-}
-
-// ZenFailedNow zen 是否处于故障转移状态
-func ZenFailedNow() bool {
-	zenStateMu.Lock()
-	defer zenStateMu.Unlock()
-	if zenFailUntil.IsZero() {
-		return false
-	}
-	if time.Now().After(zenFailUntil) {
-		zenFailCount = 0
-		zenFailUntil = time.Time{}
-		return false
-	}
-	return true
 }
 
 // ZenClientErrorStatus 把 zen 上游的错误映射成回给客户端的 HTTP 状态码。
@@ -1042,6 +987,12 @@ func ParkZenKey(key string, reason string) time.Duration {
 		// 新的一天：退避从头开始（跨日必须重置，否则昨天的 6h 会
 		// 让今天的第一个探针白等半天）
 		st = ZenParkState{}
+	}
+	// 重入守卫（2026-12-13 Z3）：停放未到期时并发/重复探针直接返回现有退避，
+	// 不翻倍、不计数。此前无守卫时同一 key 的并发探针可把退避 2^N 次直冲
+	// 6h 上限，顺序流量下无此问题是因为两次探针间隔必然已过 Until。
+	if st.Backoff > 0 && time.Now().Before(st.Until) {
+		return st.Backoff
 	}
 	if st.Backoff <= 0 {
 		st.Backoff = ZenParkInitial
@@ -1492,27 +1443,6 @@ func UncoolZenKey(key string) {
 	delete(zenKeyCool, key)
 	zenKeyMu.Unlock()
 	SaveZenUsage() // 解除冷却同步落盘：否则重启后 LoadZenUsage 会把盘上的冷却复活
-}
-
-// ZenAnyKeyRotatable 是否还有"当前 key 之外、且未在冷却、且未被停放"的 key
-// 可以马上换过去。决定 429 之后该不该睡眠重试：没有可换的 key 时，睡 30s 再打
-// 同一个已冷却的 key 只是在挂住客户端的连接（实测单 key 池一次请求挂 101s 才
-// 返回 429）。与 PickZenKey 不同：这里不推进 round-robin 游标，只是只读探测。
-//
-// 停放（park）必须一起排除：ParkZenKey 会把 key 从 zenKeyCool 里删掉，所以
-// "不在冷却"包含"已停放"。漏掉它，判定就会说"还有 key 可换"，于是睡眠重试
-// 打回同一个额度耗尽的 key —— 正是 101s 挂起那个 bug 换了条路回来。
-func ZenAnyKeyRotatable(cur string) bool {
-	for _, k := range GetZenConfig().Keys {
-		if k == "" || k == cur || ZenKeyCooling(k) {
-			continue
-		}
-		if _, parked := ZenKeyParked(k); parked {
-			continue
-		}
-		return true
-	}
-	return false
 }
 
 // ZenCallOpts 单次上游调用的可选参数（变参：既有 CallZenAPI/CallZenResponsesAPI

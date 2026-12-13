@@ -151,6 +151,15 @@ func stripHiddenStateForExport(cb *backup.ConfigBackup) {
 	}
 	if exclusive.IsHidden("other") {
 		cb.State.Other = nil
+	} else if len(cb.State.Other) > 0 {
+		// 子平台级细筛（2026-12-13 审计）：父键未隐藏时再按 slug 摘除被独享
+		// 隐藏的子平台状态（platforms 段已在 encodeOtherSegment 同口径过滤；
+		// 顶层 State 直写文件，这里补齐防泄漏）。净化失败保守清零整段。
+		if cleaned, err := backup.StripHiddenOtherStateSlugs(cb.State.Other); err == nil {
+			cb.State.Other = cleaned
+		} else {
+			cb.State.Other = nil
+		}
 	}
 	if exclusive.IsHidden("freepi") {
 		cb.State.Freepi = nil
@@ -171,7 +180,7 @@ func handleAdminConfigImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cb backup.ConfigBackup
-	if err := json.NewDecoder(r.Body).Decode(&cb); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes())).Decode(&cb); err != nil {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON: " + err.Error()})
 		return
 	}

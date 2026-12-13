@@ -120,12 +120,6 @@ func LoadZenOrgOnce() {
 	}
 }
 
-// SaveZenOrgLocked 触发 zen-state.json 落盘（keyOrg 段随整文件快照，调用方持
-// zenOrgMu；SaveZenUsage 内部快照 zenOrgData 与 zenKeyCool 等同批写）。
-func SaveZenOrgLocked() {
-	SaveZenUsage()
-}
-
 // ZenOrgSnapshotLocked keyOrg 段快照（调用方持 zenOrgMu）：空表返回 nil。
 // SaveZenUsage / StateBackupSnapshot 共用。
 func ZenOrgSnapshotLocked() *ZenOrgStore {

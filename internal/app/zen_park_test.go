@@ -80,6 +80,14 @@ func TestZenParkBackoffIsBounded(t *testing.T) {
 
 	var durs []time.Duration
 	for i := 0; i < 8; i++ {
+		// 到期探针：把 Until 拨到过去，模拟真实探针间隔（2026-12-13 Z3
+		// 重入守卫后，未到期重复停放直接返回现有退避，不翻倍）。
+		zenKeyMu.Lock()
+		if st, ok := (*zenKeyPark)["k1"]; ok {
+			st.Until = time.Now().Add(-time.Minute)
+			(*zenKeyPark)["k1"] = st
+		}
+		zenKeyMu.Unlock()
 		durs = append(durs, parkZenKey("k1", "test"))
 	}
 	for i := 1; i < len(durs); i++ {

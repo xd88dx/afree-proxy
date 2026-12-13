@@ -215,12 +215,17 @@ func (s *zenChatStreamer) handle(ev map[string]any) bool {
 		s.emitToolDelta(t, d)
 	case "response.function_call_arguments.done":
 		t := s.ensureTool(s.keyOf(ev), "", "")
-		if !t.sawDelta {
+		if !t.sawDelta && t.args.Len() == 0 {
 			if a, _ := ev["arguments"].(string); a != "" {
 				s.emitToolDelta(t, a)
 			}
 		}
-		t.closed = true
+		// 只在已开始发送时置 closed（与 anthropic 变体 closeTool 同款）：
+		// 名字未到时 output_item.done 还要补发缓存参数，此处先 closed 会把
+		// 缓存整份丢弃（2026-12-13 F5）；
+		if t.started {
+			t.closed = true
+		}
 	case "response.output_item.done":
 		item, _ := ev["item"].(map[string]any)
 		if item == nil {

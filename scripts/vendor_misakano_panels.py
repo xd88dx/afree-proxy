@@ -324,7 +324,11 @@ def apply_traework_models_refresh(pkg: Path) -> None:
 # ---- traework2api 目录拉取单飞（2026-12-13 S12）：冷缓存并发拉取合并 ----
 # dynFetchMu 进程内互斥：锁内复查 fresh/cooling，后到者回放先到者结果，
 # 不再 N 路并发拉取。锚点取两段现行形态（var 声明 / 函数头）。
+# 锚点连注释行一起取（三行）：单飞块要插在注释**之前**。旧锚点不含首行注释、
+# 改写又自带一份，重放会在单飞块前后各留一行 dynamicModelsCache 注释——与活树
+# 字节不一致（2026-12-13 重放干跑抓出）。首行在 TTL 注释替换后恒为 10min 形态。
 TRAE_SF_LOCK_ANCHOR = (
+    '// dynamicModelsCache 动态模型缓存（成功 10min / 失败负缓存 5min）。\n'
     '// 10min 与 WorkBuddy 同口径：此前 1h 让面板与 /v1/models 最多滞后一小时。\n'
     'var dynamicModelsCache struct {\n'
 )
@@ -336,9 +340,7 @@ TRAE_SF_LOCK_REWRITE = (
     '// RWMutex）是为了不让拉取期间的网络 IO 占住缓存读锁。\n'
     'var dynFetchMu sync.Mutex\n'
     '\n'
-    '// dynamicModelsCache 动态模型缓存（成功 10min / 失败负缓存 5min）。\n'
-    '// 10min 与 WorkBuddy 同口径：此前 1h 让面板与 /v1/models 最多滞后一小时。\n'
-    'var dynamicModelsCache struct {\n'
+    + TRAE_SF_LOCK_ANCHOR
 )
 TRAE_SF_HEAD_ANCHOR = 'func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {\n'
 TRAE_SF_HEAD_REWRITE = (
@@ -2166,6 +2168,7 @@ def _vendor_into_module(
         apply_xhx_dojsonfor(pkg)
         apply_xhx_catalog_negative_cache(pkg)
         apply_xhx_poll_code_retain(pkg)
+        apply_xhx_poll_code_retain_test(pkg)
 
     # 本地未合并修复/PR：整文件写回（放在 gofmt 之前，仍走统一格式化）。
     preserved = 0
@@ -2680,6 +2683,92 @@ def apply_xhx_dojsonfor(pkg):
         raise RuntimeError("xhx models.go do call != 1")
     mtext = mtext.replace(old_m, "resp, err := c.doFor(a, req)", 1)
     mpath.write_text(mtext, encoding="utf-8", newline="\n")
+
+
+XHX_POLL_RETAIN_TEST = (
+    '// TestLoginPollRetainsCodeOnExchangeFailure 换票瞬时失败不得把授权码永久丢掉\n'
+    '// （2026-12-12 修复）：Poll 首次失败后保留 code，下一轮 poll 仍能换票成功。\n'
+    '// 此前先清码再换票，一次抖动就让前端永远收不到号（「提交回调后无反应」）。\n'
+    'func TestLoginPollRetainsCodeOnExchangeFailure(t *testing.T) {\n'
+    '\tvar failNext atomic.Bool\n'
+    '\tfailNext.Store(true)\n'
+    '\tsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n'
+    '\t\tswitch r.URL.Path {\n'
+    '\t\tcase "/login_with_authorization_code":\n'
+    '\t\t\tif failNext.CompareAndSwap(true, false) {\n'
+    '\t\t\t\thttp.Error(w, "connection reset", http.StatusBadGateway)\n'
+    '\t\t\t\treturn\n'
+    '\t\t\t}\n'
+    '\t\t\t_, _ = io.WriteString(w, `{"code":0,"data":{"access_token":"code-access","user_id":"u-9",\n'
+    '\t\t\t\t"refresh_token":"code-refresh","office_org_name":"测试企业"}}`)\n'
+    '\t\tcase "/user_info":\n'
+    '\t\t\t_, _ = io.WriteString(w, `{"code":0,"data":{"id":"u-9","name":"授权号"}}`)\n'
+    '\t\tdefault:\n'
+    '\t\t\thttp.NotFound(w, r)\n'
+    '\t\t}\n'
+    '\t}))\n'
+    '\tdefer srv.Close()\n'
+    '\tup := upstream.New()\n'
+    '\tup.SetAgentHosts(srv.URL, srv.URL)\n'
+    '\tup.SetAPIHosts(srv.URL, srv.URL)\n'
+    '\tp := pool.New("")\n'
+    '\tp.Add(&auth.Auth{Data: auth.Data{\n'
+    '\t\tAccessToken: "dt-1", RefreshToken: "drt-1",\n'
+    '\t\tExpiresAt: time.Now().Add(48 * time.Hour).UnixMilli(),\n'
+    '\t\tMachineID: "m-1", UID: "u-1", Nickname: "测试号",\n'
+    '\t}})\n'
+    '\tpn := New(Config{\n'
+    '\t\tPool: p, Upstream: up, AuthDir: t.TempDir(), Version: "test",\n'
+    '\t\tCallbackBase: "http://127.0.0.1:17867",\n'
+    '\t})\n'
+    '\n'
+    '\t_, body := call(t, pn, http.MethodPost, "/panel/api/login/start", `{"realm":"cn"}`)\n'
+    '\tstate := fmt.Sprint(body["id"])\n'
+    '\tif code, _ := call(t, pn, http.MethodGet, "/auth/callback?state="+state+"&code=ac_retry", ""); code != http.StatusOK {\n'
+    '\t\tt.Fatalf("回调页 status = %d", code)\n'
+    '\t}\n'
+    '\tif code, _ := call(t, pn, http.MethodGet, "/panel/api/login/poll?id="+state, ""); code != http.StatusBadGateway {\n'
+    '\t\tt.Fatalf("首次 poll 应 502，得到 %d", code)\n'
+    '\t}\n'
+    '\tcode, res := call(t, pn, http.MethodGet, "/panel/api/login/poll?id="+state, "")\n'
+    '\tif code != http.StatusOK || res["done"] != true {\n'
+    '\t\tt.Fatalf("重试 poll = %d %v（授权码被首次失败丢掉时永远收不到号）", code, res)\n'
+    '\t}\n'
+    '\tif _, ok := p.Status("u-9"); !ok {\n'
+    '\t\tt.Errorf("重试成功后账号应进池")\n'
+    '\t}\n'
+    '}\n'
+    '\n'
+)
+
+
+def apply_xhx_poll_code_retain_test(pkg):
+    """panel/panel_api_test.go 回归测试：换票瞬时失败不得把授权码永久丢掉。
+
+    与 apply_xhx_poll_code_retain 成对——修复注入 upstream/account.go，测试落在
+    本文件。只登记修复不登记测试，re-vendor 会把回归测试静默冲掉（2026-12-13
+    重放干跑抓出：活树有本测试而重放产物没有）。"""
+    path = pkg / "panel" / "panel_api_test.go"
+    text = path.read_text(encoding="utf-8")
+    if "TestLoginPollRetainsCodeOnExchangeFailure" in text:
+        return
+    old_import = (
+        '\t"strings"\n'
+        '\t"testing"\n'
+    )
+    new_import = (
+        '\t"strings"\n'
+        '\t"sync/atomic"\n'
+        '\t"testing"\n'
+    )
+    if text.count(old_import) != 1:
+        raise RuntimeError("xhx panel_api_test.go import anchor != 1")
+    text = text.replace(old_import, new_import, 1)
+    anchor = ')\n\n// newTestPanel '
+    if text.count(anchor) != 1:
+        raise RuntimeError("xhx panel_api_test.go test anchor != 1")
+    text = text.replace(anchor, ')\n\n' + XHX_POLL_RETAIN_TEST + '// newTestPanel ', 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
 def apply_xhx_poll_code_retain(pkg):

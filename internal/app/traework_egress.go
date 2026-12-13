@@ -20,6 +20,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -103,7 +104,14 @@ func (e egressRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	start := time.Now()
 	resp, err := tr.RoundTrip(req)
 	if err != nil {
-		recordProxyOutcome(e.kind, url, false, err, time.Since(start).Milliseconds())
+		// P2-a：观测副本补 Method+URL 前缀（与 net/http Client.Do 同形态），
+		// 使 IsUpstreamSideStreamFailure/failedTargetOf 能识别隧道后流错误；
+		// 返回给 vendor 的仍是真错误，不改语义。
+		obsErr := err
+		if req != nil && req.URL != nil {
+			obsErr = fmt.Errorf("%s %q: %w", exitpool.TitleMethod(req.Method), req.URL.String(), err)
+		}
+		recordProxyOutcome(e.kind, url, false, obsErr, time.Since(start).Milliseconds())
 		return nil, err
 	}
 	// vendor 显式发 Accept-Encoding（指纹），net/http 不会自动解压；原本由

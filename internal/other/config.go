@@ -317,8 +317,13 @@ func Load(path string) {
 		return
 	}
 	cfg.normalize()
-	// 已持 mu 写锁：必须走不重入的 rebuildAllSemLocked（见其注释）。
-	rebuildAllSemLocked()
+	// 已持 mu 写锁：信号量上限快照后走显式传参重建（2026-12-13 A3，
+	// 不再无锁读全局 cfg）。
+	caps := make([]semCap, 0, len(cfg.Platforms))
+	for i := range cfg.Platforms {
+		caps = append(caps, semCap{slug: cfg.Platforms[i].Slug, n: cfg.Platforms[i].MaxConcurrency})
+	}
+	rebuildSemWith(caps)
 	mu.Unlock()
 	// 痕迹加载/迁移在配置写锁外执行：迁移内部的 saveUsage 要拿 keyMu，
 	// 而 save（迁移里的"顺手重写配置"）锁序 saveMu → keyMu → mu.RLock，
@@ -390,18 +395,27 @@ func Set(next *Config) {
 	next.normalize()
 	mu.Lock()
 	cfg = next
+	// 持锁段内快照各子平台并发上限（2026-12-13 A3）：此前 rebuildAllSemLocked
+	// 在锁外无锁读全局 cfg，与并发 Set 的写 cfg 撞车（数据竞态）。freepi
+	// 同款显式传参重建。
+	caps := make([]semCap, 0, len(next.Platforms))
+	for i := range next.Platforms {
+		caps = append(caps, semCap{slug: next.Platforms[i].Slug, n: next.Platforms[i].MaxConcurrency})
+	}
 	mu.Unlock()
 	save()
 	for i := range next.Platforms {
 		PrunePlatformUsage(next.Platforms[i].Slug, next.Platforms[i].Keys)
 	}
-	// rebuildAllSemLocked 只读包级 cfg 与 semMu，不再取 mu，故无需持 mu。
-	rebuildAllSemLocked()
+	rebuildSemWith(caps)
 }
 
 // save 原子落盘（临时文件 + rename）。拆分后只写配置字段——KeyTokens/Cool
 // 等使用痕迹走 usage.go 的 saveUsage 独立落盘。
-// marshal 全程持 keyMu → mu.RLock：Platforms 切片本体防 Set 换指针；
+// 快照全程持 keyMu → mu.RLock，各 Platform 走 ClonePlatform 深拷贝：下面的
+// Marshal 在释放读锁之后才做，此前只做浅拷贝——Keys / Models / 绑定等 map 与
+// 切片仍与活对象共享，写锁下的面板保存、目录同步（SetFetched 的 delete）与
+// 之并发就是 Go 的 concurrent map read/write（不可恢复的 fatal，2026-12-13 审计）。
 // 锁序固定 keyMu → mu，与 KeyStatus 一致；无任何 mu → keyMu 反向路径。
 func save() {
 	saveMu.Lock()
@@ -413,9 +427,8 @@ func save() {
 	mu.RLock()
 	disk := *cfg
 	disk.Platforms = make([]Platform, len(cfg.Platforms))
-	for i, p := range cfg.Platforms {
-		cp := p
-		disk.Platforms[i] = cp
+	for i := range cfg.Platforms {
+		disk.Platforms[i] = *ClonePlatform(&cfg.Platforms[i])
 	}
 	mu.RUnlock()
 	data, err := json.MarshalIndent(&disk, "", "  ")
@@ -440,14 +453,34 @@ func save() {
 
 // ProxiesEnabled 未绑定 key 是否走共享代理池：缺省（nil）默认走池。
 
+// CloneConfig 深拷贝整份配置（写时复制用，2026-12-13 A3）：此前
+// SetConfigUseProxies 做浅拷贝 *cur 再 Set，Set 内 normalize 就地写回的
+// Platforms/Keys 与活配置共享底层，与无锁读者并发。freepi 同款深拷贝。
+func CloneConfig(c *Config) *Config {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if c.UseProxies != nil {
+		v := *c.UseProxies
+		cp.UseProxies = &v
+	}
+	if c.Platforms != nil {
+		cp.Platforms = make([]Platform, len(c.Platforms))
+		for i := range c.Platforms {
+			cp.Platforms[i] = *ClonePlatform(&c.Platforms[i])
+		}
+	}
+	return &cp
+}
+
 // SetConfigUseProxies 改写配置级走池开关并落盘（2026-11-17 配置重组：开关
 // 回归本文件，原 proxy-config.json 的 otherUseProxies 键删除）。写时复制：
 // 拷贝顶层 Config 改字段后 Set。只动这一个字段，平台列表/keys 不变。
 func SetConfigUseProxies(v *bool) {
-	cur := Get()
-	next := *cur
+	next := CloneConfig(Get())
 	next.UseProxies = v
-	Set(&next)
+	Set(next)
 }
 
 // CurrentUseProxies 当前走池开关（本文件 useProxies 字段为唯一数据源，
@@ -532,18 +565,22 @@ var (
 // rebuildAllSemLocked 重建全部子平台并发信号量。调用方必须已持有 mu 写锁
 // 或根本未持锁——Go 的 RWMutex 不可重入，持锁者再调 Get() 会在 RLock
 // 上自死锁（Load 走的就是这条路径）。
-func rebuildAllSemLocked() {
+// semCap 持锁段内快照的子平台并发上限（显式传参给信号量重建）。
+type semCap struct {
+	slug string
+	n    int
+}
+
+func rebuildSemWith(caps []semCap) {
 	semMu.Lock()
 	defer semMu.Unlock()
-	c := cfg
-	sems = make(map[string]chan struct{}, len(c.Platforms))
-	for i := range c.Platforms {
-		p := &c.Platforms[i]
-		n := p.MaxConcurrency
+	sems = make(map[string]chan struct{}, len(caps))
+	for _, c := range caps {
+		n := c.n
 		if n <= 0 {
 			n = 8
 		}
-		sems[p.Slug] = make(chan struct{}, n)
+		sems[c.slug] = make(chan struct{}, n)
 	}
 }
 

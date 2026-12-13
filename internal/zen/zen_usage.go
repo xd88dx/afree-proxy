@@ -2,6 +2,7 @@ package zen
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"sync"
@@ -74,16 +75,16 @@ func ReadZenUsageFile() ZenUsageFile {
 	return f
 }
 
-func SaveZenUsage() {
-	// keyOrg 段快照（zenOrgMu）必须在 ZenStateWriteMu 之前独立取——zenKeyOrg
-	// 写路径持 zenOrgMu 调本函数（SaveZenOrgLocked），临界区内再取即自死锁
-	//（5m0s 挂死实证，2026-11-17）。统一锁序：zenOrgMu 在外、ZenStateWriteMu
-	// 在内，本函数持 ZenStateWriteMu 期间绝不触碰 zenOrgMu。
+func SaveZenUsage() error {
+	// 三段快照在各自独立的短临界区里取，zenOrgMu / zenSessMu / zenKeyMu 互不
+	// 嵌套；zenStateWriteMu 只在最后落盘时持有，持它期间不再取任何 zen 锁。
+	// 调用方不得持这三把锁进本函数（持 zenOrgMu 调它是 5m0s 挂死实证，
+	// 2026-11-17）；SaveZenSessionsLocked 的调用方持 zenSessMu 再取
+	// zenStateWriteMu，本函数若在 zenStateWriteMu 内取 zenSessMu 即与之构成
+	// ABBA——429 冷却落盘 × 会话绑定/GC 并发可互锁（2026-12-13 审计修）。
 	zenOrgMu.Lock()
 	orgSnap := ZenOrgSnapshotLocked()
 	zenOrgMu.Unlock()
-	zenStateWriteMu.Lock()
-	defer zenStateWriteMu.Unlock()
 	// Sessions 快照（zenSessMu）与 Cool/KeyTokens 快照（zenKeyMu）分开取，
 	// 两把锁不嵌套——锁顺序恒为 zenSessMu→zenKeyMu，反向持有者只等待不回拿。
 	zenSessMu.Lock()
@@ -106,12 +107,13 @@ func SaveZenUsage() {
 		out.KeyTokens[k] = v
 	}
 	zenKeyMu.Unlock()
+	zenStateWriteMu.Lock()
+	defer zenStateWriteMu.Unlock()
 	raw, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
-		log.Printf("zen usage: marshal: %v", err)
-		return
+		return fmt.Errorf("zen usage marshal: %w", err)
 	}
-	kit.AtomicWriteFile(ZenUsagePath(), raw)
+	return kit.AtomicWriteFileErr(ZenUsagePath(), raw)
 }
 
 // LoadZenUsage 启动加载痕迹文件回填真身（init 调用）。缺失即空表启动；

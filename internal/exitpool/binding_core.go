@@ -128,8 +128,8 @@ func PickBoundProxyFor(kind, main, backup string) (proxyURL string, idx int, ok 
 		return "", -1, true
 	}
 	if main != "" {
-		if idx := IdxInPool(main); idx >= 0 && ProxyAvailableFor(kind, idx) {
-			return GetPool().Proxies[idx], idx, true
+		if row, idx := PoolRowByRaw(main); idx >= 0 && ProxyAvailableFor(kind, idx) {
+			return row, idx, true
 		}
 	}
 	if !BackupProxyEnabled() {
@@ -142,8 +142,8 @@ func PickBoundProxyFor(kind, main, backup string) (proxyURL string, idx int, ok 
 		return "", -1, true
 	}
 	if backup != "" && backup != main {
-		if idx := IdxInPool(backup); idx >= 0 && ProxyAvailableFor(kind, idx) {
-			return GetPool().Proxies[idx], idx, true
+		if row, idx := PoolRowByRaw(backup); idx >= 0 && ProxyAvailableFor(kind, idx) {
+			return row, idx, true
 		}
 	}
 	return "", -1, false
