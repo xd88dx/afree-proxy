@@ -186,7 +186,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	p.SetReserveCredits(*cfg.Pool.ReserveCredits)
 	p.SetReserveCreditsByRealm(cfg.Pool.ReserveCreditsByRealm) // 按域覆盖保留积分（issue #147）
 	p.SetReserveCreditsByUID(cfg.Pool.ReserveCreditsByUID)     // 账号级覆盖保留积分（上游 #68，空表 = 不启用）
-	p.SetReserveCreditsSoft(cfg.Pool.ReserveCreditsSoft)        // 保留积分软线：只停新会话（442d190，0 = 关闭）
+	p.SetReserveCreditsSoft(cfg.Pool.ReserveCreditsSoft)       // 保留积分软线：只停新会话（442d190，0 = 关闭）
 	p.SetAccountPriority(cfg.Pool.AccountPriority)
 	p.SetAccountShare(cfg.Pool.AccountShare)
 	p.SetCreditFloorMaxRate(cfg.Pool.CreditFloorMaxRate)

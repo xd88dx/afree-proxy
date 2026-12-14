@@ -174,7 +174,7 @@ func SaveWorkbuddyConfig(
 	p.SetReserveCredits(*newCfg.Pool.ReserveCredits)
 	p.SetReserveCreditsByRealm(newCfg.Pool.ReserveCreditsByRealm) // 按域覆盖保留积分热生效（issue #147）
 	p.SetReserveCreditsByUID(newCfg.Pool.ReserveCreditsByUID)     // 账号级覆盖保留积分热生效（上游 #68）
-	p.SetReserveCreditsSoft(newCfg.Pool.ReserveCreditsSoft)        // 保留积分软线热生效（只停新会话，0 = 关闭）
+	p.SetReserveCreditsSoft(newCfg.Pool.ReserveCreditsSoft)       // 保留积分软线热生效（只停新会话，0 = 关闭）
 	p.SetAccountPriority(newCfg.Pool.AccountPriority)
 	p.SetAccountShare(newCfg.Pool.AccountShare)
 	// 权重优化调度热值（住 wkbd-config.json shareOptimize 段，2026-11-17 迁出
