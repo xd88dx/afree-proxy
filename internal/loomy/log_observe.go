@@ -12,7 +12,6 @@ package loomy
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"afree-proxy/internal/exitpool"
@@ -41,11 +40,10 @@ func LoomyObserveAccount(ctx context.Context, name string) {
 }
 
 // LoomyUpstreamLabel 日志「账号/Key」列：与面板 # 列同序号的 account #N
-// (面板按 displayOrder 意志序渲染，这里同一口径；0 = 账号已不在池中)。
-// 2026-12-13 修：此前按 Pool.All() 原序，拖拽排序后与面板序号错位。
+// (面板按 displayOrder 意志序渲染，这里同一口径，归一在 kit.AccountLabel；
+// 0 = 账号已不在池中)。
 func LoomyUpstreamLabel(name string) string {
 	name = strings.TrimSpace(name)
-	n := 0
 	if s := Current(); s != nil && s.Pool != nil {
 		all := s.Pool.All()
 		ids := make([]string, 0, len(all))
@@ -54,42 +52,22 @@ func LoomyUpstreamLabel(name string) string {
 				ids = append(ids, a.Name)
 			}
 		}
-		for i, id := range kit.RankIDs(DisplayOrder(), ids) {
-			if id == name {
-				n = i + 1
-				break
-			}
-		}
+		return kit.AccountLabel(DisplayOrder(), ids, name)
 	}
-	return fmt.Sprintf("account #%d", n)
+	return "account #0"
 }
 
 // LoomyExitType 判定出口类型。只读配置，不走 LoomyProxyFor：
 // 后者对未绑定账号会推进全局池轮转计数，请求前多调一次会让池只用到一半出口。
+// 判定归一在 exitpool（BoundLogExitType/LogGlobalExitType）。
 func LoomyExitType(name string) string {
 	if exitpool.IsolationEnabled() {
 		if name = strings.TrimSpace(name); name != "" {
 			b, bound := lmBindingStore.Snapshot()[name]
-			if bound && (b.Main != "" || b.Backup != "") {
-				url, _, ok := exitpool.PickBoundProxyFor(exitpool.KindLoomy, b.Main, b.Backup)
-				if !ok {
-					return "" // fail-closed：绑定出口全不可用
-				}
-				return exitpool.ProxyExitType(url, b.Main, b.Backup, true)
+			if t, handled := exitpool.BoundLogExitType(exitpool.KindLoomy, b.Main, b.Backup, bound); handled {
+				return t
 			}
 		}
 	}
-	return logGlobalExitType(UseProxies())
-}
-
-// logGlobalExitType 未绑定/隔离关的出口类型：走池且池非空 → 空(池轮转)，
-// 否则 direct(直连)。
-func logGlobalExitType(useProxies *bool) string {
-	if useProxies != nil && !*useProxies {
-		return "direct"
-	}
-	if p := exitpool.GetPool(); p == nil || len(p.Proxies) == 0 {
-		return "direct"
-	}
-	return ""
+	return exitpool.LogGlobalExitType(UseProxies())
 }

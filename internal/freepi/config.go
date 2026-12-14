@@ -1,6 +1,7 @@
 package freepi
 
 import (
+	"afree-proxy/internal/kit"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -328,17 +329,11 @@ func save() {
 		fmt.Printf("  freepi config marshal failed: %v\n", err)
 		return
 	}
-	tmp := ConfigPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	// 统一走 kit 原子写（2026-12-14 审计）：临时文件唯一命名 + 写后 fsync +
+	// rename + 按路径互斥；失败保留原文件、不直写目标——此前 rename 失败
+	// 直写 ConfigPath，崩溃窗口内会截断成半截 JSON 毁掉整份配置。
+	if err := kit.AtomicWriteFileErr(ConfigPath, data); err != nil {
 		fmt.Printf("  freepi config save failed: %v\n", err)
-		return
-	}
-	if err := os.Rename(tmp, ConfigPath); err != nil {
-		if werr := os.WriteFile(ConfigPath, data, 0600); werr != nil {
-			fmt.Printf("  freepi config replace failed: %v\n", err)
-			return
-		}
-		_ = os.Remove(tmp)
 	}
 }
 

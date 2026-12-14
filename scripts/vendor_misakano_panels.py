@@ -1081,6 +1081,41 @@ TRAE_TLS_SPEC_REWRITE = (
 )
 
 
+TRAE_TLS_DEFAULT_ANCHOR = (
+    "\tif name == \"\" {\n"
+    "\t\ttlsFP = chromeFingerprint(utls.HelloChrome_133)\n"
+    "\t\treturn nil\n"
+    "\t}\n"
+)
+TRAE_TLS_DEFAULT_REWRITE = (
+    "\tif name == \"\" {\n"
+    "\t\t// afree 补丁（2026-12-14）：空名回落包初值 aha——上游此处回落\n"
+    "\t\t// chrome_133，与包级 tlsFP 初值（aha）矛盾，面板保存空值会静默换档。\n"
+    "\t\ttlsFP = ahaFingerprint()\n"
+    "\t\treturn nil\n"
+    "\t}\n"
+)
+TRAE_TLS_ERR_ANCHOR = '未知的 TLS 指纹 %q（可选：chrome_133 / chrome_131 / chrome_120 / go）'
+TRAE_TLS_ERR_REWRITE = '未知的 TLS 指纹 %q（可选：aha / chrome_133 / chrome_131 / chrome_120 / go）'
+
+
+def apply_traework_tls_default(pkg: Path) -> None:
+    """SetTLSFingerprint 空名默认与包初值统一为 aha（2026-12-14 审计，上游未修）。"""
+    path = pkg / "upstream" / "tls.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "空名回落包初值 aha" in text:
+        return
+    if text.count(TRAE_TLS_DEFAULT_ANCHOR) != 1:
+        raise RuntimeError("traework tls default anchor not unique")
+    text = text.replace(TRAE_TLS_DEFAULT_ANCHOR, TRAE_TLS_DEFAULT_REWRITE, 1)
+    if text.count(TRAE_TLS_ERR_ANCHOR) != 1:
+        raise RuntimeError("traework tls err anchor not unique")
+    text = text.replace(TRAE_TLS_ERR_ANCHOR, TRAE_TLS_ERR_REWRITE, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 def apply_traework_tls_spec_deepcopy(pkg: Path) -> None:
     """specWithALPN 只深拷贝了 Extensions 切片头：SNI/GREASE/Curves/KeyShares
     等扩展对象仍与全局 ahaSpec 共享同一指针，utls.ApplyPreset 握手回写
@@ -2217,6 +2252,8 @@ def _vendor_into_module(
         apply_traework_sticky_dropped_waiters_fix(pkg)
         # utls 扩展深拷贝（ApplyPreset 回写共享扩展对象，并发拨号 DATA RACE）。
         apply_traework_tls_spec_deepcopy(pkg)
+        # SetTLSFingerprint 空名默认统一为 aha（与包初值一致，避免静默换档）。
+        apply_traework_tls_default(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,

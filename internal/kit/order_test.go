@@ -33,3 +33,30 @@ func TestRankIDs(t *testing.T) {
 		t.Fatalf("input mutated: %v", ids)
 	}
 }
+
+func TestAccountLabel(t *testing.T) {
+	ids := []string{"2547", "2715", "2745"}
+	cases := []struct {
+		name  string
+		order []string
+		id    string
+		want  string
+	}{
+		{"无意志原序首位", nil, "2547", "account #1"},
+		{"意志序第二位", []string{"2715", "2547"}, "2547", "account #2"},
+		{"未列出附后", []string{"2745"}, "2715", "account #3"},
+		{"不在池中", []string{"2715"}, "9999", "account #0"},
+		{"空列表", nil, "2547", "account #0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lst := ids
+			if tc.name == "空列表" {
+				lst = nil
+			}
+			if got := AccountLabel(tc.order, lst, tc.id); got != tc.want {
+				t.Fatalf("AccountLabel(%v,%v,%q)=%q want %q", tc.order, lst, tc.id, got, tc.want)
+			}
+		})
+	}
+}

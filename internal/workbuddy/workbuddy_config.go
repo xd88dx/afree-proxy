@@ -3,6 +3,7 @@ package workbuddy
 import (
 	wbbridge "github.com/misakano7545/workbuddy2api-panel"
 
+	"afree-proxy/internal/kit"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -65,18 +66,11 @@ func SaveWorkbuddyConfig(
 	if err != nil {
 		return nil, fmt.Errorf("marshal config: %w", err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
+	// 统一走 kit 原子写（2026-12-14 审计，2026-12-13 P2-f 同口径）：唯一临时名 +
+	// fsync + rename + 按路径互斥；失败保留原文件——此前 rename 失败直写目标
+	// 文件，崩溃窗口内会把配置截断成半截 JSON（且无 fsync，整机断电丢内容）。
+	if err := kit.AtomicWriteFileErr(path, out); err != nil {
 		return nil, fmt.Errorf("write config: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		// Windows/单文件 bind mount 上 rename 可能失败；配置位于 data 子目录，
-		// 正常路径不会走到这里，fallback 仅作为可操作性兜底。
-		if werr := os.WriteFile(path, out, 0o600); werr != nil {
-			_ = os.Remove(tmp)
-			return nil, fmt.Errorf("replace config: %w (fallback: %v)", err, werr)
-		}
-		_ = os.Remove(tmp)
 	}
 
 	newAllowedModels, newAllowlistEnabled := wbbridge.LivecfgNormalizeAllowedModels(newCfg.Models.Allowed)

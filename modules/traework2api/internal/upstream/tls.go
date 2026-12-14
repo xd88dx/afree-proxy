@@ -79,18 +79,19 @@ func TLSFingerprintName() string {
 	return tlsFP.Name
 }
 
-// SetTLSFingerprint 切换出站 TLS 指纹。空字符串 = 恢复默认档。
+// SetTLSFingerprint 切换出站 TLS 指纹。空字符串 = 恢复默认档（aha，与
+// 包级初值 tlsFP 统一——此前空名回落 chrome_133，与初值 aha 不一致）。
 func SetTLSFingerprint(name string) error {
 	name = strings.ToLower(strings.TrimSpace(name))
 	tlsMu.Lock()
 	defer tlsMu.Unlock()
 	if name == "" {
-		tlsFP = chromeFingerprint(utls.HelloChrome_133)
+		tlsFP = ahaFingerprint()
 		return nil
 	}
 	mk, ok := tlsFingerprints[name]
 	if !ok {
-		return fmt.Errorf("未知的 TLS 指纹 %q（可选：chrome_133 / chrome_131 / chrome_120 / go）", name)
+		return fmt.Errorf("未知的 TLS 指纹 %q（可选：aha / chrome_133 / chrome_131 / chrome_120 / go）", name)
 	}
 	tlsFP = mk()
 	return nil

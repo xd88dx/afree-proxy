@@ -332,7 +332,11 @@ func clearMisakanoAccountsForDataDelete(platform string) int {
 			delete(m, "routing")
 			delete(m, "bindings")
 			if out, err := json.MarshalIndent(m, "", "  "); err == nil {
-				_ = os.WriteFile(xcfgPath, out, 0o600)
+				// 原子写（2026-12-14 审计）：路由表清零是删数据的一步，直写失败会
+				// 留半截 JSON 让重启装载失败；失败只打日志，删除其余项照常进行。
+				if werr := kit.AtomicWriteFileErr(xcfgPath, out); werr != nil {
+					log.Printf("%s data delete: clear xconfig routing failed: %v", platform, werr)
+				}
 			}
 		}
 	}

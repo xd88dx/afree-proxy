@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -127,6 +128,27 @@ func CachedBody(ctx context.Context) ([]byte, string, bool) {
 		return nil, "", false
 	}
 	return cb.body, cb.model, true
+}
+
+// ErrBodyTooLarge 请求体超过全局上限（MaxRequestBodyBytes）的哨兵。
+// ReadBodyBounded 以 %w 包裹它返回，调用方经 errors.Is 认出后回 413——
+// 区分「客户端 body 太大」与「连接读失败」两种完全不同的处置。
+var ErrBodyTooLarge = errors.New("request body too large")
+
+// ReadBodyBounded 按全局上限（MAX_BODY_MB，默认 32MB）全量读请求体：
+// 外层中间件已用 MaxBytesReader 包裹同一上限，这里在 handler 层显式
+// 限幅，使三端点入口单独挂载（无中间件）时同样有界，不再依赖单点
+// 口径。超限返回包裹 ErrBodyTooLarge 的错误（多读 1 字节判定）。
+func ReadBodyBounded(r io.Reader) ([]byte, error) {
+	limit := gwconfig.MaxRequestBodyBytes()
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%w (limit %d MB)", ErrBodyTooLarge, limit>>20)
+	}
+	return b, nil
 }
 
 // SetUpstreamExit 记录本次请求实际使用的出口代理类型（绑定主/备）。

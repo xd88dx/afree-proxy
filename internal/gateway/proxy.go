@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -2150,8 +2151,12 @@ func openAIToAnthropic(openAI map[string]any) map[string]any {
 func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// 终局冲刷（G3，与 HandleChat/handleResponses 同步）：闭包捕获当前 w。
 	defer func() { FinishRestoreWriter(w) }()
-	body, err := io.ReadAll(r.Body)
+	body, err := reqlog.ReadBodyBounded(r.Body)
 	if err != nil {
+		if errors.Is(err, reqlog.ErrBodyTooLarge) {
+			writeAPIError(w, http.StatusRequestEntityTooLarge, err.Error(), "invalid_request_error")
+			return
+		}
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
 		return
 	}
@@ -3833,8 +3838,12 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(r.Body)
+	body, err := reqlog.ReadBodyBounded(r.Body)
 	if err != nil {
+		if errors.Is(err, reqlog.ErrBodyTooLarge) {
+			writeAPIError(w, http.StatusRequestEntityTooLarge, err.Error(), "invalid_request_error")
+			return
+		}
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "parse_error")
 		return
 	}

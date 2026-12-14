@@ -386,13 +386,10 @@ func SavePoolLocked() {
 		log.Printf("Failed to marshal accounts: %v", err)
 		return
 	}
-	tmp := DataPath() + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	// 统一走 kit 原子写（2026-12-14 审计，与 12-13 P2-f 同口径）：唯一临时名 +
+	// fsync + rename + 按路径互斥；失败只打日志，绝不直写目标覆盖凭据文件。
+	if err := kit.AtomicWriteFileErr(DataPath(), data); err != nil {
 		log.Printf("Failed to save accounts: %v", err)
-		return
-	}
-	if err := os.Rename(tmp, DataPath()); err != nil {
-		log.Printf("Failed to save accounts (rename): %v", err)
 	}
 }
 

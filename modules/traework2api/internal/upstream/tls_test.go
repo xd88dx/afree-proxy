@@ -244,11 +244,13 @@ func TestTLSFingerprintHandshakeStillWorks(t *testing.T) {
 }
 
 // 配置层：名字进配置，未知名字要明确报错而不是静默退回默认。
+// 默认口径 = 包初值 aha（2026-12-14 修复：SetTLSFingerprint("") 此前回落
+// chrome_133 与初值矛盾，测试同步新口径）。
 func TestSetTLSFingerprint(t *testing.T) {
 	defer SetTLSFingerprint("")
 
-	if got := TLSFingerprintName(); got != "chrome_133" {
-		t.Errorf("默认档位=%q want chrome_133", got)
+	if got := TLSFingerprintName(); got != "aha" {
+		t.Errorf("默认档位=%q want aha", got)
 	}
 	if err := SetTLSFingerprint("chrome_120"); err != nil {
 		t.Fatal(err)
@@ -262,7 +264,7 @@ func TestSetTLSFingerprint(t *testing.T) {
 	if err := SetTLSFingerprint(""); err != nil {
 		t.Fatal(err)
 	}
-	if got := TLSFingerprintName(); got != "chrome_133" {
+	if got := TLSFingerprintName(); got != "aha" {
 		t.Errorf("空值应恢复默认，得到 %q", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"afree-proxy/internal/workbuddy"
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/reqlog"
 	"afree-proxy/internal/toolrename"
 	"afree-proxy/internal/zen"
 )
@@ -679,8 +681,12 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := reqlog.ReadBodyBounded(r.Body)
 	if err != nil {
+		if errors.Is(err, reqlog.ErrBodyTooLarge) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": map[string]string{"message": err.Error(), "type": "invalid_request_error"}})
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}

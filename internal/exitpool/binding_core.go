@@ -168,6 +168,34 @@ func BoundProxiesRoutableFor(kind, main, backup string) bool {
 // 哪个出口，也看不出是短暂冷却还是节点已从池里删除 —— 用户据此会误判成
 // "这个 key 废了"并把好凭据删掉。下面把出口（打码）与冷却解除时刻写进文案。
 
+// LogGlobalExitType 请求日志出口列在未绑定/隔离关时的取值：
+// useProxies 显式关闭（非 nil 且 false）→ "direct"；走池且池非空 → ""（池轮转，
+// 面板显示 -）；其余（池为空）→ "direct"。三平台日志观测共用，避免三份副本。
+func LogGlobalExitType(useProxies *bool) string {
+	if useProxies != nil && !*useProxies {
+		return "direct"
+	}
+	if p := GetPool(); p == nil || len(p.Proxies) == 0 {
+		return "direct"
+	}
+	return ""
+}
+
+// BoundLogExitType 请求日志出口列在隔离开启且账号有绑定时的取值：
+// 按主优先备兜底解析绑定出口，双不可用 = fail-closed 返回 ""，
+// 命中则交 ProxyExitType 归类。与 EgressRT 同口径（隔离优先、绝不回退直连）。
+// bound=false（无绑定）交由调用方走 LogGlobalExitType。
+func BoundLogExitType(kind, main, backup string, bound bool) (string, bool) {
+	if !bound || (main == "" && backup == "") {
+		return "", false
+	}
+	url, _, ok := PickBoundProxyFor(kind, main, backup)
+	if !ok {
+		return "", true
+	}
+	return ProxyExitType(url, main, backup, true), true
+}
+
 // ExitStateLabel 单个出口槽位的可读状态。raw 为空表示未配置该槽。
 func ExitStateLabel(raw string) string {
 	if raw == "" {

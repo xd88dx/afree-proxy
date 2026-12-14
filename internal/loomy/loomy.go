@@ -337,7 +337,11 @@ func Start() (*Subsystem, error) {
 		}
 		cfg = loaded
 	} else {
-		_ = os.WriteFile(cfgPath, []byte(defaultConfigJSON(cfg)), 0o600)
+		// 原子写落初始配置（2026-12-14 审计）：进程在直写中途退出会留半截
+		// JSON，重启装载即失败；失败只打日志（内存 cfg 照常走装配，重启重试）。
+		if werr := kit.AtomicWriteFileErr(cfgPath, []byte(defaultConfigJSON(cfg))); werr != nil {
+			log.Printf("loomy: write default config failed: %v", werr)
+		}
 	}
 	// afree 鉴权分层：引擎 api_keys 恒空（真门禁在 afree 网关）；监听/目录/
 	// 状态文件由装配决定。

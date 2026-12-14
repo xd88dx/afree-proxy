@@ -103,13 +103,9 @@ func SaveUsageLocked() {
 		log.Printf("Failed to marshal pool usage: %v", err)
 		return
 	}
-	tmp := UsagePath() + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	// 统一走 kit 原子写（2026-12-14 审计，与 SavePoolLocked 同口径）。
+	if err := kit.AtomicWriteFileErr(UsagePath(), data); err != nil {
 		log.Printf("Failed to save pool usage: %v", err)
-		return
-	}
-	if err := os.Rename(tmp, UsagePath()); err != nil {
-		log.Printf("Failed to save pool usage (rename): %v", err)
 	}
 }
 

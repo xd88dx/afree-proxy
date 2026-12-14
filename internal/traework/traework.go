@@ -145,24 +145,14 @@ func IsPlatformModel(id string) bool {
 // DISABLE_DIRECT fail-closed 均在 afree 侧解析；引擎不再自建直连）。
 // stream=false 短 JSON 请求（120s 兜底），stream=true SSE 长流（无总超时）。
 // 子系统未装配或引擎未启动时返回 nil（引擎回落自建直连——装配前的本地探活）。
-// discoveryResolver app 层注入的 host 发现出口客户端构造器（nil = 引擎回落
-// 直连）。chat/续期/签到等主出站由 app 层整体替换 upstream.HTTP/StreamHTTP/
-// BalanceCli 字段接管，无需域包钩子；发现客户端是私有字段自建，走本钩子。
-// 本变量是从未被读的孤儿：真正消费点在 vendor discoveryHTTP() 读门面变量
-// upstream.DiscoveryHTTPClient（domains.go）。SetDiscoveryHTTP 改直写门面
-// 变量，消除「注入了却不生效」的静默假接线（2026-12-13）；域包变量仅保留
-// 赋值兼容既有引用面，自身不再被读。
-// 注意时序：SetDiscoveryHTTP 由 applyPlatformEgress 在 Start 之后调用，
-// 而 host 发现 goroutine 在 Start 内已启动——注入到达时首轮发现可能已用
-// 直连客户端跑完。Start 把待启动参数存 Subsystem 并推迟启动，
-// SetDiscoveryHTTP 在桥接完成后据此补启动一次（见 startPendingDiscovery）。
-var discoveryResolver atomic.Value // func() *http.Client
-
-// SetDiscoveryHTTP app 装配点注入（internal/app/traework_egress.go）。
-// 原子存储 + 转发到 vendor 门面变量（discoveryHTTP 的唯一消费点），
-// 并补启动 Start 推迟的 host 发现（见 Subsystem.discoveryCtx 注）。
+// SetDiscoveryHTTP app 层注入的 host 发现出口客户端构造器（nil = 引擎回落
+// 直连）：直接转发到 vendor 门面变量 upstream.DiscoveryHTTPClient
+// （discoveryHTTP() 的唯一消费点），并补启动 Start 推迟的 host 发现（见
+// Subsystem.discoveryCtx 注）。chat/续期/签到等主出站由 app 层整体替换
+// upstream.HTTP/StreamHTTP/BalanceCli 字段接管，无需域包钩子；发现客户端是
+// 私有字段自建，走本钩子。2026-12-14 审计：此前另存一份只写不读的域包变量
+// （自带注释承认是孤儿），已删——只留一条转发链。
 func SetDiscoveryHTTP(f func() *http.Client) {
-	discoveryResolver.Store(f)
 	twbridge.SetUpstreamDiscoveryHTTP(f)
 	startPendingDiscovery()
 }

@@ -1,6 +1,7 @@
 package other
 
 import (
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/platform"
 	"context"
 	"encoding/json"
@@ -437,17 +438,10 @@ func save() {
 		fmt.Printf("  other config marshal failed: %v\n", err)
 		return
 	}
-	tmp := ConfigPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	// 统一走 kit 原子写（2026-12-14 审计，与 freepi 同口径）：失败保留原文件，
+	// 不再 rename 失败后直写目标文件截断配置。
+	if err := kit.AtomicWriteFileErr(ConfigPath, data); err != nil {
 		fmt.Printf("  other config save failed: %v\n", err)
-		return
-	}
-	if err := os.Rename(tmp, ConfigPath); err != nil {
-		if werr := os.WriteFile(ConfigPath, data, 0600); werr != nil {
-			fmt.Printf("  other config replace failed: %v\n", err)
-			return
-		}
-		_ = os.Remove(tmp)
 	}
 }
 
