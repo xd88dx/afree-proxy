@@ -2,18 +2,10 @@ package app
 
 import (
 	"context"
-	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"afree-proxy/internal/kit"
 )
 
 // 2026-11-06 生产实证回归：绑定出口在请求中途进入冷却后，callZenAPI 的
@@ -86,63 +78,6 @@ func TestZenChatBlockedExitSwitchesKeyInsteadOfSpinning(t *testing.T) {
 	}
 }
 
-// 2026-11-06 生产实证回归：固定 ".tmp" 名下两个并发写者互踩——A rename 走了
-// tmp，B 的 rename 报 ENOENT、快照丢失（生产日志 zen-state.json 两次
-// "replace ... no such file or directory"）。修复后临时文件按调用唯一命名，
-// 并发写互不相扰。断言：并发写全程无错误日志、最终文件必为某一次写入的
-// 完整内容、目录无残留 tmp。
-func TestAtomicWriteFileConcurrentWriters(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "state.json")
-
-	var mu sync.Mutex
-	var buf strings.Builder
-	log.SetOutput(writerFunc(func(p []byte) (int, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		return buf.WriteString(string(p))
-	}))
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-	const n = 64
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			kit.AtomicWriteFile(path, []byte(fmt.Sprintf(`{"w":%d}`, i)))
-		}(i)
-	}
-	wg.Wait()
-
-	mu.Lock()
-	logged := buf.String()
-	mu.Unlock()
-	if logged != "" {
-		t.Fatalf("atomicWriteFile must not log errors under concurrent writers, got:\n%s", logged)
-	}
-
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read final file: %v", err)
-	}
-	s := string(raw)
-	if !strings.HasPrefix(s, `{"w":`) || !strings.HasSuffix(s, "}") {
-		t.Fatalf("final file must be exactly one writer's payload, got %q", s)
-	}
-
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
-	for _, e := range ents {
-		if strings.Contains(e.Name(), ".tmp-") {
-			t.Fatalf("leftover temp file: %s", e.Name())
-		}
-	}
-}
-
-// writerFunc 让 strings.Builder 满足 io.Writer（log 输出捕获）。
-type writerFunc func(p []byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+// 并发原子写的回归用例在 internal/kit/atomic_test.go（2026-12-14 迁入）：
+// 原实现靠全局 log 重定向捕获断言，-shuffle=1 时同包其他用例的后台 goroutine
+// 日志会被一并捕获而误报 FAIL（与被测行为无关），故迁至 kit 包只测原子写本身。

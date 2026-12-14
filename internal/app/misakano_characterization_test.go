@@ -117,6 +117,32 @@ func TestMisakanoRouteInventory(t *testing.T) {
 func TestMisakanoBindingStoreCharacterization(t *testing.T) {
 	t.Setenv("DATA_DIR", testDataDir(t))
 
+	// wb 绑定真身是 wkbd-config.json 内存单例（WkbdCfg/WkbdCfgLoaded +
+	// WbProxyBindings/WbProxyLoaded 两组包级全局）：同包其他用例若先加载过
+	// 旧 DATA_DIR 的配置，单例不随本用例的 t.Setenv 切换——clear() 首次调用
+	// 会把残留条目一并数进去，前置断言「清空后应为 0 条」假红（-shuffle=1
+	// 顺序依赖实证：先行用例把 uid-1 绑定泄漏进内存表）。本用例显式重置两组
+	// 单例并锁住本用例的隔离路径，结束后还原。
+	workbuddy.WkbdCfgMu.Lock()
+	savedWkbdCfg, savedWkbdCfgLoaded := workbuddy.WkbdCfg, workbuddy.WkbdCfgLoaded
+	workbuddy.WkbdCfg, workbuddy.WkbdCfgLoaded = nil, false
+	workbuddy.WkbdCfgMu.Unlock()
+	workbuddy.WbProxyMu.Lock()
+	savedWbBindings, savedWbLoaded := workbuddy.WbProxyBindings, workbuddy.WbProxyLoaded
+	workbuddy.WbProxyBindings, workbuddy.WbProxyLoaded = map[string]workbuddy.WorkbuddyProxyBinding{}, false
+	workbuddy.WbProxyMu.Unlock()
+	savedWkbdPathOverride := workbuddy.WkbdConfigPathOverride
+	workbuddy.WkbdConfigPathOverride = filepath.Join(t.TempDir(), "wkbd-config.json")
+	t.Cleanup(func() {
+		workbuddy.WkbdCfgMu.Lock()
+		workbuddy.WkbdCfg, workbuddy.WkbdCfgLoaded = savedWkbdCfg, savedWkbdCfgLoaded
+		workbuddy.WkbdCfgMu.Unlock()
+		workbuddy.WbProxyMu.Lock()
+		workbuddy.WbProxyBindings, workbuddy.WbProxyLoaded = savedWbBindings, savedWbLoaded
+		workbuddy.WbProxyMu.Unlock()
+		workbuddy.WkbdConfigPathOverride = savedWkbdPathOverride
+	})
+
 	// 绑定校验要求代理在当前池内（binding_core.go:259 池成员契约）：种一个
 	// 隔离的测试池，避免污染真实池状态。清理时必须把内存池也换回原值——
 	// ActivatePool 改的是全局单例，只还原 PathOverride 会让测试池泄漏进
