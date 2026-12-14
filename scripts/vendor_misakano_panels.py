@@ -73,9 +73,11 @@ EXTRA_ROOT_PRESERVE = ("afree_bridge.go",)
 # 活树整文件保留（internal/ 下相对路径）：这些文件含上游尚未合并的本地修复或
 # PR，重放脚本无法从上游原文重建，必须在整树重建后按活树字节写回。
 #   - egresslimit/*：2026-12-12 审计的 FIFO 公平性/分桶/观测修复（上游未合并）；
-#   - panel/login.go、ops.go、login_identity_test.go：上游 PR #33（设备身份
-#     格式对齐，NightCalc fork）未合并，按整文件保留；上游合并后从本表移除，
-#     改走正常 vendor 流程。
+#   - panel/login.go、ops.go、login_identity_test.go：上游 PR #33+#37
+#     （设备身份格式对齐 + 合法 SOLO 设备号，源树已合并）未合入上游，按整
+#     文件保留；上游合并后从本表移除，改走正常 vendor 流程。注意：源树这
+#     两文件有更新时必须先同步到活树再重建——LIVE_PRESERVE 写回的是活树
+#     字节，源树更新不会自动进来（2026-12-14 #37 接入实测踩坑）。
 LIVE_PRESERVE = {
     "traework2api": (
         "egresslimit/egress.go",

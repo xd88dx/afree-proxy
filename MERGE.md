@@ -73,6 +73,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-14（二次）— 接入未合并 PR #36+#37（4011 冷却换号 + 合法 SOLO 设备号；#37 与已接入 #33 合并；#35 评估后不接入）
+
+- 上游 PR（截至接入日均未合并，基线均为 `6f32acf`）：
+  - **#36** `leonsong09:fix/4011-model-cooldown`（`b8a675a`）：4011 由 `ErrNone` 改归 `ErrSoftRate`（只冷账号×模型、不罚整号），全池撞 4011 仍回 429 原话；附只读设备号段体检（fingerprint warn，不参与选号）。
+  - **#37** `leonsong09:fix/add-account-device-id`（`70afec6`）：SOLO 的 `X-Device-Id` 必须纯十进制且 ≤2^52-2；新增 `auth.NewSoloDeviceID`（16 位、首位 1~3 恒合法）三处生成点改用、导入保留合法原设备号、添加后异步探针留痕。
+  - **#35** `leonsong09:feat/egress-proxy-pool`（`8cb23ec`）：按账号粘性分片的出口代理池——**评估后不接入**（见下）。
+- **接入方式**：源树 `traework2api-panel-misakano` 依次 `git merge refs/pr/36`（干净）与 `git merge refs/pr/37`（`login.go`/`ops.go` 与已接入 #33 冲突），再先把合并版两文件同步回活树（LIVE_PRESERVE 写回的是活树字节，不先同步会被旧版覆盖——本次实测踩坑，脚本注释已补此纪律），最后 `python scripts/vendor_misakano_panels.py traework2api` 整树重建（267 文件，3 处既有 rewrite，5 live-preserved）。源树落两个本地合并提交（仅本地，未推 fork）。
+- **#37 与 #33 的合并口径（有冲突，取并集）**：保留 #33 的 `loginIdentity`（machine 64hex、完整凭证保留 machine/device/私钥、登录链三路收敛）；device 生成由 #33 的 `randDecimal(16)`（首位 1~9，其中 4~9 开头约 2/3 越过 2^52-2 仍稳定 4011）改为 `auth.NewSoloDeviceID`，删除无引用面的 `randDecimal`；导入路径在保留原设备号基础上加 `LegalSoloDeviceID` 校验，非法原值（32hex/越界）换新合法值。`onboard_probe.go` 随 #37 保留（异步 `max_tokens=8` 探针只写日志，经 afree 已替换出口发出，无阻断）。
+- **#35 不接入的理由**：#35 的粘性分片挂在 vendor `wire.go`/`egress.go` 全局 `SetEgress` 上，装配点在上游 `cmd/server/main.go`（afree 无此入口）；afree 已有完整的出口接管层（整体替换 upstream HTTP/StreamHTTP/BalanceCli、per-账号绑定、走池/隔离/DISABLE_DIRECT fail-closed），两套出口模型叠加只会双源头打架。源码本身（自拨号保 utls 指纹、稳定出口 ID、脱敏）质量完整，留作将来 afree 侧单独立项的参考，不在本轮接入。
+- **vendor 脚本补线**：`LIVE_PRESERVE` 注释更新为「#33+#37 已合并未上游」并补「源树有更新必须先同步活树再重建」的纪律。`PACKAGES` 无需变更（`auth`/`panel`/`upstream`/`server` 均在清单内）；`solodevice.go`、`onboard_probe.go`、`onboard_device_test.go` 随整树拷贝。
+- **验证**：源树 `go build/vet ./...`（含 cmd）离线环境下因缺 `x/crypto`/`x/sys` zip 走不通（网络问题，与改动无关；afree 工作区构建全绿且同一批文件已过），源树 `panel`/`auth` 定向测试离线可达部分全绿（`auth` ok；`panel` 因 utls 依赖下载失败未能在源树复跑，afree vendor 侧同一批文件通过）；afree 侧 `go build/vet traework2api/...` 绿，`go test` panel/auth/upstream/server 四包全绿（含 #37 新增 `TestLoginStartGeneratesLegalSoloDeviceID`、`TestAccountImportKeepsLegalDeviceID` 与 #36 的 `TestChatStreamRotatesOn4011`）；连续两次 vendor 重建产物不变（幂等）。
+
 ### 2026-12-14 — 上游核对（6f32acf 零新增，零动作）
 
 - 上游 `misakano7545/traework2api-panel` main 仍 `6f32acf`（2026-12-11 二次同步基线；源树本地超前提交 `eaa6500` 为已接入的未合并 PR #33，非上游 main 增量）。零新提交，本次未重建。

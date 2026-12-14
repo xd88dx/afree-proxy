@@ -93,30 +93,15 @@ func randHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// randDecimal 生成官方客户端同形态的纯数字设备号。
-func randDecimal(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	for i := range b {
-		digit := b[i] % 10
-		if i == 0 {
-			b[i] = '1' + digit%9
-		} else {
-			b[i] = '0' + digit
-		}
-	}
-	return string(b), nil
-}
-
 // loginIdentity 生成与官方 Trae CN 客户端同形态、但不依赖本机客户端的设备身份。
-// 官方形态：machineId = 32 字节十六进制；deviceId = 16 位纯数字。
+// 官方形态：machineId = 32 字节十六进制；deviceId = 16 位纯数字且数值
+// <= 2^52-2（PR #37 实测边界：首位 4~9 的纯数字有约 2/3 越界会被回 4011，
+// 故 device 走 auth.NewSoloDeviceID 的合法域生成，首位限 1~3）。
 func loginIdentity(_ string) (machine, device, privateKey, source string, err error) {
 	if machine, err = randHex(32); err != nil {
 		return "", "", "", "", err
 	}
-	if device, err = randDecimal(16); err != nil {
+	if device, err = auth.NewSoloDeviceID(); err != nil {
 		return "", "", "", "", err
 	}
 	return machine, device, "", "", nil
@@ -319,6 +304,8 @@ func (p *Panel) completeLogin(id string, cb callbackCreds) (uid, nick string, co
 	delete(p.logins, id)
 	p.loginMu.Unlock()
 	log.Printf("panel: account added uid=%s", uid)
+	// 异步自检：设备号/账号被上游拒时（4011）状态页看不出来，日志至少要留一行。
+	go p.probeOnboarding(a)
 	return uid, nick, http.StatusOK, nil
 }
 

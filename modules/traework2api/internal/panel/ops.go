@@ -158,14 +158,24 @@ func (p *Panel) accountImport(w http.ResponseWriter, r *http.Request) {
 	}
 	// 完整凭证 JSON 里带了官方客户端的 machine/device 时必须原样保留；
 	// 只有回调链接或纯 refreshToken 导入才回落到本机客户端身份/随机身份。
+	// device 额外过 PR #37 的合法域：原值非法（32hex/越界）时换合法新值，
+	// 否则导入完就是 4011（面板状态全绿看不出来）。
 	machine, device, privateKey, credSource := cb.MachineID, cb.DeviceID, cb.DevicePrivateKey, cb.DeviceCredSource
-	if machine == "" || device == "" {
+	if machine == "" {
 		realm := auth.RealmCN
 		if _, apiHost := intlHost(cb.Host); apiHost != "" {
 			realm = auth.RealmIntl
 		}
 		var idErr error
-		machine, device, privateKey, credSource, idErr = loginIdentity(realm)
+		machine, _, privateKey, credSource, idErr = loginIdentity(realm)
+		if idErr != nil {
+			writeErr(w, http.StatusInternalServerError, "random failed")
+			return
+		}
+	}
+	if !auth.LegalSoloDeviceID(device) {
+		var idErr error
+		device, idErr = auth.SoloDeviceIDOrDefault(device)
 		if idErr != nil {
 			writeErr(w, http.StatusInternalServerError, "random failed")
 			return
