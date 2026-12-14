@@ -62,8 +62,10 @@ func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
 	// reqModel 非空时用 healthyForModel 口径）。PoolEnabled：管理员禁用的账号
 	// 不参与正常候选（afree 本地开关；全冷却兜底路径另有同一门控）。
 	// AccountEnabled：账号总开关关闭的账号同理（afree 本地补丁）。
+	// continuation=false：普通轮换按软线（reserve soft）判停牌；粘性续轮走
+	// PickByUID*/continuation=true 按硬线。
 	selectableOf := func(e *entry) bool {
-		return e.a.AccountEnabled() && e.a.PoolEnabled() && realmOK(e) && p.selectable(e, now, reqModel)
+		return e.a.AccountEnabled() && e.a.PoolEnabled() && realmOK(e) && p.selectable(e, now, reqModel, false)
 	}
 	// floorBlocked 积分保底拦截判定（实现在 floorBlockedForRealmModel，与粘性路径共用）：
 	// 触底 + 收费（本地实测台账 或 上游目录倍率）即拦；免费/未知倍率不受限。
@@ -444,7 +446,7 @@ func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, re
 		// 是按 reserve 判「不可服务」的，会出现 healthz 报不可用、真请求却还能选到的
 		// 口径裂缝）。免费档豁免复用 reserveBlocked 的 modelFree 口径（modelFreeOf 查
 		// 上游目录倍率 == 0），保证余额见底的号最后一点额度仍能服务于免费模型。
-		if p.reserveBlocked(e, p.modelFreeOf(e, model)) {
+		if p.reserveBlocked(e, p.modelFreeOf(e, model), false) {
 			continue
 		}
 		if p.dailyCapped(e, now) {

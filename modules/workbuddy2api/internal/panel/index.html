@@ -1386,7 +1386,7 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
       <details class="box exp-box">
         <summary class="box-sum">
           <span class="sum-chev" aria-hidden="true">▸</span>
-          <h3>积分到期提醒 <span class="hint">按自然日聚合 · 日均需耗 = 该日到期积分 ÷ 距到期天数 · 上游按失效时刻先后自动优先扣减（FEFO）</span></h3>
+          <h3>积分到期提醒 <span class="hint">按自然日聚合 · 日均需耗 = 该日到期积分 ÷ 距到期天数 · 上游按失效时刻先后自动优先扣减（FEFO） · 禁用 / 暂停号单列，不计入合计</span></h3>
           <span class="grow"></span>
           <span class="note" id="expNote"></span>
         </summary>
@@ -2241,6 +2241,9 @@ details.box > summary.box-sum .note { color: var(--ink-3); font-size: 12px; }
               <label class="fld"><span class="lb">保留积分</span>
                 <input name="reserve_credits" type="number" min="0" placeholder="10">
                 <span class="hint">余额低于该值的账号停止接单（0 = 关闭，缺省 10）</span></label>
+              <label class="fld"><span class="lb">保留积分软线</span>
+                <input name="reserve_credits_soft" type="number" min="0" placeholder="0">
+                <span class="hint">余额跌破此值只停<b>新会话</b>，已绑定的会话继续烧到「保留积分」才换号（0 = 关闭）。上游缓存按账号算，临界点换号等于整段前缀重算</span></label>
             </div>
             <div class="switch"><span class="lb">快过期积分优先</span>
               <input type="checkbox" name="prefer_expiring"></div>

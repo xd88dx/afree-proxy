@@ -19,12 +19,16 @@ import (
 // 拉不到回落 staticModels（2026-11-10 目录快照，参考 plugin MODELS）。
 // 勾选暴露机制刻意没有（other 有）：目录即上游真值，全量暴露。
 
-// 上下文/输出声明与参考插件同口径（2026-12-12）：CLI 自行配置
-// CONTEXT_WINDOW=420000、MAX_OUTPUT_TOKENS=32768，且对 live relay 实测
-// 不在 200K 截断（savant-1.4 吃下 993657 tokens、glm-5.3-flash 248408 且
-// 针找回正确）。目录端点不暴露逐模型窗口，故统一声明；仅 solar-pro-4 例外。
+// 上下文/输出声明与参考插件同口径（2026-12-12 起，2026-12-14 移植 625a6898）：
+// CLI 自行配置 CONTEXT_WINDOW=420000、MAX_OUTPUT_TOKENS=32768，且对 live relay
+// 实测不在 200K 截断（savant-1.4 吃下 993657 tokens、glm-5.3-flash 248408 且
+// 针找回正确）。目录端点不暴露逐模型窗口；插件 2026-12-14 以 filler 压测到
+// relay 413 context_too_long 逐模型实测后改为声明表（见 modelWindow）：默认
+// 450000（379446-380805 accepted at 420K target → 450K ceiling），例外：
+// savant-1.4=1000000（813016 accepted、700K+ 仍 fine）、gemma 族 65536
+// （59253 accepted、200K→413）、solar-pro-4=32000（便宜档，MODELS 已声明）。
 const (
-	modelContextLimit = 420000
+	modelContextLimit = 450000
 	modelOutputLimit  = 32768
 )
 
@@ -51,11 +55,18 @@ var staticModels = []Model{
 	{ID: "kimi-k3.1-pro", Name: "Kimi K3.1 Pro · daily limit · ~41x"},
 }
 
-// modelWindow 逐模型上下文/输出声明（单一事实源，2026-12-12）：fetched 目录、
-// 静态兜底与旧落盘目录的归一都走这里。solar-pro-4 是插件实测的例外。
+// modelWindow 逐模型上下文/输出声明（单一事实源，2026-12-12 起；
+// 2026-12-14 移植插件 625a6898 的 CONTEXT_BY_MODEL 实测表）：fetched 目录、
+// 静态兜底与旧落盘目录的归一都走这里。例外为 relay 413 实测天花板
+// （最高 200 探针值），不是猜测值；solar-pro-4 输出仍按其便宜档 8192。
 func modelWindow(id string) (ctx, out int) {
-	if id == "solar-pro-4" {
+	switch id {
+	case "solar-pro-4":
 		return 32000, 8192
+	case "savant-1.4":
+		return 1000000, modelOutputLimit
+	case "gemma-4-uncensored", "uncensored-1.2":
+		return 65536, modelOutputLimit
 	}
 	return modelContextLimit, modelOutputLimit
 }
