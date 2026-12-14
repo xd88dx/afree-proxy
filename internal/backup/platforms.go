@@ -44,7 +44,6 @@ type zenSegment struct {
 	Config     *zen.ZenConfigData              `json:"config,omitempty"`
 	UseProxies *bool                           `json:"useProxies,omitempty"`
 	Sessions   map[string]*zen.ZenSessionEntry `json:"sessions,omitempty"`
-	Endpoints  map[string]string               `json:"endpoints,omitempty"`
 	State      *zen.ZenUsageFile               `json:"state,omitempty"`
 }
 
@@ -214,12 +213,11 @@ func encodeZenSegment(cb *ConfigBackup) any {
 		Config:     cb.Zen,
 		UseProxies: cb.ZenUseProxies,
 		Sessions:   cb.Sessions,
-		Endpoints:  cb.Endpoints,
 	}
 	if cb.State != nil {
 		seg.State = cb.State.Zen
 	}
-	if seg.Config == nil && seg.UseProxies == nil && len(seg.Sessions) == 0 && len(seg.Endpoints) == 0 && seg.State == nil {
+	if seg.Config == nil && seg.UseProxies == nil && len(seg.Sessions) == 0 && seg.State == nil {
 		return nil
 	}
 	return seg
@@ -238,9 +236,6 @@ func decodeZenSegment(cb *ConfigBackup, raw json.RawMessage) error {
 	}
 	if seg.Sessions != nil {
 		cb.Sessions = seg.Sessions
-	}
-	if seg.Endpoints != nil {
-		cb.Endpoints = seg.Endpoints
 	}
 	if seg.State != nil {
 		if cb.State == nil {

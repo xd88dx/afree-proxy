@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -14,7 +13,7 @@ import (
 // withCachedModel 往模型缓存里注入一条测试模型并在测试结束后移除。
 //
 // 为什么不直接用种子表里的模型：种子表随官方 free feed 变化（2026-11 就整批
-// 换过），而这些测试真正关心的是"命名约定判定漏判 → 学习 → 流式重试"这条
+// 换过），而这些测试真正关心的是"命名约定判定漏判 → 当场流式重试"这条
 // 路径，需要一个不含 ":" 之外特征的 id。依赖线上列表会让测试莫名其妙地红。
 func withCachedModel(t *testing.T, id string) {
 	t.Helper()
@@ -46,13 +45,10 @@ func fakeUpstreamErr(status int, body string) (*http.Response, *Account, error) 
 	return nil, &Account{AccountID: "acc_first"}, &clineAPIError{Status: status, Body: body}
 }
 
-// 非流式请求撞上"500 empty response content"时：学习该模型 + 立刻改用流式重试，
+// 非流式请求撞上"500 empty response content"时：立刻改用流式重试，
 // 并把 streamed=true 交回调用方（调用方据此走聚合路径）。这正是命名约定漏判时
 // 用户唯一会碰到的失败形态，必须自动愈合。
-func TestCallClineAutoStreamLearnsAndRetries(t *testing.T) {
-	t.Setenv("DATA_DIR", testDataDir(t))
-	cline.ResetStreamForTest()
-
+func TestCallClineAutoStreamRetriesWhenRejected(t *testing.T) {
 	orig := cline.CallFn
 	defer func() { cline.CallFn = orig }()
 
@@ -86,20 +82,15 @@ func TestCallClineAutoStreamLearnsAndRetries(t *testing.T) {
 	if acc == nil || acc.AccountID != "acc_second" {
 		t.Fatalf("account of the retry must be returned, got %+v", acc)
 	}
-	if !clineStreamRequired(probeModel) {
-		t.Fatal("model must be learned as stream-required")
-	}
-	if !modelNeedsStream(probeModel) {
-		t.Fatal("learned model must be force-streamed on later requests")
+	// 学习表已删除：重试不改模型属性，后续请求仍先付一次非流式探测；
+	// modelNeedsStream 只认同步层 RequiresStream（本模型未置位）。
+	if modelNeedsStream(probeModel) {
+		t.Fatal("retry must not retroactively mark the model as stream-required")
 	}
 }
 
-// 重试也失败时：交回第一次的错误（调用方照旧报上游错误），且不谎报 streamed；
-// 模型仍被学习，因此后续请求不会再走这条非流式失败路径。
+// 重试也失败时：交回第一次的错误（调用方照旧报上游错误），且不谎报 streamed。
 func TestCallClineAutoStreamRetryFailureKeepsOriginalError(t *testing.T) {
-	t.Setenv("DATA_DIR", testDataDir(t))
-	cline.ResetStreamForTest()
-
 	orig := cline.CallFn
 	defer func() { cline.CallFn = orig }()
 	cline.CallFn = func(ctx context.Context, params map[string]any, stream, useProxies bool) (*http.Response, *Account, error) {
@@ -125,16 +116,10 @@ func TestCallClineAutoStreamRetryFailureKeepsOriginalError(t *testing.T) {
 	if !strings.Contains(err.Error(), "empty response content") {
 		t.Fatalf("the first failure should be reported, got %v", err)
 	}
-	if !clineStreamRequired(probeModel) {
-		t.Fatal("model must still be learned even when the retry failed")
-	}
 }
 
-// 普通 500（过载/瞬时故障）不得被当作模型属性学习，也不得触发重试。
+// 普通 500（过载/瞬时故障）不得触发当场重试。
 func TestCallClineAutoStreamIgnoresPlain500(t *testing.T) {
-	t.Setenv("DATA_DIR", testDataDir(t))
-	cline.ResetStreamForTest()
-
 	orig := cline.CallFn
 	defer func() { cline.CallFn = orig }()
 	calls := 0
@@ -153,14 +138,11 @@ func TestCallClineAutoStreamIgnoresPlain500(t *testing.T) {
 	if streamed || calls != 1 {
 		t.Fatalf("plain 500 must pass through untouched: streamed=%v calls=%d", streamed, calls)
 	}
-	if clineStreamRequired(probeModel) {
-		t.Fatal("transient 500 must not be learned as a model property")
-	}
 }
 
 // clineEmptyStreamErr 只认"500 + empty response content"这一条指纹：这是 cline
 // 对非流式调用"必须流式"模型的固定答复。其他 5xx（过载、瞬时故障）绝不能触发
-// 学习，否则会把普通故障误记成模型属性并持久化。
+// 当场重试，否则会把普通故障误当成端点信号。
 func TestClineEmptyStreamErrDetection(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -183,60 +165,18 @@ func TestClineEmptyStreamErrDetection(t *testing.T) {
 	}
 }
 
-// 学习结果是持久化 + 幂等的：重复学习不覆盖首次时间戳，modelNeedsStream 命中
-// 学习集合后无需同步层标记（即命名约定漏判的模型也能被强制流式）。
-func TestClineStreamLearnRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("DATA_DIR", dir)
-	resetGlobalConfigForTest(t)
-
-	loadClineStreamLearned() // 空文件：不 panic、不写入
-	if clineStreamRequired("poolside/laguna-s-2.1:free") {
-		t.Fatal("clean state should not require stream")
+// modelNeedsStream 只认同步层 RequiresStream 标记：未标记模型不强制流式，
+// 标记了的才强制。学习表删除后命名约定漏判的模型靠当场重试兜底（见上三例），
+// 不再有跨请求/跨重启的记忆——本例锁住"同步标记"这个唯一持久信号。
+func TestClineModelNeedsStreamUsesSyncMarker(t *testing.T) {
+	if modelNeedsStream("poolside/laguna-s-2.1:free") {
+		t.Fatal("unmarked model must not be force-streamed")
 	}
-
-	learnClineStreamRequired("poolside/laguna-s-2.1:free")
-	if !clineStreamRequired("poolside/laguna-s-2.1:free") {
-		t.Fatal("learned model should require stream in-process")
-	}
-	if !modelNeedsStream("poolside/laguna-s-2.1:free") {
-		t.Fatal("modelNeedsStream should consult the learned set")
-	}
-	// 命名约定已判定的模型不受影响，未学习的模型仍为 false
-	if modelNeedsStream("line-free/solar-pro4") {
-		t.Fatal("unrelated model must not be affected")
-	}
-	// 2026-11-17 配置重组：学习表真身迁 cline-config.json（AccountPool.StreamRequired）。
-	if raw, err := os.ReadFile(poolDataPath()); err != nil || !strings.Contains(string(raw), "poolside/laguna-s-2.1:free") {
-		t.Fatalf("learned set not persisted to cline-config.json: %v", err)
-	}
-
-	// 重复学习幂等
-	first := cline.StreamTimestamp("poolside/laguna-s-2.1:free")
-	cline.LearnStreamRequired("poolside/laguna-s-2.1:free")
-	second := cline.StreamTimestamp("poolside/laguna-s-2.1:free")
-	if first != second {
-		t.Fatalf("re-learning overwrote timestamp: %q -> %q", first, second)
-	}
-
-	// 重启：从磁盘恢复
-	cline.ResetStreamForTest()
-	loadClineStreamLearned()
-	if !clineStreamRequired("poolside/laguna-s-2.1:free") {
-		t.Fatal("learned model lost after reload")
-	}
-}
-
-// 空 model id 不写盘（调用方在拿不到 model 字段时不应污染学习结果）。
-func TestClineStreamLearnEmptyIDIgnored(t *testing.T) {
-	t.Setenv("DATA_DIR", testDataDir(t))
-	resetGlobalConfigForTest(t)
-	loadClineStreamLearned()
-	learnClineStreamRequired("")
-	if _, err := os.Stat(globalConfigPath()); err == nil {
-		t.Fatal("empty id must not create the global config file")
-	}
-	if clineStreamRequired("") {
-		t.Fatal("empty id must not be learned")
+	withCachedModel(t, "cline-free/force-stream-probe")
+	cline.InitModelsCache()
+	snap := cline.CatalogSnapshotForTest()
+	snap["cline-free/force-stream-probe"].RequiresStream = true
+	if !modelNeedsStream("cline-free/force-stream-probe") {
+		t.Fatal("sync-marked model must be force-streamed")
 	}
 }

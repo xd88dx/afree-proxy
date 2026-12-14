@@ -102,7 +102,7 @@ docker run -d --name afree-proxy \
 | `LOG_FILE_MAX_MB`                        | `10`          | `requests.jsonl` 与 `afree-proxy.log` 大小上限（MB），超限清空/轮转                                                                                                                                                                                                         |
 | `STREAM_LOG`                             | `false`       | `true` 把 Anthropic 路径原始 SSE 落盘（**完整对话内容**，仅排障用）                                                                                                                                                                                                         |
 | `APPLY_SYSTEM_PROMPT_OVERRIDE`           | `false`       | `true` 启用工作目录下 `override.md` 作为系统提示词替换（容器内即 `/app/override.md`；默认保留客户端自己的提示词）                                                                                                                                                           |
-| `CLINE_FORCE_STREAM`                     | `false`       | `true` 时 Cline 上游一律走流式：客户端要非流式也由网关把 SSE 聚合回普通 JSON；默认按模型元数据/自学习逐模型判定。其余平台恒为上游流式（客户端要非流式时由网关聚合），不受此开关影响。 |
+| `CLINE_FORCE_STREAM`                     | `false`       | `true` 时 Cline 上游一律走流式：客户端要非流式也由网关把 SSE 聚合回普通 JSON；默认按同步层模型元数据判定。其余平台恒为上游流式（客户端要非流式时由网关聚合），不受此开关影响。 |
 | `CLINE_HEADER_TIMEOUT`                   | `60`          | Cline 上游「等响应头」看门狗秒数（0 = 关闭），超时换号重试；不影响头到达之后的流式 body                                                                                                                                                                                     |
 | `ZEN_HEADER_TIMEOUT`                     | `60`          | zen 上游「等响应头」看门狗秒数（0 = 关闭），超时按上游错误处理；同上不影响流式 body
 | `ZEN_ALLOW_PRIVATE_BASE`                 | `false`       | 放行 zen 面板自定义 BaseURL 指向私网/回环（本地 mock 上游排障用）；默认拒绝并回错误，开启后仍有日志留痕 |
@@ -189,8 +189,8 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `afree-config.json`                                                                                      | 全局：会话密钥、网关客户端 key、面板请求日志开关、账号选号策略、Combos、模型/平台封禁表                                 |
 | `proxy-config.json`                                                                                      | 出口代理池 + 出口策略 + 订阅 + 代理隔离段（开关/排除表/绑定上限）——纯代理域，无平台键                                  |
-| `cline-config.json`                                                                                      | Cline 全部：账号池（账号凭据、请求头）、走池开关、「必须流式」学习表、「仅展示插件免费」开关                            |
-| `zen-config.json`                                                                                        | OpenCode zen 全部：key 池与配置、key 代理绑定（`keyBindings`）、走池开关、egress 钉定表、死模型别名 + 端点学习结果      |
+| `cline-config.json`                                                                                      | Cline 全部：账号池（账号凭据、请求头）、走池开关、「仅展示插件免费」开关（「必须流式」结论只活进程内、当场重试，不落盘，2026-12 删除学习表）                            |
+| `zen-config.json`                                                                                        | OpenCode zen 全部：key 池与配置、key 代理绑定（`keyBindings`）、走池开关、egress 钉定表（死模型别名/端点结论只活进程内，2026-12 删除落盘）      |
 | `other-config.json`                                                                                      | 其余各子平台账号/key 池、启用状态、代理绑定、平台专属开关                                                               |
 | `trae-config.json` / `xhx-config.json` / `loomy-config.json`（顶层，命名口径 cline/zen/freepi/wkbd/trae/xhx/loomy）                | misakano 三平台 afree 增量（平台意志文件）：走池开关、反代路由开关表（2026-12-02 L1 迁顶层，启动时自动搬旧子目录文件） |
 | `wkbd-config.json`                                                                                       | WorkBuddy afree 增量：出口绑定、账号意志（反代开关/账号总开关/昵称锁）、权重优化定时任务、走池开关                      |

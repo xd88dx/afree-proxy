@@ -9,13 +9,14 @@ import (
 	"testing"
 )
 
-// 端点学习必须"重试成功才落盘"。
+// 端点学习必须"重试成功才学"。
 //
 // 裸 500 既是"走错端点"的信号，也是上游瞬时故障的形态（实测 muse-spark 在
 // 正确的 responses 端点上也会偶发 {"error":"Internal server error"}）。旧实现
-// 一见 500 就 learnZenEndpoint 并持久化：瞬时故障会把 chat 原生模型永久翻转到
-// responses —— 目录同步不改写既有条目的 Upstream，只能人工删文件恢复。
-func TestEndpointLearnOnlyPersistsWhenRetrySucceeds(t *testing.T) {
+// 一见 500 就 learnZenEndpoint：瞬时故障会把 chat 原生模型误翻到 responses。
+// 学习结论只活进程内（不落盘），但误翻仍会让后续请求直达错误端点，故仍须
+// 重试成功才学。
+func TestEndpointLearnOnlyWhenRetrySucceeds(t *testing.T) {
 	// 不用 t.TempDir()：历史上统计写入会一直占着 $DATA_DIR/zen-stats.jsonl，
 	// Windows 上 TempDir 的自动清理会因句柄未释放而失败。统计功能已删，
 	// 保留 MkdirTemp+手动清理的写法以防未来再引入长持有句柄的落盘。
@@ -85,23 +86,17 @@ func TestEndpointLearnOnlyPersistsWhenRetrySucceeds(t *testing.T) {
 	if got := currentZenUpstream(model); got == "responses" {
 		t.Fatalf("transient 500 must not flip the model to responses (upstream=%q)", got)
 	}
-	if learned := loadZenEndpointsFile(); learned[model] != "" {
-		t.Fatalf("transient 500 must not be persisted: %v", learned)
-	}
 	firstHits := atomic.LoadInt32(&responsesHits)
 	if firstHits == 0 {
 		t.Fatal("the retry should still have been attempted")
 	}
 
-	// 情形 2：responses 真的能服务 → 这时才学习并持久化
+	// 情形 2：responses 真的能服务 → 这时才学习（进程内）
 	responsesOK.Store(true)
 	rec3 := &flushRecorder{header: http.Header{}}
 	handleZenChat(rec3, httptest.NewRequest("POST", "/v1/chat/completions", nil), params)
 	if got := currentZenUpstream(model); got != "responses" {
 		t.Fatalf("a confirmed working responses endpoint must be learned (upstream=%q)", got)
-	}
-	if learned := loadZenEndpointsFile(); learned[model] != "responses" {
-		t.Fatalf("confirmed endpoint not persisted: %v", learned)
 	}
 }
 

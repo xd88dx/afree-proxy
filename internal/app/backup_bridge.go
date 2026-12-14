@@ -5,7 +5,6 @@ package app
 
 import (
 	"afree-proxy/internal/backup"
-	"afree-proxy/internal/cline"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/zen"
 )
@@ -37,11 +36,3 @@ func exportModelBlacklist() map[string]*gwconfig.ModelBlacklistEntry {
 func importModelBlacklist(in map[string]*gwconfig.ModelBlacklistEntry) {
 	backup.ImportModelBlacklist(in)
 }
-
-func exportZenDepAliases() map[string]*zen.ZenDepEntry { return backup.ExportZenDepAliases() }
-
-func importZenDepAliases(in map[string]*zen.ZenDepEntry) { backup.ImportZenDepAliases(in) }
-
-func exportClineStreamRequired() map[string]string { return cline.StreamSnapshot() }
-
-func importClineStreamRequired(in map[string]string) { cline.ReplaceStream(in) }

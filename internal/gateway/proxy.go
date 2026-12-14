@@ -2451,9 +2451,9 @@ func handleZenAnthropic(w http.ResponseWriter, r *http.Request, req anthropicReq
 	resp, _, err := callZenAPI(r.Context(), openAIReq, true)
 	if err != nil && isWrongEndpoint(err) {
 		// 与 /v1/chat 的端点学习同语义（2026-12-06 审计 G1）：只在 responses
-		// 真的成功后才持久化——裸 500 既是"走错端点"也是上游瞬时故障的形态，
-		// 未验证落盘会把 chat 原生模型永久钉死在 responses（learned 条目目录
-		// 同步永不重播种，只能人工删文件）。
+		// 真的成功后才学习——裸 500 既是"走错端点"也是上游瞬时故障的形态，
+		// 未验证就学到会把 chat 原生模型钉死在 responses（learned 条目目录
+		// 同步不重播种）。
 		log.Printf("  anthropic zen endpoint auto-learn: model=%s chat/completions rejected (%v), retrying responses",
 			zm.ID, kit.Truncate(err.Error(), 120))
 		resp2, _, rerr := callZenResponsesAPI(r.Context(), openAIReq, true)

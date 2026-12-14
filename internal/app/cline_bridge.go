@@ -174,17 +174,7 @@ func startPoolFlusher() { cline.StartFlusher() }
 
 func ensureRefreshFlightCaller() {}
 
-// ---- 流式学习 ----
-
-func clineStreamRequired(modelID string) bool { return cline.StreamRequired(modelID) }
-
-func learnClineStreamRequired(modelID string) { cline.LearnStreamRequired(modelID) }
-
-func loadClineStreamLearned() { cline.LoadStreamLearned() }
-
-func saveClineStreamLatest() { cline.SaveStreamLatest() }
-
-func saveClineStream(learned map[string]string) { cline.SaveStream(learned) }
+// ---- 流式指纹 ----
 
 func clineEmptyStreamErr(status int, body []byte) bool {
 	return cline.EmptyStreamErr(status, body)

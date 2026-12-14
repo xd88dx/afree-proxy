@@ -27,8 +27,8 @@ import (
 // ZenModel opencode zen 免费模型定义
 // ZenModel zen 模型条目。
 //
-// 并发约定（重要）：写者（ApplyZenCatalog / LearnZenEndpoint /
-// LoadZenEndpoints）一律在 zenModelsMu 下"改副本再挂回"，绝不就地改写已发布的
+// 并发约定（重要）：写者（ApplyZenCatalog / LearnZenEndpoint）
+// 一律在 zenModelsMu 下"改副本再挂回"，绝不就地改写已发布的
 // 结构体。因此 ResolveZenModel 返回的指针在锁外可安全读取任意字段——请求路径
 // 正是在锁外读 Upstream/Source/Context。新增写者必须遵守 copy-on-write，否则
 // 就是与请求路径的数据竞争。
@@ -205,9 +205,9 @@ func ResolveZenModel(id string) (*ZenModel, bool) {
 	return ResolveZenModelDepth(id, 0)
 }
 
-// ZenAliasMaxDepth 410 迁移解析链的最大深度。持久化的迁移别名表是外部文件，
-// 可能被手改成自环（A→A）或互相成环（A→B→A）。没有上限时递归会耗尽
-// goroutine 栈，那是 fatal error: stack overflow —— recover 接不住，整个进程死。
+// ZenAliasMaxDepth 410 迁移解析链的最大深度。别名表只由进程内 410 处理写入
+// （不落盘），但深度上限是廉价兜底：防未来任何写入路径成环时递归耗尽
+// goroutine 栈（fatal error: stack overflow —— recover 接不住，整个进程死）。
 const ZenAliasMaxDepth = 8
 
 func ResolveZenModelDepth(id string, depth int) (*ZenModel, bool) {
@@ -605,7 +605,7 @@ func NormalizeZenKeys(cfg *ZenConfigData) {
 }
 
 func LoadZenConfig() *ZenConfigData {
-	// 配置本体与 sessions/modelAliases/endpoints 同住 zen-config.json，
+	// 配置本体与 sessions 同住 zen-config.json，
 	// 这里只取 zen 段（损坏留档与迁移逻辑都在 LoadZenConfigFileLocked 里）。
 	zenFileMu.Lock()
 	file := LoadZenConfigFileLocked()
@@ -643,7 +643,7 @@ func SaveZenConfig() {
 	zenConfigMu.Lock()
 	next := *ZenConfig
 	zenConfigMu.Unlock()
-	// 只覆盖 zen 段，sessions/modelAliases/endpoints 原样保留。冷却/记账
+	// 只覆盖 zen 段，sessions 原样保留。冷却/记账
 	// 已拆到 zen-state.json（zen_usage.go），不再随配置落盘。
 	MutateZenConfigFile(func(f *ZenConfigFileData) {
 		f.ZenConfigData = next
@@ -3975,9 +3975,6 @@ func SyncZenModels() (int, error) {
 	ApplyZenRegistryBase(registryAPI, GetZenConfig().BaseURL)
 	added := ApplyZenCatalog(desired, overlay)
 	pruned := PruneZenModelsTo(desired)
-	// 重新敷用已学习的端点覆盖：新出现的模型（以及被 prune 后重建的条目）不在
-	// 启动时 LoadZenEndpoints 的视野里，不敷用就会每次重启重新探测一遍。
-	ReapplyLearnedEndpoints()
 	// 目录刷新成功：解除上游 400 "Model is unavailable" 的死亡标记（此前可能
 	// 只是目录滞后），并清理指向已不存在模型的别名/标记。
 	ZenClearDeadModels()
@@ -4038,7 +4035,6 @@ func ApplyZenCatalog(desired map[string]bool, overlay map[string]ZenModelOverlay
 			// npm 路由重播种：仅当该模型尚无明确端点决策时按目录 npm 刷新。
 			// "决策"= Upstream 非空，或学习器已定论（Source=learned，含 chat
 			// 定论：learning 后 Upstream 归零但不得再被 npm 播回 responses）。
-			// load/ReapplyLearnedEndpoints 恢复学习条目，这里不得回翻。
 			if next.Upstream != "" || next.Source == "learned" {
 				// 已有决策，保持
 			} else if ov.NPM != "" {
@@ -4046,11 +4042,10 @@ func ApplyZenCatalog(desired map[string]bool, overlay map[string]ZenModelOverlay
 					next.Upstream = up
 				}
 			}
-			// Source 保留"learned"标记：它既表示"学习器已定论，npm 不得重播种"，
-			// 也是 SaveZenEndpoints 写盘时的筛选条件（只存 learned 条目）。这里若
-			// 无条件抹成 "live"，sync 结束前并发的 SaveZenEndpoints 会把该条目从
-			// 学习文件里丢掉，ReapplyLearnedEndpoints 也因此失去依据——学习决策
-			// 只在 reapply 恰好晚于本函数的时序下才存活。保留标记使契约显式成立。
+			// Source 保留"learned"标记：它表示"学习器已定论，npm 不得重播种"，
+			// 且 IsZenFreeModel 靠它认无 -free 后缀的模型。若无条件抹成 "live"，
+			// 本函数结束前并发的请求刚学到的端点结论会被目录同步回翻。保留标记
+			// 使进程内契约显式成立（学习结论不落盘，标记随进程消亡）。
 			if next.Source != "learned" {
 				next.Source = "live"
 			}

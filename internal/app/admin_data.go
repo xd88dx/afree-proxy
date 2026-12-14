@@ -57,29 +57,25 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 	platformCounts := clearAllPlatformDataForDelete()
 
 	// 非平台凭据类数据：仍显式调用（它们不属于任何平台的凭据）。
-	// 独享守卫（2026-12-12 审计 P1-1）：zen 被隐藏时其 sessions/endpoints
+	// 独享守卫（2026-12-12 审计 P1-1）：zen 被隐藏时其 sessions
 	// 与代理池重置（内含 setZenConfig(defaultZenConfig()) 全量复位）一律
-	// 跳过——此前循环跳过了 zen 的 ClearFn，这三项却无条件执行，等于在
+	// 跳过——此前循环跳过了 zen 的 ClearFn，这两项却无条件执行，等于在
 	// 备用节点上把独享 zen 的凭据/端点学习结果删光，与「完全不碰」矛盾。
-	sessions, endpoints := 0, 0
+	sessions := 0
 	if !exclusive.IsHidden("zen") {
 		sessions = clearZenSessionsForDataDelete()
-		endpoints = clearZenEndpointsForDataDelete()
 	}
 	proxies := clearProxyPoolForDataDelete()
 	combos := clearCombosForDataDelete()
-	streamLearned := clearClineStreamLearnedForDataDelete()
 	toolRename := clearToolRenameForDataDelete()
 	clearRequestLogsForDataDelete()
 
 	data := map[string]any{
-		"clientKeys":    clientKeys,
-		"sessions":      sessions,
-		"endpoints":     endpoints,
-		"proxies":       proxies,
-		"combos":        combos,
-		"streamLearned": streamLearned,
-		"toolRename":    toolRename,
+		"clientKeys": clientKeys,
+		"sessions":   sessions,
+		"proxies":    proxies,
+		"combos":     combos,
+		"toolRename": toolRename,
 	}
 	for k, v := range platformCounts {
 		data[k] = v
@@ -179,15 +175,6 @@ func clearZenSessionsForDataDelete() int {
 	return zen.ClearSessionsForDataDelete()
 }
 
-// clearZenEndpointsForDataDelete 删除端点学习结果文件，并把内存模型表中
-// 学习器写下的 responses 定论回退到默认 chat（Upstream 清空）。目录 npm
-// 播种的 responses（Source!="learned"）是目录固有决策，不回退——取代旧版
-// 的"种子目录本身就是 responses 的模型不受影响"基线（种子快照已于
-// 2026-11-11 整机制删除）。
-func clearZenEndpointsForDataDelete() int {
-	return zen.ClearEndpointsForDataDelete()
-}
-
 func clearWorkbuddyAccountsForDataDelete() int {
 	n := 0
 	if sub := *workbuddySub; sub != nil && sub.Pool != nil {
@@ -263,12 +250,6 @@ func clearProxyPoolForDataDelete() int {
 // clearCombosForDataDelete 清空全部自定义别名（内存 + combos.json）。
 func clearCombosForDataDelete() int {
 	return gateway.ClearCombosForDataDelete()
-}
-
-// clearClineStreamLearnedForDataDelete 清空 cline "必须流式"自学习结果
-// （内存表 + cline-config.json 的 streamRequired 段，2026-11-17 迁入）。
-func clearClineStreamLearnedForDataDelete() int {
-	return cline.ClearStreamLearned()
 }
 
 // clearRequestLogsForDataDelete 清空请求日志与用量统计（内存 + 落盘文件）。

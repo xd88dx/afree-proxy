@@ -160,9 +160,8 @@ func TestLearnedSourceStaysFree(t *testing.T) {
 	}
 }
 
-// ApplyZenCatalog 不得抹掉学习的 Source 标记：它是"npm 不再重播种"的契约，
-// 也是 SaveZenEndpoints 写盘时的筛选条件。保留标记后，即便 reapply 尚未运行，
-// 学习决策也已在表里生效。
+// ApplyZenCatalog 不得抹掉学习的 Source 标记：它是"npm 不再重播种"的进程内契约。
+// 学习决策已在内存表里生效，同步不得回翻。
 func TestApplyZenCatalogPreservesLearnedMarker(t *testing.T) {
 	zenModelsMu.Lock()
 	savedModels := zenModels

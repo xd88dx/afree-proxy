@@ -13,16 +13,12 @@ import (
 )
 
 // TestAccountMustStreamProbeRetriesWithStream 锁定 cline Test 探针的「必须流式」
-// 自学习重试：字典序选中的探测模型一旦必须流式（当前目录全是此类），max_tokens=1
+// 当场重试：字典序选中的探测模型一旦必须流式（当前目录全是此类），max_tokens=1
 // 的非流式探针结构性 500 empty response content，健康账号全部假阴性（2026-11-13
-// 审计实测 19/19 error）。探针须与请求路径（cline_stream.go）同语义：学到指纹 →
-// 立即改 stream=true 重试 → SSE 200 即 active，并把模型记入学习表供后续直达。
+// 审计实测 19/19 error）。探针须与请求路径同语义：撞指纹 →
+// 立即改 stream=true 重试 → SSE 200 即 active。
 func TestAccountMustStreamProbeRetriesWithStream(t *testing.T) {
 	setupBindingTest(t, nil)
-	t.Setenv("DATA_DIR", testDataDir(t))
-
-	restore := cline.SaveStreamForTest()
-	t.Cleanup(restore)
 
 	var sawStream atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,11 +57,5 @@ func TestAccountMustStreamProbeRetriesWithStream(t *testing.T) {
 	}
 	if saw := sawStream.Load(); saw != true {
 		t.Fatalf("retry probe must carry stream=true, got %v", saw)
-	}
-	if !clineStreamRequired("cline-free/probe-model") {
-		t.Fatal("fingerprint model must be learned into the stream-required table")
-	}
-	if !modelNeedsStream("cline-free/probe-model") {
-		t.Fatal("modelNeedsStream must hit the learned entry for later probes/requests")
 	}
 }

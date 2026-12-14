@@ -140,10 +140,9 @@ type ConfigBackup struct {
 	ProxyPool *exitpool.PoolConfig `json:"proxyPool,omitempty"`
 	// Proxy 代理隔离/绑定段(proxy-config.json 的隔离与绑定部分)。与 ProxyPool
 	// 分开：一个管出口池本身，一个管凭据怎么绑到出口上。
-	Proxy     *exitpool.BindingConfig         `json:"proxy,omitempty"`
-	Sessions  map[string]*zen.ZenSessionEntry `json:"-"`
-	Endpoints map[string]string               `json:"-"`
-	Combos    []*gwconfig.Combo               `json:"combos,omitempty"`
+	Proxy    *exitpool.BindingConfig         `json:"proxy,omitempty"`
+	Sessions map[string]*zen.ZenSessionEntry `json:"-"`
+	Combos   []*gwconfig.Combo               `json:"combos,omitempty"`
 	// v2 补全的 WorkBuddy（v1 备份无这些段，导入时保持不动）。
 	WorkBuddy *WorkbuddyBackup `json:"-"`
 	// Other 子平台聚合配置（other-config.json）。2026-10-14 补：Other 页
@@ -183,12 +182,9 @@ type ConfigBackup struct {
 	// ExclusivePlatforms 独享平台键列表（afree-config.json 的 exclusivePlatforms
 	// 段）：随配置迁移，恢复「备用实例上隐藏」的部署语义。
 	ExclusivePlatforms []string `json:"exclusivePlatforms"`
-	// ZenDepAliases zen 死模型别名表（zen-config.json 的 modelAliases 段）：弃用 ID ->
-	// 继任模型映射，与 sessions/endpoints 同性质的学习结果持久化。
-	ZenDepAliases map[string]*zen.ZenDepEntry `json:"zen.DepAliasesExport,omitempty"`
-	// ClineStreamRequired cline "必须流式"自学习结果（cline-config.json 的
-	// streamRequired 段，2026-11-17 配置重组前住 afree-config.json）。
-	ClineStreamRequired map[string]string `json:"clineStreamRequired,omitempty"`
+	// 学习表（cline streamRequired、zen endpoints/modelAliases）只活进程内、
+	// 不进备份与配置同步（2026-12 删除跨重启持久化）：旧备份文件带这些键时
+	// 由 JSON 未知字段忽略。
 	// ToolRename 出站工具改名配置（afree-config.json 的 toolRename 段）。
 	// 2026-11-25 补：上线时漏进备份，导出→删除数据→导入后改名配置丢失（用户实测）。
 	ToolRename *gwconfig.ToolRenameConfig `json:"toolRename,omitempty"`
@@ -396,18 +392,6 @@ func ImportModelBlacklist(in map[string]*gwconfig.ModelBlacklistEntry) {
 	blacklist.FlushModelBlacklist()
 	log.Printf("  config import: model blacklist merged (+%d new, %d newer-updated, total %d)", added, updated, len(next))
 }
-
-// ExportZenDepAliases zen 死模型别名表快照（zen 域出包后薄壳）。
-func ExportZenDepAliases() map[string]*zen.ZenDepEntry { return zen.DepAliasesExport() }
-
-// ImportZenDepAliases 整体替换死模型别名表并落盘。
-func ImportZenDepAliases(in map[string]*zen.ZenDepEntry) { zen.DepAliasesImport(in) }
-
-// ExportClineStreamRequired cline "必须流式"自学习结果快照。
-func ExportClineStreamRequired() map[string]string { return cline.StreamSnapshot() }
-
-// ImportClineStreamRequired 整体替换学习表并落盘。
-func ImportClineStreamRequired(in map[string]string) { cline.ReplaceStream(in) }
 
 // ImportWorkbuddyBackup 落盘 vendor config 与凭据文件；keepWbEnabled=false
 // 时禁用全部账号（隔离护栏），true 时保留凭据文件内的原始启用状态。

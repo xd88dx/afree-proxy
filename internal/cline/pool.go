@@ -345,8 +345,8 @@ func SavePool() {
 }
 
 // MutateConfig 在 PoolMu 锁内读改写 cline-config.json 全量 AccountPool 并
-// 落盘（2026-11-17 配置重组：cline 平台私有键——useProxies/streamRequired/
-// catalogFeedOnly——归本文件，跨平台键仍在 afree-config.json）。
+// 落盘（2026-11-17 配置重组：cline 平台私有键——useProxies/catalogFeedOnly
+// ——归本文件，跨平台键仍在 afree-config.json）。
 func MutateConfig(fn func(p *AccountPool)) {
 	PoolMu.Lock()
 	defer PoolMu.Unlock()
@@ -497,47 +497,11 @@ func ResetPoolForDataDelete(defaultHeaders map[string]string) int {
 	return accounts
 }
 
-// ClearStreamLearned 清空学习表（数据清空端点），返回清除条数。
-func ClearStreamLearned() int {
-	streamMu.Lock()
-	n := len(streamLearned)
-	streamLearned = nil
-	streamMu.Unlock()
-	MutateConfig(func(p *AccountPool) { p.StreamRequired = nil })
-	return n
-}
-
 // ResetRefreshFlight 作废全部刷新单飞句柄（删号/导入后旧句柄失效）。
 func ResetRefreshFlight() {
 	refreshFlightMu.Lock()
 	refreshFlight = map[*Account]*refreshFlightCall{}
 	refreshFlightMu.Unlock()
-}
-
-// ReplaceStream 整体替换学习表并落盘（备份导入）。
-func ReplaceStream(in map[string]string) {
-	next := make(map[string]string, len(in))
-	for k, v := range in {
-		next[k] = v
-	}
-	streamMu.Lock()
-	streamLearned = next
-	streamMu.Unlock()
-	SaveStreamLatest()
-}
-
-// StreamSnapshot 学习表快照（备份导出）。
-func StreamSnapshot() map[string]string {
-	streamMu.RLock()
-	defer streamMu.RUnlock()
-	if len(streamLearned) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(streamLearned))
-	for k, v := range streamLearned {
-		out[k] = v
-	}
-	return out
 }
 
 func RefreshAccountToken(acc *Account) error {

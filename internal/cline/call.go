@@ -317,8 +317,8 @@ func CallAPI(ctx context.Context, params map[string]any, stream bool, useProxies
 			}
 		}
 		// "500 empty response content" 是模型属性（该模型必须流式），不是账号
-		// 故障：换账号徒劳，且会拖慢 callClineAutoStream 的"学习+改流式重试"。
-		// 原样返回，让上层去学。
+		// 故障：换账号徒劳，且会拖慢 callClineAutoStream 的当场改流式重试。
+		// 原样返回，让上层当场重试。
 		if EmptyStreamErr(ce.Status, []byte(ce.Body)) {
 			return nil, acc, err
 		}
@@ -603,21 +603,17 @@ func ClineHeaderWatchdogFor(ctx context.Context, d time.Duration) (context.Conte
 	}
 }
 
-// ModelNeedsStream 该模型是否必须让上游走流式：模型元数据（同步层按命名约定
-// 推断的 RequiresStream）或上游错误自学习命中即 true。
+// ModelNeedsStream 该模型是否必须让上游走流式：同步层按命名约定推断的
+// RequiresStream（见 models.go syncRecommendedModels）。约定漏判时上游的
+// "500 empty response" 由 CallAutoStream 当场改流式重试兜底，不再持久化学习。
 func ModelNeedsStream(modelID string) bool {
 	InitModelsCache()
 	ModelsMu.Lock()
-	needs := false
+	defer ModelsMu.Unlock()
 	if m, ok := modelsCache[modelID]; ok && m.RequiresStream {
-		needs = true
-	}
-	ModelsMu.Unlock()
-	if needs {
 		return true
 	}
-	// 命名约定漏判的模型由上游错误自学习得到（见 cline_stream.go）
-	return StreamRequired(modelID)
+	return false
 }
 
 // UpstreamNeedsStream 上游是否该走流式：CLINE_FORCE_STREAM 开关优先，其次按模型判定。

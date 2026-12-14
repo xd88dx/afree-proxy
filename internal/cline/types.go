@@ -88,9 +88,6 @@ type AccountPool struct {
 	// UseProxies 走池开关（2026-11-17 配置重组迁回平台文件：原 proxy-config.json
 	// 的 clineUseProxies）。nil = 未配置 = 走池（与其他平台同约定）。
 	UseProxies *bool `json:"useProxies,omitempty"`
-	// StreamRequired cline「必须流式」自学习表（2026-11-17 从 afree-config.json
-	// 迁入：平台私有数据归平台文件）。键 = 对外模型 ID，值 = 学习依据。
-	StreamRequired map[string]string `json:"streamRequired,omitempty"`
 	// CatalogFeedOnly cline 目录「仅展示插件免费」开关（面板显示偏好，
 	// 2026-11-17 从 afree-config.json 迁入）。nil = 关闭（展示全部免费目录）。
 	CatalogFeedOnly *bool `json:"catalogFeedOnly,omitempty"`

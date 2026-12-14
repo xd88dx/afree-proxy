@@ -83,7 +83,6 @@ func StartProxy(host string, port int) error {
 	// 健康统计在启动期加载（先于任何 mutateProxyConfigFile 写回）：拆出独立
 	// proxy-state.json 后两文件互不干扰，这里只是保证统计在任何请求前就位。
 	ensureProxyHealthLoaded()
-	loadZenEndpoints()
 	// 出口绑定必须在首次请求之前就位：否则第一批请求会用轮转出来的
 	// 出口发出，恰好是上游记录 IP 的那一刻。
 	loadEgressBindings()
@@ -98,7 +97,6 @@ func StartProxy(host string, port int) error {
 	// 延迟重排定时 worker（2026-11-26 用户定）：proxyReorderCron 命中时全平台
 	// 跑一轮冻结-供给-修复重排（cron 热生效，空 = 不调度）。
 	StartProxyReorderWorker()
-	loadClineStreamLearned()
 	initOther()
 	initFreepi()
 	initMisakanoPanels()

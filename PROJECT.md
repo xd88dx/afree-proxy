@@ -316,8 +316,9 @@ iStore 的面板密码是 `233@.afree`(与本机 compose 里的值不同);登录
 
 `D:/DockerApp/tokenapp/afree/` 下的 `*.json` 由 `C:/AppSelf/!Apps/AutoTool/rsync/task/sync-istore-docker.ps1` 从 iStore 拉(定时任务 `sync-istore-docker`,每 10 分钟):
 
-- 默认、也就是定时任务实际执行的方式:只把 iStore 的 `/docker/app/*` rsync 到 `D:/dockerapp/iStore/` 做备份,**不部署、不重启**。
-- 加 `-Deploy` 才把 `afree/*.json` 变换内网 IP 后写进 `D:/DockerApp/afree/` 并 `docker restart afree`(mihomo 配置变了也会一并 `docker restart mihomo`)。
+- 默认(定时任务):先经 SSH 取 iStore 侧 `tk-relay-run.py --json` 三指纹作门禁,全未变直接退出;任一变化才 rsync 拉镜像并部署 afree/mihomo,随后跑 `newapi-dbsync.py` 与 `gen-socks.ps1`。
+- 加 `-Deploy`(`C:\AppSelf\!Tools\同步立即生效.cmd` 手动入口)才跳过门禁强制部署;门禁不命中时手动 `.cmd` 仍会跑完 Part2(newapi 库)/Part3(socks 列表)。
+- 同步语义(2026-12-15 复核):学习表(cline streamRequired / zen endpoints+modelAliases)不落盘、不进备份;`afree-config.json` 七字段白名单(adminLogEnabled/strategy/combos/modelBlacklist/platformBlacklist/exclusivePlatforms/toolRename)单向同步,`sessionSecret`/`clientKeys` 本机保留;WB `pool.account_share` 本地计算保留;auths 的 `*.bak` 不部署不剪除;deploy-state 对镜像已消失条目自动 GC。
 
 **compose 不在同步范围内,端口映射要手工维护**:脚本只搬 `mihomo/config.yaml` 和 `afree/*.json`,不碰 compose。iStore 的 mihomo 走 `network_mode: host`,配置里写了的 listener 端口自动绑到宿主机;本机是 bridge + 端口白名单(`D:/DockerApp/docker-compose.yml` 的 mihomo `ports:`)。所以 **iStore 每新增或改动一个 listener 端口,本机都要手工同步那一行**。判据是容器内 `docker exec mihomo netstat -lnt`(能看到监听)与宿主机 `/dev/tcp/127.0.0.1/<port>`(连不上)不一致——看到这种组合就是漏了映射。踩过的例子:iStore 新增 `12308` 未映射,补上之后 iStore 又把它改成了 `10086`。
 

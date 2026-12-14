@@ -3,14 +3,15 @@ package zen
 // ============================================================================
 // zen 单文件配置(zen-config.json)
 //
-// zen 的配置态与三个附加段（sessions / modelAliases / endpoints）同住
-// zen-config.json：同一把 zenFileMu 串行化"读-改-写"，各子系统只覆盖自己
-// 那一段。历史上散在 .zen-config.json / .zen-sessions.json /
-// .zen-model-aliases.json / .zen-endpoints.json 四份旧文件里的数据早已合并
-// 完毕；旧点文件的读取迁移随 2026-11-01 死代码清理移除（生产/本机部署态
-// 均已无旧点文件，实测判据）。
+// zen 的配置态与附加段（sessions）同住 zen-config.json：同一把 zenFileMu
+// 串行化"读-改-写"，各子系统只覆盖自己那一段。历史上散在 .zen-config.json /
+// .zen-sessions.json / .zen-model-aliases.json / .zen-endpoints.json 四份旧
+// 文件里的数据早已合并完毕；旧点文件的读取迁移随 2026-11-01 死代码清理移除
+//（生产/本机部署态均已无旧点文件，实测判据）。端点/弃用别名学习表
+//（endpoints/modelAliases 段）只活进程内、不落本文件（2026-12 删除）——
+// 旧文件残留这两段时由 JSON 未知字段忽略，首次保存即消。
 //
-// 锁序:子系统锁(zenConfigMu / zenSessMu / zenDepMu / zenEndpointSaveMu)在外,
+// 锁序:子系统锁(zenConfigMu / zenSessMu / zenDepMu)在外,
 // zenFileMu 在内。持有 zenFileMu 期间绝不获取任何子系统锁。
 // ============================================================================
 
@@ -41,10 +42,6 @@ type ZenConfigFileData struct {
 	//（LoadZenSessions 把 config 残留条目合入 state 后清空写回）。旧备份
 	// 文件里的 sessions 键由备份导入链直接回填真身，不经本字段。
 	Sessions map[string]*ZenSessionEntry `json:"sessions,omitempty"`
-	// ModelAliases 弃用模型映射:规范化模型 ID -> 继任者。
-	ModelAliases map[string]*ZenDepEntry `json:"modelAliases,omitempty"`
-	// Endpoints 端点学习结果:模型 ID -> "responses" / "chat"。
-	Endpoints map[string]string `json:"endpoints,omitempty"`
 }
 
 var (

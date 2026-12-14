@@ -1080,13 +1080,12 @@ func testAccount(ctx context.Context, acc *Account) (map[string]any, string) {
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	bodyStr := string(bodyBytes)
 
-	// cline「必须流式」指纹（500 empty response content）：请求路径有同款自学习
-	// 重试（cline_stream.go），Test 探针此前没有——字典序选中的探测模型一旦必须
-	// 流式（当前目录全是此类），max_tokens=1 的非流式探针结构性 500，健康账号
-	// 全部假阴性（2026-11-13 审计实测 19/19 error）。同样学习 + 立即改流式重试
-	// 一次：SSE 也是 200 即探针通过（usage 提取对 SSE no-op，无副作用）。
+	// cline「必须流式」指纹（500 empty response content）：请求路径有同款当场
+	// 重试，Test 探针此前没有——字典序选中的探测模型一旦必须流式（当前目录
+	// 全是此类），max_tokens=1 的非流式探针结构性 500，健康账号全部假阴性
+	//（2026-11-13 审计实测 19/19 error）。立即改流式重试一次：SSE 也是 200
+	// 即探针通过（usage 提取对 SSE no-op，无副作用）。
 	if clineEmptyStreamErr(resp.StatusCode, bodyBytes) && probeBody["stream"] != true {
-		learnClineStreamRequired(probeModel)
 		probeBody["stream"] = true
 		retryJSON, _ := json.Marshal(probeBody)
 		retryCtx, cancelRetry := context.WithTimeout(ctx, 30*time.Second)

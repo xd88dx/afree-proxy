@@ -18,7 +18,7 @@ import (
 // 别名(combo)、模型黑名单、平台黑名单、/admin 请求日志开关。
 //
 // 2026-11-17 配置重组：平台私有键全部迁出到各自平台配置文件——cline 的
-// streamRequired/catalogFeedOnly 归 cline-config.json（pool.go），trae 的
+// catalogFeedOnly 归 cline-config.json（pool.go），trae 的
 // 绑定/路由/倍率/顺序/走池开关归 trae-config.json（trae_config.go），wb 的
 // 绑定/账号意志/权重优化/走池开关归 wkbd-config.json（wkbd_config.go）。
 // afree-config.json 只剩无平台归属的全局键。

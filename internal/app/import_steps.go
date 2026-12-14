@@ -62,7 +62,6 @@ var importSteps = []importStep{
 	{"proxy-pool", nil, stepProxyPool},
 	{"proxy-binding", nil, stepProxyBinding},
 	{"zen-sessions", []string{"zen"}, stepZenSessions},
-	{"zen-endpoints", []string{"zen"}, stepZenEndpoints},
 	{"combos", nil, stepCombos},
 	{"other-config", []string{"other"}, stepOtherConfig},
 	{"freepi-config", []string{"freepi"}, stepFreepiConfig},
@@ -296,16 +295,6 @@ func stepZenSessions(ic *importCtx) {
 	ic.imported["sessions"] = len(ic.cb.Sessions)
 }
 
-func stepZenEndpoints(ic *importCtx) {
-	if ic.cb.Endpoints == nil {
-		return
-	}
-	if n := applyZenEndpoints(ic.cb.Endpoints); n > 0 {
-		saveZenEndpoints()
-	}
-	ic.imported["endpoints"] = len(ic.cb.Endpoints)
-}
-
 func stepCombos(ic *importCtx) {
 	if ic.cb.Combos == nil {
 		return
@@ -529,14 +518,6 @@ func stepBlacklists(ic *importCtx) {
 		} else {
 			ic.imported["exclusivePlatforms"] = len(cb.ExclusivePlatforms)
 		}
-	}
-	if cb.ZenDepAliases != nil {
-		backup.ImportZenDepAliases(cb.ZenDepAliases)
-		ic.imported["zen.DepAliasesExport"] = len(cb.ZenDepAliases)
-	}
-	if cb.ClineStreamRequired != nil {
-		backup.ImportClineStreamRequired(cb.ClineStreamRequired)
-		ic.imported["clineStreamRequired"] = len(cb.ClineStreamRequired)
 	}
 }
 

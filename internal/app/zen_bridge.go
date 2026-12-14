@@ -26,14 +26,12 @@ type ZenCallOpts = zen.ZenCallOpts
 type zenCallOpts = zen.ZenCallOpts
 type zenConfigData = zen.ZenConfigData
 type zenConfigFileData = zen.ZenConfigFileData
-type zenDepEntry = zen.ZenDepEntry
 type zenHTTPError = zen.ZenHTTPError
 type zenSessionEntry = zen.ZenSessionEntry
 type zenUsageFile = zen.ZenUsageFile
 
 type ZenConfigData = zen.ZenConfigData
 type ZenConfigFileData = zen.ZenConfigFileData
-type ZenDepEntry = zen.ZenDepEntry
 type ZenHTTPError = zen.ZenHTTPError
 type ZenParkState = zen.ZenParkState
 type ZenSessionEntry = zen.ZenSessionEntry
@@ -115,7 +113,6 @@ var zenDepAliases = zen.ZenDepAliasesPtr()
 
 // ---- 函数别名 ----
 
-func applyZenEndpoints(learned map[string]string) int { return zen.ApplyZenEndpoints(learned) }
 func buildZenBody(params map[string]any, stream bool) map[string]any {
 	return zen.BuildZenBody(params, stream)
 }
@@ -143,9 +140,6 @@ func isZenFreeModel(m *ZenModel) bool                  { return zen.IsZenFreeMod
 func keyIndex(key string) int                          { return zen.KeyIndex(key) }
 func learnZenEndpoint(modelID string, upstream string) { zen.LearnZenEndpoint(modelID, upstream) }
 func loadEgressBindings()                              { zen.LoadEgressBindings() }
-func loadZenDepsLocked()                               { zen.LoadZenDepsLocked() }
-func loadZenEndpoints()                                { zen.LoadZenEndpoints() }
-func loadZenEndpointsFile() map[string]string          { return zen.LoadZenEndpointsFile() }
 func loadZenSessions()                                 { zen.LoadZenSessions() }
 func maskZenKey(k string) string                       { return zen.MaskZenKey(k) }
 func maybeCompact(params map[string]any, m *ZenModel, sessionID string) CompactOutcome {
@@ -179,8 +173,6 @@ func responsesSSEToChat(resp *http.Response) (map[string]any, error) {
 	return zen.ResponsesSSEToChat(resp)
 }
 func routeModel(id string) string                        { return zen.RouteModel(id) }
-func saveZenDepsLocked()                                 { zen.SaveZenDepsLocked() }
-func saveZenEndpoints()                                  { zen.SaveZenEndpoints() }
 func saveZenSessions()                                   { zen.SaveZenSessions() }
 func saveZenSessionsLocked()                             { zen.SaveZenSessionsLocked() }
 func setZenConfig(c *ZenConfigData)                      { zen.SetZenConfig(c) }

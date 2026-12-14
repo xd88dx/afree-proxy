@@ -20,7 +20,6 @@ func TestImportStepsOrder(t *testing.T) {
 		"proxy-pool",
 		"proxy-binding",
 		"zen-sessions",
-		"zen-endpoints",
 		"combos",
 		"other-config",
 		"freepi-config",

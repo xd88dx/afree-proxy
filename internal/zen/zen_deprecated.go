@@ -13,8 +13,8 @@ import (
 // 上游证据（2026-10-09 实测）：
 //   - mimo-v2.5-free → 410，body 带 {"replacement":"mimo-v2.6-flash-free"}；
 //   - qwen3.6-plus-free → 400 "Model is unavailable"。
-// 前者：把请求透明改走继任模型（单次重试），别名持久化到
-// DATA_DIR/.zen-model-aliases.json，重启后依然生效；后者：标记"死亡到下次
+// 前者：把请求透明改走继任模型（单次重试），别名只活进程内（不落盘、不进
+// 备份——结论由上游错误派生，不归配置态所有）；后者：标记"死亡到下次
 // 目录同步"，路由层直接拒绝，不再每次白烧一个上游请求。
 //
 // 别名只做"原始 ID 解析失败后"的兜底：真实模型永远优先于别名，继任模型
@@ -27,80 +27,8 @@ type ZenDepEntry struct {
 
 var (
 	DepMu         sync.Mutex
-	DepAliasesVar = map[string]*ZenDepEntry{} // 已弃用 ID -> 继任模型
-	zenDepLoaded  bool
-	zenDepPath    string
+	DepAliasesVar = map[string]*ZenDepEntry{} // 已弃用 ID -> 继任模型（进程内）
 )
-
-func LoadZenDepsLocked() {
-	if zenDepLoaded {
-		return
-	}
-	zenDepLoaded = true
-	m := func() map[string]*ZenDepEntry {
-		zenFileMu.Lock()
-		defer zenFileMu.Unlock()
-		return LoadZenConfigFileLocked().ModelAliases
-	}()
-	loaded := 0
-	rejected := 0
-	for k, e := range m {
-		if e == nil || e.Replacement == "" {
-			continue
-		}
-		fk, fr := NormalizeZenModelID(k), NormalizeZenModelID(e.Replacement)
-		if fr == "" || fk == fr {
-			// 自环（A→A）：ResolveZenModel 的递归兜底会立刻再查同一个 id。
-			log.Printf("zen model alias %q -> %q is a self-reference, dropped", k, e.Replacement)
-			rejected++
-			continue
-		}
-		DepAliasesVar[k] = e
-		loaded++
-	}
-	// 环检测：A→B→A 这类链会让 ResolveZenModel 来回递归。那里已有深度上限
-	// 兜底（不会崩），但把坏数据留在内存里等于每个请求白走一趟递归并刷日志，
-	// 所以在装载时就把落在环上的起始条目丢掉。
-	for k := range DepAliasesVar {
-		seen := map[string]bool{}
-		cur := NormalizeZenModelID(k)
-		cyclic := false
-		for i := 0; i <= ZenAliasMaxDepth; i++ {
-			if seen[cur] {
-				cyclic = true
-				break
-			}
-			seen[cur] = true
-			e, ok := DepAliasesVar[cur]
-			if !ok {
-				break
-			}
-			cur = NormalizeZenModelID(e.Replacement)
-		}
-		if cyclic {
-			log.Printf("zen model alias chain starting at %q is cyclic, dropped", k)
-			delete(DepAliasesVar, k)
-			rejected++
-		}
-	}
-	if loaded > 0 {
-		log.Printf("zen model aliases loaded: %d mapping(s)", len(DepAliasesVar))
-	}
-	if rejected > 0 {
-		log.Printf("zen model aliases: %d invalid mapping(s) dropped", rejected)
-	}
-}
-
-// SaveZenDepsLocked 持久化别名表（调用方持有 DepMu）。只覆盖 modelAliases 段。
-func SaveZenDepsLocked() {
-	next := make(map[string]*ZenDepEntry, len(DepAliasesVar))
-	for k, v := range DepAliasesVar {
-		next[k] = v
-	}
-	MutateZenConfigFile(func(f *ZenConfigFileData) {
-		f.ModelAliases = next
-	})
-}
 
 // ZenDeprecatedReplacement 返回已弃用模型的继任者（无映射时返回 ""）。
 // 键统一规范化（小写去 opencode/ 前缀），与 ZenMarkModelDead 同口径。
@@ -108,14 +36,13 @@ func ZenDeprecatedReplacement(id string) string {
 	id = NormalizeZenModelID(id)
 	DepMu.Lock()
 	defer DepMu.Unlock()
-	LoadZenDepsLocked()
 	if e := DepAliasesVar[id]; e != nil {
 		return e.Replacement
 	}
 	return ""
 }
 
-// ZenRecordDeprecation 记录并持久化一条 410 迁移映射；继任者已弃用时返回 ""
+// ZenRecordDeprecation 记录一条 410 迁移映射（进程内）；继任者已弃用时返回 ""
 // （调用方放弃迁移）。别名链不允许成环/成串：继任者若本身也是别名，返回 ""
 // 放弃——一次请求最多迁移一跳，防止 A→B→C 无限重试。
 // 两侧 ID 均规范化为小写去前缀，保证与查询侧（ZenDeprecatedReplacement）
@@ -128,7 +55,6 @@ func ZenRecordDeprecation(deadID, replacement string) string {
 	}
 	DepMu.Lock()
 	defer DepMu.Unlock()
-	LoadZenDepsLocked()
 	if e := DepAliasesVar[replacement]; e != nil {
 		log.Printf("zen deprecation: replacement %q is itself deprecated (-> %s); refusing to chain", replacement, e.Replacement)
 		return ""
@@ -137,8 +63,7 @@ func ZenRecordDeprecation(deadID, replacement string) string {
 		return replacement // 已知映射，幂等
 	}
 	DepAliasesVar[deadID] = &ZenDepEntry{Replacement: replacement, Since: time.Now().Unix()}
-	SaveZenDepsLocked()
-	log.Printf("zen deprecation: %s -> %s (persisted)", deadID, replacement)
+	log.Printf("zen deprecation: %s -> %s", deadID, replacement)
 	return replacement
 }
 
@@ -271,43 +196,4 @@ func PruneZenDeadAndAliases(valid map[string]bool) {
 			n++
 		}
 	}
-	if n > 0 {
-		SaveZenDepsLocked()
-	}
-}
-
-// DepAliasesExport 死模型别名表快照（备份导出；锁内加载+深拷贝）。
-func DepAliasesExport() map[string]*ZenDepEntry {
-	DepMu.Lock()
-	defer DepMu.Unlock()
-	LoadZenDepsLocked()
-	if len(DepAliasesVar) == 0 {
-		return nil
-	}
-	out := make(map[string]*ZenDepEntry, len(DepAliasesVar))
-	for k, v := range DepAliasesVar {
-		if v == nil {
-			continue
-		}
-		cp := *v
-		out[k] = &cp
-	}
-	return out
-}
-
-// DepAliasesImport 整体替换死模型别名表并落盘（Replacement 为空的无效项跳过）。
-func DepAliasesImport(in map[string]*ZenDepEntry) {
-	DepMu.Lock()
-	defer DepMu.Unlock()
-	LoadZenDepsLocked()
-	next := make(map[string]*ZenDepEntry, len(in))
-	for k, v := range in {
-		if v == nil || v.Replacement == "" {
-			continue
-		}
-		cp := *v
-		next[k] = &cp
-	}
-	DepAliasesVar = next
-	SaveZenDepsLocked()
 }

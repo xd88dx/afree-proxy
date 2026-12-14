@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"afree-proxy/internal/cline"
 	"afree-proxy/internal/kit"
+	"afree-proxy/internal/zen"
 )
 
 // 本文件固定 2026-11-08 全库审计里修掉的那批缺陷。每个测试都对应一个
@@ -175,12 +175,12 @@ func TestEmitChatAsSSEMultibyteSafe(t *testing.T) {
 
 // ---------- 8. 别名环不得把进程递归到栈溢出 ----------
 
-// 持久化别名文件是外部可编辑的。A→A 自环或 A→B→A 成环必须被安全拒绝：
+// 别名表是进程内表（只由 410 处理写入），但深度上限仍须兜住手误/环：
 // 没有深度上限时递归会 stack overflow，那是 fatal error，recover 接不住。
 func TestZenAliasCycleDoesNotOverflowStack(t *testing.T) {
 	zenDepMu.Lock()
 	saved := zenDepAliases
-	*zenDepAliases = map[string]*zenDepEntry{
+	*zenDepAliases = map[string]*zen.ZenDepEntry{
 		"loop-a-free": {Replacement: "loop-b-free"},
 		"loop-b-free": {Replacement: "loop-a-free"},
 		"self-free":   {Replacement: "self-free"},
@@ -325,66 +325,7 @@ func TestReqLogModelTruncated(t *testing.T) {
 	}
 }
 
-// ---------- 14. 并发学习不得丢更新 ----------
-
-// 两个并发请求学不同模型时，早先会同时写同一个 .tmp 路径：一个 rename 成功、
-// 另一个 ENOENT，最终文件可能是旧快照（少一个模型）甚至半截 JSON。
-func TestClineStreamConcurrentLearnsPersistAll(t *testing.T) {
-	t.Setenv("DATA_DIR", testDataDir(t))
-	// 全局配置单例必须一并重置：shuffle 下若排在 TestClineStreamLearnRoundTrip
-	// 之后，globalCfgLoaded=true 且 cfg 还指向它那份 TempDir 的内容，
-	// basePersisted 读到的是上一测试的存量，persisted-base 就对不上（-shuffle=1
-	// 稳定复现）。resetGlobalConfigForTest 自带恢复，本测试的内存学习表也一并
-	// 保存/恢复（与 cline_stream_e2e_test.go 同纪律）。
-	resetGlobalConfigForTest(t)
-	restore := cline.SaveStreamForTest()
-	t.Cleanup(restore)
-
-	// 学习表真身是 cline-config.json（AccountPool.StreamRequired，2026-11-17
-	// 迁移）。SaveStreamForTest 清空内存学习表，而学习落盘走 SaveStreamLatest
-	// 的「锁内重快照+整体替换 pool.StreamRequired」——替换语义下 pool 恰等于
-	// 本次内存全量（前测试残留被设计性抹除），因此断言必须用**绝对值**：
-	// pool 恰含本次 n 个名、与内存一致。相对计数（basePersisted 差值）在
-	// pool 残留非空时恒错——2026-11-18 CI shuffle=1 的 15/16、count=2 的
-	// 0/16 都是这一错配，不是并发丢失（-race 无报告，memOnly/poolOnly 恒空）。
-	// loadPool 自取 poolMu——外层不得再 Lock（Mutex 不可重入，自死锁）。
-
-	const n = 16
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			// 模型名带测试名+序号：与前测试残留名互斥，避免去重分支短路
-			// （残留本就被整体替换抹除，但同名会让内存计数虚低干扰诊断）。
-			learnClineStreamRequired(t.Name() + "/model-" + string(rune('a'+i)) + ":free")
-		}(i)
-	}
-	wg.Wait()
-	// 学习路径是同步落盘（SaveStreamLatest→MutateConfig），这里只是保险。
-	time.Sleep(100 * time.Millisecond)
-
-	// 并发学习后内存全量应一个不少；pool 恰为内存全量（整体替换）。
-	got := cline.StreamCount()
-	if got != n {
-		t.Fatalf("learned = %d, want %d (lost update)", got, n)
-	}
-	// loadPool 自取 poolMu（同上，外层 Lock 是自死锁）。
-	pool := loadPool().StreamRequired
-	mem := cline.StreamSnapshotForTest()
-	var memOnly, poolOnly []string
-	for k := range mem {
-		if _, ok := pool[k]; !ok {
-			memOnly = append(memOnly, k)
-		}
-	}
-	for k := range pool {
-		if _, ok := mem[k]; !ok {
-			poolOnly = append(poolOnly, k)
-		}
-	}
-	if len(pool) != n || len(memOnly) != 0 || len(poolOnly) != 0 {
-		t.Fatalf("pool=%d memOnly=%v poolOnly=%v (want pool==mem==%d new entries)",
-			len(pool), memOnly, poolOnly, n)
-	}
-}
+// ---------- 14.（已删除）并发学习不得丢更新 ----------
+//
+// Cline streamRequired 学习表 2026-12 已整体删除（不落盘、不进备份）：
+// 并发落盘丢更新的缺陷类随机制删除，本节不再有可测对象。

@@ -30,7 +30,6 @@ func populatedBackup() *backup.ConfigBackup {
 		Zen:                  &zen.ZenConfigData{Keys: []string{"sk-z"}, KeyRoutingEnabled: map[string]bool{"sk-z": true}},
 		ZenUseProxies:        &on,
 		Sessions:             map[string]*zen.ZenSessionEntry{"sk-z": {Session: "sess"}},
-		Endpoints:            map[string]string{"m": "http://up"},
 		Other: &other.Config{Platforms: []other.Platform{{
 			Slug: "sub", Prefix: "osub", Keys: []string{"ok"},
 			KeyRoutingEnabled: map[string]bool{"ok": true},
@@ -107,7 +106,6 @@ func TestPlatformsRoundTrip(t *testing.T) {
 	checkSeg("zen", src.Zen, dst.Zen)
 	checkSeg("zenUseProxies", src.ZenUseProxies, dst.ZenUseProxies)
 	checkSeg("sessions", src.Sessions, dst.Sessions)
-	checkSeg("endpoints", src.Endpoints, dst.Endpoints)
 	checkSeg("other", src.Other, dst.Other)
 	checkSeg("freepi", src.Freepi, dst.Freepi)
 	checkSeg("freepiUseProxies", src.FreepiUseProxies, dst.FreepiUseProxies)

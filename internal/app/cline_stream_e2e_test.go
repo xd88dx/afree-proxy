@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-// 这是 cline "必须流式"自学习的端到端回归测试：真实 callClineAPI（唯一的生产
+// 这是 cline "必须流式"当场重试的端到端回归测试：真实 callClineAPI（唯一的生产
 
 // 调用路径）+ 本地假上游。
 
@@ -48,22 +48,11 @@ import (
 
 //  1. callClineAPI 对非 200 返回 *clineAPIError（携带状态码 + body）；
 
-//  2. callClineAutoStream 因此能真的学到该模型并改用 stream=true 重试。
+//  2. callClineAutoStream 因此能真的改用 stream=true 重试并成功。
 
-func TestAutoStreamLearnThroughRealCallee(t *testing.T) {
+func TestAutoStreamRetryThroughRealCallee(t *testing.T) {
 
 	t.Setenv("DATA_DIR", testDataDir(t))
-
-	// 必须保存并恢复：本测试会真学到 "poolside/laguna-s-2.1:free" 需要流式，
-
-	// 而 clineStreamLearned 是包级全局。不恢复的话，后续任何断言"干净状态"的
-
-	// 测试（TestClineStreamLearnRoundTrip 的第一句）都会因执行顺序不同而红
-
-	// ——go test -shuffle=on 会稳定复现。
-
-	restore := cline.SaveStreamForTest()
-	t.Cleanup(restore)
 
 	var sawStream atomic.Value
 
@@ -179,7 +168,7 @@ func TestAutoStreamLearnThroughRealCallee(t *testing.T) {
 		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
 	}
 
-	// 前置条件：约定判定该模型不需要流式，否则测不到学习路径
+	// 前置条件：约定判定该模型不需要流式，否则测不到重试路径
 
 	if modelNeedsStream(probeModel) {
 
@@ -229,17 +218,11 @@ func TestAutoStreamLearnThroughRealCallee(t *testing.T) {
 
 	}
 
-	if !clineStreamRequired(probeModel) {
+	// 学习表已删除：重试成功不改变模型属性（后续请求仍先付一次非流式探测）。
 
-		t.Fatal("model must be learned as stream-required")
+	if modelNeedsStream(probeModel) {
 
-	}
-
-	// 后续请求直接命中，无需再付一次非流式探测的代价
-
-	if !modelNeedsStream(probeModel) {
-
-		t.Fatal("learned model must be force-streamed on later requests")
+		t.Fatal("retry must not retroactively mark the model as stream-required")
 
 	}
 
@@ -247,7 +230,7 @@ func TestAutoStreamLearnThroughRealCallee(t *testing.T) {
 
 // callClineAPI 的非 200 契约：nil 响应 + 携带状态码的类型化错误。
 
-// 端点学习/流式学习都依赖它；这条断言是那两个功能的立足点。
+// 端点学习/流式重试都依赖它；这条断言是那两个功能的立足点。
 
 func TestCallClineAPINon200ReturnsTypedError(t *testing.T) {
 

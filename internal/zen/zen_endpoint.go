@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 )
 
 // ============ zen 端点自适应（endpoint auto-learn） ============
@@ -19,9 +18,11 @@ import (
 // 信号是上游拒绝本身：走错端点时上游报 500/400 + 端点错误特征。
 //
 // 机制：Upstream=="" 的模型先走 chat/completions（默认路径，零探测开销）；
-// 若上游按"走错端点"模式拒绝，LearnZenEndpoint 把该模型记为 responses 并
-// 持久化（DATA_DIR/.zen-endpoints.json），本次请求直接改走原生 responses
-// 路径重试。学习结果跨重启保留，后续请求零开销直达。
+// 若上游按"走错端点"模式拒绝，本次请求直接改走原生 responses 路径重试，
+// 成功后 LearnZenEndpoint 把结论记进内存模型表（Source="learned"），本次
+// 进程存续期内后续请求直达。学习结论不落盘、不进配置备份（2026-12 删除
+// 跨重启持久化：其结论由上游错误派生，不归配置态所有，落盘只会污染
+// 本地↔生产配置同步的指纹）；重启后该模型重新探测一遍，代价可接受。
 //
 // 已知 responses 模型（muse-spark，Upstream="responses"）不受影响：直达原生
 // 路径，无探测、无重试。
@@ -29,14 +30,13 @@ import (
 // 误判防护（v2）：判定只看"上游按 HTTP 拒绝了"——具体状态码 + 响应体特征词，
 // 绝不做整条错误文本的子串匹配。曾经的实现匹配任意错误串，而 DNS 失败的错误
 // 文本是 "dial tcp: lookup ...: no such host"，命中关键词表里的 "no such" 后
-// 会把一次瞬时断网固化成"该模型该走 responses"并持久化（目录同步不会改写既有
-// 条目的 Upstream，不自愈）。纠错口：responses 路径若报反向特征，learn 回 chat。
+// 会把一次瞬时断网固化成"该模型该走 responses"。纠错口：responses 路径若报
+// 反向特征，learn 回 chat。
 
 // ZenHTTPError zen 上游返回的非 2xx 答复（携带状态码）。
-// 端点学习必须只依据"上游真的按 HTTP 拒绝了"，而不是错误文本——网络层错误
+// 端点判定必须只依据"上游真的按 HTTP 拒绝了"，而不是错误文本——网络层错误
 // （DNS 解析失败、拨号超时）的错误串里天然含 "no such host" 之类的词，靠子串
-// 匹配会把一次瞬时断网永久固化成"该模型该走 responses"，且写进持久化文件后
-// 目录同步不会自愈。类型化错误让判定只看状态码。
+// 匹配会把一次瞬时断网当成端点信号。类型化错误让判定只看状态码。
 type ZenHTTPError struct {
 	Status int
 	Body   string
@@ -184,140 +184,19 @@ func IsWrongEndpointResponses(err error) bool {
 	return false
 }
 
-// LearnZenEndpoint 学习并持久化某模型的原生端点（"responses" 或 ""）。
+// LearnZenEndpoint 把实测端点结论记进内存模型表（"responses" 或 ""）。
 // 与 ApplyZenCatalog 同样用副本替换：池内条目一旦发布就不再改写。
+// 结论只活进程内（不落盘、不进备份）；Source="learned" 是进程内契约：
+// ApplyZenCatalog 据此不重播种、IsZenFreeModel 据此认无后缀模型为免费。
 func LearnZenEndpoint(modelID, upstream string) {
 	zenModelsMu.Lock()
+	defer zenModelsMu.Unlock()
 	m, ok := zenModels[modelID]
 	if ok && m != nil && m.Upstream != upstream {
 		next := *m
 		next.Upstream = upstream
-		// Source=learned：显式标记"学习器已定论"，ApplyZenCatalog 据此永不
-		// 重播种（live 同步会把 Source 抹成 live，因此标记保存在学习文件里）。
 		next.Source = "learned"
 		zenModels[modelID] = &next
-		log.Printf("zen endpoint learned: model=%s upstream=%q (persisted)", modelID, upstream)
+		log.Printf("zen endpoint learned: model=%s upstream=%q", modelID, upstream)
 	}
-	zenModelsMu.Unlock()
-	SaveZenEndpoints()
-}
-
-// LoadZenEndpointsFile 读取学习结果文件（空/损坏 → nil）。
-func LoadZenEndpointsFile() map[string]string {
-	zenFileMu.Lock()
-	defer zenFileMu.Unlock()
-	return LoadZenConfigFileLocked().Endpoints
-}
-
-// ApplyZenEndpoints 把学习结果敷用到模型表上（调用方不持锁）。返回生效条数。
-func ApplyZenEndpoints(learned map[string]string) int {
-	if len(learned) == 0 {
-		return 0
-	}
-	zenModelsMu.Lock()
-	defer zenModelsMu.Unlock()
-	n := 0
-	for id, up := range learned {
-		// 学习文件里的 chat 定论存为 "chat" 字面量（空串与"缺失"无法区分）。
-		if up == ZenLearnedChat {
-			up = ""
-		}
-		if up != "responses" && up != "" {
-			continue
-		}
-		m, ok := zenModels[id]
-		if !ok || m == nil || m.Upstream == up {
-			continue
-		}
-		next := *m
-		next.Upstream = up
-		next.Source = "learned"
-		zenModels[id] = &next
-		n++
-	}
-	return n
-}
-
-// LoadZenEndpoints 启动时恢复学习结果（覆盖种子/目录的 Upstream）。
-func LoadZenEndpoints() {
-	learned := LoadZenEndpointsFile()
-	if n := ApplyZenEndpoints(learned); n > 0 {
-		log.Printf("zen endpoints loaded: %d learned override(s)", n)
-	}
-}
-
-// ReapplyLearnedEndpoints 目录同步后重新敷用学习结果。
-//
-// 启动时 LoadZenEndpoints 只覆盖当时已存在的条目：模型目录是首次同步才填进来的
-// （启动顺序上刷新协程与 LoadZenEndpoints 并行），同步新增/重建的条目不在视野里。
-// 不同步后补敷用，这些模型每次重启都要重新探测一遍端点。
-func ReapplyLearnedEndpoints() {
-	learned := LoadZenEndpointsFile()
-	if n := ApplyZenEndpoints(learned); n > 0 {
-		log.Printf("zen endpoints reapplied: %d learned override(s) after catalog sync", n)
-	}
-}
-
-// SaveZenEndpoints 持久化学习结果。
-//
-// 串行化：LearnZenEndpoint 由并发请求路径调用，且它在释放 zenModelsMu 之后才走到
-// 这里。两个 goroutine 同时写同一个 .tmp 再 rename，后一次 rename 会对已不存在的
-// tmp 报错，读到半个文件的 LoadZenEndpoints 还会把整个学习表当损坏丢掉。
-//
-// 两种决策都落盘：responses 与 learned-chat（"" 存为 "chat"，避免与
-// "无记录=默认 chat" 混淆）。ApplyZenCatalog 对文件里出现过的 ID 不再重播种。
-var zenEndpointSaveMu sync.Mutex
-
-// ZenLearnedChat 学习文件中 chat 决策的存盘写法（空串在 map 里与"缺失"无法区分）。
-const ZenLearnedChat = "chat"
-
-func SaveZenEndpoints() {
-	zenEndpointSaveMu.Lock()
-	defer zenEndpointSaveMu.Unlock()
-
-	zenModelsMu.RLock()
-	learned := map[string]string{}
-	for id, m := range zenModels {
-		if m == nil || m.Source != "learned" {
-			continue
-		}
-		if m.Upstream == "responses" {
-			learned[id] = "responses"
-		} else if m.Upstream == "" {
-			learned[id] = ZenLearnedChat
-		}
-	}
-	zenModelsMu.RUnlock()
-	// 只覆盖 endpoints 段，zen 配置与另外两张表原样保留。
-	MutateZenConfigFile(func(f *ZenConfigFileData) {
-		f.Endpoints = learned
-	})
-}
-
-// ClearEndpointsForDataDelete 数据清空：endpoints 段清空 + 内存模型表
-// learned responses 定论回退默认 chat（目录固有的 responses 不回退），
-// 返回回退条数。
-func ClearEndpointsForDataDelete() int {
-	learned := LoadZenEndpointsFile()
-	MutateZenConfigFile(func(f *ZenConfigFileData) { f.Endpoints = nil })
-	if len(learned) == 0 {
-		return 0
-	}
-	zenModelsMu.Lock()
-	n := 0
-	for id, up := range learned {
-		m, ok := zenModels[id]
-		if !ok || m == nil || up != "responses" || m.Upstream != "responses" {
-			continue
-		}
-		if m.Source != "learned" {
-			continue
-		}
-		next := *m
-		next.Upstream = ""
-		zenModels[id] = &next
-		n++
-	}
-	zenModelsMu.Unlock()
-	return n
 }
