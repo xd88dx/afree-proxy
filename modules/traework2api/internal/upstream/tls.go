@@ -213,5 +213,29 @@ func specWithALPN(fp *tlsFingerprint, alpn []string) (*utls.ClientHelloSpec, err
 			}
 		}
 	}
+	// afree 补丁（2026-12-14）：ApplyPreset 还会回写 SNIExtension.ServerName 与
+	// UtlsGREASEExtension.Value/Body（ID 档位每次新建故无碍，自定义 ahaSpec 的
+	// 扩展对象是全局共享指针——并发拨号（completeLogin 的探针 goroutine 与主
+	// 请求同时握手）即 DATA RACE。逐个按值深拷贝数组切片字段后每连接独立。
+	if fp.Spec != nil {
+		for i, e := range spec.Extensions {
+			switch v := e.(type) {
+			case *utls.SNIExtension:
+				spec.Extensions[i] = &utls.SNIExtension{ServerName: v.ServerName}
+			case *utls.SupportedCurvesExtension:
+				spec.Extensions[i] = &utls.SupportedCurvesExtension{Curves: append([]utls.CurveID(nil), v.Curves...)}
+			case *utls.SignatureAlgorithmsExtension:
+				spec.Extensions[i] = &utls.SignatureAlgorithmsExtension{SupportedSignatureAlgorithms: append([]utls.SignatureScheme(nil), v.SupportedSignatureAlgorithms...)}
+			case *utls.SupportedVersionsExtension:
+				spec.Extensions[i] = &utls.SupportedVersionsExtension{Versions: append([]uint16(nil), v.Versions...)}
+			case *utls.ApplicationSettingsExtension:
+				spec.Extensions[i] = &utls.ApplicationSettingsExtension{SupportedProtocols: append([]string(nil), v.SupportedProtocols...)}
+			case *utls.ApplicationSettingsExtensionNew:
+				spec.Extensions[i] = &utls.ApplicationSettingsExtensionNew{SupportedProtocols: append([]string(nil), v.SupportedProtocols...)}
+			case *utls.GenericExtension:
+				spec.Extensions[i] = &utls.GenericExtension{Id: v.Id, Data: append([]byte(nil), v.Data...)}
+			}
+		}
+	}
 	return spec, nil
 }

@@ -1017,6 +1017,87 @@ def apply_traework_sticky_dropped_waiters_fix(pkg: Path) -> None:
     path.write_text(text, encoding="utf-8", newline=chr(10))
 
 
+TRAE_TLS_SPEC_ANCHOR = (
+    "\tif fp.Spec != nil {\n"
+    "\t\tfor i, e := range spec.Extensions {\n"
+    "\t\t\tswitch v := e.(type) {\n"
+    "\t\t\tcase *utls.UtlsGREASEExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.UtlsGREASEExtension{}\n"
+    "\t\t\tcase *utls.UtlsPaddingExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.UtlsPaddingExtension{GetPaddingLen: v.GetPaddingLen}\n"
+    "\t\t\tcase *utls.KeyShareExtension:\n"
+    "\t\t\t\tshares := make([]utls.KeyShare, len(v.KeyShares))\n"
+    "\t\t\t\tfor j, ks := range v.KeyShares {\n"
+    "\t\t\t\t\tshares[j] = utls.KeyShare{Group: ks.Group}\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.KeyShareExtension{KeyShares: shares}\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t}\n"
+    "\treturn spec, nil\n"
+)
+TRAE_TLS_SPEC_REWRITE = (
+    "\tif fp.Spec != nil {\n"
+    "\t\tfor i, e := range spec.Extensions {\n"
+    "\t\t\tswitch v := e.(type) {\n"
+    "\t\t\tcase *utls.UtlsGREASEExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.UtlsGREASEExtension{}\n"
+    "\t\t\tcase *utls.UtlsPaddingExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.UtlsPaddingExtension{GetPaddingLen: v.GetPaddingLen}\n"
+    "\t\t\tcase *utls.KeyShareExtension:\n"
+    "\t\t\t\tshares := make([]utls.KeyShare, len(v.KeyShares))\n"
+    "\t\t\t\tfor j, ks := range v.KeyShares {\n"
+    "\t\t\t\t\tshares[j] = utls.KeyShare{Group: ks.Group}\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.KeyShareExtension{KeyShares: shares}\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t}\n"
+    "\t// afree 补丁（2026-12-14）：ApplyPreset 还会回写 SNIExtension.ServerName 与\n"
+    "\t// UtlsGREASEExtension.Value/Body（ID 档位每次新建故无碍，自定义 ahaSpec 的\n"
+    "\t// 扩展对象是全局共享指针——并发拨号（completeLogin 的探针 goroutine 与主\n"
+    "\t// 请求同时握手）即 DATA RACE。逐个按值深拷贝数组切片字段后每连接独立。\n"
+    "\tif fp.Spec != nil {\n"
+    "\t\tfor i, e := range spec.Extensions {\n"
+    "\t\t\tswitch v := e.(type) {\n"
+    "\t\t\tcase *utls.SNIExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.SNIExtension{ServerName: v.ServerName}\n"
+    "\t\t\tcase *utls.SupportedCurvesExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.SupportedCurvesExtension{Curves: append([]utls.CurveID(nil), v.Curves...)}\n"
+    "\t\t\tcase *utls.SignatureAlgorithmsExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.SignatureAlgorithmsExtension{SupportedSignatureAlgorithms: append([]utls.SignatureScheme(nil), v.SupportedSignatureAlgorithms...)}\n"
+    "\t\t\tcase *utls.SupportedVersionsExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.SupportedVersionsExtension{Versions: append([]uint16(nil), v.Versions...)}\n"
+    "\t\t\tcase *utls.ApplicationSettingsExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.ApplicationSettingsExtension{SupportedProtocols: append([]string(nil), v.SupportedProtocols...)}\n"
+    "\t\t\tcase *utls.ApplicationSettingsExtensionNew:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.ApplicationSettingsExtensionNew{SupportedProtocols: append([]string(nil), v.SupportedProtocols...)}\n"
+    "\t\t\tcase *utls.GenericExtension:\n"
+    "\t\t\t\tspec.Extensions[i] = &utls.GenericExtension{Id: v.Id, Data: append([]byte(nil), v.Data...)}\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t}\n"
+    "\treturn spec, nil\n"
+)
+
+
+def apply_traework_tls_spec_deepcopy(pkg: Path) -> None:
+    """specWithALPN 只深拷贝了 Extensions 切片头：SNI/GREASE/Curves/KeyShares
+    等扩展对象仍与全局 ahaSpec 共享同一指针，utls.ApplyPreset 握手回写
+    ServerName/GREASE Value 并发拨号即 DATA RACE（2026-12-14 CI Test (race)
+    实证，探针 goroutine 与主请求同时握手）。逐个按值重建（上游未修）。"""
+    path = pkg / "upstream" / "tls.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "afree 补丁（2026-12-14）" in text:
+        return
+    if text.count(TRAE_TLS_SPEC_ANCHOR) != 1:
+        raise RuntimeError("traework tls spec deepcopy anchor not unique")
+    text = text.replace(TRAE_TLS_SPEC_ANCHOR, TRAE_TLS_SPEC_REWRITE, 1)
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+
+
 OBSERVE_XHX_FILE = "server/afree_observe.go"
 OBSERVE_XHX_CONTENT = '''package server
 
@@ -2134,6 +2215,8 @@ def _vendor_into_module(
         apply_traework_fixed_clock_race_fix(pkg)
         # 粘性丢弃测试第二段的等待者计数（队列已有阻塞者，期望 1 永假）。
         apply_traework_sticky_dropped_waiters_fix(pkg)
+        # utls 扩展深拷贝（ApplyPreset 回写共享扩展对象，并发拨号 DATA RACE）。
+        apply_traework_tls_spec_deepcopy(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,

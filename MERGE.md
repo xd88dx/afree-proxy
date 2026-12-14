@@ -73,6 +73,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-14（三次）— 修复 utls 扩展共享竞态（CI Test (race) 红灯，上游未修）
+
+- 现象：PR #37 的 `probeOnboarding` 异步探针 goroutine 与主请求并发拨号时，两路 `specWithALPN` 取到的都是全局 `ahaSpec` 的**同一批扩展指针**（只拷贝了 Extensions 切片头）；utls `ApplyPreset` 握手回写 `SNIExtension.ServerName` 与 `UtlsGREASEExtension.Value` 时 DATA RACE，CI Test (race) 两次红灯（本地亦间歇复现）。
+- 修复：自定义 Spec 路径下逐个按值深拷贝数组切片型扩展（SNI/SupportedCurves/SignatureAlgorithms/SupportedVersions/ApplicationSettings(+New)/Generic），每连接独立对象；空标记扩展（StatusRequest/SCT）与 ID 档位（每次 `UTLSIdToSpec` 新建）天然无共享，不动。
+- **vendor 脚本同步登记**：新增 `apply_traework_tls_spec_deepcopy`（锚点=`// 只对自定义 Spec 做` 段尾 + `return spec, nil`，含注释行整段；已打补丁形态直接跳过），分发点在 sticky-dropped 修复之后；活树同次落同款改动。重建 twice 幂等。
+- 验证：修复后 `go test -race traework2api/internal/panel/` 五连绿；全量 GOALL build/vet/test 绿。
+
 ### 2026-12-14（二次）— 接入未合并 PR #36+#37（4011 冷却换号 + 合法 SOLO 设备号；#37 与已接入 #33 合并；#35 评估后不接入）
 
 - 上游 PR（截至接入日均未合并，基线均为 `6f32acf`）：
