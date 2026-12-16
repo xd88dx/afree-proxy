@@ -127,8 +127,8 @@ var (
 	UpNewDNSDialer                 = upstream.NewDNSDialer
 	// UpSetRedact 出站 prompt 双向脱敏装载（上游 a3123b8 / #378）：包级配置，
 	// enabled=false 即关闭（出站零改写）。装配点在 internal/workbuddy 启动/热更新。
-	UpSetRedact = upstream.SetRedact
-	UpSetModelCatalogPath          = upstream.SetModelCatalogPath
+	UpSetRedact           = upstream.SetRedact
+	UpSetModelCatalogPath = upstream.SetModelCatalogPath
 	// UpstreamSplitRealmPrefix 拆 realm 前缀（2026-12-09 统计层别名归并装配用）。
 	UpstreamSplitRealmPrefix = upstream.SplitRealmPrefix
 )
