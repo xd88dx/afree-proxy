@@ -34,8 +34,11 @@ func TestConfigEffectBadgesMatchBackend(t *testing.T) {
 	cfgRestart := parseCFGRestart(t)
 	coldKeys := backendRestartKeys(t)
 
-	if len(cfgMap) != 52 {
-		t.Fatalf("CFG_MAP 应有 52 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))
+	// 51 = 52 - egress_proxies（2026-12-16 审计 T1：afree 运行时不接线，
+	// CFG_MAP 摘该行、控件保留、保存清洗置空；见 apply_traework_egress_proxies_note）。
+	// 恢复接线时同步改回 52（连带下方 52-cold 与注释中的 13 冷/39 热口径）。
+	if len(cfgMap) != 51 {
+		t.Fatalf("CFG_MAP 应有 51 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))
 	}
 
 	// 1) CFG_RESTART 里的键必须是后端真实存在的冷键。
@@ -75,8 +78,8 @@ func TestConfigEffectBadgesMatchBackend(t *testing.T) {
 	if cold != 13 {
 		t.Errorf("需重启字段应为 13 个，实际 %d", cold)
 	}
-	if 52-cold != 39 {
-		t.Errorf("立即生效字段应为 39 个，实际 %d", 52-cold)
+	if 51-cold != 38 {
+		t.Errorf("立即生效字段应为 38 个，实际 %d", 51-cold)
 	}
 	if _, ok := cfgRestart["session_sticky_ttl"]; ok {
 		t.Error("session_sticky_ttl 又被标成「需重启」了：它写的是 session_sticky.ttl，" +

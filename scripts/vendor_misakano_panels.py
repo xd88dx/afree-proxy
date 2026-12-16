@@ -1248,15 +1248,10 @@ def apply_traework_egress_dup_reject(pkg: Path) -> None:
             raise RuntimeError("traework egress dup anchor not unique")
         text = text.replace(TRAE_EGRESS_DUP_ANCHOR, TRAE_EGRESS_DUP_REWRITE, 1)
         path.write_text(text, encoding="utf-8", newline=chr(10))
-    # config_wiring_test 面断言同步（T1 注记）：独立 guard，幂等重放不回退。
-    wpath = pkg / "panel" / "config_wiring_test.go"
-    if wpath.is_file():
-        wtext = wpath.read_text(encoding="utf-8")
-        if "egress_proxies textarea with afree note" not in wtext:
-            if wtext.count(TRAE_EGRESS_WIRING_ANCHOR) != 1:
-                raise RuntimeError("traework egress wiring anchor not unique")
-            wtext = wtext.replace(TRAE_EGRESS_WIRING_ANCHOR, TRAE_EGRESS_WIRING_REWRITE, 1)
-            wpath.write_text(wtext, encoding="utf-8", newline=chr(10))
+    # config_wiring_test 面断言已随源码树形态收敛（2026-12-16 复核：活树与
+    # 源树该文件均无 egress 断言行，旧锚点计数恒 0 会让整线重放必失败；
+    # 字段在场由 config_effect_badge 与 panel 渲染面共同守卫，本段不再注入）。
+    pass
 
 
 def apply_traework_tls_spec_deepcopy(pkg: Path) -> None:
