@@ -132,6 +132,9 @@ func SaveWorkbuddyConfig(
 		tr.ResponseHeaderTimeout = up.HeaderTimeout
 	}
 	up.IdleTimeout = time.Duration(newCfg.Upstream.IdleTimeoutSeconds) * time.Second
+	// 按模型/档位空闲超时 + 出站脱敏热生效（上游 3cd9f52 / a3123b8，镜像启动装配）。
+	up.SetModelIdleTimeouts(newCfg.ModelIdleTimeoutDurations())
+	wbbridge.UpSetRedact(newCfg.Features.RedactEnabled, newCfg.Features.RedactWords, newCfg.Features.RedactAllow)
 	up.UserAgent = newCfg.Upstream.UserAgent
 	up.ClientVersion = newCfg.Upstream.ClientVersion
 	up.CliVersion = newCfg.Upstream.CliVersion

@@ -3033,6 +3033,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 完整，但真实成因是上游断流——单独记账（reqlog.OutcomeTruncated），
 				// 不与完整交付混在 success 里。
 				st.outcome = reqlog.OutcomeTruncated
+			case abnormalFinishReason(stats.FinishReason()):
+				// An explicit terminal abort is not a normal end or an SSE error frame.
+				// hub 423c771ce：error / network_error 同样是「没跑完」，落到 default
+				// 会被记成 success。Preserve the committed HTTP 200 and forwarded SSE;
+				// only classify the log.（客户端已断开的情形由上一个 case 先行
+				// 归 interrupted，与本仓 2026-11-12/13 改判口径一致。）
+				st.finishReason = stats.FinishReason()
+				st.outcome = reqlog.OutcomeStreamError
 			case stats.SawToolCalls() && !hasUsage && usageRequested(body):
 				st.outcome = reqlog.OutcomeInterrupted
 				log.Printf("WARN: [server] stream acct=%s model=%s: 工具调用流在末帧 usage 前结束（finish=%q，客户端拿到的参数可能半截）",
@@ -4195,6 +4203,11 @@ func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, mode
 		h.cfg.Pool.Cooldown(uid, pool.CoolSoft, h.softCooldown(), "account fault (14017)")
 	case upstream.ErrServer:
 		// 5xx 上游故障：Classify 已把 ≥500 判为 ErrServer，在此喂熔断计数（不再手写 status>=500）。
+		// 例外：无业务码的裸 HTTP 500（Bare500）不罚号，只换号（hub 5c004c91d）。
+		if uerr != nil && uerr.Bare500 {
+			log.Printf("WARN: [server] acct=%s: 裸 HTTP 500 无业务码，不罚号（换号继续）", logfmt.Label(uid, ""))
+			return
+		}
 		h.cfg.Pool.NoteError(uid)
 	case upstream.ErrContentBlocked:
 		// 内容策略拦截（误报）：内容问题非账号问题，不罚账号（无冷却/熔断/NoteError）。
@@ -4571,4 +4584,14 @@ func applyCORS(h http.Header, origin string, authRequired bool) bool {
 	h.Set("Access-Control-Max-Age", "600")
 	h.Add("Vary", "Origin") // 响应随 Origin 变化，避免被共享缓存串用
 	return true
+}
+
+// abnormalFinishReason 上游流式结束给出的「没跑完」标记（hub 423c771ce）：
+// abort/aborted 之外，error / network_error 也不能落进 default 被记成 success。
+func abnormalFinishReason(s string) bool {
+	switch strings.TrimSpace(strings.ToLower(s)) {
+	case "error", "abort", "aborted", "network_error":
+		return true
+	}
+	return false
 }

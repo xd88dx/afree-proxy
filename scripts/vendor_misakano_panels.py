@@ -72,19 +72,15 @@ EXTRA_ROOT_PRESERVE = ("afree_bridge.go",)
 
 # 活树整文件保留（internal/ 下相对路径）：这些文件含上游尚未合并的本地修复或
 # PR，重放脚本无法从上游原文重建，必须在整树重建后按活树字节写回。
-#   - egresslimit/*：2026-12-12 审计的 FIFO 公平性/分桶/观测修复（上游未合并）；
-#   - panel/login.go、ops.go、login_identity_test.go：上游 PR #33+#37
-#     （设备身份格式对齐 + 合法 SOLO 设备号，源树已合并）未合入上游，按整
-#     文件保留；上游合并后从本表移除，改走正常 vendor 流程。注意：源树这
-#     两文件有更新时必须先同步到活树再重建——LIVE_PRESERVE 写回的是活树
-#     字节，源树更新不会自动进来（2026-12-14 #37 接入实测踩坑）。
+#   - egresslimit/*：2026-12-12 审计的 FIFO 公平性/分桶/观测修复（上游未合并）。
+#   - panel/login.go、ops.go、login_identity_test.go：上游 PR #33+#37 已于
+#     cb6c628 正式合入上游（2026-12-16 同步），已从本表移除，改走正常 vendor
+#     流程（整树拷贝上游正式版：login.go 仅注释不同、ops.go 上游正式版、
+#     login_identity_test.go 上游版多 LegalSoloDeviceID 断言）。
 LIVE_PRESERVE = {
     "traework2api": (
         "egresslimit/egress.go",
         "egresslimit/egress_test.go",
-        "panel/login.go",
-        "panel/ops.go",
-        "panel/login_identity_test.go",
     ),
 }
 
@@ -1099,21 +1095,62 @@ TRAE_TLS_ERR_ANCHOR = '未知的 TLS 指纹 %q（可选：chrome_133 / chrome_13
 TRAE_TLS_ERR_REWRITE = '未知的 TLS 指纹 %q（可选：aha / chrome_133 / chrome_131 / chrome_120 / go）'
 
 
+TRAE_TLS_TEST_DEFAULT_ANCHOR = (
+    '// 配置层：名字进配置，未知名字要明确报错而不是静默退回默认。\n'
+    'func TestSetTLSFingerprint(t *testing.T) {\n'
+    '\tdefer SetTLSFingerprint("")\n'
+    '\n'
+    '\tif got := TLSFingerprintName(); got != "chrome_133" {\n'
+    '\t\tt.Errorf("默认档位=%q want chrome_133", got)\n'
+)
+TRAE_TLS_TEST_DEFAULT_REWRITE = (
+    '// 配置层：名字进配置，未知名字要明确报错而不是静默退回默认。\n'
+    '// 默认口径 = 包初值 aha（2026-12-14 修复：SetTLSFingerprint("") 此前回落\n'
+    '// chrome_133 与初值矛盾，测试同步新口径）。\n'
+    'func TestSetTLSFingerprint(t *testing.T) {\n'
+    '\tdefer SetTLSFingerprint("")\n'
+    '\n'
+    '\tif got := TLSFingerprintName(); got != "aha" {\n'
+    '\t\tt.Errorf("默认档位=%q want aha", got)\n'
+)
+TRAE_TLS_TEST_EMPTY_ANCHOR = '\tif got := TLSFingerprintName(); got != "chrome_133" {\n\t\tt.Errorf("空值应恢复默认，得到 %q", got)\n\t}'
+TRAE_TLS_TEST_EMPTY_REWRITE = '\tif got := TLSFingerprintName(); got != "aha" {\n\t\tt.Errorf("空值应恢复默认，得到 %q", got)\n\t}'
+
+
 def apply_traework_tls_default(pkg: Path) -> None:
-    """SetTLSFingerprint 空名默认与包初值统一为 aha（2026-12-14 审计，上游未修）。"""
+    """SetTLSFingerprint 空名默认与包初值统一为 aha（2026-12-14 审计，上游未修）。
+
+    生产代码（tls.go）与测试期望（tls_test.go）同批改：上游测试期望
+    chrome_133 是改口径前的旧值，与 afree 补丁后的行为矛盾，必须一起改，
+    否则 vendor 测试在 CI 必红（TestSetTLSFingerprint）。"""
     path = pkg / "upstream" / "tls.go"
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
     if "空名回落包初值 aha" in text:
+        pass  # tls.go 已改过（幂等重放），仍需处理 tls_test.go
+    else:
+        if text.count(TRAE_TLS_DEFAULT_ANCHOR) != 1:
+            raise RuntimeError("traework tls default anchor not unique")
+        text = text.replace(TRAE_TLS_DEFAULT_ANCHOR, TRAE_TLS_DEFAULT_REWRITE, 1)
+        if text.count(TRAE_TLS_ERR_ANCHOR) != 1:
+            raise RuntimeError("traework tls err anchor not unique")
+        text = text.replace(TRAE_TLS_ERR_ANCHOR, TRAE_TLS_ERR_REWRITE, 1)
+        path.write_text(text, encoding="utf-8", newline=chr(10))
+
+    test_path = pkg / "upstream" / "tls_test.go"
+    if not test_path.is_file():
         return
-    if text.count(TRAE_TLS_DEFAULT_ANCHOR) != 1:
-        raise RuntimeError("traework tls default anchor not unique")
-    text = text.replace(TRAE_TLS_DEFAULT_ANCHOR, TRAE_TLS_DEFAULT_REWRITE, 1)
-    if text.count(TRAE_TLS_ERR_ANCHOR) != 1:
-        raise RuntimeError("traework tls err anchor not unique")
-    text = text.replace(TRAE_TLS_ERR_ANCHOR, TRAE_TLS_ERR_REWRITE, 1)
-    path.write_text(text, encoding="utf-8", newline=chr(10))
+    ttext = test_path.read_text(encoding="utf-8")
+    if "默认口径 = 包初值 aha" in ttext:
+        return
+    if ttext.count(TRAE_TLS_TEST_DEFAULT_ANCHOR) != 1:
+        raise RuntimeError("traework tls_test default anchor not unique")
+    ttext = ttext.replace(TRAE_TLS_TEST_DEFAULT_ANCHOR, TRAE_TLS_TEST_DEFAULT_REWRITE, 1)
+    if ttext.count(TRAE_TLS_TEST_EMPTY_ANCHOR) != 1:
+        raise RuntimeError("traework tls_test empty anchor not unique")
+    ttext = ttext.replace(TRAE_TLS_TEST_EMPTY_ANCHOR, TRAE_TLS_TEST_EMPTY_REWRITE, 1)
+    test_path.write_text(ttext, encoding="utf-8", newline=chr(10))
 
 
 def apply_traework_tls_spec_deepcopy(pkg: Path) -> None:

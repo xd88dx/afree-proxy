@@ -156,31 +156,23 @@ func (p *Panel) accountImport(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// 完整凭证 JSON 里带了官方客户端的 machine/device 时必须原样保留；
-	// 只有回调链接或纯 refreshToken 导入才回落到本机客户端身份/随机身份。
-	// device 额外过 PR #37 的合法域：原值非法（32hex/越界）时换合法新值，
-	// 否则导入完就是 4011（面板状态全绿看不出来）。
-	machine, device, privateKey, credSource := cb.MachineID, cb.DeviceID, cb.DevicePrivateKey, cb.DeviceCredSource
+	// 完整凭证 JSON 里带了官方客户端的 machine/device 时必须原样保留（合法时）；
+	// 缺失或非法才生成——旧版这里固定 randHex(16)，产出的 32hex 一定会被上游按 4011 拒掉。
+	machine := cb.MachineID
 	if machine == "" {
-		realm := auth.RealmCN
-		if _, apiHost := intlHost(cb.Host); apiHost != "" {
-			realm = auth.RealmIntl
-		}
-		var idErr error
-		machine, _, privateKey, credSource, idErr = loginIdentity(realm)
-		if idErr != nil {
+		var e1 error
+		machine, e1 = randHex(32)
+		if e1 != nil {
 			writeErr(w, http.StatusInternalServerError, "random failed")
 			return
 		}
 	}
-	if !auth.LegalSoloDeviceID(device) {
-		var idErr error
-		device, idErr = auth.SoloDeviceIDOrDefault(device)
-		if idErr != nil {
-			writeErr(w, http.StatusInternalServerError, "random failed")
-			return
-		}
+	device, e2 := auth.SoloDeviceIDOrDefault(cb.DeviceID)
+	if e2 != nil {
+		writeErr(w, http.StatusInternalServerError, "random failed")
+		return
 	}
+	privateKey, credSource := cb.DevicePrivateKey, cb.DeviceCredSource
 	id, e3 := randHex(16)
 	if e3 != nil {
 		writeErr(w, http.StatusInternalServerError, "random failed")

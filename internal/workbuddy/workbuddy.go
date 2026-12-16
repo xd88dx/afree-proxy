@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 6cc16168（2026-12-14 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.14-misakano+afree"
+// 与同步日期；基线 misakano/main b242c71（2026-12-16 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.16-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -216,6 +216,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		tr.ResponseHeaderTimeout = up.HeaderTimeout
 	}
 	up.IdleTimeout = time.Duration(cfg.Upstream.IdleTimeoutSeconds) * time.Second
+	// 按模型/档位覆盖空闲上限（上游 3cd9f52）：启动装载，热更新同点（workbuddy_config.go）。
+	up.SetModelIdleTimeouts(cfg.ModelIdleTimeoutDurations())
+	// 出站 prompt 双向脱敏（上游 a3123b8 / #378）：包级配置，启动装载 + 热更新。
+	wbbridge.UpSetRedact(cfg.Features.RedactEnabled, cfg.Features.RedactWords, cfg.Features.RedactAllow)
 	up.SanitizeFingerprints.Store(cfg.Features.SanitizeBlacklistFingerprints)
 	up.SanitizeBrandScope.Store(cfg.Features.SanitizeBrandScope)
 	// 出站 TLS 指纹档位（上游 80e275e / PR #135）：缺省 "node" 复刻官方

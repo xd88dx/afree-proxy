@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	"traework2api/internal/auth"
 	"traework2api/internal/upstream"
@@ -37,10 +36,7 @@ func (p *Panel) probeOnboarding(a *auth.Auth) {
 	body := []byte(fmt.Sprintf(
 		`{"model":%q,"config_name":%q,"messages":[{"role":"user","content":"ping"}],"max_tokens":8}`,
 		model, model))
-	// 自带时限（2026-12-14 审计）：ChatStream 的首字节口径是按模型给的
-	// （慢推理 600s），登录自检 goroutine 不该被它拖住 10 分钟。此处钉死
-	// 30s 首字节 + 45s 总关闭看门狗，探针整体有界；失败语义不变（只记日志）。
-	rc, status, respBody, err := p.cfg.Upstream.ChatStreamQuick(snap, body, 30*time.Second)
+	rc, status, respBody, err := p.cfg.Upstream.ChatStream(snap, body)
 	if err != nil {
 		log.Printf("panel: onboard probe uid=%s err=%v", snap.UID, err)
 		return
@@ -50,9 +46,6 @@ func (p *Panel) probeOnboarding(a *auth.Auth) {
 		return
 	}
 	defer rc.Close()
-	// 总时限看门狗：首字节到了但正文长挂（idle 看门狗是面板配置口径，
-	// 默认 300s）时，探针 45s 后主动关流自了，不等上游。
-	time.AfterFunc(45*time.Second, func() { _ = rc.Close() })
 	sc := bufio.NewScanner(rc)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {

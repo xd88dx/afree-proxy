@@ -94,9 +94,8 @@ func randHex(n int) (string, error) {
 }
 
 // loginIdentity 生成与官方 Trae CN 客户端同形态、但不依赖本机客户端的设备身份。
-// 官方形态：machineId = 32 字节十六进制；deviceId = 16 位纯数字且数值
-// <= 2^52-2（PR #37 实测边界：首位 4~9 的纯数字有约 2/3 越界会被回 4011，
-// 故 device 走 auth.NewSoloDeviceID 的合法域生成，首位限 1~3）。
+// 官方形态：machineId = 32 字节十六进制；deviceId 必须是 <= 2^52-2 的十进制
+// （4~9 开头的 16 位数字仍越界，实测会回 4011，所以用 auth.NewSoloDeviceID）。
 func loginIdentity(_ string) (machine, device, privateKey, source string, err error) {
 	if machine, err = randHex(32); err != nil {
 		return "", "", "", "", err

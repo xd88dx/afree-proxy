@@ -79,13 +79,14 @@ func TLSFingerprintName() string {
 	return tlsFP.Name
 }
 
-// SetTLSFingerprint 切换出站 TLS 指纹。空字符串 = 恢复默认档（aha，与
-// 包级初值 tlsFP 统一——此前空名回落 chrome_133，与初值 aha 不一致）。
+// SetTLSFingerprint 切换出站 TLS 指纹。空字符串 = 恢复默认档。
 func SetTLSFingerprint(name string) error {
 	name = strings.ToLower(strings.TrimSpace(name))
 	tlsMu.Lock()
 	defer tlsMu.Unlock()
 	if name == "" {
+		// afree 补丁（2026-12-14）：空名回落包初值 aha——上游此处回落
+		// chrome_133，与包级 tlsFP 初值（aha）矛盾，面板保存空值会静默换档。
 		tlsFP = ahaFingerprint()
 		return nil
 	}
@@ -123,6 +124,15 @@ func dialTLSWithFingerprint(ctx context.Context, network, addr string, fp *tlsFi
 	if err != nil {
 		return nil, err
 	}
+	return handshakeOver(ctx, raw, addr, fp, insecure)
+}
+
+// handshakeOver 在**已经连通的裸连接**上完成 TLS 握手（按指定指纹）。
+//
+// 从 dialTLSWithFingerprint 里拆出来，是因为出口代理必须走
+// 「拨到代理 → CONNECT → 在隧道上握手」这条路（见 egress.go）：
+// 拨号与握手是两件事，中间隔着一次 CONNECT 往返。
+func handshakeOver(ctx context.Context, raw net.Conn, addr string, fp *tlsFingerprint, insecure bool) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr

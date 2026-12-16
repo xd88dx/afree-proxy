@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-16 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- 上游 `foxy1402/cline-proxy` main 仍 `ecee2d04`（经代理 `ls-remote` 直查确认），零新提交；Cline 与 OpenCode 两线本次均无动作（本次实际同步为 WorkBuddy/TraeWork，见对应节）。
+
 ### 2026-12-14 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - 上游 `foxy1402/cline-proxy` main 仍 `ecee2d04`（经代理 `ls-remote` 直查确认），零新提交；Cline 与 OpenCode 两线本次均无动作（本次实际同步为 WorkBuddy/FreePI，见对应节）。
@@ -72,6 +76,20 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-16 — 6f32acf → cb6c628（9 提交；#33/#35/#36/#37 正式合入 + egress 三修 + 出口池随树进仓不接线；vendor 整树重建）
+
+- 上游 `misakano7545/traework2api-panel`：`6f32acf` → `cb6c628`（9 提交）。源树此前本地领先 2 提交（59c4358/c82904b 为 #33/#36/#37 手工接入）+ tls_test WIP，与远端 ahead 2 / behind 9 分叉；WIP 已核实活树同款（见下「本地补丁重锚」），源树 `reset --hard origin/main` 对齐 `cb6c628` 后整树重建（270 文件，3 rewritten，2 live-preserved）。
+- **吸收项（全部上游能力，随 vendor 树进仓）**：
+  - **#35 出口代理池正式合入**（`67a832c`+ 三修 `b81a720`/`e2db9f0`/`8cb23ec` + `cb6c628`）：`internal/upstream/egress.go`（776 行，自拨号 CONNECT/SOCKS5 隧道 + utls 握手保指纹、fnv 稳定出口 ID、绑定冷却 5min/重绑 15min、脱敏）、`wire.go` headerCaseTransport 改写前取分片键、`client.go` 13 处 `tagEgress`、`config.egress.proxies` 配置段 + `validateEgressProxies`（保存期校验、错误不回显原始 URL）、面板出口提示改 http/socks5/socks5h。**不接线**：本仓装配从不调用 `upstream.SetEgress`（`egress.proxies` 默认空 =features 零行为），出站仍由 afree `egressRoundTripper` 整体替换三公开客户端字段接管——与 2026-12-14「#35 评估后不接入」结论一致（两套出口模型叠加=双源头），源码随树进仓仅作将来立项参考；`config_effect_badge_test.go` 上游新断言随树进仓（`RestartFields` 面已含 `egress` 段，见下条本地补丁保留）。
+  - **#33/#36/#37 正式合入**（`b7f72b4`/`7b7285c`/`a8bbdbe`）：设备身份形态、4011 按账号×模型冷却换号、合法 SOLO 设备号——与此前手工接入版逐行核对实质等价（login.go 仅注释不同；ops.go 上游版 `SoloDeviceIDOrDefault`+`randHex(32)` 分path 与手工版 `loginIdentity` 回落不同，但保留合法原值+非法换新+私钥保留的契约一致，取上游正式版；login_identity_test.go 上游版多 `LegalSoloDeviceID` 断言）。
+- **本地补丁重锚（re-vendor 不丢）**：
+  - `LIVE_PRESERVE` 移除 `panel/login.go`/`ops.go`/`login_identity_test.go` 三项（#33+#37 已正式合入，改走正常 vendor 流程）；`egresslimit/*` 两项保留（FIFO/分桶/观测修复上游未合）。
+  - **tls 测试期望补登记（本次抓出）**：`apply_traework_tls_default` 此前只改 `tls.go` 生产代码（空名回落 aha），`tls_test.go` 的 `chrome_133` 期望靠源树 WIP 手改进活树——重建后测试必红。已扩同一锚点函数同批改 `tls_test.go` 两处期望为 `aha`（幂等 guard + 双侧计数），重放两次产物不变。
+  - `apply_traework_billing_restart_field` 保留（`RestartFields` 补 `billing` 段，上游未修；与上游新增 `egress` 段同表并存，经 `config_effect_badge_test.go` 断言覆盖）。
+  - 其余既有 rewrite（discovery 钩子、panel 基址、池钩子、dial deepcopy、手钟/粘性测试修复）锚点未漂移，脚本零报错通过。
+- **丢弃项**：无代码丢弃；源树本地 2 提交（手工合并版）与远端正式版等价，重置后由正式版承接（工作树 WIP 同理，内容已在活树+脚本登记中）。
+- **验证**：`go build`/`go vet`（GOALL）绿；`go test $GOALL -count=1` 87 包全绿（含新增 `egress_pin_test.go`/`egress_live_test.go` 编译面）；`go test -race ./internal/app/` 绿；vendor 脚本连续两次重建产物不变（幂等）。
 
 ### 2026-12-14（三次）— 修复 utls 扩展共享竞态（CI Test (race) 红灯，上游未修）
 
@@ -388,6 +406,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-16 — 上游核对（0a13c1a 无新提交，零动作）
+
+- 上游 `misakano7545/xiaohuanxiong2api-panel` HEAD 仍 `0a13c1a`（2026-12-07 同步基线，经代理 `ls-remote` 直查确认），零新提交；本次未重建。
+
 ### 2026-12-14 — 上游核对（0a13c1a 无新提交，零动作）
 
 - 上游 `misakano7545/xiaohuanxiong2api-panel` HEAD 仍 `0a13c1a`（2026-12-07 同步基线，经代理 `ls-remote` 直查确认），零新提交；本次未重建。
@@ -470,6 +492,24 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-16 — 6cc16168 → b242c71（21 提交；脱敏/指纹跟版/媒体保留线/idle 覆盖/异常终态收尾 + 面板多选与到期三档；vendor 三方合并 5 文件 8 处冲突并集解决）
+
+- 上游 `misakano7545/workbuddy2api-panel`：`6cc16168` → `b242c71`（21 提交，52 文件 +2695/-437；含 8 个新测试文件）。源树 `workbuddy2api-panel-misakano` 先 `fetch misakano main` 再切至 `b242c71`。
+- 方式：`python scripts/sync_workbuddy.py` 三方合并，干净 90 / 冲突 5 文件（`config/config.go` 1 处、`pool/pick.go` 1 处、`server/handler.go` 1 处、`upstream/client.go` 1 处、`upstream/headers.go` 4 处）/ 上游新增 8。冲突全为并集型逐块解决（版本注记取上游新口径、pick 全冷却兜底保留 UNABLE_FORCE 闸门并接上游 cost 参数、handler outcome 三分支并集）；冲突解决后 `--seal` 基线至 `b242c71`。
+- **吸收项**：
+  - 出站 prompt 双向脱敏（`a3123b8`，#378）：`features.redact_{enabled,words,allow}`——messages 里 API key/私钥/JWT/Bearer/口令赋值与自定义词换 `{{KIND_xxxxxxxx}}` 占位符发上游，回复（流式 SSE/非流式聚合）再还原原值，原值只在内存不落盘不进日志（`upstream/redact.go` 681 行 + 回归）。
+  - `upstream.model_idle_timeout_seconds`（`3cd9f52`）：按模型/`model|effort` 覆盖流中空闲上限（1..3600，保存期校验），命中优先于全局 `idle_timeout_seconds`。
+  - hub 吸收包（`3cd9f52`）：媒体派发保留线选号 `PickExcludingForRealmCost`（视频按 26/s、出图 6 预估扣费，免费档/余额未知放行）；出站 chat 体剔除 `store`/`prompt_cache_retention`；无业务码裸 HTTP 500 只换号不 `NoteError`（`ErrServer` 例外）；`doJSONRaw` 错误带 `WWW-Authenticate` 头。
+  - 异常终态收尾（PR #387/`8bc1881`）：流式显式 abort/error/network_error 不再落 default 记 success；上游测试 `abort_outcome_test.go` 同步进树。
+  - 指纹跟版（`4065421`/`277745e`）：CN 5.13.1/CLI 2.185.0、GL 5.12.5/CLI 2.181.0（含 `/v3/config` 三段 RPC UA + X-Requested-With）。
+  - 余额聚合只计积分包（PR #395）：国际版明细同按 `CapacityUnit` 过滤。
+  - 面板：账号池多选 + 批量暂停/恢复选号 +「只留已选，其余暂停」（PR #386）；到期提醒三档（可用/已暂停/已禁用，暂停号计入合计，PR #385 合入口径修正 `25d2f84`）；状态筛选「已暂停选号」（PR #384）；分组筛选空池守卫（PR #381）；主题按钮三态（`1f1e9fa`）；状态色条移至多选框左侧（`b242c71`）；国际版签到 realm 不再跳过（`a81092f`，#391）。
+- **冲突并集解决（本地定制保留）**：①`config.go`/`client.go`/`headers.go` 四处版本注释取上游 THEIRS 新口径（5.13.1/5.12.5），本地 `migrateModelRateFilterSplit` 与 upstream 结构零冲突干净合并；②`pool/pick.go` 全冷却兜底：保留本地 `UnableForce` 钩子闸门 + 有序策略例外，加接上游 `cost` 参数（媒体保留线在兜底路径同口径生效）；③`server/handler.go` outcome 开关三分支并集：客户端断开→interrupted（本地 2026-11-12/13 口径）> 合成截断→truncated（本地）> 异常终态（error/abort/aborted/network_error）→stream_error 并记录 finish_reason（上游新增），顺序保证上游 `abort_outcome_test.go`（客户端在场形态）通过且本地断开语义不回退。
+- **afree 装配接线（新键，漏接即死配置）**：门面新增 `UpSetRedact` 别名（`upstream.SetRedact` 包级配置）+ `SetModelIdleTimeouts` 经 `UpClient` 类型别名直达；启动（`internal/workbuddy/workbuddy.go`）与热更新（`workbuddy_config.go`）双点成对补 `SetModelIdleTimeouts(cfg.ModelIdleTimeoutDurations())` + `UpSetRedact(redact_enabled/words/allow)`，与 `IdleTimeout` 同批。两组键当前无 afree 面板控件面（键走手写 JSON，与 `pseudo_stream` 同口径，避免死控件）；上游原版面板入口控件随 vendor 树进仓可用。`model_idle_timeout_seconds` 改动入重启清单与上游一致（启动装配注入，热更新同点已补——双保险无害）。
+- **本地补丁重锚**：无脚本锚点变更（8 处冲突均在合并层解决，PRESERVE 名单未受影响）；`config.example.json` 快照同步上游新增键面（`model_idle_timeout_seconds` 示例 + `redact_*` 三键，同区间手工三方吸收），`TestConfigExampleParses` 绿。
+- **丢弃项**：无（上游全量吸收；新增面板页/端点随 vendor 树进原版入口，afree 自有面板不新增对应控件面）。
+- **验证**：GOALL `go build`/`go vet` 绿；`go test $GOALL -count=1` 87 包全绿（含上游新增 8 文件）；`go test -race ./internal/app/` 绿。基线已 `--seal` 至 `b242c71`，`WorkbuddyVersion` → `2026.12.16-misakano+afree`。
 
 ### 2026-12-14 — 04a6f267 → 6cc16168（16 提交；保留积分软线 + 429 retryable 收窄 + 导入导出 ZIP/勾选 + 面板到期/筛选；vendor 三方合并 2 文件 3 处冲突并集解决）
 
@@ -1029,6 +1069,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-16 — 上游核对（609d437 无新提交，零动作）
+
+- 上游 `misakano7545/loomy2api-panel` HEAD 仍 `609d437`（2026-12-07 同步基线，经代理 `ls-remote` 直查确认），零新提交；本次未重建。
+
 ### 2026-12-14 — 上游核对（609d437 无新提交，零动作）
 
 - 上游 `misakano7545/loomy2api-panel` HEAD 仍 `609d437`（2026-12-07 同步基线，经代理 `ls-remote` 直查确认），零新提交；本次未重建。
@@ -1116,6 +1160,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-16 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- OpenCode 主线（`foxy1402/cline-proxy`，与 Cline 同一上游）：仍 `ecee2d04`，零新提交，本次无动作。
+- 副线（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线，经代理 `ls-remote` 直查确认），零新增。
 
 ### 2026-12-14 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
 
@@ -1378,6 +1427,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-16 — 上游核对（625a6898 零新增，零动作）
+
+- 上游 `pingmike2/freepi-magpie-plugin` HEAD 仍 `625a6898`（2026-12-14 同步基线，经代理 `ls-remote` 直查确认），零新提交；`CLIENT_VERSION` 仍 `0.6.35`，本次未涉及。
+
 ### 2026-12-14 — 参考插件 `625a6898` 移植：逐模型上下文窗口实测表（450K 默认 + savant/gemma 例外）
 
 - 范围：`858bddca → 625a6898` 共 1 提交（`feat: declare a real context window per model instead of one flat number`，`index.mjs` +20/-3、`package.json` 版本行）。`CLIENT_VERSION` 无 bump（仍 0.6.35），本仓无需版本推进。
@@ -1511,6 +1564,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-16 — 副线复核（opencode2api 零新增；magpie 455 提交零吸纳，基线推进至 baf6f86d）
+
+- opencode2api（`jasonxu114514/opencode2api`）：HEAD 仍 `2e938ef0`（2026-12-07 基线），零新增（详见 OpenCode 节）。
+- magpie（`yetone/magpie`，纯参考）：基线 `0a97943a`（2026-12-14）→ `baf6f86d`（compare ahead_by=455）。按平台关键词（workbuddy/codebuddy/cline/zen/opencode/trae/freepi/loomy/xiaohuanxiong/deepseek）扫提交正文后命中项均为 magpie 自有面，**零吸纳**：
+  - `71ca8e6`/`3a5127c` WorkBuddy mover 最低版本 0.2.71/0.2.73——magpie 回写桌面端登录文件/自有插件版本闸面，本仓不写桌面端登录文件，与 wb vendor 基线无关（同 2026-12-14 mover 0.2.70 口径）。
+  - `46634b2928` ATEM 孤儿尾/属性/zenFreeTools 别名（#9967）：magpie 网关文本工具解析面（`nsParamTail` 丢孤儿 `<ns:parameter>` 尾、`dsmlInvoke/dsmlParam` 容额外属性与单引号、`calledAs` wrapper 前缀归一、zen bash→shell 别名回映射、Responses 无 delta 的 `output_text.done` 亦查）——本仓形态不同：ATEM 命名空间解析不存在（仅 narration 的 `function_calls` 行剥离与 DSML 全角竖线族），zen 无 `bash→shell` 改名链（gate 工具直名出站），Responses 出口为自合成而非透传上游事件；原则（孤儿尾丢弃、属性容错）记为将来 ATEM 面立项时的参考，本轮零吸纳（无对应问题面，不预置死代码）。
+- 基线推进：magpie 记到 `baf6f86d`（2026-12-16）；freePI 零新增（见 FreePI 节），不计入本节。
 
 ### 2026-12-14 — 副线复核（opencode2api 零新增；magpie 189 提交零吸纳，基线推进至 0a97943a）
 

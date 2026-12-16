@@ -596,6 +596,7 @@ func (c *Client) exchangeV3Locked(a *auth.Auth, host string) error {
 	if err != nil {
 		return err
 	}
+	req = tagEgress(req, a)
 	OAuthHeaders(req)
 	// 这个头缺失上游判 20403；客户端就是发空串，不是省略。
 	req.Header.Set("x-cloudide-token", "")
@@ -619,6 +620,7 @@ func (c *Client) exchangeLegacyLocked(a *auth.Auth, host string) error {
 	if err != nil {
 		return err
 	}
+	req = tagEgress(req, a)
 	OAuthHeaders(req)
 	data, err := c.doJSONFor(a, req)
 	if err != nil {
@@ -708,16 +710,6 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	return c.chatStream(a, body, c.HeaderTimeoutFor(modelFromChatBody(body)))
 }
 
-// ChatStreamQuick 与 ChatStream 同形，但首字节上限改走调用方给定的时限
-// （0 = 回落面板配置口径）。供登录后探针等一次性最小请求用：探针不该被
-// 慢推理模型 600s 的首字节口径拖住，调用方自带时限后整个 goroutine 有界。
-func (c *Client) ChatStreamQuick(a *auth.Auth, body []byte, header time.Duration) (rc io.ReadCloser, status int, respBody []byte, err error) {
-	if header <= 0 {
-		header = c.HeaderTimeoutFor(modelFromChatBody(body))
-	}
-	return c.chatStream(a, body, header)
-}
-
 // modelFromChatBody 从出站 OpenAI 方言 body 取 model，用于查按模型的首字节上限。
 // 解不出来就返回空串，HeaderTimeoutFor 会回落默认值——不能因为 body 形状异常
 // 把请求本身拒掉（真正的报文校验在上游）。
@@ -734,6 +726,7 @@ func (c *Client) chatStream(a *auth.Auth, body []byte, header time.Duration) (rc
 	if err != nil {
 		return nil, 0, nil, err
 	}
+	req = tagEgress(req, a)
 	SOLOHeaders(req, a, true)
 	// 请求级首字节定时器：按模型给不同上限（慢推理 600s、快模型 240s）。
 	// 只作用于 Do 阶段；拿到响应头后停表，流式正文仍只受 idle 看门狗约束。
@@ -1222,6 +1215,7 @@ func (c *Client) fetchBatchCatalog(a *auth.Auth) (map[string]catalogMeta, error)
 	if err != nil {
 		return nil, err
 	}
+	req = tagEgress(req, a)
 	SOLOHeaders(req, a, false)
 	data, err := c.doJSONFor(a, req)
 	if err != nil {
@@ -1374,6 +1368,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 			lastErr = err
 			continue
 		}
+		req = tagEgress(req, a)
 		SOLOHeaders(req, a, false)
 		data, err := c.doJSONFor(a, req)
 		if err != nil {
@@ -1426,6 +1421,7 @@ func (c *Client) CheckinStatus(a *auth.Auth) (checkedIn bool, credits int64, ena
 	if err != nil {
 		return false, 0, false, err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
@@ -1465,6 +1461,7 @@ func (c *Client) CheckinClaim(a *auth.Auth) error {
 	if err != nil {
 		return err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
@@ -1516,6 +1513,7 @@ func (c *Client) ugPost(a *auth.Auth, path, body string) (code int, msg string, 
 	if err != nil {
 		return 0, "", we, err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
@@ -1627,6 +1625,7 @@ func (c *Client) activityList(a *auth.Auth) ([]activityRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
@@ -1683,6 +1682,7 @@ func (c *Client) PayIdentity(a *auth.Auth) (identity int, known bool, err error)
 	if err != nil {
 		return 0, false, err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
@@ -1840,6 +1840,7 @@ func (c *Client) FetchEntUsageFast(a *auth.Auth) (entUsageResponse, error) {
 	if err != nil {
 		return resp, err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSONBalance(req)
 	if err != nil {
@@ -1866,6 +1867,7 @@ func (c *Client) fetchEntUsage(a *auth.Auth) (entUsageResponse, error) {
 	if err != nil {
 		return resp, err
 	}
+	req = tagEgress(req, a)
 	UgHeaders(req, a)
 	data, err := c.doJSON(req)
 	if err != nil {
@@ -2277,6 +2279,7 @@ func (c *Client) GetUserInfo(a *auth.Auth) (uid, nickname, enterpriseID string, 
 	if err != nil {
 		return "", "", "", err
 	}
+	req = tagEgress(req, a)
 	OAuthHeaders(req)
 	req.Header.Set("X-Cloudide-Token", a.JWT()) // 读锁快照
 	data, err := c.doJSON(req)
