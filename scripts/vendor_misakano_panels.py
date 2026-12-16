@@ -1153,6 +1153,112 @@ def apply_traework_tls_default(pkg: Path) -> None:
     test_path.write_text(ttext, encoding="utf-8", newline=chr(10))
 
 
+TRAE_EGRESS_PROXIES_LABEL_ANCHOR = '<label class="fld" style="grid-column:1/-1"><span class="lb">出口代理池（一行一个）</span>'
+TRAE_EGRESS_PROXIES_LABEL_REWRITE = '<label class="fld" style="grid-column:1/-1"><span class="lb">出口代理池（afree 运行时不接线，见下）</span>'
+TRAE_EGRESS_PROXIES_HINT_ANCHOR = '<span class="hint">按账号粘性分片：同一个号永远走同一出口，不同号摊到不同 IP；空 = 全部直连。支持 http / socks5 / socks5h（https 代理暂未实现），凭据在日志与面板里脱敏显示</span></label>'
+TRAE_EGRESS_PROXIES_HINT_REWRITE = '<span class="hint">【afree 运行时不生效】本部署出站统一走 afree 出口域（代理池/绑定/DISABLE_DIRECT），不会读取此处填写的代理；填写的值保存时会被清空。保留此框仅为上游配置兼容（vendor 独立运行时有效）。</span></label>'
+TRAE_EGRESS_PROXIES_JS_ANCHOR = "  egress_proxies: ['egress', 'proxies'],\n"
+TRAE_EGRESS_PROXIES_JS_REWRITE = "  // egress_proxies: afree stripEgressProxies 保存时置空（见 T1 裁决），字段映射保留防上游 JS 报错。\n"
+
+
+TRAE_EGRESS_BADGE_ANCHOR = "	if len(cfgMap) != 52 {\n"
+TRAE_EGRESS_BADGE_REWRITE = "	// 51 = 52 - egress_proxies（2026-12-16 审计 T1：afree 运行时不接线，\n	// CFG_MAP 摘该行、控件保留、保存清洗置空；见 apply_traework_egress_proxies_note）。\n	// 恢复接线时同步改回 52（连带下方 52-cold 与注释中的 13 冷/39 热口径）。\n	if len(cfgMap) != 51 {\n"
+TRAE_EGRESS_BADGE_MSG_ANCHOR = 't.Fatalf("CFG_MAP 应有 52 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))'
+TRAE_EGRESS_BADGE_MSG_REWRITE = 't.Fatalf("CFG_MAP 应有 51 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))'
+TRAE_EGRESS_BADGE_COLD_ANCHOR = "	if 52-cold != 39 {\n"
+TRAE_EGRESS_BADGE_COLD_REWRITE = "	if 51-cold != 38 {\n"
+TRAE_EGRESS_BADGE_COLDMSG_ANCHOR = 't.Errorf("立即生效字段应为 39 个，实际 %d", 52-cold)'
+TRAE_EGRESS_BADGE_COLDMSG_REWRITE = 't.Errorf("立即生效字段应为 38 个，实际 %d", 51-cold)'
+
+
+def apply_traework_egress_proxies_note(pkg: Path) -> None:
+    """trae 出口代理池面板注记（2026-12-16 审计 T1/D1）：afree 运行时已整体
+    替换三公开客户端字段，上游 SetEgress 出口池恒不被走到。原面板 textarea
+    承诺「按账号粘性分片」与运行时行为不一致 = 死配置误导；此处只改文案
+    （不删控件，删控件会与上游面板结构漂移且存量配置回填无处落），明确标
+    「不生效」并说明出站走 afree 出口域。保存清洗在 internal/traework
+    stripEgressProxies（启动+保存双点）。测试锚点（panel config_wiring 等）
+    只断言 name 存在，不受文案改动影响。"""
+    html = pkg / "panel" / "index.html"
+    if html.is_file():
+        text = html.read_text(encoding="utf-8")
+        if "afree 运行时不生效" in text:
+            pass
+        else:
+            if text.count(TRAE_EGRESS_PROXIES_LABEL_ANCHOR) != 1:
+                raise RuntimeError("traework egress proxies label anchor not unique")
+            if text.count(TRAE_EGRESS_PROXIES_HINT_ANCHOR) != 1:
+                raise RuntimeError("traework egress proxies hint anchor not unique")
+            text = text.replace(TRAE_EGRESS_PROXIES_LABEL_ANCHOR, TRAE_EGRESS_PROXIES_LABEL_REWRITE, 1)
+            text = text.replace(TRAE_EGRESS_PROXIES_HINT_ANCHOR, TRAE_EGRESS_PROXIES_HINT_REWRITE, 1)
+            html.write_text(text, encoding="utf-8", newline=chr(10))
+    js = pkg / "panel" / "app.js"
+    if js.is_file():
+        text = js.read_text(encoding="utf-8")
+        if TRAE_EGRESS_PROXIES_JS_REWRITE.strip() in text:
+            pass
+        else:
+            if text.count(TRAE_EGRESS_PROXIES_JS_ANCHOR) != 1:
+                raise RuntimeError("traework egress proxies js anchor not unique")
+            text = text.replace(TRAE_EGRESS_PROXIES_JS_ANCHOR, TRAE_EGRESS_PROXIES_JS_REWRITE, 1)
+            js.write_text(text, encoding="utf-8", newline=chr(10))
+    # badge 计数面同步（52→51）：CFG_MAP 摘 egress_proxies 行的连带断言，
+    # 独立 guard 幂等，与上方三面同批。egress_proxies 是热字段（不在
+    # RestartFields），故冷数 13 不变、热数 39→38。
+    badge = pkg / "panel" / "config_effect_badge_test.go"
+    if badge.is_file():
+        btext = badge.read_text(encoding="utf-8")
+        if "CFG_MAP 应有 51 个字段" not in btext:
+            if btext.count(TRAE_EGRESS_BADGE_ANCHOR) != 1:
+                raise RuntimeError("traework egress badge anchor not unique")
+            if btext.count(TRAE_EGRESS_BADGE_MSG_ANCHOR) != 1:
+                raise RuntimeError("traework egress badge msg anchor not unique")
+            if btext.count(TRAE_EGRESS_BADGE_COLD_ANCHOR) != 1:
+                raise RuntimeError("traework egress badge cold anchor not unique")
+            if btext.count(TRAE_EGRESS_BADGE_COLDMSG_ANCHOR) != 1:
+                raise RuntimeError("traework egress badge coldmsg anchor not unique")
+            btext = btext.replace(TRAE_EGRESS_BADGE_ANCHOR, TRAE_EGRESS_BADGE_REWRITE, 1)
+            btext = btext.replace(TRAE_EGRESS_BADGE_MSG_ANCHOR, TRAE_EGRESS_BADGE_MSG_REWRITE, 1)
+            btext = btext.replace(TRAE_EGRESS_BADGE_COLD_ANCHOR, TRAE_EGRESS_BADGE_COLD_REWRITE, 1)
+            btext = btext.replace(TRAE_EGRESS_BADGE_COLDMSG_ANCHOR, TRAE_EGRESS_BADGE_COLDMSG_REWRITE, 1)
+            badge.write_text(btext, encoding="utf-8", newline=chr(10))
+
+
+TRAE_EGRESS_DUP_ANCHOR = "\t\tid := egressIDOf(u)\n\t\tif seen[id] {\n\t\t\t// 同一个 scheme+host 配了两遍：只保留第一条，避免两个账号被分到同一出口\n\t\t\tcontinue\n\t\t}\n"
+TRAE_EGRESS_DUP_REWRITE = "\t\tid := egressIDOf(u)\n\t\tif seen[id] {\n\t\t\t// 同 scheme+host 配了两遍 = 配置错误，整表拒绝并报位置，而不是\n\t\t\t// 静默丢弃后条（2026-12-16 审计 T2：与 config.validateEgressProxies\n\t\t\t// 同口径；原静默 continue 与保存期拒绝分叉，保存通过却少一条出口）。\n\t\t\treturn nil, fmt.Errorf(\"出口代理第 %d 项与前文重复（同一 scheme+host 只能出现一次，值已隐藏）\", i+1)\n\t\t}\n"
+# config_wiring_test 的面断言随 T1 注记同步改（只断言字段名 + 不生效标记，
+# 防回退上游承诺文案）；锚点取活树整行，计数双侧 1。
+TRAE_EGRESS_WIRING_ANCHOR = '\t\t\t{strings.Contains(html, `name="egress_proxies"`) && strings.Contains(html, "按账号粘性分片"), "egress_proxies textarea with sticky hint"},\n'
+TRAE_EGRESS_WIRING_REWRITE = '\t\t\t// 出口代理池：afree 运行时不生效（2026-12-16 审计 T1 文案注记，\n\t\t\t// vendor 脚本 apply_traework_egress_proxies_note）。保留字段名断言防\n\t\t\t// 控件被误删；hint 断言「不生效」防回退成上游承诺文案。\n\t\t\t{strings.Contains(html, `name="egress_proxies"`) && strings.Contains(html, "afree 运行时不生效"), "egress_proxies textarea with afree note"},\n'
+
+
+def apply_traework_egress_dup_reject(pkg: Path) -> None:
+    """出口重复项整表拒绝（2026-12-16 审计 T2）：与 config 保存期校验同口径。
+    上游 egress.go 原静默 continue 丢弃重复项，与 config.validateEgressProxies
+    的「重复即拒」分叉——保存能过、运行时却少一条出口。本函数幂等补回；
+    guard 取本改专属标记，与 config 侧注释改动同批。"""
+    path = pkg / "upstream" / "egress.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "与前文重复（同一 scheme+host" in text:
+        pass
+    else:
+        if text.count(TRAE_EGRESS_DUP_ANCHOR) != 1:
+            raise RuntimeError("traework egress dup anchor not unique")
+        text = text.replace(TRAE_EGRESS_DUP_ANCHOR, TRAE_EGRESS_DUP_REWRITE, 1)
+        path.write_text(text, encoding="utf-8", newline=chr(10))
+    # config_wiring_test 面断言同步（T1 注记）：独立 guard，幂等重放不回退。
+    wpath = pkg / "panel" / "config_wiring_test.go"
+    if wpath.is_file():
+        wtext = wpath.read_text(encoding="utf-8")
+        if "egress_proxies textarea with afree note" not in wtext:
+            if wtext.count(TRAE_EGRESS_WIRING_ANCHOR) != 1:
+                raise RuntimeError("traework egress wiring anchor not unique")
+            wtext = wtext.replace(TRAE_EGRESS_WIRING_ANCHOR, TRAE_EGRESS_WIRING_REWRITE, 1)
+            wpath.write_text(wtext, encoding="utf-8", newline=chr(10))
+
+
 def apply_traework_tls_spec_deepcopy(pkg: Path) -> None:
     """specWithALPN 只深拷贝了 Extensions 切片头：SNI/GREASE/Curves/KeyShares
     等扩展对象仍与全局 ahaSpec 共享同一指针，utls.ApplyPreset 握手回写
@@ -1162,7 +1268,10 @@ def apply_traework_tls_spec_deepcopy(pkg: Path) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
-    if "afree 补丁（2026-12-14）" in text:
+    # guard 取本函数专属标记（2026-12-16 审计 T4）：早先用泛化子串
+    # "afree 补丁（2026-12-14）"会与同文件 tls default 补丁的同款标记碰撞，
+    # default 先行后 spec-deepcopy 被误判已改、增量重放静默失效。
+    if "逐个按值深拷贝数组切片字段" in text:
         return
     if text.count(TRAE_TLS_SPEC_ANCHOR) != 1:
         raise RuntimeError("traework tls spec deepcopy anchor not unique")
@@ -1193,6 +1302,44 @@ func SetAfreeAccountObserver(f func(ctx context.Context, a *auth.Auth)) {
 }
 '''
 
+
+
+TRAE_PROBE_CHAT_ANCHOR = 'func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {\n\treturn c.chatStream(a, body, c.HeaderTimeoutFor(modelFromChatBody(body)))\n}\n'
+TRAE_PROBE_CHAT_REWRITE = 'func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {\n\treturn c.chatStream(a, body, c.HeaderTimeoutFor(modelFromChatBody(body)))\n}\n\n// ChatStreamQuick 与 ChatStream 同形，但首字节上限改走调用方给定的时限\n// （0 = 回落面板配置口径）。供登录后探针等一次性最小请求用：探针不该被\n// 慢推理模型 600s 的首字节口径拖住，调用方自带时限后整个 goroutine 有界。\nfunc (c *Client) ChatStreamQuick(a *auth.Auth, body []byte, header time.Duration) (rc io.ReadCloser, status int, respBody []byte, err error) {\n\tif header <= 0 {\n\t\theader = c.HeaderTimeoutFor(modelFromChatBody(body))\n\t}\n\treturn c.chatStream(a, body, header)\n}\n'
+TRAE_PROBE_CALL_ANCHOR = 'intf(\n\t\t`{"model":%q,"config_name":%q,"messages":[{"role":"user","content":"ping"}],"max_tokens":8}`,\n\t\tmodel, model))\n\trc, status, respBody, err := p.cfg.Upstream.ChatStream(snap, body)\n\tif err != nil {\n\t\tlog.Printf("panel: onboard probe uid=%s err=%v", snap.UID, err)\n\t\treturn\n\t}\n\tif respBody != nil {\n\t\tlog.Printf("panel: onboard probe uid=%s status=%d body=%s", snap.UID, status, clipLog(string(respBody), 200))\n\t\treturn\n\t}\n\tdefer rc.Close()\n'
+TRAE_PROBE_CALL_REWRITE = 'intf(\n\t\t`{"model":%q,"config_name":%q,"messages":[{"role":"user","content":"ping"}],"max_tokens":8}`,\n\t\tmodel, model))\n\t// 自带时限（2026-12-14 审计 F4，2026-12-16 登记重放）：ChatStream 的首字节口径是按模型给的\n\t// （慢推理 600s），登录自检 goroutine 不该被它拖住 10 分钟。此处钉死\n\t// 30s 首字节 + 45s 总关闭看门狗，探针整体有界；失败语义不变（只记日志）。\n\trc, status, respBody, err := p.cfg.Upstream.ChatStreamQuick(snap, body, 30*time.Second)\n\tif err != nil {\n\t\tlog.Printf("panel: onboard probe uid=%s err=%v", snap.UID, err)\n\t\treturn\n\t}\n\tif respBody != nil {\n\t\tlog.Printf("panel: onboard probe uid=%s status=%d body=%s", snap.UID, status, clipLog(string(respBody), 200))\n\t\treturn\n\t}\n\tdefer rc.Close()\n\t// 总时限看门狗：首字节到了但正文长挂（idle 看门狗是面板配置口径，\n\t// 默认 300s）时，探针 45s 后主动关流自了，不等上游。\n\ttime.AfterFunc(45*time.Second, func() { _ = rc.Close() })\n'
+TRAE_PROBE_IMPORT_ANCHOR = '\t"strings"\n'
+TRAE_PROBE_IMPORT_REWRITE = '\t"strings"\n\t"time"\n'
+
+
+def apply_traework_probe_timeout(pkg: Path) -> None:
+    """登录探针自带时限（2026-12-14 审计 F4，2026-12-16 登记重放）。
+
+    上游 ChatStream 首字节按模型给（慢推理 600s），panel 探针 goroutine 会被
+    长挂数分钟；此处给探针钉 30s 首字节（ChatStreamQuick）+ 45s 总关闭看门狗。
+    2026-12-16 教训：7bcf9e6 活树补丁未登记，2c45eaa vendor 重建整段冲掉——
+    本函数双侧计数 + 幂等 guard 在重放时把两文件补丁同批落回。"""
+    cpath = pkg / "upstream" / "client.go"
+    if cpath.is_file():
+        ctext = cpath.read_text(encoding="utf-8")
+        if "ChatStreamQuick" not in ctext:
+            if ctext.count(TRAE_PROBE_CHAT_ANCHOR) != 1:
+                raise RuntimeError("traework probe chat anchor not unique")
+            ctext = ctext.replace(TRAE_PROBE_CHAT_ANCHOR, TRAE_PROBE_CHAT_REWRITE, 1)
+            cpath.write_text(ctext, encoding="utf-8", newline=chr(10))
+    ppath = pkg / "panel" / "onboard_probe.go"
+    if not ppath.is_file():
+        return
+    ptext = ppath.read_text(encoding="utf-8")
+    if "ChatStreamQuick" in ptext:
+        return
+    if ptext.count(TRAE_PROBE_CALL_ANCHOR) != 1:
+        raise RuntimeError("traework probe call anchor not unique")
+    ptext = ptext.replace(TRAE_PROBE_CALL_ANCHOR, TRAE_PROBE_CALL_REWRITE, 1)
+    if ptext.count(TRAE_PROBE_IMPORT_ANCHOR) != 1:
+        raise RuntimeError("traework probe import anchor not unique")
+    ptext = ptext.replace(TRAE_PROBE_IMPORT_ANCHOR, TRAE_PROBE_IMPORT_REWRITE, 1)
+    ppath.write_text(ptext, encoding="utf-8", newline=chr(10))
 
 def apply_xhx_observe(pkg: Path) -> None:
     """xhx 选号观测注入（缩进由 _inject_observe 正则适配）。"""
@@ -2291,6 +2438,12 @@ def _vendor_into_module(
         apply_traework_tls_spec_deepcopy(pkg)
         # SetTLSFingerprint 空名默认统一为 aha（与包初值一致，避免静默换档）。
         apply_traework_tls_default(pkg)
+        # 登录探针自带时限（2026-12-14 F4，上游未修；2026-12-16 登记重放）。
+        apply_traework_probe_timeout(pkg)
+        # 出口代理池面板注记（2026-12-16 T1/D1：afree 运行时不接线，文案如实标注）。
+        apply_traework_egress_proxies_note(pkg)
+        # 出口重复项整表拒绝（2026-12-16 T2，与 config 校验同口径）。
+        apply_traework_egress_dup_reject(pkg)
         # 签到结果持久化（2026-12-02）。
         apply_checkin_state(
             pkg,

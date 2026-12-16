@@ -39,14 +39,15 @@ type Mapping struct {
 
 // PlatformKind 平台勾选键（与面板/配置一致）。
 const (
-	KindCline     = "cline"
-	KindZen       = "zen"
-	KindTrae      = "trae"
+	KindCline = "cline"
+	KindZen   = "zen"
+	// 旧 KindTrae="trae" 常量已删（2026-12-16 审计 D3）：零消费，活口径
+	// 只剩 KindTraework（见 exitpool/pool_client.go 同批注记）。
 	KindWorkbuddy = "workbuddy"
 	KindFreepi    = "freepi"
 	KindOther     = "other"
 	// KindTraework / KindXhxwork / KindLoomy misakano 面板族三平台
-	// （2026-11-30；KindTrae 常量保留给旧引擎历史语义）。
+	// （2026-11-30；旧引擎历史口径已随 D3 常量删除，见上注）。
 	KindTraework = "traework"
 	KindXhxwork  = "xhxwork"
 	KindLoomy    = "loomy"

@@ -91,6 +91,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **丢弃项**：无代码丢弃；源树本地 2 提交（手工合并版）与远端正式版等价，重置后由正式版承接（工作树 WIP 同理，内容已在活树+脚本登记中）。
 - **验证**：`go build`/`go vet`（GOALL）绿；`go test $GOALL -count=1` 87 包全绿（含新增 `egress_pin_test.go`/`egress_live_test.go` 编译面）；`go test -race ./internal/app/` 绿；vendor 脚本连续两次重建产物不变（幂等）。
 
+  > **2026-12-16 审计勘误（F1+本节「不接线」表述，后续以此条为准，不改写上文史实）**：
+  > ①`config_effect_badge_test.go` 断言的 `RestartFields` 面**不含** `egress` 段——现行代码 `modules/traework2api/internal/config/config.go` 的 `RestartFields`（约 1033 行起）无任何 egress/proxies 比较分支，本仓 vendor 补丁 `apply_traework_billing_restart_field` 也只补 `billing` 段。上文「`RestartFields` 面已含 `egress` 段」核对有误（badge 测试是源码文本对照用例，不代表该断言存在）。
+  > ②上文「不接线」只写了「从不调用 `upstream.SetEgress`」——二次复核证明更彻底：`egressTransportFor` 的唯一消费点在 `headerCaseTransport.RoundTrip`，而 afree 运行时整体替换了 `HTTP/StreamHTTP/BalanceCli` 三公开客户端字段，该 Transport 恒不被走到，**即使补调 `SetEgress` 也不会生效**。2026-12-16 审计据此裁决为死配置处置（面板文案标注、保存/启动清洗 `egress.proxies`、启动 WARN），见 TraeWork 节 2026-12-16 审计条。
+
 ### 2026-12-14（三次）— 修复 utls 扩展共享竞态（CI Test (race) 红灯，上游未修）
 
 - 现象：PR #37 的 `probeOnboarding` 异步探针 goroutine 与主请求并发拨号时，两路 `specWithALPN` 取到的都是全局 `ahaSpec` 的**同一批扩展指针**（只拷贝了 Extensions 切片头）；utls `ApplyPreset` 握手回写 `SNIExtension.ServerName` 与 `UtlsGREASEExtension.Value` 时 DATA RACE，CI Test (race) 两次红灯（本地亦间歇复现）。
@@ -510,6 +514,20 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **本地补丁重锚**：无脚本锚点变更（8 处冲突均在合并层解决，PRESERVE 名单未受影响）；`config.example.json` 快照同步上游新增键面（`model_idle_timeout_seconds` 示例 + `redact_*` 三键，同区间手工三方吸收），`TestConfigExampleParses` 绿。
 - **丢弃项**：无（上游全量吸收；新增面板页/端点随 vendor 树进原版入口，afree 自有面板不新增对应控件面）。
 - **验证**：GOALL `go build`/`go vet` 绿；`go test $GOALL -count=1` 87 包全绿（含上游新增 8 文件）；`go test -race ./internal/app/` 绿。基线已 `--seal` 至 `b242c71`，`WorkbuddyVersion` → `2026.12.16-misakano+afree`。
+
+  > **2026-12-16 审计勘误（F2，后续以此条为准，不改写上文史实）**：上文
+  > 「`model_idle_timeout_seconds` 改动入重启清单与上游一致」**与现行代码不符**——
+  > afree 侧重启判定在 `internal/workbuddy/workbuddy_config.go` 的
+  > `RestartRequiredWorkbuddyFields`，其字段集不含 `model_idle_timeout_seconds`
+  > （该键经 `applyWorkbuddyUpstream` 的 `SetModelIdleTimeouts` **热生效**，
+  > 与启动装配共用单点，2026-12-16 审计 N1 后双点结构消除）。脱敏三键
+  > （`redact_*`）同理：热更新 `UpSetRedact` 即生效，不入重启清单、不需重启。
+  > 面板面：afree 主面板（`internal/workbuddy/panel_tab.html`）**无**脱敏/
+  > idle 覆盖控件（属有意 vendor-only，与 `thinking` 五控件须经
+  > `data-wb-path` 镜像不同——本轮维持现状，见审计报告 W1），
+  > 上游原版面板入口（`/admin/workbuddy/`）的对应控件经 vendor 面板可用。
+  > 「87 包」为 `go test $GOALL` 的 ok 行计数（`go list $GOALL | wc -l` 为 101 包，
+  > 其中部分为无测试文件包不产生 ok 行）——后续报告须注明口径（F5）。
 
 ### 2026-12-14 — 04a6f267 → 6cc16168（16 提交；保留积分软线 + 429 retryable 收窄 + 导入导出 ZIP/勾选 + 面板到期/筛选；vendor 三方合并 2 文件 3 处冲突并集解决）
 

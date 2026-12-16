@@ -139,8 +139,10 @@ func parseEgressProxies(raw []string) ([]egressExit, error) {
 		}
 		id := egressIDOf(u)
 		if seen[id] {
-			// 同一个 scheme+host 配了两遍：只保留第一条，避免两个账号被分到同一出口
-			continue
+			// 同 scheme+host 配了两遍 = 配置错误，整表拒绝并报位置，而不是
+			// 静默丢弃后条（2026-12-16 审计 T2：与 config.validateEgressProxies
+			// 同口径；原静默 continue 与保存期拒绝分叉，保存通过却少一条出口）。
+			return nil, fmt.Errorf("出口代理第 %d 项与前文重复（同一 scheme+host 只能出现一次，值已隐藏）", i+1)
 		}
 		seen[id] = true
 		parsed = append(parsed, egressExit{id: id, u: u, note: redactProxy(u)})

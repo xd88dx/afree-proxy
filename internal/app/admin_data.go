@@ -25,8 +25,8 @@ import (
 
 // POST /admin/api/data/delete-all
 // 删除全部持久化数据：Cline 账号与客户端 key、默认模型、请求头、调度策略、
-// OpenCode key/绑定/代理池、zen 粘性会话与端点学习结果、
-// WorkBuddy 账号与代理绑定、自定义别名、cline 流式自学习结果、请求日志与用量统计。
+// OpenCode key/绑定/代理池、zen 粘性会话、
+// WorkBuddy 账号与代理绑定、自定义别名、请求日志与用量统计。
 // 仅保留运行基础设施（.Session-secret、运行日志），保证面板会话不被踢出。
 //
 // 复位口径（2026-11-27 审计 S11 落实）：**账号/凭据关联数据全清**——各平台
@@ -60,7 +60,7 @@ func handleAdminDeleteAllData(w http.ResponseWriter, r *http.Request) {
 	// 独享守卫（2026-12-12 审计 P1-1）：zen 被隐藏时其 sessions
 	// 与代理池重置（内含 setZenConfig(defaultZenConfig()) 全量复位）一律
 	// 跳过——此前循环跳过了 zen 的 ClearFn，这两项却无条件执行，等于在
-	// 备用节点上把独享 zen 的凭据/端点学习结果删光，与「完全不碰」矛盾。
+	// 备用节点上把独享 zen 的凭据删光，与「完全不碰」矛盾。
 	sessions := 0
 	if !exclusive.IsHidden("zen") {
 		sessions = clearZenSessionsForDataDelete()

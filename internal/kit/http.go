@@ -77,6 +77,15 @@ var JSONHTTPClient = &http.Client{
 	Timeout:   60 * time.Second,
 }
 
+// 探针时限单点（2026-12-16 审计 P2-7 收口）：面板 Test 探针首发、改流式重试
+// 与总界共用同一对常量；原先首发无界、重试 30s 的不对称口径收敛到此一处。
+// 探针按「首字节上限 + 总界」双闸：ctx 总界 ProbeTotalTimeout，首发另加
+// ProbeHeaderTimeout 首字节界——两者都必须引用本常量，不得再自带裸时长。
+const (
+	ProbeHeaderTimeout = 30 * time.Second
+	ProbeTotalTimeout  = 45 * time.Second
+)
+
 func HTTPPostForm(rawURL string, form url.Values) (*http.Response, error) {
 	req, err := http.NewRequest("POST", rawURL, strings.NewReader(form.Encode()))
 	if err != nil {

@@ -15,12 +15,12 @@ import (
 // id/name/description/tags，没有任何"该模型是否必须流式调用"的信号。同步层按
 // id 命名约定推断：含 ":" 的 id（如 poolside/laguna-s-2.1:free）是 provider
 // 自带的免费变体，普通非流式调用即可；不含 ":" 的（cline-free/*、z-ai/*）强制
-// 上游流式（见 models.go syncRecommendedModels / proxy.go modelNeedsStream）。
+// 上游流式（见 models.go syncRecommendedModels / call.go ModelNeedsStream）。
 //
 // 约定猜错时上游会明确拒绝：HTTP 500 + {"error":"empty response content"}。
 // 本次请求立即改用 stream=true 重试（客户端全程无感：网关把上游 SSE 聚合回
-// 普通 JSON 返回）。历史上这里还有跨重启的学习表，现已整体删除——其结论
-// 不随配置同步流转，该模型后续重复付一次失败重试往返可接受。
+// 普通 JSON 返回），并把结论记进程内备忘（call.go streamMemo）：同一模型后续
+// 请求首发即流式，不再重复付一次失败往返。备忘不落盘、不进备份，目录同步时清空。
 
 // EmptyStreamErr 响应是否呈"该模型必须流式"的指纹：HTTP 500 且 body 含
 // "empty response content"。只认这一条精确特征——它是 cline 对非流式调用这类
@@ -72,6 +72,7 @@ func CallAutoStream(ctx context.Context, params map[string]any, stream, useProxi
 
 	model, _ := params["model"].(string)
 	model = NormalizeRequestModel(model)
+	StreamMemoLearned(model)
 	log.Printf("cline model %s rejected non-stream call (500 empty response): retrying streamed", model)
 
 	resp2, acc2, err2 := CallFn(ctx, params, true, useProxies)

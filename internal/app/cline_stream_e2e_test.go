@@ -218,11 +218,13 @@ func TestAutoStreamRetryThroughRealCallee(t *testing.T) {
 
 	}
 
-	// 学习表已删除：重试成功不改变模型属性（后续请求仍先付一次非流式探测）。
+	// 进程内备忘（2026-12-16 审计 P2-1）：重试探明后备忘命中，后续请求首发
+	// 即流式；本例用真实被告模型名，清备忘防串扰并在结束还原干净态。
+	cline.SyncClearStreamMemo()
+	t.Cleanup(cline.SyncClearStreamMemo)
+	if !modelNeedsStream(probeModel) {
 
-	if modelNeedsStream(probeModel) {
-
-		t.Fatal("retry must not retroactively mark the model as stream-required")
+		t.Fatal("retry must memoize the stream requirement in-process (P2-1)")
 
 	}
 

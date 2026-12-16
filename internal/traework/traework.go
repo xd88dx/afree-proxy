@@ -476,6 +476,7 @@ func Start() (*Subsystem, error) {
 	// afree 鉴权分层：引擎 APIKey 恒空（真门禁在 afree 网关）；监听/凭据目录/
 	// 状态文件由装配决定，不从配置读。
 	cfg.APIKey = ""
+	stripEgressProxies(cfg)
 	cfg.AuthDir = authDir
 	cfg.StateFile = stateFile
 	cfg.Listen = ""
@@ -646,6 +647,25 @@ func applyLimits(p *twbridge.Pool, c *twbridge.TWConfig) {
 }
 
 // applyUpstream 出站身份与超时（上游 main.applyUpstream 同款，装配点）。
+// 出口代理池不接线（2026-12-16 审计 T1/D1 裁决，纠正 2026-12-16「随树进仓
+// 不接线」留下的死配置）：upstream.SetEgress 出口池在 headerCaseTransport
+// 里消费，而 afree 运行时已整体替换 HTTP/StreamHTTP/BalanceCli 三公开
+// 客户端字段（见 traework_egress.go），再调 SetEgress 恒不被走到——面板
+// textarea 可填可存、校验通过、运行时却恒直连，是本仓明文禁止的死配置。
+// 两套出口模型（afree 动态出口 + per-账号绑定 vs 上游自拨号分片池）同时
+// 生效 = 双拨号源头，架构上不可叠加；出站统一归 afree 出口域。
+// 因此：①保存路径强制清空 cfg.Egress.Proxies（存量配置里的值在下次保存时
+// 被洗掉，不静默保留一个永远不生效的字段）；②启动/保存时若检测到非空，
+// 打一条 WARN 明说「该配置在 afree 运行时不生效，出站走 afree 出口域」。
+// egress 其余段（回退图 edges/mappings、catalog_ttl 等）是上游 server 域
+// 消费面，afree 侧透传不变——本裁决只关 proxies 一项。
+func stripEgressProxies(c *twbridge.TWConfig) {
+	if c != nil && len(c.Egress.Proxies) > 0 {
+		log.Printf("[traework] egress.proxies 配置非空但在 afree 运行时不接线（%d 条已忽略）：出站统一走 afree 出口域（traework_egress.go），勿在此填代理", len(c.Egress.Proxies))
+		c.Egress.Proxies = nil
+	}
+}
+
 func applyUpstream(up *twbridge.UpClient, c *twbridge.TWConfig) {
 	up.SetTimeouts(
 		time.Duration(c.Upstream.TimeoutSeconds)*time.Second,
@@ -679,6 +699,7 @@ func saveConfig(raw []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	stripEgressProxies(next)
 	next.APIKey = ""
 	if err := twbridge.ConfigSaveFile(ConfigPath(), next); err != nil {
 		return nil, err

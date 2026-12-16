@@ -12,7 +12,7 @@ import (
 // 含 "no such" 与 "endpoint"。DNS 拨号失败的错误串是
 // "dial tcp: lookup opencode.ai: no such host"，而 CallZenAPI 会把它原样 wrap 后
 // 返回 —— 于是一次瞬时断网就能把某个 chat 原生模型"学习"成 responses 并写进
-// .zen-endpoints.json，目录同步不会改写既有条目的 Upstream，该模型从此永久 502。
+// 内存模型表，目录同步不会改写既有条目的 Upstream，该模型从此永久 502。
 func TestIsWrongEndpointIgnoresNetworkErrors(t *testing.T) {
 	netErrs := []error{
 		fmt.Errorf("zen request: %w", errors.New("dial tcp: lookup opencode.ai on 127.0.0.53:53: no such host")),

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -603,10 +604,65 @@ func ClineHeaderWatchdogFor(ctx context.Context, d time.Duration) (context.Conte
 	}
 }
 
-// ModelNeedsStream 该模型是否必须让上游走流式：同步层按命名约定推断的
-// RequiresStream（见 models.go syncRecommendedModels）。约定漏判时上游的
-// "500 empty response" 由 CallAutoStream 当场改流式重试兜底，不再持久化学习。
+// streamMemo 是进程内流式备忘（2026-12-16 审计 P2-1）：CallAutoStream 当场
+// 探明某模型必须流式后记下，后续请求首发即走流式，省一次失败往返。纯进程内、
+// 不落盘、不进备份（结论由上游错误派生，不归配置态所有，与 zen 的
+// Source="learned" 内存保留同口径）；同步目录时由 SyncClearStreamMemo 清空
+// （模型清单/命名约定变了就重新探）。键见 streamMemoKey（归一后的模型 ID）。
+var streamMemo struct {
+	sync.RWMutex
+	on map[string]bool
+}
+
+// streamMemoKey 归一键：去空白、去 cline/ 前缀、小写——与 ZenDeprecatedReplacement
+// 同口径的防呆（chat 路径传入 "cline/x" 也能命中按 "x" 记下的结论）。
+func streamMemoKey(modelID string) string {
+	id := strings.TrimSpace(modelID)
+	id = strings.TrimPrefix(strings.ToLower(id), "cline/")
+	return id
+}
+
+// StreamMemoLearned 记一条「该模型必须流式」结论（进程内）。
+func StreamMemoLearned(modelID string) bool {
+	k := streamMemoKey(modelID)
+	if k == "" {
+		return false
+	}
+	streamMemo.Lock()
+	if streamMemo.on == nil {
+		streamMemo.on = map[string]bool{}
+	}
+	streamMemo.on[k] = true
+	streamMemo.Unlock()
+	return true
+}
+
+// StreamMemoHas 查进程内备忘是否已有该模型的流式结论。
+func StreamMemoHas(modelID string) bool {
+	k := streamMemoKey(modelID)
+	if k == "" {
+		return false
+	}
+	streamMemo.RLock()
+	defer streamMemo.RUnlock()
+	return streamMemo.on != nil && streamMemo.on[k]
+}
+
+// SyncClearStreamMemo 目录同步成功后清空备忘（模型属性变了就重新探）。
+// 调用点：syncRecommendedModels 成功返回前（仅成功路径，失败不清）。
+func SyncClearStreamMemo() {
+	streamMemo.Lock()
+	streamMemo.on = nil
+	streamMemo.Unlock()
+}
+
+// ModelNeedsStream 该模型是否必须让上游走流式：进程内备忘命中优先，其次看
+// 同步层按命名约定推断的 RequiresStream（见 syncRecommendedModels）。约定漏判
+// 时上游的 "500 empty response" 由 CallAutoStream 当场改流式重试兜底并记备忘。
 func ModelNeedsStream(modelID string) bool {
+	if StreamMemoHas(modelID) {
+		return true
+	}
 	InitModelsCache()
 	ModelsMu.Lock()
 	defer ModelsMu.Unlock()

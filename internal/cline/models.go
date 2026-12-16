@@ -705,6 +705,9 @@ func syncRecommendedModels() (int, error) {
 	}
 
 	modelsLastSync = time.Now()
+	// 目录刚同步：上次探出的流式结论可能已被新清单推翻，清备忘重探
+	// （2026-12-16 审计 P2-1；成功路径才清，失败不清空）。
+	SyncClearStreamMemo()
 	return added, nil
 }
 

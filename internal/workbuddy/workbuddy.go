@@ -123,6 +123,61 @@ func wbStateOrderSeed(stateFile string) []string {
 	return snap.Order
 }
 
+// applyWorkbuddyUpstream 上游客户端配置单点（2026-12-16 审计 N1）：启动装配
+// 与面板热更新共用同一份字段集——此前两处手工镜像（超时/idle 覆盖/脱敏/
+// 思考策略/身份字段），新增热键漏补一处即静默失效（tls_fingerprint、
+// thinking 五镜像均踩过）。仅启动字段（ProxyFor/钩子/DNS/billing 回落序）
+// 不在此函数：它们只在启动装配期写一次，热更新不碰。调用方串行约定：
+// 启动期单线程、热更新经 SaveWorkbuddyConfig 入口，无并发共写。
+func applyWorkbuddyUpstream(up *wbbridge.UpClient, cfg *wbbridge.WBConfig) {
+	if up == nil || cfg == nil {
+		return
+	}
+	up.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
+	up.HeaderTimeout = time.Duration(cfg.Upstream.HeaderTimeoutSeconds) * time.Second
+	if tr, ok := up.ChatHTTP.Transport.(*http.Transport); ok {
+		tr.ResponseHeaderTimeout = up.HeaderTimeout
+	}
+	up.IdleTimeout = time.Duration(cfg.Upstream.IdleTimeoutSeconds) * time.Second
+	// 按模型/档位覆盖空闲上限（上游 3cd9f52）。
+	up.SetModelIdleTimeouts(cfg.ModelIdleTimeoutDurations())
+	// 出站 prompt 双向脱敏（上游 a3123b8 / #378）：包级配置，enabled=false 即关。
+	wbbridge.UpSetRedact(cfg.Features.RedactEnabled, cfg.Features.RedactWords, cfg.Features.RedactAllow)
+	up.SanitizeFingerprints.Store(cfg.Features.SanitizeBlacklistFingerprints)
+	up.SanitizeBrandScope.Store(cfg.Features.SanitizeBrandScope)
+	// 出站 TLS 指纹档位（上游 80e275e / PR #135）：缺省 "node" 复刻官方
+	// ClientHello（JA3/JA4 对齐真机），空值等价 node；配错保持 node 档不致命。
+	if err := up.SetTLSFingerprint(cfg.Upstream.TLSFingerprint); err != nil {
+		log.Printf("workbuddy: tls_fingerprint 配置无效，保持 node 档: %v", err)
+	}
+	// keep_recent_rounds（上游 issue #99）：出站前只保留最近 N 轮对话，0=全量透传。
+	up.KeepRecentRounds.Store(int64(cfg.Prompt.KeepRecentRounds))
+	// 思考档位策略（thinking 节）：缺省启用（default_effort=max），不接则
+	// 客户端缺档时网关不再补档——上游默认行为会静默丢失。
+	up.SetEffortPolicy(EffortPolicyOf(cfg))
+	if cfg.Thinking.Enabled {
+		log.Printf("workbuddy: 思考档位策略开，默认档 %s（客户端优先=%v，作用域=%s）",
+			cfg.Thinking.DefaultEffort, cfg.Thinking.ClientPriority, cfg.Thinking.OverrideScope)
+	} else {
+		log.Printf("workbuddy: 思考档位策略关（不补档、不改写客户端档位）")
+	}
+	up.UserAgent = cfg.Upstream.UserAgent
+	up.ClientVersion = cfg.Upstream.ClientVersion
+	up.CliVersion = cfg.Upstream.CliVersion
+	up.ClientName = cfg.Upstream.ClientName
+	up.DeviceToken = cfg.Upstream.DeviceToken
+	up.DeviceTokenFile = cfg.Upstream.DeviceTokenFile
+	up.PassthroughIP = cfg.Upstream.PassthroughIP
+	up.GlobalEnabled = cfg.Global.Enabled
+	up.ChatBaseGlobal = cfg.Global.ChatBase
+	up.BillingBaseGlobal = cfg.Global.BillingBase
+	// cn.chat_base 空值不覆盖（chatBase() 无空值回退，空串会打断 CN 上游）。
+	if cfg.CN.ChatBase != "" {
+		up.ChatBaseCN = cfg.CN.ChatBase
+	}
+	wbbridge.AuthSetGlobalEnabled(cfg.Global.Enabled)
+}
+
 // StartWorkBuddy 装配子系统。返回错误时调用方只记录日志并继续启动 afree-proxy，
 // 保证现有 Cline/OpenCode 链路不受 WorkBuddy 配置故障影响。
 func StartWorkBuddy() (*WorkbuddySubsystem, error) {
@@ -210,44 +265,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 审计：此前 SetDispatchGate 只写参数、钩子从未接线，面板三项是死配置）。
 	// 参数快照由 DispatchWait 每次读取，SetDispatchGate 热改即时生效。
 	up.BeforeDispatch = p.DispatchWait
-	up.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
-	up.HeaderTimeout = time.Duration(cfg.Upstream.HeaderTimeoutSeconds) * time.Second
-	if tr, ok := up.ChatHTTP.Transport.(*http.Transport); ok {
-		tr.ResponseHeaderTimeout = up.HeaderTimeout
-	}
-	up.IdleTimeout = time.Duration(cfg.Upstream.IdleTimeoutSeconds) * time.Second
-	// 按模型/档位覆盖空闲上限（上游 3cd9f52）：启动装载，热更新同点（workbuddy_config.go）。
-	up.SetModelIdleTimeouts(cfg.ModelIdleTimeoutDurations())
-	// 出站 prompt 双向脱敏（上游 a3123b8 / #378）：包级配置，启动装载 + 热更新。
-	wbbridge.UpSetRedact(cfg.Features.RedactEnabled, cfg.Features.RedactWords, cfg.Features.RedactAllow)
-	up.SanitizeFingerprints.Store(cfg.Features.SanitizeBlacklistFingerprints)
-	up.SanitizeBrandScope.Store(cfg.Features.SanitizeBrandScope)
-	// 出站 TLS 指纹档位（上游 80e275e / PR #135）：缺省 "node" 复刻官方
-	// ClientHello（JA3/JA4 对齐真机），空值等价 node；配错保持 node 档不致命。
-	if err := up.SetTLSFingerprint(cfg.Upstream.TLSFingerprint); err != nil {
-		log.Printf("workbuddy: tls_fingerprint 配置无效，保持 node 档: %v", err)
-	}
-	// keep_recent_rounds（上游 issue #99）：出站前只保留最近 N 轮对话，0=全量透传。
-	up.KeepRecentRounds.Store(int64(cfg.Prompt.KeepRecentRounds))
-	// 思考档位策略（上游 thinking 节 / issue #18、#21）：启动即装载，面板保存
-	// 配置时经 SaveWorkbuddyConfig 热更新。缺省启用（default_effort=max），
-	// 不接这一行则客户端缺档时网关不再补档——上游默认行为会静默丢失。
-	up.SetEffortPolicy(EffortPolicyOf(cfg))
-	if cfg.Thinking.Enabled {
-		log.Printf("workbuddy: 思考档位策略开，默认档 %s（客户端优先=%v，作用域=%s）",
-			cfg.Thinking.DefaultEffort, cfg.Thinking.ClientPriority, cfg.Thinking.OverrideScope)
-	} else {
-		log.Printf("workbuddy: 思考档位策略关（不补档、不改写客户端档位）")
-	}
-	up.UserAgent = cfg.Upstream.UserAgent
-	up.ClientVersion = cfg.Upstream.ClientVersion
-	up.CliVersion = cfg.Upstream.CliVersion
-	up.ClientName = cfg.Upstream.ClientName
-	up.DeviceToken = cfg.Upstream.DeviceToken
-	up.DeviceTokenFile = cfg.Upstream.DeviceTokenFile
-	up.PassthroughIP = cfg.Upstream.PassthroughIP
-	up.GlobalEnabled = cfg.Global.Enabled
-	up.ChatBaseGlobal = cfg.Global.ChatBase
+	applyWorkbuddyUpstream(up, cfg)
 	// cn.chat_base 国内版 base 覆盖（上游 7c30d43）：空 = 回落内置默认
 	// copilot.tencent.com。海外出口被该域 TLS 复位时可改 www.workbuddy.cn。
 	// 仅在显式非空时覆盖：vendored chatBase() **没有空值回退**（只有 globalChatBase 有），
@@ -692,7 +710,7 @@ func EnsureWorkbuddyConfig(path, authDir, stateFile string) (*wbbridge.WBConfig,
 		if merr != nil {
 			return nil, fmt.Errorf("marshal workbuddy default config: %w", merr)
 		}
-		if werr := os.WriteFile(path, raw, 0o600); werr != nil {
+		if werr := kit.AtomicWriteFileErr(path, raw); werr != nil {
 			return nil, fmt.Errorf("write workbuddy default config: %w", werr)
 		}
 	}

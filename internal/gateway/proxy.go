@@ -2263,7 +2263,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	// 自学习重试过：上游那份是 SSE，即便客户端要的是非流式也要走聚合
+	// 当场改流式重试过：上游那份是 SSE，即便客户端要的是非流式也要走聚合
 	upstreamStream = upstreamStream || streamed
 
 	usageFn := cline.AccountUsageFn(acc, openAIReq)
@@ -4020,7 +4020,7 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	// 自学习重试过：上游那份是 SSE，即便客户端要的是非流式也要走聚合
+	// 当场改流式重试过：上游那份是 SSE，即便客户端要的是非流式也要走聚合
 	upstreamStream = upstreamStream || streamed
 
 	usageFn := cline.AccountUsageFn(acc, params)

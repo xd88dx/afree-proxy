@@ -196,4 +196,7 @@ func PruneZenDeadAndAliases(valid map[string]bool) {
 			n++
 		}
 	}
+	if n > 0 {
+		log.Printf("zen prune dead models/aliases: removed %d stale entries (catalog resync)", n)
+	}
 }

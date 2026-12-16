@@ -19,12 +19,12 @@ const (
 	KindWorkBuddy = "workbuddy"
 	KindZen       = "zen"
 	KindCline     = "cline"
-	KindTrae      = "trae"
-	KindOther     = "other"
-	KindFreepi    = "freepi"
+	// 旧 KindTrae="trae" 常量已删（2026-12-16 审计 D3）：2026-11-30 平台
+	// 换线后零消费；常量名保留的历史包袱一并去掉，活口径为 KindTraework。
+	KindOther  = "other"
+	KindFreepi = "freepi"
 	// KindTraework / KindXhxwork / KindLoomy misakano 面板族三平台
-	// （2026-11-30 平台基线变更；KindTrae 常量名保留给旧引擎历史语义，
-	// 新 TraeWork 用 KindTraework）。
+	// （2026-11-30 平台基线变更）。
 	KindTraework = "traework"
 	KindXhxwork  = "xhxwork"
 	KindLoomy    = "loomy"

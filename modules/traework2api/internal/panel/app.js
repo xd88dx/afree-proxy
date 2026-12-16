@@ -2629,7 +2629,7 @@ const CFG_MAP = {
   agent_host: ['upstream', 'agent_host'], agent_host_intl: ['upstream', 'agent_host_intl'],
   max_function: ['upstream', 'max_function'],
   // 出口代理池：一行一个代理 URL，按账号粘性分片（见 internal/upstream/egress.go）
-  egress_proxies: ['egress', 'proxies'],
+  // egress_proxies: afree stripEgressProxies 保存时置空（见 T1 裁决），字段映射保留防上游 JS 报错。
 };
 // ARRAY_FIELDS 逗号分隔提交成 JSON 数组（后端是 []int）；BOOL_FIELDS 用 select 的
 // "true"/"false" 提交成 JSON 布尔——直接把字符串塞进 json 会让后端 Unmarshal 失败。

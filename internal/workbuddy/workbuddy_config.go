@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"reflect"
 	"time"
@@ -113,48 +112,19 @@ func SaveWorkbuddyConfig(
 		NarrationOff:          !newCfg.Features.NarrationEnabled,
 		LoginBindOff:          !newCfg.Features.LoginBindProxy,
 	})
-	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
-	up.SanitizeBrandScope.Store(newCfg.Features.SanitizeBrandScope)
-	// keep_recent_rounds（上游 issue #99）与 tls_fingerprint（上游 80e275e）热生效：
-	// 前者原子写，后者运行期可切（「换指纹反而握手失败」时改配置即回滚 node 档）。
-	up.KeepRecentRounds.Store(int64(newCfg.Prompt.KeepRecentRounds))
-	if err := up.SetTLSFingerprint(newCfg.Upstream.TLSFingerprint); err != nil {
-		log.Printf("workbuddy: tls_fingerprint 热更新配置无效，保持原档: %v", err)
-	}
-	// 思考档位策略热生效：改默认档 / 客户端优先 / 作用域后，下一次 chat 即按新策略。
-	up.SetEffortPolicy(EffortPolicyOf(newCfg))
-	log.Printf("workbuddy: 思考档位策略已热更新（开=%v，默认档=%s，客户端优先=%v，作用域=%s）",
-		newCfg.Thinking.Enabled, newCfg.Thinking.DefaultEffort,
-		newCfg.Thinking.ClientPriority, newCfg.Thinking.OverrideScope)
-	up.HTTP.Timeout = time.Duration(newCfg.Upstream.TimeoutSeconds) * time.Second
-	up.HeaderTimeout = time.Duration(newCfg.Upstream.HeaderTimeoutSeconds) * time.Second
-	if tr, ok := up.ChatHTTP.Transport.(*http.Transport); ok {
-		tr.ResponseHeaderTimeout = up.HeaderTimeout
-	}
-	up.IdleTimeout = time.Duration(newCfg.Upstream.IdleTimeoutSeconds) * time.Second
-	// 按模型/档位空闲超时 + 出站脱敏热生效（上游 3cd9f52 / a3123b8，镜像启动装配）。
-	up.SetModelIdleTimeouts(newCfg.ModelIdleTimeoutDurations())
-	wbbridge.UpSetRedact(newCfg.Features.RedactEnabled, newCfg.Features.RedactWords, newCfg.Features.RedactAllow)
-	up.UserAgent = newCfg.Upstream.UserAgent
-	up.ClientVersion = newCfg.Upstream.ClientVersion
-	up.CliVersion = newCfg.Upstream.CliVersion
-	up.ClientName = newCfg.Upstream.ClientName
-	up.DeviceToken = newCfg.Upstream.DeviceToken
-	up.DeviceTokenFile = newCfg.Upstream.DeviceTokenFile
-	up.PassthroughIP = newCfg.Upstream.PassthroughIP
-	up.GlobalEnabled = newCfg.Global.Enabled
-	up.ChatBaseGlobal = newCfg.Global.ChatBase
-	up.BillingBaseGlobal = newCfg.Global.BillingBase
-	// 同 workbuddy.go：空值不覆盖（chatBase() 无空值回退，空串会打断 CN 上游）。
-	if newCfg.CN.ChatBase != "" {
-		up.ChatBaseCN = newCfg.CN.ChatBase
+	// 上游客户端热字段统一走 applyWorkbuddyUpstream（与启动装配同源单点，
+	// 2026-12-16 审计 N1）；思考策略日志单独留一行与启动同口径。
+	applyWorkbuddyUpstream(up, newCfg)
+	if newCfg.Thinking.Enabled {
+		log.Printf("workbuddy: 思考档位策略已热更新（开=%v，默认档=%s，客户端优先=%v，作用域=%s）",
+			newCfg.Thinking.Enabled, newCfg.Thinking.DefaultEffort,
+			newCfg.Thinking.ClientPriority, newCfg.Thinking.OverrideScope)
 	}
 	// cn.billing_base / cn.billing_fallback 不在热路径写入（2026-12-12 审计）：
 	// vendor 的 billingBases()/billingBase() 在请求 goroutine 无锁读这两个字段，
 	// 保存协程裸赋值是 DATA RACE（slice/string 头可能撕裂）。上游 restart 清单
 	// 同样把 billing_fallback 列为需重启。两者列入 RestartRequired，保存后
 	// 面板提示重启；启动装配（workbuddy.go）在服务开始前一次性写入。
-	wbbridge.AuthSetGlobalEnabled(newCfg.Global.Enabled)
 
 	p.SetBreaker(newCfg.Pool.BreakerThreshold, newCfg.BreakerCooldownDur, newCfg.BreakerCooldownMaxD)
 	p.SetMaxInFlight(newCfg.Pool.MaxInFlight)

@@ -988,7 +988,15 @@ func testAccount(ctx context.Context, acc *Account) (map[string]any, string) {
 	}
 	bodyJSON, _ := json.Marshal(probeBody)
 
-	req, err := http.NewRequestWithContext(ctx, "POST", clineAPIBase()+"/chat/completions", bytes.NewReader(bodyJSON))
+	// 探针时限双闸（2026-12-16 审计 P2-7）：总界 ProbeTotalTimeout 包住整个
+	// Test（首发+可能的改流式重试共用同一总界，不各算各的），首发再套
+	// ProbeHeaderTimeout 首字节界——此前首发用调用方 r.Context() 无显式时限
+	// （HTTPClient 无 Timeout），上游长挂时面板 Test 可无限等。
+	probeCtx, cancelProbe := context.WithTimeout(ctx, kit.ProbeTotalTimeout)
+	defer cancelProbe()
+	headerCtx, cancelHeader := context.WithTimeout(probeCtx, kit.ProbeHeaderTimeout)
+	defer cancelHeader()
+	req, err := http.NewRequestWithContext(headerCtx, "POST", clineAPIBase()+"/chat/completions", bytes.NewReader(bodyJSON))
 	if err != nil {
 		return map[string]any{
 			"accountId": acc.AccountID,
@@ -1088,8 +1096,8 @@ func testAccount(ctx context.Context, acc *Account) (map[string]any, string) {
 	if clineEmptyStreamErr(resp.StatusCode, bodyBytes) && probeBody["stream"] != true {
 		probeBody["stream"] = true
 		retryJSON, _ := json.Marshal(probeBody)
-		retryCtx, cancelRetry := context.WithTimeout(ctx, 30*time.Second)
-		retryReq, err := http.NewRequestWithContext(retryCtx, "POST", clineAPIBase()+"/chat/completions", bytes.NewReader(retryJSON))
+		// 重试共用外层总界 probeCtx，不另起 30s——首发+重试合计恒 ≤ ProbeTotalTimeout。
+		retryReq, err := http.NewRequestWithContext(probeCtx, "POST", clineAPIBase()+"/chat/completions", bytes.NewReader(retryJSON))
 		if err == nil {
 			retryReq.Header = clineHeaders(token, sessionID)
 			retryResp, retryErr := probeClient.Do(retryReq)
@@ -1099,7 +1107,6 @@ func testAccount(ctx context.Context, acc *Account) (map[string]any, string) {
 				resp, bodyBytes, bodyStr = retryResp, retryBody, string(retryBody)
 			}
 		}
-		cancelRetry()
 	}
 
 	if resp.StatusCode == 429 {

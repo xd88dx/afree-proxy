@@ -82,10 +82,13 @@ func TestCallClineAutoStreamRetriesWhenRejected(t *testing.T) {
 	if acc == nil || acc.AccountID != "acc_second" {
 		t.Fatalf("account of the retry must be returned, got %+v", acc)
 	}
-	// 学习表已删除：重试不改模型属性，后续请求仍先付一次非流式探测；
-	// modelNeedsStream 只认同步层 RequiresStream（本模型未置位）。
-	if modelNeedsStream(probeModel) {
-		t.Fatal("retry must not retroactively mark the model as stream-required")
+	// 进程内备忘（2026-12-16 审计 P2-1）：重试探明后记下结论，后续请求首发
+	// 即流式（不再重复付探测往返）；备忘不落盘、目录同步清空。
+	// 本例假上游用 probe/ 前缀模型，清备忘防跨用例串扰。
+	cline.SyncClearStreamMemo()
+	t.Cleanup(cline.SyncClearStreamMemo)
+	if !modelNeedsStream(probeModel) {
+		t.Fatal("retry must memoize the stream requirement in-process (P2-1)")
 	}
 }
 
@@ -165,10 +168,12 @@ func TestClineEmptyStreamErrDetection(t *testing.T) {
 	}
 }
 
-// modelNeedsStream 只认同步层 RequiresStream 标记：未标记模型不强制流式，
-// 标记了的才强制。学习表删除后命名约定漏判的模型靠当场重试兜底（见上三例），
-// 不再有跨请求/跨重启的记忆——本例锁住"同步标记"这个唯一持久信号。
+// modelNeedsStream 认同步层 RequiresStream 标记 + 进程内备忘：未标记模型
+// 不强制流式，标记了的才强制。备忘在目录同步成功后清空（见
+// SyncClearStreamMemo），本例先清备忘再断言未标记面，防跨用例串扰。
 func TestClineModelNeedsStreamUsesSyncMarker(t *testing.T) {
+	cline.SyncClearStreamMemo()
+	t.Cleanup(cline.SyncClearStreamMemo)
 	if modelNeedsStream("poolside/laguna-s-2.1:free") {
 		t.Fatal("unmarked model must not be force-streamed")
 	}

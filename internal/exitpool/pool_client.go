@@ -27,8 +27,11 @@ const (
 	KindCline = "cline"
 	KindZen   = "zen"
 	KindOther = "other"
-	KindTrae  = "trae"
-	KindWb    = "wb"
+	// 旧 KindTrae="trae" 常量已删（2026-12-16 审计 D3）：旧 TraeWork 线
+	// （tacn:/tagb:）2026-11-30 下线后三处常量零消费，平台键活口径只剩
+	// KindTraework；存量数据里的 "trae" 字面量靠 exitpool.binding.go 的
+	// 历史别名表与 reqlog 路由统计表兼容，不靠本常量。
+	KindWb = "wb"
 
 	// KindFreepi freepi.ai key 池平台（2026-11-20 接入）。
 	KindFreepi = "freepi"

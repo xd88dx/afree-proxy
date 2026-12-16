@@ -81,6 +81,10 @@
     "tls_fingerprint": "node",
     "header_timeout_seconds": 120,
     "idle_timeout_seconds": 300,
+    "model_idle_timeout_seconds": {
+      "deepseek-v4.1-flash|high": 600,
+      "hy3": 120
+    },
     "user_agent": "",
     "client_version": "",
     "cli_version": "",
@@ -95,6 +99,9 @@
   "features": {
     "sanitize_blacklist_fingerprints": true,
     "sanitize_brand_scope": "identity",
+    "redact_enabled": false,
+    "redact_words": [],
+    "redact_allow": [],
     "login_bind_proxy": true,
     "proxy_exit_lookup": false,
     "embeddings_enabled": false,

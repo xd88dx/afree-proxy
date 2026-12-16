@@ -17,6 +17,13 @@ import (
 // TestReserveBlocksFallbackPathPaidModel 停牌号不得被兜底捞回来接付费模型：
 // health 候选被 reserve 拦净后，兜底是最后一道路径，这里不拦就等于没拦。
 func TestReserveBlocksFallbackPathPaidModel(t *testing.T) {
+	// 兜底语义仅在 UNABLE_FORCE=true 下启用（2026-10-28 用户定，默认拒绝）——
+	// 本用例必须显式打开钩子，否则 pickCost 在闸门处直接返回 nil，
+	// reserve 判据根本没被执行 = 假绿（2026-12-16 审计 W2；同文件
+	// TestReserveFallbackAllowsFreeModel 已有此开，PaidModel 一侧漏开）。
+	prevUF := UnableForce
+	UnableForce = func() bool { return true }
+	t.Cleanup(func() { UnableForce = prevUF })
 	withNoPickGap(t)
 	p := New("")
 	p.SetCostExploreInterval(0)

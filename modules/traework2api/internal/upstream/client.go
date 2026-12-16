@@ -710,6 +710,16 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	return c.chatStream(a, body, c.HeaderTimeoutFor(modelFromChatBody(body)))
 }
 
+// ChatStreamQuick 与 ChatStream 同形，但首字节上限改走调用方给定的时限
+// （0 = 回落面板配置口径）。供登录后探针等一次性最小请求用：探针不该被
+// 慢推理模型 600s 的首字节口径拖住，调用方自带时限后整个 goroutine 有界。
+func (c *Client) ChatStreamQuick(a *auth.Auth, body []byte, header time.Duration) (rc io.ReadCloser, status int, respBody []byte, err error) {
+	if header <= 0 {
+		header = c.HeaderTimeoutFor(modelFromChatBody(body))
+	}
+	return c.chatStream(a, body, header)
+}
+
 // modelFromChatBody 从出站 OpenAI 方言 body 取 model，用于查按模型的首字节上限。
 // 解不出来就返回空串，HeaderTimeoutFor 会回落默认值——不能因为 body 形状异常
 // 把请求本身拒掉（真正的报文校验在上游）。
