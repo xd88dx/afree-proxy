@@ -169,7 +169,9 @@ func TestAutoStreamRetryThroughRealCallee(t *testing.T) {
 	}
 
 	// 前置条件：约定判定该模型不需要流式，否则测不到重试路径
-
+	// （开始先清备忘：本模型名被其他用例探明过时 precondition 会误红）
+	cline.SyncClearStreamMemo()
+	defer cline.SyncClearStreamMemo()
 	if modelNeedsStream(probeModel) {
 
 		t.Fatal("precondition failed: model is already force-streamed by the naming convention")
@@ -219,10 +221,8 @@ func TestAutoStreamRetryThroughRealCallee(t *testing.T) {
 	}
 
 	// 进程内备忘（2026-12-16 审计 P2-1）：重试探明后备忘命中，后续请求首发
-	// 即流式；本例用真实被告模型名，清备忘防串扰并在结束还原干净态。
-	cline.SyncClearStreamMemo()
-	t.Cleanup(cline.SyncClearStreamMemo)
-	if !modelNeedsStream(probeModel) {
+	// 即流式；起点与收尾的清备忘在 precondition 处与 defer（断言查备忘表本身）。
+	if !cline.StreamMemoHas(probeModel) {
 
 		t.Fatal("retry must memoize the stream requirement in-process (P2-1)")
 

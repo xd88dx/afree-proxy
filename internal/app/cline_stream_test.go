@@ -51,6 +51,10 @@ func fakeUpstreamErr(status int, body string) (*http.Response, *Account, error) 
 func TestCallClineAutoStreamRetriesWhenRejected(t *testing.T) {
 	orig := cline.CallFn
 	defer func() { cline.CallFn = orig }()
+	// 用例开始清备忘保证起点干净，结束 defer 再清防串扰到后续用例
+	// （断言直接查备忘表，禁止在断言前清——那会清掉本次刚探明的结论）。
+	cline.SyncClearStreamMemo()
+	defer cline.SyncClearStreamMemo()
 
 	var seenStream []bool
 	cline.CallFn = func(ctx context.Context, params map[string]any, stream, useProxies bool) (*http.Response, *Account, error) {
@@ -82,12 +86,10 @@ func TestCallClineAutoStreamRetriesWhenRejected(t *testing.T) {
 	if acc == nil || acc.AccountID != "acc_second" {
 		t.Fatalf("account of the retry must be returned, got %+v", acc)
 	}
-	// 进程内备忘（2026-12-16 审计 P2-1）：重试探明后记下结论，后续请求首发
-	// 即流式（不再重复付探测往返）；备忘不落盘、目录同步清空。
-	// 本例假上游用 probe/ 前缀模型，清备忘防跨用例串扰。
-	cline.SyncClearStreamMemo()
-	t.Cleanup(cline.SyncClearStreamMemo)
-	if !modelNeedsStream(probeModel) {
+	// 进程内备忘（2026-12-16 审计 P2-1）：重试已探明并记下结论
+	// （断言直接查备忘表，不在断言前清——清备忘只许在 Cleanup）。
+	defer cline.SyncClearStreamMemo()
+	if !cline.StreamMemoHas(probeModel) {
 		t.Fatal("retry must memoize the stream requirement in-process (P2-1)")
 	}
 }
