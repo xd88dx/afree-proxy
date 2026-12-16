@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-09T17:13:34Z",
-  "updated_at": "2026-12-16T13:30:21Z",
+  "updated_at": "2026-12-16T16:57:48Z",
   "files": {
     ".agents/skills/add-platform/SKILL.md": {
       "role": "index",
@@ -145,9 +145,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "b04df690b028edf17293adc3ef6c96f785120d417a2cc5da7472f6fdb54bd44c",
-      "size": 405042,
-      "normalized_sha256": "b04df690b028edf17293adc3ef6c96f785120d417a2cc5da7472f6fdb54bd44c"
+      "sha256": "88a852cd83df01cde1fd8450a1c8ba18557bf3d2b3c101e1de04f88e57201361",
+      "size": 405081,
+      "normalized_sha256": "88a852cd83df01cde1fd8450a1c8ba18557bf3d2b3c101e1de04f88e57201361"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -565,10 +565,10 @@
     },
     "internal/app/context_overflow_test.go": {
       "role": "observe",
-      "sha256": "5bc729e3c68cedf1222c6ae533f55edc0a163f59c4deec1072dbabf9c85b061a",
-      "size": 3064,
-      "normalized_sha256": "5bc729e3c68cedf1222c6ae533f55edc0a163f59c4deec1072dbabf9c85b061a",
-      "format_sha256": "5bc729e3c68cedf1222c6ae533f55edc0a163f59c4deec1072dbabf9c85b061a",
+      "sha256": "dfd34894a39fcad77a9f559b3fb58b146472d856c685947234cbe91a6523765d",
+      "size": 2906,
+      "normalized_sha256": "dfd34894a39fcad77a9f559b3fb58b146472d856c685947234cbe91a6523765d",
+      "format_sha256": "dfd34894a39fcad77a9f559b3fb58b146472d856c685947234cbe91a6523765d",
       "format_kind": "gofmt"
     },
     "internal/app/cross_endpoint.go": {
@@ -2209,10 +2209,10 @@
     },
     "internal/gateway/context_overflow.go": {
       "role": "index",
-      "sha256": "9a66a3c3b50aa4275bdb26654732912b060c680004e5b7842a8ee1b69c8e385c",
-      "size": 6240,
-      "normalized_sha256": "9a66a3c3b50aa4275bdb26654732912b060c680004e5b7842a8ee1b69c8e385c",
-      "format_sha256": "9a66a3c3b50aa4275bdb26654732912b060c680004e5b7842a8ee1b69c8e385c",
+      "sha256": "64f17dd44de4153a84ee38423f6464ff4dabf129e7ca467479ebceb249a0d3b1",
+      "size": 6285,
+      "normalized_sha256": "64f17dd44de4153a84ee38423f6464ff4dabf129e7ca467479ebceb249a0d3b1",
+      "format_sha256": "64f17dd44de4153a84ee38423f6464ff4dabf129e7ca467479ebceb249a0d3b1",
       "format_kind": "gofmt"
     },
     "internal/gateway/context_overflow_test.go": {

@@ -64,12 +64,9 @@ func TestWriteUpstreamAPIErrorPassesThroughOthers(t *testing.T) {
 	if w.Code != 502 {
 		t.Fatalf("status = %d, want 502 (unchanged)", w.Code)
 	}
-	// 普通错误收窄（2026-12-13）：上游文案只进服务端日志，对外通用文案，
-	// 不得把 "blocked" 等上游原文透传给客户端（溢出分支例外，见上）。
-	if strings.Contains(w.Body.String(), `blocked`) {
-		t.Fatalf("upstream message must not pass through: %s", w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), "upstream request failed") {
-		t.Fatalf("expected generic upstream failure message: %s", w.Body.String())
+	// 普通错误原文透传（2026-12-16 用户定恢复，覆盖 12-13 收窄）：上游文案进
+	// message 供客户端/排障定位拒绝原因，截断 500 防超长错误体。
+	if !strings.Contains(w.Body.String(), "blocked") {
+		t.Fatalf("upstream message must pass through: %s", w.Body.String())
 	}
 }

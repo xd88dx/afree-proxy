@@ -127,9 +127,9 @@ func writeUpstreamAPIError(w http.ResponseWriter, model string, err error, fallb
 		writeContextOverflowError(w, model, msg)
 		return
 	}
-	// 普通透传收窄（2026-12-13）：上游错误体全文只进服务端日志，对外仅给
-	// 状态码 + 通用文案——避免上游内部文案（端点/request-id）原样暴露给
-	// IDE 侧。溢出分支维持原文透传（触发客户端压缩的有意设计）。
+	// 普通错误原文透传：message 填上游原文（截断 500），与服务端日志同源。
+	// 2026-12-16 用户定恢复透传——收窄（da34e5a，仅通用文案）让上游拒绝原因
+	// （如 cora 子平台 502）无从排障；截断限幅防超长错误体撑爆响应。
 	log.Printf("  upstream error (model=%q status=%d): %s", model, fallbackStatus, kit.Truncate(msg, 500))
-	writeAPIError(w, fallbackStatus, "upstream request failed", "api_error")
+	writeAPIError(w, fallbackStatus, kit.Truncate(strings.TrimSpace(msg), contextOverflowTruncate), "api_error")
 }
