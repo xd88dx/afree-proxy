@@ -149,11 +149,6 @@ var (
 
 func SetPoolUnableForce(f func() bool) { pool.UnableForce = f }
 
-// SchedSetNotifier 注入积分到期提醒通知出口（上游 PR #361）：afree 无 alerting
-// Monitor 装配（PROJECT.md 已废弃节），此处仅透传到 scheduler 的 notify 字段；
-// afree 当前不注入 webhook，nil 时只写进程日志。装配期单次调用。
-func SchedSetNotifier(sch *Scheduler, fn func(string)) { sch.SetNotifier(fn) }
-
 // SchedSetQuotaScanParams 周期 + 每轮条数 + 连续失败阈值一起热改（上游 PR #343）。
 // 只调周期时，面板改 batch/maxFails 会「保存成功但不生效」。
 func SchedSetQuotaScanParams(sch *Scheduler, d time.Duration, batch, maxFails int) {
