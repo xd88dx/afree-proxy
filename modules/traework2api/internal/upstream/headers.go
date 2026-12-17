@@ -8,9 +8,21 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
 
 	"traework2api/internal/auth"
 )
+
+// harnessUA 是客户端 harness（TTNet 传输栈）发 Agent 链路请求时的 User-Agent。
+//
+// 2026-12-16 对 Trae CN 3.4.37 抓包：llm_utils_chat 与 batch_get_detail_param 的
+// user-agent 都是字面量 "TraeClient/TTNet"（harness.dll 里也是这个字符串，
+// crates/transport/common-transport/src/backends/aha/frontier.rs），不再是
+// Chromium 家族串；只有 IDE 插件自己发的单条 get_detail_param 还是 Chromium UA。
+const harnessUA = "TraeClient/TTNet"
 
 // 出站身份走 identity.go 的运行期覆盖（默认 = 官方客户端的 UA 家族与版本对）。
 
@@ -19,13 +31,13 @@ import (
 // 口径 = 2026-10-30 对官方客户端（Trae CN 1.107.1 / Trae 1.107.1）Agent 模式的真请求抓包，
 // 两区各自一套，逐项对照见 .reverse/agent_headers_cn_vs_intl.txt。与旧实现相比的变化：
 //
-//   - UA 换成完整 Chromium 家族串（TraeCN/1.107.1 或 Trae/1.107.1），不是 "Trae/<ver>"；
+//   - UA 按链路：harness（chat / batch）发 TraeClient/TTNet，IDE 单条模型表发 Chromium 串；
 //   - Accept 用 */*（流是服务端按 body.stream=true 回的 SSE，不靠 Accept 协商）；
 //   - 删掉 X-Cloudide-Token 与 X-Uid —— 客户端在对话链路上都不发这两个；
-//   - X-App-Version 按地区：国内发版本号，国际发字面量 "default"；
+//   - X-App-Version 按地区版本号（两区都是 appVersion，2026-12-16 抓包：INTL 不再是 "default"）；
 //   - 补齐客户端原生网络栈的自证头：x-harness / x-agent-host-type / x-bridge-transport /
 //     x-lgw-req-sdk-type / package-type，以及 trace 三件套与 x-ahanet-timeout。
-//   - **故意不发** x-request-pin / x-requested-at：见函数尾部的实测说明。
+//   - x-request-pin / x-requested-at 由 chatStream 在加密请求体后配对写入（见 bodycrypto.go）。
 //
 // 这些头里没有一个被验证为「缺了就 400」的硬门槛（旧头打 api5-normal 也是 200），
 // 加齐的理由是身份一致性：缺的越多，越像自建代理而不是官方客户端。
@@ -33,11 +45,20 @@ func SOLOHeaders(req *http.Request, a *auth.Auth, stream bool) {
 	realm := realmOf(a)
 	ver := currentIdeVersionFor(realm)
 
+	// 单条 get_detail_param 是 IDE 插件通道（x-plugin-channel: icube-ai），头集与
+	// harness 的 chat / batch_get_detail_param 完全不同，单独一套（2026-12-16 抓包）。
+	if req.URL.Path == EpModels {
+		pluginHeaders(req, a, realm)
+		return
+	}
+
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "*/*")
 	// stream 不再影响任何头：客户端对两条路径都发 */*，流是 body.stream=true 决定的。
 	_ = stream
-	req.Header.Set("User-Agent", currentUAFor(realm))
+	// UA 按链路：harness（chat / batch 模型表）发 TraeClient/TTNet；IDE 插件直发的
+	// 单条 get_detail_param 仍是 Chromium 家族串。国际版 3.6.24 未抓包确认前保持原样。
+	req.Header.Set("User-Agent", soloUA(realm, req.URL.Path))
 
 	at := ""
 	if a != nil {
@@ -72,41 +93,36 @@ func SOLOHeaders(req *http.Request, a *auth.Auth, stream bool) {
 	}
 
 	// ── 原生网络栈自证（aha / TTNet 桥） ───────────────────────────────
-	//
-	// x-harness 只有国内客户端发；国际抓包里这条是空的（见 applyRealmHeaders
-	// 上面的分歧表），无条件发等于给国际链路贴国内标签。
-	if realm != auth.RealmIntl {
-		req.Header.Set("X-Harness", "1")
-	}
+	// 两区客户端都发 x-harness: 1（2026-12-16 抓包：CN 3.4.37 与 INTL 3.6.24 的
+	// llm_utils_chat / batch_get_detail_param 都有；2026-10-30 那次 INTL 没有是旧版差异）。
+	req.Header.Set("X-Harness", "1")
 	req.Header.Set("X-Agent-Host-Type", "0")
 	req.Header.Set("X-Bridge-Transport", "aha")
 	req.Header.Set("X-Lgw-Req-Sdk-Type", "3")
 
 	// ── 地区差异化（国内发 lscbd/CN，国际发 stable_i18n + SS-DP） ──────
-	applyRealmHeaders(req, realm)
+	applyRealmHeaders(req, a, realm)
 
 	// ── trace / 会话元信息 ─────────────────────────────────────────────
 	traceID := ugRandHex(16) // 32 hex，与客户端 x-custom-trace-id 同形
 	spanID := ugRandHex(8)   // 16 hex，traceparent 的 parent-id
 	req.Header.Set("X-Custom-Trace-Id", traceID)
-	// 两区在 trace 上不是同一套（2026-10-30 抓包，chat 与模型表一致）：
-	//   CN   有 traceparent + x-flow-traceparent
-	//   INTL 只有 x-flow-traceparent，没有 traceparent；另发 x-trae-request-id
-	// 国际链路上多一条 traceparent 就是一条官方客户端不会出现的头。
-	if realm != auth.RealmIntl {
-		req.Header.Set("Traceparent", "00-"+traceID+"-"+spanID+"-01")
-	}
+	// 两区都发 traceparent + x-flow-traceparent（2026-12-16 抓包：INTL 3.6.24 的
+	// llm_utils_chat / batch 也有 traceparent 了；旧版 2026-10-30 才只有 CN 有）。
+	req.Header.Set("Traceparent", "00-"+traceID+"-"+spanID+"-01")
 	req.Header.Set("X-Flow-Traceparent", "04-"+traceID+"-"+spanID+"-01")
 	req.Header.Set("X-Request-Id", "req_"+ugUUIDv4())
 	// x-ahanet-timeout 是纯传输层超时提示，单独带不影响明文解析（实测 200），留着更像客户端。
 	req.Header.Set("X-Ahanet-Timeout", "86400")
-
-	// ── 地区独有的载荷属性头 ───────────────────────────────────────────
-	// request-traffic-type 只有国际客户端发（CN 的 chat 与模型表都没有这条），
-	// x-trae-request-id 也只有国际发，值是 uuidv4。
-	if realm == auth.RealmIntl {
-		req.Header.Set("Request-Traffic-Type", "prod")
-		req.Header.Set("X-Trae-Request-Id", ugUUIDv4())
+	// x-requested-at-ms：CN harness 每条请求都带（毫秒时间戳）；INTL 3.6.24 抓包里没有，
+	// 只发国内版（2026-12-16 抓包：CN 的 chat / batch 有，INTL 两处都没有）。
+	if realm != auth.RealmIntl {
+		req.Header.Set("X-Requested-At-Ms", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	}
+	// x-trae-exec-review-capability：CN harness 的 exec review 能力声明（3.4.37 抓包
+	// llm_utils_chat 有、intl 3.6.24 harness 静态串里没有）。
+	if realm != auth.RealmIntl {
+		req.Header.Set("X-Trae-Exec-Review-Capability", "exec_review_v1")
 	}
 
 	// ── 浏览器栈自证（2026-10-30 抓包，chat 与模型表两条路径都发）──────
@@ -116,26 +132,42 @@ func SOLOHeaders(req *http.Request, a *auth.Auth, stream bool) {
 	//   - sec-fetch-* 三件套原先只有 ug 族发，chat 链路上是空的；
 	//   - app-version（无 x- 前缀）与 X-App-Version 是两个不同的头，客户端两条都发；
 	//   - x-tt-trace-id 是字节跳动的 trace 头，格式 00-<32hex>-<16hex>-01。
-	//   - Connection: keep-alive —— Go HTTP/1.1 默认不写，客户端每条都写。
 	req.Header.Set("Referer", soloReferer(realm, req.URL.RequestURI()))
 	req.Header.Set("Sec-Fetch-Dest", "empty")
 	req.Header.Set("Sec-Fetch-Mode", "no-cors")
 	req.Header.Set("Sec-Fetch-Site", "none")
 	req.Header.Set("App-Version", currentIdeVersionFor(realm))
 	req.Header.Set("X-Tt-Trace-Id", soloTtTraceID())
-	req.Header.Set("Connection", "keep-alive")
+	// 不再发 Connection: keep-alive —— 客户端是 HTTP/2，h2 禁止连接级头（Go 的
+	// http2 也会拒）。h1 回退通道里 HTTP/1.1 默认就是 keep-alive，无需显式写。
 	// 客户端发四值 gzip, deflate, br, zstd —— 完整复刻。
 	// 显式写 Accept-Encoding 会关掉 net/http 的自动解压，解压改由 wire.go 的
 	// decodeBody 负责（gzip/deflate 走标准库，br/zstd 走 utls 带进来的两个库）。
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 
-	// 故意不发 x-request-pin / x-requested-at：这两个是客户端**加密载荷**的伴随头
-	// （带它们的那次实测 body 是 X-Medusa/X-Helios 密文）。本仓发明文 body，带上它们上游
-	// 会按密文去解 → 400 {"error":"base64 decode failed"}（2026-10-30 逐头二分实测复现，
-	// 报错原文直接写 "x-request-pin or x-requested-at"）。
+	// x-request-pin / x-requested-at（加密载荷的伴随头，值与密文一一配对）不在
+	// 这里设：chatStream 用 EncryptChatBody 生成密文后一起写。本函数只设与密文无关的头。
+	// 注意配套约束：带上这两条头时 body 必须是密文，否则上游按密文解会回 400
+	// {"error":"base64 decode failed"} / "x-request-pin or x-requested-at..."（实测）。
 }
 
-// verCodeFor 版本码按地区（两区实测同为 20260924，但走各自常量以便将来分化）。
+// soloUA 按链路给出站 User-Agent（两区一致，2026-12-16 抓包）。
+//
+//	harness（chat / batch 模型表）  TraeClient/TTNet
+//	IDE 直发单条 get_detail_param    Chromium 家族串（CN TraeCN/…，INTL Trae/…）
+//
+// 面板 upstream.user_agent 覆盖优先于一切。
+func soloUA(realm, path string) string {
+	if hasUAOverride() {
+		return currentUAFor(realm)
+	}
+	if path == EpModels {
+		return currentUAFor(realm)
+	}
+	return harnessUA
+}
+
+// verCodeFor 版本码按地区（2026-12-16 抓包：CN 20261124 / INTL 20261110）。
 func verCodeFor(realm string) string {
 	if realm == auth.RealmIntl {
 		return IdeVersionCodeIntl
@@ -146,16 +178,112 @@ func verCodeFor(realm string) string {
 // applyRealmHeaders 两区各自独有的 ug 族头。
 //
 //	CN   package-type: stable_cn / x-user-region: CN / x-lscbd-aid+platform / X-SS-DP: 787976
-//	INTL package-type: stable_i18n / X-SS-DP: 677332 / store-country-code(-src)
-//	     国际版**没有** x-user-region 与 x-lscbd-*（实测），不要照抄国内那套。
-func applyRealmHeaders(req *http.Request, realm string) {
+//	INTL package-type: stable_i18n / X-SS-DP: 677332 /
+//	     x-user-region: <账号区> + store-country-code: <商店国家> + store-country-code-src: uid
+//	     国际版**没有** x-lscbd-*（实测）。
+//
+// 国际版的 x-user-region / store-country-code 是账号属性（客户端读 userInfo.account.
+// storeRegion / storeCountryCode，2026-12-16 抓包：SG / kr）；账号字段为空时按
+// ApiHost 推导区、国家回落内置默认值。
+func applyRealmHeaders(req *http.Request, a *auth.Auth, realm string) {
 	if realm == auth.RealmIntl {
 		req.Header.Set("Package-Type", "stable_i18n")
 		req.Header.Set("X-SS-DP", "677332")
+		req.Header.Set("X-User-Region", regionFor(a))
+		req.Header.Set("Store-Country-Code", storeCountryCodeFor(a))
+		req.Header.Set("Store-Country-Code-Src", "uid")
 		return
 	}
 	req.Header.Set("Package-Type", "stable_cn")
 	req.Header.Set("X-User-Region", "CN")
+	req.Header.Set("X-Lscbd-Aid", "787976")
+	req.Header.Set("X-Lscbd-Platform", "windows")
+	req.Header.Set("X-SS-DP", "787976")
+}
+
+// regionFor 国际版账号的 x-user-region：账号字段 > ApiHost 推导 > 内置默认 SG。
+func regionFor(a *auth.Auth) string {
+	if a != nil && a.Region != "" {
+		return a.Region
+	}
+	if a != nil {
+		if r := RegionForHost(a.ApiHost); r != "" {
+			return r
+		}
+	}
+	return IntlRegionDefault
+}
+
+// RegionForHost 按 OAuth host 推导国际版区码（登录回调 host 就带区段）。
+// 例：growsg-normal.trae.ai / api-sg-central.trae.ai → SG；useast / us 段 → US。
+func RegionForHost(host string) string {
+	h := strings.ToLower(host)
+	switch {
+	case h == "":
+		return ""
+	case strings.Contains(h, "useast") || strings.Contains(h, ".us.") || strings.HasSuffix(h, "-us.trae.ai") || strings.HasPrefix(h, "us-"):
+		return "US"
+	case strings.Contains(h, "sg") || strings.Contains(h, "singapore"):
+		return "SG"
+	}
+	return ""
+}
+
+// storeCountryCodeFor 国际版账号的 store-country-code：账号字段 > 内置默认 kr。
+func storeCountryCodeFor(a *auth.Auth) string {
+	if a != nil && a.StoreCountryCode != "" {
+		return a.StoreCountryCode
+	}
+	return IntlStoreCountryDefault
+}
+
+// pluginHeaders 单条 get_detail_param 的头集（IDE 插件通道 icube-ai，2026-12-16 抓包）。
+//
+// 与 harness 那套相比：没有 x-app-version / x-ide-version / x-ide-version-type /
+// x-agent-host-type / x-bridge-transport / x-custom-trace-id / traceparent /
+// x-flow-traceparent / x-harness / x-user-region(CN) / x-ahanet-timeout / x-requested-at-ms；
+// x-ide-version-code 固定 20260212（插件硬编码常量）；x-request-id 是不带 req_ 前缀的 uuid；
+// x-os-version 是 URL 编码后的串；UA 是 Chromium 家族串；带 x-plugin-channel: icube-ai。
+func pluginHeaders(req *http.Request, a *auth.Auth, realm string) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	req.Header.Set("User-Agent", currentUAFor(realm))
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Sec-Fetch-Mode", "no-cors")
+	req.Header.Set("Sec-Fetch-Site", "none")
+
+	if a != nil {
+		if at := a.JWT(); at != "" {
+			req.Header.Set("Authorization", "Cloud-IDE-JWT "+at)
+			req.Header.Set("X-Ide-Token", at)
+		}
+		if a.MachineID != "" {
+			req.Header.Set("X-Machine-Id", a.MachineID)
+		}
+		if a.DeviceID != "" {
+			req.Header.Set("X-Device-Id", a.DeviceID)
+		}
+	}
+	req.Header.Set("X-App-Id", AppID)
+	req.Header.Set("X-Device-Type", "windows")
+	req.Header.Set("X-Device-Cpu", DeviceCPU)
+	req.Header.Set("X-Device-Brand", deviceBrand())
+	req.Header.Set("X-Os-Version", url.PathEscape(osVersion()))
+	req.Header.Set("X-Lgw-Req-Sdk-Type", "3")
+	req.Header.Set("X-Plugin-Channel", PluginChannel)
+	req.Header.Set("X-Ide-Version-Code", IdeVersionCodePlugin)
+	req.Header.Set("App-Version", currentIdeVersionFor(realm))
+	req.Header.Set("X-Request-Id", ugUUIDv4())
+	req.Header.Set("X-Tt-Trace-Id", soloTtTraceID())
+	if realm == auth.RealmIntl {
+		req.Header.Set("Package-Type", "stable_i18n")
+		req.Header.Set("X-SS-DP", "677332")
+		req.Header.Set("Store-Country-Code", storeCountryCodeFor(a))
+		req.Header.Set("Store-Country-Code-Src", "uid")
+		return
+	}
+	req.Header.Set("Package-Type", "stable_cn")
 	req.Header.Set("X-Lscbd-Aid", "787976")
 	req.Header.Set("X-Lscbd-Platform", "windows")
 	req.Header.Set("X-SS-DP", "787976")
@@ -326,14 +454,14 @@ func UgHeaders(req *http.Request, a *auth.Auth) {
 func applyUgRealmHeaders(h http.Header, realm string) {
 	if realm == auth.RealmIntl {
 		h.Set("Package-Type", "stable_i18n")
-		h.Set("App-Version", currentIdeVersionFor(realm)) // 3.6.4
+		h.Set("App-Version", currentIdeVersionFor(realm)) // 3.6.24
 		return
 	}
 	h.Set("Package-Type", "stable_cn")
 	h.Set("X-User-Region", "CN")
 	h.Set("X-Lscbd-Aid", "787976")
 	h.Set("X-Lscbd-Platform", "windows")
-	// App-Version 跟客户端对齐：2026-10-30 抓包实测 api.trae.cn 上发的是 3.4.11
+	// App-Version 跟客户端对齐：2026-12-16 抓包实测 api.trae.cn 上发的是 3.4.37
 	// （旧值 0.1.45 是历史遗留，已经落后好几个季度）。
 	h.Set("App-Version", currentIdeVersionFor(realm))
 }

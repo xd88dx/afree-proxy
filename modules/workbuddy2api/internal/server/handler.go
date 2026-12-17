@@ -1008,7 +1008,7 @@ func (h *Handler) modelList() []map[string]any {
 		if h.hiddenModel("cn", mi.ID) {
 			continue
 		}
-		if !h.matchesModelRateFilter("cn", mi.ID) {
+		if (h.cfg.Upstream != nil && h.cfg.Upstream.ModelGone("cn", mi.ID)) || !h.matchesModelRateFilter("cn", mi.ID) {
 			continue
 		}
 		entry := map[string]any{
@@ -1073,7 +1073,7 @@ func (h *Handler) modelList() []map[string]any {
 			if h.hiddenModel("global", id) {
 				continue
 			}
-			if !h.matchesModelRateFilter("global", id) {
+			if (h.cfg.Upstream != nil && h.cfg.Upstream.ModelGone("global", id)) || !h.matchesModelRateFilter("global", id) {
 				continue
 			}
 			entry := map[string]any{

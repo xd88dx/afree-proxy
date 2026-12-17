@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main b242c71（2026-12-16 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.16-misakano+afree"
+// 与同步日期；基线 misakano/main 13f2f63（2026-12-17 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.17-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -385,6 +385,8 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 主动配额扫描（PR #323）：nil = 关闭；批量上限透传配置。
 		QuotaScan:      quotaScan,
 		QuotaScanBatch: cfg.Pool.QuotaScanBatch,
+		// 积分到期提醒去重记账（上游 PR #361）：与 state.json 同目录，重启不重发。
+		CreditReminderFile: filepath.Join(filepath.Dir(stateFile), "credit-reminders.json"),
 	})
 	if quotaScan != nil {
 		sch.SetQuotaScanParams(
@@ -437,6 +439,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		TTSEnabled:            cfg.Features.TTSEnabled,
 		ASREnabled:            cfg.Features.ASREnabled,
 		NarrationOff:          !cfg.Features.NarrationEnabled,
+		WebSearchOff:          !cfg.Features.HostedWebSearchEnabled,
 		LoginBindOff:          !cfg.Features.LoginBindProxy,
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出

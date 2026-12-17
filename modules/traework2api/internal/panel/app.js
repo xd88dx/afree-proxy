@@ -164,7 +164,7 @@ async function submitKey() {
 }
 
 /* ── 路由 ─────────────────────────────────────────────────────────── */
-const TITLES = { accounts: '账号池', models: '模型', usage: '用量', packages: '积分构成', config: '配置', events: '请求事件', logs: '运行日志' };
+const TITLES = { accounts: '账号池', models: '模型', usage: '用量', packages: '积分构成', config: '配置', logs: '运行日志' };
 function go(v) {
   navSet(false);
   view = v;
@@ -177,8 +177,7 @@ function go(v) {
   if (v === 'usage') loadUsage(true);
   if (v === 'packages') loadPackages();
   if (v === 'config') loadConfig();
-  if (v === 'events') loadEvents();
-  if (v === 'logs') loadLogs();
+  if (v === 'logs') loadLogTab();
 }
 
 /* ── 账号池 ───────────────────────────────────────────────────────── */
@@ -348,6 +347,8 @@ let accCache = [];
 // alertBar 的快捷筛选（'' | checkin | disabled | cooling）：与分组筛选是 AND 关系。
 // 点同一 chip 再点一次取消，筛选状态不占 URL、刷新即清。
 let accQuickFilter = '';
+// 域切换（全部 / 国内版 / 国际版）：与分组、快捷筛选同为 AND 关系，纯本地筛选。
+let accRealmFilter = '';
 // 最近一次成功 overview 的原始账号列表：切快捷筛选时本地重绘，不再打一次接口。
 let accRaw = [];
 // 最近一次 overview 响应：alertBar 点击后本地点亮/重算，不重新拉接口。
@@ -361,6 +362,7 @@ function filterAccounts(list) {
       untilMs(a.checkin_claim_until) || untilMs(a.checkin_status_until)));
   else if (accQuickFilter === 'disabled') out = out.filter(a => a.disabled);
   else if (accQuickFilter === 'cooling') out = out.filter(a => !a.disabled && a.cooling);
+  if (accRealmFilter) out = out.filter(a => (a.realm === 'intl' ? 'intl' : 'cn') === accRealmFilter);
   if (!accGroupFilter) return out;
   const keep = accGroupFilter === '__ungrouped__'
     ? a => !a.group
@@ -1093,6 +1095,72 @@ function applyExpToggle() {
   btn.textContent = (expOpen ? '收起其余 ' : '其余 ') + n + ' 个账号' + (expOpen ? '' : '，展开');
 }
 
+// heroCreditSummary 首页「当前可用积分」卡的纯数据：国内按积分、国际按美元额度分别合计。
+// 两种单位不可换算，不能并成一个数；expire/expire_credits 是 Unix 秒，
+// exp7 = 7 天内真正会作废的额度（优先 expire_credits，缺失时回退剩余总额）。
+function heroCreditSummary(list, nowMs) {
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const mk = () => ({ count: 0, rem: 0, tot: 0, exp7: 0, earliest: 0 });
+  const out = { cn: mk(), global: mk(), exp7: 0, earliestDays: null };
+  for (const a of list || []) {
+    if (!a) continue;
+    const g = a.realm === 'intl' ? out.global : out.cn;
+    g.count++;
+    if (isUSD(a)) {
+      const limit = Number(a.limit_usd || 0);
+      g.rem += Math.max(0, limit - Number(a.used_usd || 0));
+      g.tot += limit;
+      continue;
+    }
+    const rem = Number(a.credits || 0);
+    g.rem += rem;
+    g.tot += Number(a.credits_total || 0);
+    const expMs = Number(a.expire || 0) * 1000;
+    if (!expMs || rem <= 0) continue;
+    const due = Number(a.expire_credits || 0) > 0 ? Number(a.expire_credits) : rem;
+    if (expMs - now <= 7 * 86400000) {
+      out.exp7 += due;
+      const days = Math.max(0, Math.round((expMs - now) / 86400000));
+      if (out.earliestDays === null || days < out.earliestDays) out.earliestDays = days;
+      if (!g.earliest || expMs < g.earliest) g.earliest = expMs;
+    }
+  }
+  return out;
+}
+
+// renderRealmTile 写一张分域额度卡（值 / 账号数 / 到期行），口径按 usd 分支。
+function renderRealmTile(valId, metaId, expId, info, usd) {
+  const val = $(valId), meta = $(metaId), exp = $(expId);
+  if (val) {
+    val.textContent = !info.count ? '—'
+      : (usd ? fmtUSD(info.rem) + ' / ' + fmtUSD(info.tot)
+             : fmtNum(info.rem) + (info.tot ? ' / ' + fmtNum(info.tot) : ''));
+  }
+  if (meta) meta.textContent = info.count + ' 账号';
+  if (exp) {
+    if (!info.count) { exp.textContent = '暂无账号'; exp.className = 'rexp'; }
+    else if (usd) { exp.textContent = '按量计费（美元）'; exp.className = 'rexp'; }
+    else if (info.earliest) {
+      const days = Math.max(0, Math.round((info.earliest - Date.now()) / 86400000));
+      exp.textContent = '7日内到期（' + (days === 0 ? '今日' : days + ' 天后') + '）';
+      exp.className = 'rexp ' + (days === 0 ? 'bad' : 'warn');
+    } else { exp.textContent = '7日内无到期'; exp.className = 'rexp ok'; }
+  }
+}
+
+// renderHeroCredits 填充首页积分概览卡（总额 / 7 日内到期徽标 / 国内·国际两张分域卡）。
+function renderHeroCredits(list) {
+  const s = heroCreditSummary(list, Date.now());
+  if ($('sCredits')) $('sCredits').textContent = fmtNum(s.cn.rem) + (s.cn.tot ? ' / ' + fmtNum(s.cn.tot) : '');
+  const badge = $('sCreditsExpBadge');
+  if (badge) {
+    badge.textContent = '7日内到期 ' + fmtNum(s.exp7);
+    badge.className = 'hero-pct ' + (s.exp7 > 0 ? (s.earliestDays === 0 ? 'bad' : 'warn') : 'ok');
+  }
+  renderRealmTile('sCreditsCn', 'sCreditsCnMeta', 'sCreditsCnExp', s.cn, false);
+  renderRealmTile('sCreditsGlobal', 'sCreditsGlobalMeta', 'sCreditsGlobalExp', s.global, true);
+}
+
 // ── 轮询并发保护（A1）────────────────────────────────────────────
 // 5s 轮询与手动刷新会并发：慢响应晚到如果直接写 DOM，会把新数据覆盖成旧状态。
 // seq 单调递增，响应回来只认「当前最后一次请求」；quiet（轮询）在途时直接跳过，
@@ -1358,22 +1426,20 @@ async function loadOverview(quiet) {
     $('sHealthy').textContent = d.healthy;
     $('sCooling').textContent = d.cooling;
     $('sDisabled').textContent = d.disabled;
-    const cSum = list.reduce((s, a) => s + (isUSD(a) ? 0 : (a.credits || 0)), 0);
-    const cTot = list.reduce((s, a) => s + (isUSD(a) ? 0 : (a.credits_total || 0)), 0);
-    $('sCredits').textContent = cSum + (cTot ? '/' + cTot : '');
-    // 国际版额度是美元，单独一张卡，不并进「积分合计」——两个口径不可换算，
-    // 相加只会得到一个既不是积分也不是美元的假数。没有美元账号就整卡隐藏。
-    const usdAccounts = list.filter(isUSD);
-    const usdLimit = usdAccounts.reduce((s, a) => s + Number(a.limit_usd || 0), 0);
-    const usdUsed = usdAccounts.reduce((s, a) => s + Number(a.used_usd || 0), 0);
-    const usdBox = $('sCreditsUsdBox');
-    if (usdBox) {
-      usdBox.hidden = usdAccounts.length === 0;
-      if (usdAccounts.length) {
-        $('sCreditsUsd').textContent = fmtUSD(Math.max(0, usdLimit - usdUsed)) + '/' + fmtUSD(usdLimit);
-        usdBox.title = usdAccounts.length + ' 个国际账号（按量计费，美元）· 已用 ' + fmtUSD(usdUsed);
-      }
-    }
+    if ($('sPaused')) $('sPaused').textContent = list.filter(a => a.paused && !a.disabled).length;
+    const nCn = list.filter(a => a.realm !== 'intl').length;
+    if ($('accCntAll')) $('accCntAll').textContent = list.length;
+    if ($('accCntCn')) $('accCntCn').textContent = nCn;
+    if ($('accCntIntl')) $('accCntIntl').textContent = list.length - nCn;
+    renderHeroCredits(list);
+    // 在途 / 排队（overview.pressure）：砍掉旧 stats 行后这两格进「实时运行」卡。
+    const pr = d.pressure || {};
+    const gf = Number(pr.global_in_flight || 0), gm = Number(pr.global_max || 0);
+    const ql = Number(pr.queue_len || 0), qc = Number(pr.queue_cap || 0);
+    if ($('sInFlight')) $('sInFlight').textContent = gf;
+    if ($('sInFlightHint')) $('sInFlightHint').textContent = '上限 ' + (gm > 0 ? gm : '不限');
+    if ($('sQueue')) $('sQueue').textContent = ql;
+    if ($('sQueueHint')) $('sQueueHint').textContent = '上限 ' + (qc > 0 ? qc : '关闭');
     $('sCheckin').textContent = list.filter(a => a.checkin_cooling && !a.disabled).length;
     // 排程现状：只报下一次（时点是本地小时）。「已关」与「未排」都显示 —。
     const sch = d.schedule || {};
@@ -2178,6 +2244,72 @@ function logLevel(e) {
 }
 
 /* ── 日志（频道：全部/任务/对话/系统；级别：全部/警告/仅错误）───────────── */
+// ── 请求事件 / 系统日志 合页页签（与 WorkBuddy 面板的运行日志页同构）──────────
+// 默认落在「请求事件」：它是排障先看的那一屏；「系统日志」里保留请求记录表 + 运行日志环。
+let logTab = 'events';
+
+function setLogTab(t) {
+  logTab = (t === 'sys' || t === 'errors') ? t : 'events';
+  const tabs = $('logTabs');
+  if (tabs) {
+    tabs.querySelectorAll('button[data-ltab]').forEach(b => {
+      const on = b.dataset.ltab === logTab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  }
+  ['events', 'errors', 'sys'].forEach(k => {
+    const el = $('logPane' + k[0].toUpperCase() + k.slice(1));
+    if (el) el.hidden = logTab !== k;
+  });
+}
+
+// loadLogTab 只拉当前页签的数据：5s 轮询不再为一个看不见的页签打接口。
+function loadLogTab() {
+  if (logTab === 'sys') return loadLogs();
+  if (logTab === 'errors') return loadErrors();
+  return loadEvents();
+}
+
+// 错误汇总：后端已聚合排序，这里只渲染（与 WorkBuddy 面板同名页同构）。
+async function loadErrors() {
+  const tb = $('errBody');
+  if (!tb) return;
+  try {
+    const d = await api('error_summary');
+    renderErrorSummary(d);
+  } catch (err) {
+    tb.innerHTML = '<tr><td colspan="7" class="empty">读取失败：' + esc(err.message || String(err)) + '</td></tr>';
+    if ($('errNote')) $('errNote').textContent = '读取失败';
+    if ($('errTabBadge')) $('errTabBadge').hidden = true;
+  }
+}
+
+function renderErrorSummary(d) {
+  const rows = (d && d.rows) || [];
+  const badge = $('errTabBadge');
+  if (badge) {
+    badge.textContent = String(rows.length);
+    badge.hidden = rows.length === 0;
+  }
+  const tb = $('errBody');
+  if (tb) {
+    tb.innerHTML = rows.length ? rows.map(r =>
+      '<tr class="' + (r.sev === 'bad' ? 'lv-e' : r.sev === 'warn' ? 'lv-w' : '') + '">' +
+      '<td>' + esc(r.account || '—') + '</td>' +
+      '<td>' + esc(r.kind) + '</td>' +
+      '<td>' + esc(r.code || '—') + '</td>' +
+      '<td>' + esc(r.model || '—') + '</td>' +
+      '<td class="num">' + r.count + '</td>' +
+      '<td>' + esc(r.last || '—') + '</td>' +
+      '<td class="sample" title="' + esc(r.sample_full || r.sample || '') + '">' + esc(r.sample || '') + '</td></tr>'
+    ).join('') : '<tr><td colspan="7" style="color:var(--ink-3)">窗口内没有 WARN/ERR</td></tr>';
+  }
+  if ($('errNote')) {
+    $('errNote').textContent = d ? '扫描 ' + (d.scanned || 0) + ' 行 · ' + rows.length + ' 类 · 截至 ' + (d.updated_at || '—') : '—';
+  }
+}
+
 async function loadLogs() {
   const box = $('logBox');
   const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
@@ -3272,8 +3404,7 @@ function start() {
     if (document.hidden) return;
     if (view === 'accounts') loadOverview(true);
     if (view === 'usage') loadUsage(true);
-    if (view === 'events') loadEvents();
-    if (view === 'logs') loadLogs();
+    if (view === 'logs') loadLogTab();
   }, 5000);
 }
 
@@ -3320,6 +3451,16 @@ function boot() {
   $('btnKey').onclick = submitKey;
   $('keyInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitKey(); });
   bindEventPage();
+  const logTabs = $('logTabs');
+  if (logTabs) {
+    logTabs.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-ltab]');
+      if (!b) return;
+      setLogTab(b.dataset.ltab);
+      loadLogTab();
+    });
+    setLogTab(logTab);
+  }
 
   document.querySelectorAll('.nav a').forEach(a => a.onclick = e => {
     e.preventDefault();
@@ -3423,6 +3564,17 @@ function elapsedNote(ms) { return '（用时 ' + Math.max(1, Math.round(ms / 100
   const accGroupSel = $('accGroup');
   if (accGroupSel) {
     accGroupSel.onchange = () => { accGroupFilter = accGroupSel.value; loadOverview(true); };
+  // 域切换：只筛账号表（与 WorkBuddy 面板账号池页的「全部 / 国内版 / 国际版」同一位置）。
+  const realmTabs = $('accRealmTabs');
+  if (realmTabs) {
+    realmTabs.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-realm]');
+      if (!b) return;
+      accRealmFilter = b.dataset.realm === 'all' ? '' : b.dataset.realm;
+      realmTabs.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      loadOverview(true);
+    });
+  }
   // 需处理事项 chips：点击定位/筛选账号表（不重新拉接口，本地点亮）。
   const ab = $('alertBar');
   if (ab) ab.addEventListener('click', onAlertBarClick);

@@ -402,6 +402,15 @@ type Config struct {
 		// 就停」，同一请求不再多付一次整段 prompt。热生效（livecfg 快照）。
 		NarrationEnabled bool `json:"narration_enabled"`
 
+		// HostedWebSearchEnabled 托管 web_search 的总开关（/v1/responses 的
+		// {"type":"web_search"} 与 /v1/messages 的 web_search_20250305），缺省 true。
+		//
+		// 开着时网关替客户端执行（探测→检索→结果注入），代价是每轮多一次非流式上游
+		// 调用——Codex 默认每轮都声明 web_search，不需要搜索的轮次等于双跑一遍、积分
+		// 翻倍、客户端首字被探测轮整段拖住（issue #396）。关掉后不探测不检索不注入，
+		// 直接按普通对话跑，模型靠自身知识回答。热生效（livecfg 快照，取反成 WebSearchOff）。
+		HostedWebSearchEnabled bool `json:"hosted_web_search_enabled"`
+
 		// BusyRetry 6020/6021 渠道排队时，先在网关内按上游 retry_after 等一轮再试一次，
 		// 避免把「等 40 秒就好」的排队当成不可重试错误甩给客户端（默认 true）。
 		BusyRetry bool `json:"busy_retry"`
@@ -989,6 +998,14 @@ func Default() *Config {
 	// 缺省等一轮（60s 上限），避免把上游明说「40 秒后再来」的排队秒变成客户端可见失败。
 	c.Features.BusyRetry = true
 	c.Features.BusyWaitSeconds = 60
+	// 预告式收尾救援缺省开启（issue #245 的长会话断写靠它）；agent 客户端可关（#273）。
+	c.Features.NarrationEnabled = true
+	// 托管 web_search 缺省开启（Claude Code / Codex 的联网能力靠它）；嫌探测轮太贵的可关（#396）。
+	c.Features.HostedWebSearchEnabled = true
+	// 加号绑定号池出口缺省开启：登录也走代理，落盘后钉成该号的固定绑定。
+	// 显式 false 回到「登录直连」，供出口不支持登录域名的部署（如只放行 workbuddy.cn
+	// 的线路登录 codebuddy.ai 站点会 503）按需关掉。
+	c.Features.LoginBindProxy = true
 	c.Prompt.Mode = "passthrough" // 缺省 passthrough：透传客户端原始 system（对齐上游；custom 由用户显式选择）
 	// 思考档位策略缺省：网关按模型最高档补缺档请求，但客户端显式档位优先
 	// （client_priority=true），且不覆盖客户端的关闭思考意图（override_scope=level）。

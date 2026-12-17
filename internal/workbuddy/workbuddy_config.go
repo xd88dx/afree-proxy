@@ -110,6 +110,7 @@ func SaveWorkbuddyConfig(
 		TTSEnabled:            newCfg.Features.TTSEnabled,
 		ASREnabled:            newCfg.Features.ASREnabled,
 		NarrationOff:          !newCfg.Features.NarrationEnabled,
+		WebSearchOff:          !newCfg.Features.HostedWebSearchEnabled,
 		LoginBindOff:          !newCfg.Features.LoginBindProxy,
 	})
 	// 上游客户端热字段统一走 applyWorkbuddyUpstream（与启动装配同源单点，
