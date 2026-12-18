@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 13f2f63（2026-12-17 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.17-misakano+afree"
+// 与同步日期；基线 misakano/main 8b4682e（2026-12-18 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.18-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline

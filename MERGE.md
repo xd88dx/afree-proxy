@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-18 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04，与 2026-12-17 基线一致，零新增（ls-remote 实测，现行基线 ecee2d04）。
+
 ### 2026-12-17 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - 上游 foxy1402/cline-proxy main 仍 ecee2d04（经代理 ls-remote 直查确认），零新提交；Cline 与 OpenCode 两线本次均无动作（本次实际同步为 WorkBuddy/TraeWork，见对应节）。
@@ -80,6 +84,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-18 — b500689 → 265c14c（1 提交；签到进度播报不再计为签到失败；vendor 整树重建）
+
+- 上游 misakano7545/traework2api-panel：b500689 → 265c14c（1 提交，源树 fetch origin/main 后切至 265c14c，vendor_misakano_panels.py 整树重建 276 文件，3 rewritten，2 live-preserved）。
+- 吸收项：
+  - 签到误报修复（265c14c）：`checkin ` 前缀下多数行是进度播报（补跑/已过点/跳过轮换/已换指纹/status still checked_in=false），错误汇总（errKindOf）新增白名单后只认带失败语义的行（session dead → sevBad，其余 → 签到失败 sevWarn）；catch-up 汇总结论行 acct 归空不再误归账号。
+- 本地补丁重锚：既有 Trae 补丁锚点在新上游树上零漂移，脚本零报错；errors.go 上游新版 14760 字节整树进来，本地 PRESERVE 面零受影响。
+- 丢弃项：无。
+- 验证：GOALL go build/vet 绿；go test GOALL 87 包全绿；go test -race ./internal/app/ 绿；全 GOALL race 87 包绿；i18n_audit.py 五遍 0 缺口；endpoint_audit.py 165 路由 0 FAIL；facade_audit.py OK；gofmt -l 空。
+- 本地保留清单不变（egress 不接线裁决、既有 rewrite 全量保留）。
 
 ### 2026-12-17 — cb6c628 → b500689（8 提交；HTTP/2+masticate 加密+指纹跟版、面板对齐 WorkBuddy 五连；vendor 整树重建）
 
@@ -427,6 +441,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-18 — 上游核对（0a13c1a 无新提交，零动作）
+
+- misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a，与基线一致，零新增（ls-remote 实测）。
+
 ### 2026-12-17 — 上游核对（0a13c1a 无新提交，零动作）
 
 - 上游 misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a（2026-12-07 同步基线，经代理 ls-remote 直查确认），零新提交；本次未重建。
@@ -518,6 +536,18 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-18 — 13f2f63 → 8b4682e（2 提交；额度池告警不入仓 + 更新代理/镜像前缀清空修复；vendor 三方合并 1 文件 4 处冲突取 OURS 解决）
+
+- 上游 misakano7545/workbuddy2api-panel：13f2f63 → 8b4682e（2 提交，10 文件 +303/-9：8b4682e 额度池告警、f234340 面板清空修复）。源树 workbuddy2api-panel-misakano 先 fetch misakano main 再切至 8b4682e。
+- 方式：python scripts/sync_workbuddy.py 三方合并，干净 69 / 冲突 1 文件（config/config.go 4 处）/ 上游新增 0。冲突全取 OURS 解决后 --seal 基线至 8b4682e；预演与合并均走源树 HEAD，基线 13f2f63。
+- 吸收项：
+  - 面板清空保存修复（f234340，issue #399）：errors 同族 CLEARABLE_CFG 加 update_proxy、update_mirror（后端空串 = 直连/不设代理），空串照发不再被当「没改」丢弃；index.html 两处 hint 补「留空保存即清掉」；frontend_test.go 同步加空串断言（反面 listen 仍不发）。
+- 冲突取舍（本地定制保留）：config/config.go 4 处冲突（Alerting struct + PoolPct 两键、applyEnv 告警四 env、EnvironmentManagedFields 告警三行、normalizeAlerting 整段）全取 OURS——本仓 Alerting/Watchdog 段 2026-11-15 已删（死配置清理：afree 无 alerting/notifier 装配入口，字段填了也不生效），新 PoolPct 两键随 Alerting 段一并拒收，不造死配置；watchdog 段同理保持删除。config.example.json 既有 alerting 样例段手工补 pool_pct_threshold/pool_pct_models 两键（值 0/""）并加 _comment 注明本地保留口径——样例完整性（TestConfigExampleParses 绿）优先于「与上游逐行一致」。
+- 告警包 internal/alert/ 不入 vendor：PACKAGES 清单未加 alert（上游 8b4682e 新增，poolpct 测试随之不进树）；依据与 Alerting 段拒收同源——无装配入口则不进仓，防死代码。将来若立项告警装配，届时扩 PACKAGES 并整包引入。
+- afree 装配：无新键接线（新键全在被拒收的 Alerting 段）；WorkbuddyVersion → 2026.12.18-misakano+afree（注释基线注记同步至 8b4682e）。
+- 丢弃项：8b4682e 告警面（cmd/server/config.go 新增两键与 env 覆盖、wiring PoolPctRows、internal/alert/poolpct 规则与飞书格式、config_example_test 新断言）整项不入仓，理由同上；f234340 全量吸收。
+- 验证：GOALL go build/vet 绿；go test GOALL 87 包全绿；go test -race ./internal/app/ 绿；全 GOALL race 87 包绿；i18n_audit.py 五遍 0 缺口；endpoint_audit.py 165 路由 0 FAIL；facade_audit.py OK；gofmt -l 空。基线已 --seal 至 8b4682e。
 
 ### 2026-12-17 — b242c71 → 13f2f63（7 提交；托管 web_search 开关 + 积分到期提醒 + 媒体模型下线过滤 + 出图预估上界 + 事件页筛选；vendor 三方合并 2 文件 3 处冲突并集解决）
 
@@ -1126,6 +1156,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-18 — 上游核对（609d437 无新提交，零动作）
+
+- misakano7545/loomy2api-panel HEAD 仍 609d437，与基线一致，零新增（ls-remote 实测）。
+
 ### 2026-12-17 — 上游核对（609d437 无新提交，零动作）
 
 - 上游 misakano7545/loomy2api-panel HEAD 仍 609d437（2026-12-07 同步基线，经代理 ls-remote 直查确认），零新提交；本次未重建。
@@ -1222,6 +1256,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-18 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- cline-proxy 主线 HEAD 仍 ecee2d04（同 Cline 节）；副线 jasonxu114514/opencode2api HEAD 仍 2e938ef0（2026-12-07 基线），两线均零新增（ls-remote 实测）。
 
 ### 2026-12-17 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
 
@@ -1495,6 +1533,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-18 — 上游核对（625a6898 零新增，零动作）
+
+- pingmike2/freepi-magpie-plugin HEAD 仍 625a6898（CLIENT_VERSION 0.6.35），与基线一致，零新增（ls-remote 实测）。
+
 ### 2026-12-17 — 上游核对（625a6898 零新增，零动作）
 
 - 上游 pingmike2/freepi-magpie-plugin HEAD 仍 625a6898（2026-12-14 同步基线，经代理 ls-remote 直查确认），零新提交；CLIENT_VERSION 仍 0.6.35，本次未涉及。
@@ -1637,6 +1679,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-18 — 副线复核（opencode2api 零新增；magpie 2 提交零吸纳，基线推进至 2cf5f35e）
+
+- opencode2api（jasonxu114514/opencode2api）：HEAD 仍 2e938ef0（2026-12-07 基线），零新增（详见 OpenCode 节）。
+- magpie（yetone/magpie，纯参考）：基线 17612871（2026-12-17）→ 2cf5f35e（compare ahead 2）。两提交均为 magpie 自有 GUI 面，平台关键词（workbuddy/codebuddy/cline/zen/opencode/trae/freepi/loomy/xiaohuanxiong/deepseek）零命中，零吸纳：
+  - `0428f48f` gui: rename sidebar groups "My data" (zh) and "Models" to 我的数据 and My models —— magpie 桌面端侧边栏分组命名自有面，与本仓面板无关。
+  - `2cf5f35e` gui: a pick puts away pages in use that it leaves out —— magpie 设置页 useForHidden 自有面（勾选隐藏时连带收起在用页面），本仓无对应设置向导形态。
+- 基线推进：magpie 记到 2cf5f35e（2026-12-17 提交）；FreePI 零新增（见 FreePI 节），不计入本节。
 
 ### 2026-12-17 — 副线复核（opencode2api 零新增；magpie 70 提交零吸纳，基线推进至 17612871）
 
