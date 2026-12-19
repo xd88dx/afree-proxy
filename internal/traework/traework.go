@@ -548,6 +548,9 @@ func Start() (*Subsystem, error) {
 		RequestClientInfo:     cfg.Logging.RequestClientInfo,
 		Billing:               bill,
 		BillingMaxConcurrency: cfg.Billing.MaxConcurrency,
+		CreditsEnabled:        cfg.Billing.Enabled && cfg.Billing.CreditsEnabled,
+		CreditWaitStream:      time.Duration(cfg.Billing.CreditsWaitStreamMS) * time.Millisecond,
+		CreditWaitBody:        time.Duration(cfg.Billing.CreditsWaitBodyMS) * time.Millisecond,
 	})
 
 	sch := twbridge.SchedNew(twbridge.SchedCfg{

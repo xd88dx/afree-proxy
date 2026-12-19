@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 8b4682e（2026-12-18 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.18-misakano+afree"
+// 与同步日期；基线 misakano/main ef88b1c（2026-12-19 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.19-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -235,6 +235,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	p.SetCreditFloor(cfg.Pool.CreditFloor)
 	p.SetWeights(cfg.Pool.IdleWeightPerHour, cfg.Pool.IdleWeightMax)
 	p.SetPreferExpiring(cfg.Pool.PreferExpiring, cfg.ExpiringSoonDur)
+	p.SetExpiringTodayFirst(cfg.Pool.ExpiringTodayFirst)
 	_ = p.SetScheduling(cfg.Pool.Strategy, cfg.Pool.AccountOrder)
 	// misakano 线新增：保留积分（normalize 保证非 nil 且 >=0）、账号优先级/占比
 	//（issue #62）、保底倍率上限——与 SaveWorkbuddyConfig 热应用同键。
@@ -440,6 +441,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		ASREnabled:            cfg.Features.ASREnabled,
 		NarrationOff:          !cfg.Features.NarrationEnabled,
 		WebSearchOff:          !cfg.Features.HostedWebSearchEnabled,
+		ToolOnlyOff:           !cfg.Features.ToolOnlyEnabled,
 		LoginBindOff:          !cfg.Features.LoginBindProxy,
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
