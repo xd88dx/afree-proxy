@@ -29,6 +29,15 @@ override.md
 .github/
 TODO.md
 bt-data/
+docs/
+.agents/
+MERGE.md
+PROJECT.md
+aoci.txt
+aoci.code.txt
+aoci.meta.txt
+.aoci/
+.tmp/
 
 # keep the build context lean; tests and agent scratch never reach the builder
 .zcode/

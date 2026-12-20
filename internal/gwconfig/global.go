@@ -258,6 +258,20 @@ func GlobalClientKeys() []string {
 }
 
 func SetGlobalClientKeys(keys []string) {
-	cp := append([]string(nil), keys...)
+	// 空串/纯空白必须丢弃：网关鉴权把 len(keys)>0 视为“开启鉴权”，
+	// 而 ConstantTimeCompare("", "") 恒真，遗留一个空 key 就等于关闭鉴权。
+	cp := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		cp = append(cp, k)
+	}
 	MutateGlobalConfig(func(g *GlobalConfigData) { g.ClientKeys = cp })
 }

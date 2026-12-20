@@ -151,6 +151,8 @@ func AdminAuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 
 // loginRateAllow IP 登录限流：每分钟最多 loginMaxFails 次失败尝试。
 // 顺带清扫过期窗口 —— 公网管理端点会给每个扫描 IP 建条目，不清扫 map 无限增长。
+// 比较与预占在同一临界区完成（reserve）：并发错误密码请求不能都读到
+// count<5 后一起放行绕过限流；密码校验成功时由 loginRateReset 清掉预占。
 func loginRateAllow(ip string) bool {
 	loginFailsMu.Lock()
 	defer loginFailsMu.Unlock()
@@ -162,20 +164,14 @@ func loginRateAllow(ip string) bool {
 	}
 	st, ok := loginFails[ip]
 	if !ok {
+		loginFails[ip] = &loginFailState{count: 1, windowAt: now}
 		return true
 	}
-	return st.count < loginMaxFails
-}
-
-func loginRateRecordFail(ip string) {
-	loginFailsMu.Lock()
-	defer loginFailsMu.Unlock()
-	st, ok := loginFails[ip]
-	if !ok || time.Since(st.windowAt) > loginWindow {
-		loginFails[ip] = &loginFailState{count: 1, windowAt: time.Now()}
-		return
+	if st.count >= loginMaxFails {
+		return false
 	}
 	st.count++
+	return true
 }
 
 func loginRateReset(ip string) {
@@ -214,7 +210,6 @@ func HandleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(gwconfig.AdminPasswordEnv())) != 1 {
-		loginRateRecordFail(ip)
 		WriteAPI(w, http.StatusUnauthorized, ApiResponse{Error: "wrong password"})
 		return
 	}

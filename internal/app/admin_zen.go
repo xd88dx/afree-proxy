@@ -157,6 +157,15 @@ func handleZenConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON: " + err.Error()})
 		return
 	}
+	// ONLY_ROUTER 的池写拒绝必须发生在任何落盘之前：此前先写走池开关/改名
+	// 旁挂数据、setZenConfig/setProxyBindingConfig，最后才因 poolChanged 返回
+	// 409，调用方以为整次保存未生效但前半已落盘。
+	if !exitpool.BindingsWritable() &&
+		(patch.Proxies != nil || patch.ProxyStrategy != nil || patch.ProxySubURL != nil ||
+			patch.ProxySubCron != nil || patch.ProxyZones != nil || patch.ProxyReorderCron != nil) {
+		WriteAPI(w, http.StatusConflict, apiResponse{Error: "pool writes are disabled by ONLY_ROUTER (bindings follow the primary instance's snapshot)"})
+		return
+	}
 	// next 从 cur 浅拷贝起步再按 patch 覆盖——不再逐字段枚举。config/update 是
 	// 全量替换语义，逐字段拷贝已三次漏掉后来新增的字段（2026-10-29
 	// KeyRoutingEnabled、2026-10-29 Cool、2026-10-31 Cool/KeyTokens——最后一次
@@ -501,7 +510,6 @@ func handleZenModels(w http.ResponseWriter, r *http.Request) {
 	// 任何参与路由的启用 key 时目录不对外提供——匿名 "public" 哨兵已移除，
 	// 上游匿名层也不可用，列出来只会让用户选中后调不通。
 	// credentialsEnabled 供前端区分「无凭据」（引导启用）与「目录为空」。
-	credentialsEnabled := zenHasRoutableKey()
 	models, credentialsEnabled := zen.ModelEntriesDetailed()
 	WriteAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"models": models, "count": len(models), "credentialsEnabled": credentialsEnabled}})
 }

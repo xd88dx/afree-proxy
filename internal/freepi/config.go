@@ -363,9 +363,14 @@ func (c *Config) WeightOptimizeEnabled() bool {
 	return c.WeightOptimize == nil || *c.WeightOptimize
 }
 
-// WeightInterval 自动权重优化间隔分钟（<=0 回落默认 30）。
+// WeightInterval 自动权重优化间隔分钟（<=0 回落默认 30；上限 1e6 分钟防
+// int 溢出成负 time.Duration 导致刷新循环忙转）。
 func (c *Config) WeightInterval() int {
+	const maxWeightIntervalMinutes = 1_000_000
 	if c.WeightIntervalMinutes > 0 {
+		if c.WeightIntervalMinutes > maxWeightIntervalMinutes {
+			return maxWeightIntervalMinutes
+		}
 		return c.WeightIntervalMinutes
 	}
 	return 30

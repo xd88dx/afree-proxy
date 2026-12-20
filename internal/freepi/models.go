@@ -111,7 +111,7 @@ func catalogClientFor(keys []string) (string, *http.Client, error) {
 			continue
 		}
 		if proxyURL == "" {
-			return k, defaultCatalogClient(), nil
+			return k, httpClientFor(""), nil
 		}
 		return k, httpClientFor(proxyURL), nil
 	}

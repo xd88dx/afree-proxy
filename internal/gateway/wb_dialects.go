@@ -52,8 +52,17 @@ func (h wbDialects) ServeAnthropicMessages(rw http.ResponseWriter, r *http.Reque
 				writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, readErr.Error())
 				return
 			}
-			if bad := guardBadToolCalls(strings.SplitAfter(string(buf), "\n"), openAIReq, nil); bad != "" {
+			lines := strings.SplitAfter(string(buf), "\n")
+			if bad := guardBadToolCalls(lines, openAIReq, nil); bad != "" {
 				writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, bad)
+				return
+			}
+			if complete, frameErr := bufferedSSEComplete(lines); !complete {
+				why := "truncated"
+				if frameErr != "" {
+					why = frameErr
+				}
+				writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, "upstream stream "+why)
 				return
 			}
 			handleAnthropicStreamWithUsage(rw, sseBytesResponse(buf), req.Model, toolSchemas, stopSequencesFrom(openAIReq), nil)
@@ -65,7 +74,7 @@ func (h wbDialects) ServeAnthropicMessages(rw http.ResponseWriter, r *http.Reque
 	}
 
 	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := decodeUpstreamJSON(resp.Body, sseBufferLimit, &out); err != nil {
 		writeWorkbuddyAnthropicError(rw, http.StatusBadGateway, "decode WorkBuddy response: "+err.Error())
 		return
 	}
@@ -113,8 +122,17 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 				writeJSON(rw, http.StatusBadGateway, map[string]any{"error": readErr.Error()})
 				return
 			}
-			if bad := guardBadToolCalls(strings.SplitAfter(string(buf), "\n"), chat, nil); bad != "" {
+			lines := strings.SplitAfter(string(buf), "\n")
+			if bad := guardBadToolCalls(lines, chat, nil); bad != "" {
 				writeAPIError(rw, http.StatusBadGateway, bad, "upstream_error")
+				return
+			}
+			if complete, frameErr := bufferedSSEComplete(lines); !complete {
+				why := "truncated"
+				if frameErr != "" {
+					why = frameErr
+				}
+				writeAPIError(rw, http.StatusBadGateway, "upstream stream "+why, "upstream_error")
 				return
 			}
 			beginSSE(rw)
@@ -128,7 +146,7 @@ func (h wbDialects) ServeResponses(rw http.ResponseWriter, r *http.Request, chat
 	}
 
 	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := decodeUpstreamJSON(resp.Body, sseBufferLimit, &out); err != nil {
 		writeJSON(rw, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return
 	}

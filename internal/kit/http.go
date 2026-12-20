@@ -139,7 +139,8 @@ func DecodeResponse(resp *http.Response) error {
 	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
 		parts[i], parts[j] = parts[j], parts[i]
 	}
-	body := resp.Body
+	raw := resp.Body
+	body := raw
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
 		var err error
@@ -173,19 +174,30 @@ func DecodeResponse(resp *http.Response) error {
 			return fmt.Errorf("decode %s response: %w", p, err)
 		}
 	}
-	resp.Body = &decodedBody{inner: body}
+	resp.Body = &decodedBody{inner: body, raw: raw}
 	resp.Header.Del("Content-Encoding")
 	resp.Header.Del("Content-Length")
 	return nil
 }
 
-// decodedBody 同时关闭解码器与底层连接。
+// decodedBody 同时关闭解码器与底层连接（gzip/flate/zstd 的 Close 不会关底层
+// Body，不显式关原始 Body 会泄漏连接）。
 type decodedBody struct {
 	inner io.ReadCloser
+	raw   io.Closer
 }
 
 func (d *decodedBody) Read(p []byte) (int, error) { return d.inner.Read(p) }
-func (d *decodedBody) Close() error               { return d.inner.Close() }
+
+func (d *decodedBody) Close() error {
+	err := d.inner.Close()
+	if d.raw != nil && d.raw != d.inner {
+		if rerr := d.raw.Close(); err == nil {
+			err = rerr
+		}
+	}
+	return err
+}
 
 // readCloser 给只有 Read 的解码器（brotli）补上 Close（关底层连接）。
 type readCloser struct {

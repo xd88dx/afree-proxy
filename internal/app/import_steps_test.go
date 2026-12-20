@@ -12,6 +12,7 @@ import (
 // wb 意志→auths→顺序回放、zen 配置→会话、代理池→绑定 这些依赖。
 func TestImportStepsOrder(t *testing.T) {
 	want := []string{
+		"exclusive-platforms",
 		"cline-accounts",
 		"global-clientkeys",
 		"cline-flags",

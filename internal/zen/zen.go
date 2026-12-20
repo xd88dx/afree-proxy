@@ -254,6 +254,19 @@ func ResolveZenGrace(id string) (*ZenModel, bool) {
 	return nil, false
 }
 
+// ZenModelInGrace 报告 id 是否处于目录裁剪宽限期（请求入口/展示门控消费）：
+// 宽限内仍可解析与放行（见 ZenPruneGrace 注释），但死亡标记仍优先拒放。
+func ZenModelInGrace(id string) bool {
+	id = NormalizeZenModelID(id)
+	if id == "" {
+		return false
+	}
+	zenModelsMu.RLock()
+	_, ok := ResolveZenGrace(id)
+	zenModelsMu.RUnlock()
+	return ok && !ZenModelDead(id)
+}
+
 // IsZenFreeModel 免费判定: live 同步（已过价格门）、learned（学习器改过端点
 // 但仍是同一批已入选免费模型）、或通用的 -free 后缀。
 // big-pickle/union-alpha 无 free 后缀，靠 Source=="live"/"learned" 入选。
@@ -674,15 +687,26 @@ func SetZenKeyBindings(m map[string]exitpool.Binding) {
 
 func SetZenConfig(c *ZenConfigData) {
 	NormalizeZenKeys(c)
-	zenConfigMu.Lock()
-	ZenConfig = c
-	zenConfigMu.Unlock()
-	RebuildZenSem()
-	// 清理已移除 key 的轮转状态
 	valid := map[string]bool{}
 	for _, k := range c.Keys {
 		valid[k] = true
 	}
+	// 路由参与表随 key 列表清理必须在发布新配置指针**之前**完成：读者拿到
+	// 指针后无锁读该 map，发布后再原地 delete 会形成 concurrent map write。
+	if len(c.KeyRoutingEnabled) > 0 {
+		for k := range c.KeyRoutingEnabled {
+			if !valid[k] {
+				delete(c.KeyRoutingEnabled, k)
+			}
+		}
+		if len(c.KeyRoutingEnabled) == 0 {
+			c.KeyRoutingEnabled = nil
+		}
+	}
+	zenConfigMu.Lock()
+	ZenConfig = c
+	zenConfigMu.Unlock()
+	RebuildZenSem()
 	zenKeyMu.Lock()
 	// 冷却/记账真身保留运行期现值（2026-10-31 拆分：痕迹不再随配置回填，
 	// 备份导入不还原冷却/记账，与 or/other 口径一致）；已移除 key 的
@@ -703,18 +727,6 @@ func SetZenConfig(c *ZenConfigData) {
 	// 上轮换 key 会让 .zen-sessions.json 与两个收割表单调增长，被删掉的旧 key
 	// 的粘性身份还留在盘上。
 	PruneZenKeyState(valid)
-	// 路由参与表随 key 列表清理：移除 key 的记录只剩泄漏价值，不清理会让
-	// 长跑部署上配置文件单调增长。
-	if len(c.KeyRoutingEnabled) > 0 {
-		for k := range c.KeyRoutingEnabled {
-			if !valid[k] {
-				delete(c.KeyRoutingEnabled, k)
-			}
-		}
-		if len(c.KeyRoutingEnabled) == 0 {
-			c.KeyRoutingEnabled = nil
-		}
-	}
 	// key 列表变化都要重算 egress 绑定：新 key 分配空闲代理、被移除的 key
 	// 释放代理（代理池变化侧的挂钩在 setProxyPool，本地代理池不在 zen 配置里）。
 	ReconcileEgressBindings()
@@ -4093,9 +4105,9 @@ func PruneZenModelsTo(desired map[string]bool) int {
 	zenModelsMu.Lock()
 	defer zenModelsMu.Unlock()
 	current := len(zenModels)
-	if len(desired) == 0 || len(desired)*2 < current {
+	if len(desired) == 0 {
 		if current > 0 {
-			log.Printf("zen model sync: live list too small (%d live vs %d known), skipping prune", len(desired), current)
+			log.Printf("zen model sync: empty live list (%d known), skipping prune", current)
 		}
 		return 0
 	}

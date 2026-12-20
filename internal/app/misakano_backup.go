@@ -242,7 +242,14 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 					// 备份 JSON 的 key 未净化，Base 归一拒绝 ../ 穿越，只落 .json。
 					base := filepath.Base(name)
 					if base != name || !strings.HasSuffix(base, ".json") {
-						continue
+						log.Printf("  config import: %s auth %q invalid name (abort, old credentials untouched)", p.key, name)
+						stagingOK = false
+						break
+					}
+					if !json.Valid(raw) {
+						log.Printf("  config import: %s auth %s not valid JSON (abort, old credentials untouched)", p.key, base)
+						stagingOK = false
+						break
 					}
 					if err := kit.AtomicWriteFileErr(filepath.Join(stagingDir, base), raw); err != nil {
 						log.Printf("  config import: %s auth %s staging write failed: %v", p.key, base, err)

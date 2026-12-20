@@ -27,6 +27,7 @@ import (
 type DirtyFlusher struct {
 	mu    sync.Mutex
 	dirty bool
+	seq   uint64 // Mark 递增；Flush 只在序号未变时清脏位（保存期间的新 Mark 不丢）
 	save  func() error
 	every time.Duration
 	once  sync.Once
@@ -58,6 +59,7 @@ func NewDirtyFlusher(every time.Duration, save func() error) *DirtyFlusher {
 func (f *DirtyFlusher) Mark() {
 	f.mu.Lock()
 	f.dirty = true
+	f.seq++
 	f.mu.Unlock()
 	if !suspendedForTest.Load() {
 		f.once.Do(func() { go f.loop() })
@@ -74,6 +76,7 @@ func (f *DirtyFlusher) Flush() error {
 		return nil
 	}
 	save := f.save
+	seq := f.seq
 	f.mu.Unlock()
 	if save == nil {
 		return nil
@@ -82,7 +85,9 @@ func (f *DirtyFlusher) Flush() error {
 		return err
 	}
 	f.mu.Lock()
-	f.dirty = false
+	if f.seq == seq {
+		f.dirty = false
+	}
 	f.mu.Unlock()
 	return nil
 }

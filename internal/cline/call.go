@@ -430,8 +430,15 @@ func callAPIWithAccount(ctx context.Context, params map[string]any, stream bool,
 		wctx, stopWatch := clineHeaderWatchdog(ctx)
 		resp, lastErr = client.Do(req.WithContext(wctx))
 		if stopWatch() {
-			// 黑洞出口（TCP 通、响应头静默丢失）：按网络错误处理，冷却该出口并换下一个
+			// 黑洞出口（TCP 通、响应头静默丢失）：按网络错误处理，冷却该出口并换下一个。
+			// 看门狗已 cancel wctx，即使 Do 同时返回了 resp，读 body 也必失败——必须
+			// 显式关闭并视为本次尝试失败。
 			log.Printf("  cline upstream: response header watchdog fired after %v (exit unresponsive, failing over)", gwconfig.ClineHeaderTimeout())
+			if resp != nil {
+				resp.Body.Close()
+				resp = nil
+			}
+			lastErr = fmt.Errorf("response header watchdog fired after %v", gwconfig.ClineHeaderTimeout())
 		}
 		if lastErr == nil {
 			reqlog.SetUpstreamExit(ctx, exitpool.ProxyExitType(proxyURL, main, backup, bound))
@@ -489,7 +496,13 @@ func callAPIWithAccount(ctx context.Context, params map[string]any, stream bool,
 			hsStart2 := time.Now()
 			wctx2, stopWatch2 := clineHeaderWatchdog(ctx)
 			resp2, derr := client.Do(req2.WithContext(wctx2))
-			stopWatch2()
+			if stopWatch2() {
+				if resp2 != nil {
+					resp2.Body.Close()
+					resp2 = nil
+				}
+				derr = fmt.Errorf("response header watchdog fired after %v", gwconfig.ClineHeaderTimeout())
+			}
 			if derr != nil {
 				exitpool.RecordProxyOutcome(exitpool.KindCline, exitURL, false, derr, 0)
 				return nil, fmt.Errorf("upstream retry: %w", derr)
@@ -588,6 +601,8 @@ func clineHeaderWatchdog(ctx context.Context) (context.Context, func() bool) {
 }
 
 // ClineHeaderWatchdogFor 是 clineHeaderWatchdog 的时长显式版本（便于单测）。
+// 正常路径 stopWatch 只停表：wctx 必须存活到响应体读完（SSE 长流靠它）；
+// 父 ctx 结束时 Go 的 context 会一并回收子 context。
 func ClineHeaderWatchdogFor(ctx context.Context, d time.Duration) (context.Context, func() bool) {
 	if d <= 0 {
 		return ctx, func() bool { return false }

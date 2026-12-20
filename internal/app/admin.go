@@ -70,6 +70,11 @@ func adminHiddenGuard(h http.HandlerFunc) http.HandlerFunc {
 // adminPathPlatform 管理 API 路径 → 平台 kind（无平台归属返回 ""）。
 // 路径前缀由各平台描述符的 AdminPaths 声明，新增平台只改描述符。
 func adminPathPlatform(p string) string {
+	// 全局模型黑名单挂在 /admin/api/models/blacklist* 下，不属 cline 平台段；
+	// 否则 cline 隐藏时 HasPrefix("/admin/api/models") 会把它一并 404。
+	if p == "/admin/api/models/blacklist" || strings.HasPrefix(p, "/admin/api/models/blacklist/") {
+		return ""
+	}
 	for _, d := range platform.Default.Slice() {
 		ap, ok := d.(platform.AdminPathProvider)
 		if !ok {
@@ -573,20 +578,27 @@ func handleAdminAccountCredential(w http.ResponseWriter, r *http.Request) {
 		panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: "unknown accountId: " + req.AccountID})
 		return
 	}
-	if target.APIToken != "" {
-		target.APIToken = token
-	} else if target.RefreshToken != token {
-		// oauth 型：改 RefreshToken 并清运行态 token/到期（下次请求即用新
-		// 凭据刷新），状态重置 active——新凭据不背旧冷却/过期（2026-11-20）。
-		// 同值提交是 no-op，不得抹掉冷却/过期运行态：面板"点眼睛看明文再
-		// 保存"会把明文填进输入框，tok !== 掩码恒成立（2026-11-27 复审 F2）。
-		target.RefreshToken = token
+	resetRuntime := func() {
 		target.AccessToken = ""
 		target.ExpiresAt = 0
 		u := usageForLocked(target)
 		u.Status = "active"
 		u.LastReason = ""
 		u.CooldownUntil = time.Time{}
+	}
+	if target.APIToken != "" {
+		if target.APIToken != token {
+			// api 型改 key 同样重置运行态：旧 key 的过期/冷却不得继续压住新凭据。
+			target.APIToken = token
+			resetRuntime()
+		}
+	} else if target.RefreshToken != token {
+		// oauth 型：改 RefreshToken 并清运行态 token/到期（下次请求即用新
+		// 凭据刷新），状态重置 active——新凭据不背旧冷却/过期（2026-11-20）。
+		// 同值提交是 no-op，不得抹掉冷却/过期运行态：面板"点眼睛看明文再
+		// 保存"会把明文填进输入框，tok !== 掩码恒成立（2026-11-27 复审 F2）。
+		target.RefreshToken = token
+		resetRuntime()
 	}
 	markPoolDirtyLocked()
 	poolMu.Unlock()
@@ -1525,11 +1537,22 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 工具改名（2026-11-21 方案二一期）：验证先行，非法前缀 400 不落盘。
+	// 全部字段先校验、后落盘：此前 toolRename 先写、strategy/headers 后校验，
+	// 非法 strategy 或 header 会返回 400 但前半已生效。
+	var pendingToolRename *gwconfig.ToolRenameConfig
 	if req.ToolRename != nil {
 		tr := gwconfig.ToolRenameConfig{Prefix: req.ToolRename.Prefix, Platforms: req.ToolRename.Platforms}
-		if err := gwconfig.SetToolRename(tr); err != nil {
+		if err := tr.Normalize(); err != nil {
 			panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
+			return
+		}
+		pendingToolRename = &tr
+	}
+	if req.Strategy != "" {
+		switch req.Strategy {
+		case "round_robin", "fill", "random":
+		default:
+			panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: "invalid strategy, must be: round_robin, fill, random"})
 			return
 		}
 	}
@@ -1547,17 +1570,8 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	newCfg := cfg
 	changed := false
 
-	if req.Strategy != "" {
-		switch req.Strategy {
-		case "round_robin", "fill", "random":
-			setGlobalStrategy(req.Strategy)
-			changed = true
-		default:
-			panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: "invalid strategy, must be: round_robin, fill, random"})
-			return
-		}
-	}
-
+	var pendingHeaders map[string]string
+	headersChanged := false
 	if req.Headers != nil {
 		// 整表替换（2026-12-12 Fix3）：先全量校验，通过后以提交集为落盘表；
 		// 空 map = 清空全部自定义头。校验失败零写入，不得半截落盘。
@@ -1571,7 +1585,23 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			clean[k] = v
 		}
-		newCfg = &proxyConfigData{Headers: clean}
+		pendingHeaders = clean
+		headersChanged = true
+	}
+
+	// 校验全部通过后才开始写入。
+	if pendingToolRename != nil {
+		if err := gwconfig.SetToolRename(*pendingToolRename); err != nil {
+			panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: err.Error()})
+			return
+		}
+	}
+	if req.Strategy != "" {
+		setGlobalStrategy(req.Strategy)
+		changed = true
+	}
+	if headersChanged {
+		newCfg = &proxyConfigData{Headers: pendingHeaders}
 		changed = true
 	}
 

@@ -196,6 +196,31 @@ func chatAsSSEResponse(chat map[string]any) *http.Response {
 		msg = map[string]any{}
 	}
 	finish, _ := getNested(chat, "choices", 0, "finish_reason").(string)
+	delta := make(map[string]any, len(msg))
+	for k, v := range msg {
+		delta[k] = v
+	}
+	// 非流式 tool_calls 不带 index（流式 chunk 才有）；原样塞进 delta 会让
+	// 下游转换器把所有并行调用都落到 index 0 合并成一条。
+	if tcs, ok := msg["tool_calls"].([]any); ok {
+		fixed := make([]any, len(tcs))
+		for i, raw := range tcs {
+			cm, ok := raw.(map[string]any)
+			if !ok {
+				fixed[i] = raw
+				continue
+			}
+			cp := make(map[string]any, len(cm)+1)
+			for k, v := range cm {
+				cp[k] = v
+			}
+			if _, has := cp["index"]; !has {
+				cp["index"] = i
+			}
+			fixed[i] = cp
+		}
+		delta["tool_calls"] = fixed
+	}
 	chunk := map[string]any{
 		"id":      fmt.Sprintf("chatcmpl-%x", time.Now().UnixNano()),
 		"object":  "chat.completion.chunk",
@@ -203,7 +228,7 @@ func chatAsSSEResponse(chat map[string]any) *http.Response {
 		"model":   model,
 		"choices": []any{map[string]any{
 			"index":         0,
-			"delta":         msg,
+			"delta":         delta,
 			"finish_reason": finish,
 		}},
 	}
@@ -365,6 +390,7 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 	calls := map[int]*respCall{}
 	order := []int{}
 	var upUsage map[string]any
+	sawDone, sawFinish := false, false
 
 	emitCallAdded := func(call *respCall) {
 		itemID := "fc_" + call.id
@@ -418,7 +444,11 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 			}
 			if strings.HasPrefix(line, "data:") {
 				payload := strings.TrimSpace(line[5:])
-				if payload == "" || payload == "[DONE]" {
+				if payload == "" {
+					continue
+				}
+				if payload == "[DONE]" {
+					sawDone = true
 					continue
 				}
 				var obj map[string]any
@@ -465,9 +495,9 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 						return
 					}
 				}
-				if onUsage != nil {
-					if u, ok := obj["usage"].(map[string]any); ok && len(u) > 0 {
-						upUsage = u
+				if u, ok := obj["usage"].(map[string]any); ok && len(u) > 0 {
+					upUsage = u
+					if onUsage != nil {
 						onUsage(u)
 					}
 				}
@@ -478,6 +508,9 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 				ch, _ := choices[0].(map[string]any)
 				if ch == nil {
 					continue
+				}
+				if fr, ok := ch["finish_reason"].(string); ok && fr != "" {
+					sawFinish = true
 				}
 				delta, _ := ch["delta"].(map[string]any)
 				if delta == nil {
@@ -607,6 +640,23 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 			}
 			break
 		}
+	}
+
+	// 上游干净 EOF 但既无 finish_reason 也无 [DONE]：截断流不得谎报 completed。
+	if !sawDone && !sawFinish {
+		s.event("response.failed", map[string]any{
+			"type": "response.failed",
+			"response": map[string]any{
+				"id":         s.respID,
+				"object":     "response",
+				"created_at": time.Now().Unix(),
+				"status":     "failed",
+				"model":      model,
+				"output":     []any{},
+				"error":      map[string]any{"code": "upstream_error", "message": "upstream stream interrupted: missing finish_reason/[DONE]"},
+			},
+		})
+		return
 	}
 
 	// 收尾
@@ -894,6 +944,11 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, msg, "invalid_request_error")
 		return
 	}
+	// 冷却中的模型显式 503（与 /v1/chat 同口径）。
+	if clineModelCooling(chatModel) {
+		writeAPIError(w, http.StatusServiceUnavailable, "model "+chatModel+" is temporarily cooling down after repeated failures, retry later", "temporarily_unavailable")
+		return
+	}
 	stream := isStream
 	if !isStream && cline.UpstreamNeedsStream(cline.NormalizeRequestModel(chatModel)) {
 		stream = true
@@ -949,7 +1004,8 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			writeUpstreamAPIError(w, chatModel, err, http.StatusInternalServerError)
 			return
 		}
-		if u, ok := out["usage"].(map[string]any); ok && len(u) > 0 {
+		if usageFn != nil {
+			u, _ := out["usage"].(map[string]any)
 			usageFn(u)
 		}
 		// 坏 tool_call 闸（2026-11-27 审计 G3）：responses cline 聚合分支补接。
@@ -964,7 +1020,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var raw map[string]any
-	if err := json.NewDecoder(up.Body).Decode(&raw); err != nil {
+	if err := decodeUpstreamJSON(up.Body, sseBufferLimit, &raw); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}

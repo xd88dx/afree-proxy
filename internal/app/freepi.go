@@ -188,9 +188,6 @@ func handleFreepiConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
 		return
 	}
-	if patch.UseProxies != nil {
-		freepi.SetConfigUseProxies(patch.UseProxies)
-	}
 	// 版本覆盖形状校验先行（400 在落盘前）：空串=清除覆盖；非空必须 x.y.z。
 	if patch.ClientVersion != nil {
 		v := strings.TrimSpace(*patch.ClientVersion)
@@ -198,6 +195,9 @@ func handleFreepiConfigUpdate(w http.ResponseWriter, r *http.Request) {
 			WriteAPI(w, http.StatusBadRequest, apiResponse{Error: "clientVersion must look like x.y.z (e.g. 0.6.28), or empty to reset"})
 			return
 		}
+	}
+	if patch.UseProxies != nil {
+		freepi.SetConfigUseProxies(patch.UseProxies)
 	}
 	if patch.MaxConcurrency != nil || patch.Retries != nil ||
 		patch.WeightOptimize != nil || patch.WeightInterval != nil ||

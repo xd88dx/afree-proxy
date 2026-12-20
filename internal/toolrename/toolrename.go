@@ -484,6 +484,9 @@ func (r *restoreWriter) Finish() {
 		r.pending = nil
 		_, _ = r.ResponseWriter.Write(p)
 	}
+	if fin, ok := r.ResponseWriter.(interface{ Finish() }); ok {
+		fin.Finish()
+	}
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}

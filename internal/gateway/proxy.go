@@ -587,6 +587,16 @@ func readBodyBounded(r io.Reader, limit int64) ([]byte, error) {
 	return b, nil
 }
 
+// decodeUpstreamJSON 有界解码上游 JSON：与 readBodyBounded 同口径，防止无界
+// 响应体把进程内存吃穿。
+func decodeUpstreamJSON(r io.Reader, limit int64, out any) error {
+	b, err := readBodyBounded(r, limit)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, out)
+}
+
 // cappedSSEReader 读前计数限幅（F4）：累计读满 left 后返回错误，单行拼装
 // 在 ReadString 层面即被拦住。left 取 limit+1 与 readBodyBounded 同口径。
 type cappedSSEReader struct {
@@ -1053,7 +1063,7 @@ func replaySSE(w http.ResponseWriter, lines []string, keepUsageOnly bool) {
 
 func handleNonStreamResponseWithUsage(w http.ResponseWriter, upstream *http.Response, onUsage func(map[string]any), stops []string) {
 	var raw map[string]any
-	if err := json.NewDecoder(upstream.Body).Decode(&raw); err != nil {
+	if err := decodeUpstreamJSON(upstream.Body, sseBufferLimit, &raw); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, err.Error(), "parse_error")
 		return
 	}
@@ -1504,9 +1514,9 @@ func finishZenChatNonStream(ctx context.Context, w http.ResponseWriter, resp *ht
 		return
 	}
 	if usageFn != nil {
-		if u, ok := chat["usage"].(map[string]any); ok && len(u) > 0 {
-			usageFn(u)
-		}
+		// usage 缺失也要调（usageTokens 会回落入站估算兜底），与其余出口同口径。
+		u, _ := chat["usage"].(map[string]any)
+		usageFn(u)
 	}
 	chat["model"] = zm.ID
 	chat = normalizeOpenAIResponse(chat)
@@ -2239,6 +2249,12 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 冷却中的模型显式 503（与 /v1/chat 同口径）：/v1/messages 此前缺这道闸，
+	// 冷却时 NormalizeRequestModel 返回空串仍打上游，最终 502 而非 503。
+	if clineModelCooling(req.Model) {
+		writeAPIError(w, http.StatusServiceUnavailable, "model "+req.Model+" is temporarily cooling down after repeated failures, retry later", "temporarily_unavailable")
+		return
+	}
 	total, activeCount := cline.PoolStatusSnapshot()
 
 	if total == 0 && activeCount == 0 {
@@ -2329,7 +2345,7 @@ func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var raw map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := decodeUpstreamJSON(resp.Body, sseBufferLimit, &raw); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, err.Error(), "parse_error")
 		return
 	}
@@ -2582,7 +2598,8 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 			writeUpstreamAPIError(w, modelName, err, http.StatusInternalServerError)
 			return
 		}
-		if u, ok := out["usage"].(map[string]any); ok && len(u) > 0 {
+		if onUsage != nil {
+			u, _ := out["usage"].(map[string]any)
 			onUsage(u)
 		}
 		out = normalizeOpenAIResponse(out)
@@ -2758,13 +2775,18 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 	}
 
 	sawErrorFrame := false
+	sawDone, sawFinish := false, false
 	processSSELine := func(line string) {
 		line = strings.TrimRight(line, "\r\n")
 		if !strings.HasPrefix(line, "data:") {
 			return
 		}
 		payload := strings.TrimSpace(line[5:])
-		if payload == "" || payload == "[DONE]" {
+		if payload == "" {
+			return
+		}
+		if payload == "[DONE]" {
+			sawDone = true
 			return
 		}
 
@@ -2879,6 +2901,7 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		}
 
 		if fr, ok := choice["finish_reason"].(string); ok && fr != "" {
+			sawFinish = true
 			switch fr {
 			case "length":
 				stopReason = "max_tokens"
@@ -2943,6 +2966,15 @@ func handleAnthropicStreamWithUsage(w http.ResponseWriter, upstream *http.Respon
 		emit("error", map[string]any{
 			"type":  "error",
 			"error": map[string]any{"type": "api_error", "message": kit.Truncate("upstream stream interrupted: "+streamErr.Error(), 300)},
+		})
+		return
+	}
+	// 干净 EOF 但既无 finish_reason 也无 [DONE]：截断流不得补发 message_stop 伪成功。
+	if !sawDone && !sawFinish {
+		log.Printf("  anthropic stream upstream truncated: missing finish_reason/[DONE]")
+		emit("error", map[string]any{
+			"type":  "error",
+			"error": map[string]any{"type": "api_error", "message": "upstream stream interrupted: missing finish_reason/[DONE]"},
 		})
 		return
 	}
@@ -3683,6 +3715,11 @@ func servedInPlatformSegment(model string) bool {
 			return true
 		}
 	}
+	// zen 目录裁剪宽限期：条目已移出 live 列表但仍在 ZenPruneGrace 内，
+	// 请求入口必须与解析侧同口径放行（见 ZenPruneGrace 注释）。
+	if kind == platform.KindZen && zen.ZenModelInGrace(strings.TrimPrefix(model, zen.ZenModelPrefix)) {
+		return true
+	}
 	return false
 }
 
@@ -3750,6 +3787,10 @@ func APIKeyValid(r *http.Request) bool {
 		return true
 	}
 	for _, k := range keys {
+		if k == "" {
+			// 空 key 条目视同未配置，绝不能匹配空 Authorization。
+			continue
+		}
 		if subtle.ConstantTimeCompare([]byte(key), []byte(k)) == 1 {
 			return true
 		}
@@ -4042,7 +4083,8 @@ func HandleChat(w http.ResponseWriter, r *http.Request) {
 		// 它对未知 id 原样透传（不保证是实际服务的模型），等于拿 A 的成功
 		// 去清 B 的失败计数（真模型 streak 不变，而健康模型被莫名"复活"）。
 		cline.RecordModelSuccess(servedModelOf(out, model))
-		if u, ok := out["usage"].(map[string]any); ok && len(u) > 0 {
+		if usageFn != nil {
+			u, _ := out["usage"].(map[string]any)
 			usageFn(u)
 		}
 		out = normalizeOpenAIResponse(out)

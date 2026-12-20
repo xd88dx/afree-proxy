@@ -1443,6 +1443,10 @@ function restoreTab() {
 }
 
 function switchTab(name) {
+  // 隐藏平台页签不允许经 URL hash / 直接调用打开（服务端 API 会 404，前端也不应
+  // 展示隐藏平台或触发其加载请求）。
+  const tabPlatform = { accounts: 'cline', opencode: 'zen', workbuddy: 'workbuddy', other: 'other', freepi: 'freepi', traework: 'traework', xhxwork: 'xhxwork', loomy: 'loomy' };
+  if (tabPlatform[name] && platformKeyHidden(tabPlatform[name])) name = 'dashboard';
   document.querySelectorAll('.nav-item').forEach(e => {
     e.classList.toggle('active', e.dataset.tab === name);
   });
@@ -2173,39 +2177,51 @@ async function runWorkbuddyAllTodos() {
 }
 
 function openWorkbuddyAdd() {
+  wbOAuthSeq++;
+  if (wbOAuthTimer) { clearTimeout(wbOAuthTimer); wbOAuthTimer = null; }
   const dialog = _('wbAddDialog');
   showWorkbuddyDialog(dialog);
   _('wbAddStatus').textContent = T('choose_realm_request_auth_link');
   _('wbOAuthUrl').value = '';
   _('wbStartLogin').disabled = false;
 }
+let wbOAuthSeq = 0;
+function wbOAuthLive(seq) {
+  const dialog = _('wbAddDialog');
+  return seq === wbOAuthSeq && dialog && dialog.open;
+}
 function closeWorkbuddyAdd() {
+  wbOAuthSeq++;
   if (wbOAuthTimer) { clearTimeout(wbOAuthTimer); wbOAuthTimer = null; }
   const dialog = _('wbAddDialog');
   if (dialog && dialog.open) dialog.close();
 }
 async function startWorkbuddyOAuth() {
+  if (wbOAuthTimer) { clearTimeout(wbOAuthTimer); wbOAuthTimer = null; }
+  const seq = ++wbOAuthSeq;
   const button = _('wbStartLogin');
   button.disabled = true;
   button.textContent = T('requesting');
   _('wbAddStatus').textContent = T('requesting_auth_link');
   try {
     const payload = await wbCall('login/start', {}, { site: _('wbRealm').value });
+    if (!wbOAuthLive(seq)) return;
     const url = payload.url || '';
     _('wbOAuthUrl').value = url;
     _('wbAddStatus').textContent = url ? T('open_link_complete_login') : T('auth_session_created');
-    if (url) wbOAuthTimer = setTimeout(() => pollWorkbuddyOAuth(payload.state), 1200);
+    if (url) wbOAuthTimer = setTimeout(() => pollWorkbuddyOAuth(payload.state, seq), 1200);
   } catch (e) {
-    _('wbAddStatus').textContent = T('oauth_failed') + e.message;
+    if (wbOAuthLive(seq)) _('wbAddStatus').textContent = T('oauth_failed') + e.message;
   } finally {
     button.disabled = false;
     button.textContent = T('get_auth_link');
   }
 }
-async function pollWorkbuddyOAuth(oauthId) {
-  if (!oauthId) return;
+async function pollWorkbuddyOAuth(oauthId, seq) {
+  if (!oauthId || !wbOAuthLive(seq)) return;
   try {
     const payload = await wbCall('login/poll', { state: oauthId });
+    if (!wbOAuthLive(seq)) return;
     if (payload.done) {
       _('wbAddStatus').textContent = T('account_added') + (payload.nickname || payload.uid || '');
       toast(T('workbuddy_account_added'), 'success');
@@ -2213,8 +2229,11 @@ async function pollWorkbuddyOAuth(oauthId) {
       return;
     }
     if (payload.status === 'failed' || payload.error) throw new Error(payload.error || payload.status || 'failed');
-    wbOAuthTimer = setTimeout(() => pollWorkbuddyOAuth(oauthId), 1500);
-  } catch (e) { _('wbAddStatus').textContent = T('oauth_failed') + e.message; }
+    if (!wbOAuthLive(seq)) return;
+    wbOAuthTimer = setTimeout(() => pollWorkbuddyOAuth(oauthId, seq), 1500);
+  } catch (e) {
+    if (wbOAuthLive(seq)) _('wbAddStatus').textContent = T('oauth_failed') + e.message;
+  }
 }
 function copyWorkbuddyOAuthUrl() {
   const value = _('wbOAuthUrl').value;
@@ -2488,11 +2507,11 @@ async function loadStats() {
     if (stale()) return;
     const d = await api('GET', '/stats');
     if (stale()) return;
-    if (stale()) return;
     const s = d.data;
     setDash('dashCline', 'accounts', s.total, s.active, s.cooldown);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('zen')) throw new Error('hidden');
     const d = await api('GET', '/opencode/config');
     if (stale()) return;
     const ks = (d.data && d.data.keyStates) || [];
@@ -4696,6 +4715,7 @@ async function loadModelBlacklist() {
 function fillBatchBanPlatforms() {
   const sel = _('batchBanPlatform');
   if (!sel) return;
+  const prev = sel.value;
   sel.innerHTML = '';
   const opt = document.createElement('option');
   opt.value = ''; opt.textContent = T('select_platform');
@@ -4707,6 +4727,7 @@ function fillBatchBanPlatforms() {
     o.value = k; o.textContent = label;
     sel.appendChild(o);
   });
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
 }
 async function batchBanModels() {
   const platform = _('batchBanPlatform').value;
@@ -6452,7 +6473,6 @@ function ppBulkSyncChips() {
 // ppBulkReset 复位：丢弃代理排除规则区（含全局排除框）的全部暂存修改，按服务端
 // 上次保存的状态重绘。与账号表/封禁平台的 Discard 同语义——只丢暂存，不动落盘。
 async function ppBulkReset() {
-  ppBulkSel.clear();
   resetZoneRealms(); // 声明暂存一并复位（与排除卡同区共用 Discard）
   ppBulkQuery = '';
   prActiveKind = '';
@@ -6461,6 +6481,9 @@ async function ppBulkReset() {
   if (i) i.value = '';
   pbMenuHide(_('ppBulkMenu'));
   try { await loadProxyListCache(); } catch (e) { /* 拉取失败就用现有缓存重建 */ }
+  // 全局排除暂存按服务端落盘态重填（loadProxyListCache 只刷新 cache，不碰暂存）。
+  ppBulkSel.clear();
+  proxyExclusionsAll.forEach(p => ppBulkSel.add(ppAliasOf(p) || p));
   ppRulesCache = null;
   renderProxyRules();
   toast(T('staged_selections_reset'), 'info');
@@ -7674,7 +7697,7 @@ async function saveMisakanoEdits(p) {
     // 行选择按路由开关定位（绑定列摘除后不再有 eg-input；2026-12-02 审计修复）。
     rows: () => [...document.querySelectorAll('#' + cfg.tbody + ' tr')].filter(r => r.querySelector('input[data-mk="' + p + '"]')),
     dirtyBody: cfg.tbody,
-    saveBtn: cfg.tbody.replace('Body', 'SaveBtn'),
+    saveBtn: EDIT_SAVE_BTN[p],
     reload: () => loadMisakanoAccounts(p),
     submitRow: async row => {
       const rcb = row.querySelector('input[data-mk="' + p + '"]');
@@ -8580,7 +8603,9 @@ function closeFreepiKeyAddDialog() {
 /* ---- GitHub 设备码授权（面板加号通道；start/poll 形态对齐 wb 面板内嵌
    OAuth 登录——轮询由前端驱动，服务端无会话状态，sessionId 回传） ---- */
 let freepiDeviceTimer = null;
+let freepiDeviceSeq = 0;
 function freepiDeviceResetUI() {
+  freepiDeviceSeq++;
   if (freepiDeviceTimer) { clearTimeout(freepiDeviceTimer); freepiDeviceTimer = null; }
   const p = _('freepiDeviceProgress');
   if (p) p.style.display = 'none';
@@ -8588,29 +8613,36 @@ function freepiDeviceResetUI() {
   if (s) s.textContent = '';
 }
 async function freepiDeviceStartFlow() {
+  // 先停旧轮询链：重复点击（例如上次授权的 sessionId 仍被轮询）不得分裂出多条链。
+  freepiDeviceSeq++;
+  if (freepiDeviceTimer) { clearTimeout(freepiDeviceTimer); freepiDeviceTimer = null; }
+  const seq = freepiDeviceSeq;
   const btn = _('freepiDeviceBtn');
   btn.disabled = true;
   try {
     const d = await api('POST', '/freepi/device/start', {});
+    if (seq !== freepiDeviceSeq || !_('freepiKeyAddDialog').open) return;
     _('freepiDeviceProgress').style.display = 'block';
     const a = _('freepiDeviceLink');
     a.href = d.data.url; a.textContent = d.data.url;
     _('freepiDeviceCode').textContent = d.data.userCode;
     _('freepiDeviceStatus').textContent = T('freepi_device_waiting');
     const interval = Math.max(Number(d.data.interval) || 5, 3) * 1000;
-    freepiDevicePollLoop(d.data.sessionId, interval);
+    freepiDevicePollLoop(d.data.sessionId, interval, seq);
   } catch (e) { toast(T('freepi_device_start_failed') + e.message, 'error', 8000); }
   finally { btn.disabled = false; }
 }
-async function freepiDevicePollLoop(sessionId, interval) {
+async function freepiDevicePollLoop(sessionId, interval, seq) {
   let errStreak = 0;
+  const live = () => seq === freepiDeviceSeq && _('freepiKeyAddDialog').open;
   const tick = async () => {
-    if (!_('freepiKeyAddDialog').open) { freepiDeviceTimer = null; return; }
+    if (!live()) { if (seq === freepiDeviceSeq) freepiDeviceTimer = null; return; }
     let d = null;
     try {
       d = await api('POST', '/freepi/device/poll', { sessionId });
       errStreak = 0;
     } catch (e) {
+      if (!live()) return;
       if (++errStreak >= 10) {
         _('freepiDeviceStatus').textContent = T('freepi_device_stopped') + e.message;
         freepiDeviceTimer = null;
@@ -8620,6 +8652,7 @@ async function freepiDevicePollLoop(sessionId, interval) {
       freepiDeviceTimer = setTimeout(tick, interval);
       return;
     }
+    if (!live()) return;
     const st = d.data && d.data.status;
     if (st === 'done') {
       freepiDeviceTimer = null;

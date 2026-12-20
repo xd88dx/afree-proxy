@@ -74,6 +74,13 @@ func CallAutoStream(ctx context.Context, params map[string]any, stream, useProxi
 	model = NormalizeRequestModel(model)
 	StreamMemoLearned(model)
 	log.Printf("cline model %s rejected non-stream call (500 empty response): retrying streamed", model)
+	// 我们替客户端改成了流式：补 stream_options.include_usage，否则上游 SSE 不吐
+	// usage 帧，聚合回 JSON 后记账与日志的 token 列整体缺失。
+	if params != nil {
+		if _, ok := params["stream_options"]; !ok {
+			params["stream_options"] = map[string]any{"include_usage": true}
+		}
+	}
 
 	resp2, acc2, err2 := CallFn(ctx, params, true, useProxies)
 	if err2 != nil {

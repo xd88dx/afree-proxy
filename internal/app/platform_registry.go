@@ -53,7 +53,7 @@ func clineDescriptor() *platform.Descriptor {
 	return &platform.Descriptor{
 		KindKey:     platform.KindCline,
 		LabelTxt:    "Cline",
-		AdminPaths:  []string{"/admin/api/accounts", "/admin/api/models"},
+		AdminPaths:  []string{"/admin/api/accounts", "/admin/api/models", "/admin/api/sso/import"},
 		Prefixes:    platform.PrefixesOf(platform.KindCline),
 		RuleKinds:   []string{"acc"},
 		ClearKey:    "clineAccounts",

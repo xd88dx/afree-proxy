@@ -65,17 +65,23 @@ func applyWorkbuddyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped 
 			skipped++
 			continue
 		}
-		if _, ok := sub.Pool.Status(uid); !ok {
+		st, ok := sub.Pool.Status(uid)
+		if !ok {
 			skipped++
 			continue
 		}
+		// nil 字段 = 对端未知，保留本地现值（quotasync 协议契约），不能写 0。
+		buckets := toWorkbuddyBuckets(it.ExpiryBuckets)
+		if it.ExpiryBuckets == nil {
+			buckets = statusBuckets(st.CreditsExpiryBuckets)
+		}
 		cs := wbbridge.PoolCreditsSnapshot{
-			Remain:            kit.Int64Or(it.Remaining, 0),
-			Total:             kit.Int64Or(it.Allowance, 0),
-			Expiring:          kit.Int64Or(it.Expiring, 0),
-			EarliestAt:        parseUnixOrTime(it.EarliestAt, time.Time{}),
-			EarliestRemaining: kit.Int64Or(it.EarliestRemaining, 0),
-			ExpiryBuckets:     toWorkbuddyBuckets(it.ExpiryBuckets),
+			Remain:            kit.Int64Or(it.Remaining, st.CreditsRaw),
+			Total:             kit.Int64Or(it.Allowance, st.CreditsTotal),
+			Expiring:          kit.Int64Or(it.Expiring, st.CreditsExpiring),
+			EarliestAt:        parseUnixOrTime(it.EarliestAt, st.CreditsEarliestExpiry),
+			EarliestRemaining: kit.Int64Or(it.EarliestRemaining, st.CreditsEarliestRemaining),
+			ExpiryBuckets:     buckets,
 		}
 		sub.Pool.SetCreditsSnapshot(uid, cs)
 		appliedIDs = append(appliedIDs, it.Identity)
@@ -98,6 +104,14 @@ func toWorkbuddyBuckets(in []quotasync.ExpiryBucket) []wbbridge.PoolExpiryBucket
 		})
 	}
 	return out
+}
+
+// statusBuckets 把池内现值批次转回导入结构（对端未提供 buckets 时保留本地）。
+func statusBuckets(in []wbbridge.PoolExpiryBucket) []wbbridge.PoolExpiryBucket {
+	if len(in) == 0 {
+		return nil
+	}
+	return append([]wbbridge.PoolExpiryBucket(nil), in...)
 }
 
 func formatUnixTime(t time.Time) string {

@@ -26,6 +26,12 @@ import (
 //   - 走 per-账号绑定出口（此前刷新端点不经过 server 层，绑定从不生效）；
 //   - 跳过无效登录态的账号**记入跳过数**并留日志，不像 vendor 那样静默 continue。
 func RefreshQuotas() (ok, failed, skipped int) {
+	return refreshQuotasCtx(context.Background())
+}
+
+// refreshQuotasCtx 可取消版本：Stop 时取消在途额度刷新，避免旧池协程在
+// 配置导入/重启后继续操作旧状态并 Flush 覆盖新配置。
+func refreshQuotasCtx(ctx context.Context) (ok, failed, skipped int) {
 	s := Current()
 	if s == nil || s.Pool == nil || s.Up == nil {
 		return 0, 0, 0
@@ -34,11 +40,15 @@ func RefreshQuotas() (ok, failed, skipped int) {
 	// 慢账号会吃掉后续账号的时间导致集体超时失败。单账号 30s 各自计时。
 	const perAccount = 30 * time.Second
 	for _, a := range s.Pool.All() {
+		if ctx.Err() != nil {
+			skipped++
+			continue
+		}
 		if !a.Enabled || !a.SessionValid() {
 			skipped++
 			continue
 		}
-		actx, cancelOne := context.WithTimeout(context.Background(), perAccount)
+		actx, cancelOne := context.WithTimeout(ctx, perAccount)
 		actx, usable := withAccountEgress(actx, a.Name)
 		if !usable {
 			cancelOne()
@@ -60,7 +70,8 @@ func RefreshQuotas() (ok, failed, skipped int) {
 	}
 	// 只改账号字段不会让 pool 变脏，autosave 不会触发；显式 Flush 把新额度
 	// 写进 state.json，避免重启时 ApplyState 用旧快照覆盖 auths 里的新值。
-	if ok > 0 {
+	// 已停止的旧子系统不再落盘（ctx 被取消时直接返回）。
+	if ok > 0 && ctx.Err() == nil {
 		s.Pool.Flush()
 	}
 	return ok, failed, skipped
@@ -97,11 +108,13 @@ func QuotaRefreshInterval() time.Duration {
 // 返回的 stop 供 Stop 调用，避免配置导入重启子系统时留下游离协程。
 // 抖动放在协程内，不阻塞 Start。
 func startQuotaRefresher() (stop func()) {
-	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		// 启动抖动：错开目录刷新与其他周期任务的节拍。
 		select {
-		case <-done:
+		case <-ctx.Done():
 			return
 		case <-time.After(time.Duration(kit.RandIntn(60)) * time.Second):
 		}
@@ -111,20 +124,21 @@ func startQuotaRefresher() (stop func()) {
 				interval = time.Minute // 关闭时每分钟重读一次配置（热开即生效）
 			}
 			select {
-			case <-done:
+			case <-ctx.Done():
 				return
 			case <-time.After(interval):
 			}
 			if QuotaRefreshInterval() > 0 {
-				RefreshQuotas()
+				refreshQuotasCtx(ctx)
 			}
 		}
 	}()
 	return func() {
+		cancel()
+		// 等在途刷新退出（ctx 已取消，正常毫秒级；兜底 5s 防极端阻塞）。
 		select {
-		case <-done:
-		default:
-			close(done)
+		case <-stopped:
+		case <-time.After(5 * time.Second):
 		}
 	}
 }

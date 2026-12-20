@@ -759,26 +759,34 @@ func misakanoConfigUpdateHandler(p *misakanoPlatform) http.HandlerFunc {
 			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
 			return
 		}
+		var bodyMap map[string]any
+		if err := json.Unmarshal(raw, &bodyMap); err != nil || len(bodyMap) == 0 {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON body"})
+			return
+		}
 		var probe struct {
 			UseProxies *bool `json:"useProxies"`
 			MaxOnly    *bool `json:"maxOnly"`
 		}
 		_ = json.Unmarshal(raw, &probe)
-		responded := false
-		if probe.UseProxies != nil {
-			p.setUseProxies(probe.UseProxies)
-			responded = true
+		applyQuick := func() {
+			if probe.UseProxies != nil {
+				p.setUseProxies(probe.UseProxies)
+			}
+			if p.setMaxOnly != nil && probe.MaxOnly != nil {
+				p.setMaxOnly(*probe.MaxOnly)
+			}
 		}
-		if p.setMaxOnly != nil && probe.MaxOnly != nil {
-			p.setMaxOnly(*probe.MaxOnly)
-			responded = true
-		}
+		hasQuick := probe.UseProxies != nil || (p.setMaxOnly != nil && probe.MaxOnly != nil)
 		if rest := stripMisakanoQuickKeys(raw, p.quickKeys...); rest != nil {
 			raw = rest
 		} else {
-			if responded {
-				writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
+			if !hasQuick {
+				writeAPI(w, http.StatusBadRequest, apiResponse{Error: "empty config patch"})
+				return
 			}
+			applyQuick()
+			writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"ok": true}})
 			return
 		}
 		restart, err := p.savePatch(raw)
@@ -786,6 +794,7 @@ func misakanoConfigUpdateHandler(p *misakanoPlatform) http.HandlerFunc {
 			writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 			return
 		}
+		applyQuick()
 		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: map[string]any{"restartRequired": restart}})
 	}
 }

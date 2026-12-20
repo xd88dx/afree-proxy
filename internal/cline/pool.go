@@ -526,10 +526,15 @@ func RefreshAccountToken(acc *Account) error {
 		//（先删后 close 的窗口会让后来者看不到在飞调用，对轮换型 refresh
 		// token 的二次刷新必然失败误标 expired——见上注）。
 		defer func() {
+			if r := recover(); r != nil {
+				c.err = fmt.Errorf("refresh panic: %v", r)
+			}
+			// 同一临界区内先 close 再 delete：先删后 close 会开窗口让新到达者
+			// 看不到在飞调用而二次刷新（轮换型 refresh token 必失败误标 expired）。
 			refreshFlightMu.Lock()
+			close(c.done)
 			delete(refreshFlight, acc)
 			refreshFlightMu.Unlock()
-			close(c.done)
 		}()
 		c.err = doRefreshAccountToken(acc)
 	}()

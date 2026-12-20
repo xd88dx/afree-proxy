@@ -114,8 +114,8 @@ func cronMatches(expr string, t time.Time) bool {
 			return false
 		}
 		v := vals[i]
-		if i == 4 && v == 0 {
-			v = 7 // 周日：0 与 7 等价
+		if i == 4 && v == 0 && !allowed[0] && allowed[7] {
+			v = 7 // 周日：0 与 7 等价（字段写 7 时也命中）
 		}
 		if !allowed[v] {
 			return false
@@ -329,8 +329,14 @@ func StartProxySubscriptionWorker() {
 			key := url + "\x00" + expr
 			nowMin := int(now.Unix() / 60)
 			proxySubMu.Lock()
-			last := proxySubLastFired[key]
+			last, seen := proxySubLastFired[key]
+			if !seen {
+				proxySubLastFired[key] = nowMin
+			}
 			proxySubMu.Unlock()
+			if !seen {
+				continue // 新表达式首见：从当前分钟起算，不回溯补跑
+			}
 			// 追赶窗口封顶（2026-11-27 审计 S9，见 cronCatchupMaxMinutes）。
 			if nowMin-last > cronCatchupMaxMinutes {
 				last = nowMin - cronCatchupMaxMinutes
@@ -400,8 +406,14 @@ func StartProxyReorderWorker() {
 			}
 			nowMin := int(now.Unix() / 60)
 			proxyReorderMu.Lock()
-			last := proxyReorderLastFired[expr]
+			last, seen := proxyReorderLastFired[expr]
+			if !seen {
+				proxyReorderLastFired[expr] = nowMin
+			}
 			proxyReorderMu.Unlock()
+			if !seen {
+				continue // 新表达式首见：从当前分钟起算，不回溯补跑
+			}
 			// 追赶窗口封顶（2026-11-27 审计 S9，见 cronCatchupMaxMinutes）。
 			if nowMin-last > cronCatchupMaxMinutes {
 				last = nowMin - cronCatchupMaxMinutes

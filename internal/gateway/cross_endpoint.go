@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -311,7 +310,7 @@ func handleAnthropicViaChat(w http.ResponseWriter, r *http.Request, req anthropi
 	}
 	defer resp.Body.Close()
 	var chat map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&chat); err != nil {
+	if err := decodeUpstreamJSON(resp.Body, sseBufferLimit, &chat); err != nil {
 		writeAPIError(w, http.StatusBadGateway, "upstream returned invalid JSON: "+err.Error(), "parse_error")
 		return
 	}

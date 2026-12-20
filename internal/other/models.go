@@ -59,7 +59,8 @@ func catalogClientFor(p *Platform, keys []string) (string, *http.Client, error) 
 			continue
 		}
 		if proxyURL == "" {
-			return k, defaultCatalogClient(), nil
+			// 直连也走注入的出站客户端（指纹/超时与聊天路径一致）。
+			return k, httpClientFor(""), nil
 		}
 		return k, httpClientFor(proxyURL), nil
 	}
@@ -374,7 +375,24 @@ func TrySync(p *Platform) (int, error) {
 		return 0, nil
 	}
 	mu.Lock()
-	changed := SetFetched(live, fetched)
+	// FetchModels 最长阻塞 25s，期间面板保存可能已换掉配置；在锁内按 slug
+	// 重取当前活平台，避免写到孤儿对象上（目录更新丢失/不落新配置）。
+	cur := PlatformBySlugLocked(p.Slug)
+	if cur == nil {
+		mu.Unlock()
+		return 0, nil
+	}
+	changed := SetFetched(cur, fetched)
 	mu.Unlock()
 	return changed, nil
+}
+
+// PlatformBySlugLocked 持锁版活配置查找（调用方已持 mu）。
+func PlatformBySlugLocked(slug string) *Platform {
+	for i := range cfg.Platforms {
+		if cfg.Platforms[i].Slug == slug {
+			return &cfg.Platforms[i]
+		}
+	}
+	return nil
 }

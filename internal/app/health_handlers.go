@@ -37,9 +37,13 @@ func handleProxyCooldownSet(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return
 	}
-	idx := exitpool.IdxByPanelID(strings.TrimSpace(req.Proxy))
+	_, idx := exitpool.PanelRowByID(strings.TrimSpace(req.Proxy))
 	if idx < 0 {
 		writeAPI(w, http.StatusNotFound, apiResponse{Error: "proxy not in pool"})
+		return
+	}
+	if req.Kind != "" && !exitpool.ProxyRuleKindValid(req.Kind) {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid platform kind"})
 		return
 	}
 	if req.Manual {

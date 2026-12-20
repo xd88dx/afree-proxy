@@ -592,6 +592,10 @@ func parseTextCall(buf []byte) (raw, name, args string, consumed int, st tcState
 // 返回 (修复后的参数, 是否修复过, 是否可用)。原文合法时原样返回；
 // 近似 JSON 经 repairJSONLenient 修复后重试；修完仍不合法才判不可用。
 func acceptCallArgs(raw string) (fixed string, repaired bool, ok bool) {
+	// 无参调用（name()）解析出空串：合法形态，按空对象 {} 归一。
+	if strings.TrimSpace(raw) == "" {
+		return "{}", false, true
+	}
 	var v any
 	if json.Unmarshal([]byte(raw), &v) == nil {
 		return raw, false, true

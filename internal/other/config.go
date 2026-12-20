@@ -362,10 +362,17 @@ func PlatformByPrefix(prefix string) *Platform {
 	return nil
 }
 
-// ClonePlatform 深拷贝一个子平台（写时复制用）。KeyRoutingEnabled/KeyBindings
-// 走写时复制、无并发就地写，无锁拷贝安全；token 记账/冷却在痕迹文件侧
-// （usage.go，按 slug 键），不随 Platform 对象拷贝。
+// ClonePlatform 深拷贝一个子平台（写时复制用）。内部持 mu.RLock：目录同步
+// （SetFetched）会在写锁下改写 Models.Selected/Fetched，调用方常从 Get() 拿到
+// 活指针后无锁拷贝，无锁读会与其构成 concurrent map read/write（fatal）。
 func ClonePlatform(p *Platform) *Platform {
+	mu.RLock()
+	defer mu.RUnlock()
+	return clonePlatformLocked(p)
+}
+
+// clonePlatformLocked 持锁版本的深拷贝（调用方已持 mu）。
+func clonePlatformLocked(p *Platform) *Platform {
 	cp := *p
 	cp.Keys = append([]string(nil), p.Keys...)
 	cp.KeyRoutingEnabled = map[string]bool{}
@@ -429,7 +436,7 @@ func save() {
 	disk := *cfg
 	disk.Platforms = make([]Platform, len(cfg.Platforms))
 	for i := range cfg.Platforms {
-		disk.Platforms[i] = *ClonePlatform(&cfg.Platforms[i])
+		disk.Platforms[i] = *clonePlatformLocked(&cfg.Platforms[i])
 	}
 	mu.RUnlock()
 	data, err := json.MarshalIndent(&disk, "", "  ")

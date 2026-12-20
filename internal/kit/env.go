@@ -22,6 +22,27 @@ func envBool(name string) bool {
 	return false
 }
 
+// envBoolFailClosed 角色/安全开关的布尔解析：非法值按 true 处理并只告警一次
+// （拼错 ture 不得静默退回 false 而放开限制/维护写操作）。
+func envBoolFailClosed(name string, warn *sync.Once) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	switch v {
+	case "1", "true", "yes", "y", "on":
+		return true
+	case "", "0", "false", "no", "off":
+		return false
+	}
+	warn.Do(func() {
+		fmt.Printf("  WARNING: unrecognized boolean %q for %s, treating as true (fail-closed)\n", v, name)
+	})
+	return true
+}
+
+var (
+	onlyRouterWarnOnce sync.Once
+	backupNodeWarnOnce sync.Once
+)
+
 // UnableForce 全冷却兜底开关（环境变量 UNABLE_FORCE，默认 false）。
 //
 //   - true：全平台统一——某平台凭据全部冷却时，从冷却凭据中选「最早到期」
@@ -71,7 +92,7 @@ func DisableDirect() bool {
 //     ——定时重排不启动、出口故障只冷却不改绑/不写排除表、面板绑定写接口
 //     409。多实例共享配置时绑定以主实例的同步快照为准。
 //   - false（默认）：维护任务按各自配置照常运行。
-func OnlyRouter() bool { return envBool("ONLY_ROUTER") }
+func OnlyRouter() bool { return envBoolFailClosed("ONLY_ROUTER", &onlyRouterWarnOnce) }
 
 // BackupNode 备用实例开关（环境变量 BACKUP_NODE，默认 false）。
 //
@@ -81,7 +102,7 @@ func OnlyRouter() bool { return envBool("ONLY_ROUTER") }
 //     平台只允许单实例在线、避免多实例互踢。
 //
 // 实时读取，不缓存；列表本体在 afree-config.json 的 exclusivePlatforms 段。
-func BackupNode() bool { return envBool("BACKUP_NODE") }
+func BackupNode() bool { return envBoolFailClosed("BACKUP_NODE", &backupNodeWarnOnce) }
 
 func EnvInt(key string) (int, bool) {
 	v := EnvStr(key)

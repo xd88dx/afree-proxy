@@ -74,11 +74,14 @@ func TestZenPruneRemovesStaleEntries(t *testing.T) {
 	}
 }
 
-// 残表防御：live 结果明显偏小（接口抖动）时不得清空。
-func TestZenPruneSkipsOnSuspiciouslySmallLiveList(t *testing.T) {
+// 目录同步成功即权威：free 列表大幅收缩时照常修剪（旧比例阈值会把死模型
+// 永久留在目录与路由中）；被修剪条目转入宽限表仍可解析。
+func TestZenPruneAcceptsSmallCompleteLiveList(t *testing.T) {
 	zenModelsMu.Lock()
 	savedModels := zenModels
+	savedGrace := zenGraceModels
 	zenModels = map[string]*ZenModel{}
+	zenGraceModels = map[string]ZenGraceEntry{}
 	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
 		zenModels[id] = &ZenModel{ID: id, Source: "live"}
 	}
@@ -86,14 +89,19 @@ func TestZenPruneSkipsOnSuspiciouslySmallLiveList(t *testing.T) {
 	defer func() {
 		zenModelsMu.Lock()
 		zenModels = savedModels
+		zenGraceModels = savedGrace
 		zenModelsMu.Unlock()
 	}()
 
-	PruneZenModelsTo(map[string]bool{"a": true}) // 1 live vs 6 known
-
+	if pruned := PruneZenModelsTo(map[string]bool{"a": true}); pruned != 5 {
+		t.Fatalf("pruned = %d, want 5", pruned)
+	}
 	zenModelsMu.RLock()
 	defer zenModelsMu.RUnlock()
-	if len(zenModels) != 6 {
-		t.Fatalf("table size = %d, want 6 (small live list must not prune)", len(zenModels))
+	if len(zenModels) != 1 {
+		t.Fatalf("table size = %d, want 1 (complete live list is authoritative)", len(zenModels))
+	}
+	if _, ok := ResolveZenGrace("b"); !ok {
+		t.Error("pruned model b should remain resolvable in grace table")
 	}
 }

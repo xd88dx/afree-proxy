@@ -428,6 +428,13 @@ func Stop() {
 	if old.Rlog != nil {
 		old.Rlog.Close()
 	}
+	// 异步落盘关闭并排空（若开启过）：不关会让 writer goroutine 在导入/重启
+	// 期间用旧池写 state，覆盖新配置。
+	if old.Pool != nil {
+		if err := old.Pool.Close(); err != nil {
+			log.Printf("[traework] pool close: %v", err)
+		}
+	}
 }
 
 // RefreshModels 强制重拉上游模型目录（后台定时刷新/面板刷新共用），返回条目数。
@@ -598,7 +605,7 @@ func Start() (*Subsystem, error) {
 	// 在 Start 之后执行，若这里立即启动，首轮发现会用直连客户端绕过出口闸；
 	// 故只存待启动参数，由 SetDiscoveryHTTP 注入到达时补启动（见其注）。
 	hidden := exclusive.IsHidden("traework")
-	pendingDiscovery := !hidden
+	pendingDiscovery := !hidden && !kit.OnlyRouter()
 	if kit.OnlyRouter() || hidden {
 		if hidden {
 			log.Printf("[backup-node] traework hidden on backup node: maintenance/upstream discovery disabled")
@@ -647,6 +654,9 @@ func applyLimits(p *twbridge.Pool, c *twbridge.TWConfig) {
 		MaxActiveAccounts: c.Pool.MaxActiveAccounts,
 		AccountRPM:        c.Pool.AccountRPM,
 	})
+	// pool.async_state_save 此前只有 vendor 解析、afree 从不接线（面板可填但
+	// 恒无效）。启动与保存都走本函数 → 热开关真正生效。
+	p.SetAsyncStateSave(c.Pool.AsyncStateSave)
 }
 
 // applyUpstream 出站身份与超时（上游 main.applyUpstream 同款，装配点）。

@@ -382,12 +382,15 @@ func rebindDeadExit(ruleKinds []string, failedURL, cooldownKind, masked string) 
 // （RuleKeyOf，2026-11-26 用户定主键）；存量 URL 键按别名等价兜底。
 func proxyExcludedFor(ruleKind, proxyURL string) bool {
 	cfg := GetBinding()
+	key := RuleKeyOf(proxyURL)
 	for p := range cfg.ProxyExclusionsAll {
-		if SameAlias(cfg.ProxyExclusionsAll[p], proxyURL) {
+		// 条目已 rekey 为裸备注名（PruneProxyEntries/RuleKeyOf），SameAlias 要求
+		// 两侧都带 #fragment，单用会恒 false 让全局排除永不命中。
+		if entry := cfg.ProxyExclusionsAll[p]; entry == key || SameAlias(entry, proxyURL) {
 			return true
 		}
 	}
-	kinds, ok := cfg.ProxyExclusions[RuleKeyOf(proxyURL)]
+	kinds, ok := cfg.ProxyExclusions[key]
 	if !ok {
 		// 存量 URL 键兼容：按别名等价再对一遍键。
 		for p, ks := range cfg.ProxyExclusions {

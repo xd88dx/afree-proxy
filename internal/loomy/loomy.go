@@ -557,7 +557,7 @@ func anyAccount(s *Subsystem) *lmbridge.Account {
 		return nil
 	}
 	for _, a := range s.Pool.All() {
-		if a.Enabled && a.SessionValid() {
+		if a.Enabled && a.SessionValid() && RoutingEnabled(a.Name) {
 			return a
 		}
 	}

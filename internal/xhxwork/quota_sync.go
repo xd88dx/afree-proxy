@@ -58,14 +58,15 @@ func ApplyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped int, appl
 			skipped++
 			continue
 		}
+		// nil 字段 = 对端未知，保留本地现值（quotasync 协议契约），不能写 0。
 		s.Pool.SetBalance(uid, xhbridge.XHXBalance{
 			Unit:     kit.StrOr(it.Unit, st.CreditUnit),
-			Remain:   kit.Int64Or(it.Remaining, 0),
-			Total:    kit.Int64Or(it.Allowance, 0),
-			UsedUSD:  kit.Float64Or(it.UsedUSD, 0),
-			LimitUSD: kit.Float64Or(it.LimitUSD, 0),
-		}, kit.Int64Or(it.Expire, 0))
-		s.Pool.SetExpireCredits(uid, kit.Int64Or(it.ExpireCredits, 0))
+			Remain:   kit.Int64Or(it.Remaining, st.Credits),
+			Total:    kit.Int64Or(it.Allowance, st.CreditsTotal),
+			UsedUSD:  kit.Float64Or(it.UsedUSD, st.UsedUSD),
+			LimitUSD: kit.Float64Or(it.LimitUSD, st.LimitUSD),
+		}, kit.Int64Or(it.Expire, st.Expire))
+		s.Pool.SetExpireCredits(uid, kit.Int64Or(it.ExpireCredits, st.ExpireCredits))
 		appliedIDs = append(appliedIDs, it.Identity)
 		applied++
 	}

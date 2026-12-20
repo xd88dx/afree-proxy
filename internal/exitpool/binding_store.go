@@ -388,5 +388,11 @@ func (o bindingObservedRT) RoundTrip(req *http.Request) (*http.Response, error) 
 type bindingDirectRT struct{}
 
 func (bindingDirectRT) RoundTrip(req *http.Request) (*http.Response, error) {
-	return http.DefaultTransport.RoundTrip(req)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	// 与 bindingObservedRT 同口径：vendor 显式发 Accept-Encoding（含 br/zstd），
+	// 不在这里解码会让压缩响应原样进入 JSON/SSE 解析。
+	if resp != nil {
+		_ = kit.DecodeResponse(resp)
+	}
+	return resp, err
 }

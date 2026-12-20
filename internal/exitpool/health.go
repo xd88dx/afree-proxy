@@ -331,6 +331,7 @@ var (
 	healthMu    sync.Mutex
 	healthStats = map[string]*HealthEntry{}
 	healthDirty bool
+	healthSeq   uint64 // 每次置脏自增；Flush 只在自己捕获的序号未变时清脏位
 	healthOnce  sync.Once
 	// proxyHealthFileMu 串行化对 proxy-state.json 的写（flush 循环与
 	// ResetHealthStats 的同步 flush 可能并发进入写文件段）。
@@ -420,6 +421,7 @@ func RecordProxyOutcome(kind, proxyURL string, ok bool, err error, hsMs int64) {
 		e.Recent = e.Recent[len(e.Recent)-RecentN:]
 	}
 	healthDirty = true
+	healthSeq++
 	healthMu.Unlock()
 }
 
@@ -431,6 +433,7 @@ func ResetHealthStats() {
 	healthMu.Lock()
 	healthStats = map[string]*HealthEntry{}
 	healthDirty = true
+	healthSeq++
 	healthMu.Unlock()
 	testMu.Lock()
 	testStats = map[string]*TestEntry{}
@@ -450,6 +453,7 @@ func PruneHealthForPool(pool []string) {
 		}
 	}
 	healthDirty = true
+	healthSeq++
 	healthMu.Unlock()
 	testMu.Lock()
 	for k := range testStats {
@@ -525,6 +529,7 @@ func ImportHealthBackup(f *HealthFile) {
 	}
 	healthStats = next
 	healthDirty = true
+	healthSeq++
 	healthMu.Unlock()
 	testMu.Lock()
 	nextTests := make(map[string]*TestEntry, len(f.Tests))
@@ -648,6 +653,7 @@ func FlushHealth() {
 		healthMu.Unlock()
 		return
 	}
+	seq := healthSeq
 	out := HealthFile{
 		SavedAt: time.Now(),
 		Proxies: make(map[string]*HealthEntry, len(healthStats)),
@@ -685,7 +691,9 @@ func FlushHealth() {
 		return
 	}
 	healthMu.Lock()
-	healthDirty = false
+	if healthSeq == seq {
+		healthDirty = false
+	}
 	healthMu.Unlock()
 }
 
@@ -763,16 +771,33 @@ func HealthSnapshot() []map[string]any {
 // （凭据不可回传给前端），所以这里按"打码后相等"匹配；也兼容原始 URL 与
 // 备注名（IdxInPool）。找不到返回 -1。
 func IdxByPanelID(id string) int {
+	_, idx := PanelRowByID(id)
+	return idx
+}
+
+// PanelRowByID 在**同一份池快照**里按面板行 ID 解析出当前 URL 与下标
+// （打码 URL / 原始 URL / 备注名均可）。分两步各取一次池快照在缩池窗口内
+// 会下标越界或清错出口（2026-12-13 审计）。
+func PanelRowByID(id string) (string, int) {
 	if id == "" {
-		return -1
+		return "", -1
 	}
-	cfg := GetPool()
+	poolLock.Lock()
+	defer poolLock.Unlock()
+	cfg := pool
+	if cfg == nil {
+		return "", -1
+	}
 	for i, p := range cfg.Proxies {
 		if kit.MaskProxyURL(p) == id {
-			return i
+			return p, i
 		}
 	}
-	return IdxInPool(id)
+	idx := idxInPoolConfig(cfg, id)
+	if idx < 0 {
+		return "", -1
+	}
+	return cfg.Proxies[idx], idx
 }
 
 // ClearByPanelID 手动解禁某出口：清全局冷却、全部平台的平台级冷却、
@@ -782,8 +807,8 @@ func IdxByPanelID(id string) int {
 // URL，所以先解析回池内原始条目再清。
 func ClearByPanelID(id string) string {
 	raw := id
-	if idx := IdxByPanelID(id); idx >= 0 {
-		raw = GetPool().Proxies[idx]
+	if row, idx := PanelRowByID(id); idx >= 0 {
+		raw = row
 		ClearCooldownsAt(idx)
 	}
 	ClearFailStrikes(raw)

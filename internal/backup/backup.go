@@ -429,16 +429,18 @@ func ImportWorkbuddyBackup(wb *WorkbuddyBackup, keepWbEnabled, includeStats bool
 			for name, b64 := range wb.AuthFiles {
 				base := filepath.Base(name)
 				if base != name || !strings.HasPrefix(base, "workbuddy") || !strings.HasSuffix(base, ".json") {
-					continue
+					continue // 非 WB 凭据名，跳过不影响替换
 				}
 				raw, err := base64.StdEncoding.DecodeString(b64)
 				if err != nil {
-					log.Printf("  config import: workbuddy auth %s decode failed: %v", base, err)
-					continue
+					log.Printf("  config import: workbuddy auth %s decode failed: %v (abort, old credentials untouched)", base, err)
+					stagingOK = false
+					break
 				}
 				if !json.Valid(raw) {
-					log.Printf("  config import: workbuddy auth %s not valid JSON, skipped", base)
-					continue
+					log.Printf("  config import: workbuddy auth %s not valid JSON (abort, old credentials untouched)", base)
+					stagingOK = false
+					break
 				}
 				if err := kit.AtomicWriteFileErr(filepath.Join(stagingDir, base), raw); err != nil {
 					log.Printf("  config import: workbuddy auth %s staging write failed: %v", base, err)

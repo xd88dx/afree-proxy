@@ -439,6 +439,12 @@ func (g *textCallGW) Finish() {
 			}
 		}
 	}
+	if g.mode == "json" && !g.jsonDone && len(g.jsonBuf) > 0 {
+		// 非流式 JSON 始终未解析成完整对象（上游截断/坏 JSON）：终局原样写出，
+		// 不把请求留成 200 空体。
+		g.jsonDone = true
+		g.rawWrite(g.jsonBuf)
+	}
 	g.finalize()
 }
 

@@ -673,7 +673,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	if so := WkbdConfigShareOptimize(); so != nil {
 		sub.ShareOptimizeSched.Store(&WbShareSched{Enabled: so.Enabled, Cron: so.Cron})
 	}
-	if !hidden {
+	if !hidden && !kit.OnlyRouter() {
 		Host.StartShareOptimizeLoop(ctx)
 	}
 	log.Printf("WorkBuddy subsystem ready: accounts=%d auth_dir=%s", len(auths), cfg.AuthDir)

@@ -23,6 +23,9 @@ if [ "$(id -u)" = "0" ]; then
   # 为权威——数据目录里的手工改动会在下次重建时被对齐回镜像版。
   if [ -d /opt/afree ]; then
     mkdir -p /app/data/scripts
+    # 目录也归运行用户：脚本会在同级创建 audit/probe 输出目录，root:root 会让
+    # 降权后的进程写不进去。
+    chown "$PUID:$PGID" /app/data/scripts 2>/dev/null || true
     for f in /opt/afree/*.py; do
       [ -f "$f" ] || continue
       dest="/app/data/scripts/${f##*/}"

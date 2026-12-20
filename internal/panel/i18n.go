@@ -1082,7 +1082,6 @@ const i18nJS = `const I18N = {
   'auto_refreshing': { en: 'Auto-refreshing', zh: '自动刷新中' },
   'paused': { en: 'Paused', zh: '已暂停' },
   'park_probes_suffix': { en: ' · {n} probe(s)', zh: ' · {n} 次探测' },
-  'failed_to_load_accounts': { en: 'Failed to load accounts: ', zh: '加载账号失败：' },
   '错峰使用': { en: 'Off-peak usage', zh: '错峰使用' },
   '夜间折扣': { en: 'Night discount', zh: '夜间折扣' },
   'unblock_selected': { en: 'Unblock selected', zh: '批量解禁' },

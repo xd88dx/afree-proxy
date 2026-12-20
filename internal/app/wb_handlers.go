@@ -17,6 +17,7 @@ import (
 
 	wbbridge "github.com/misakano7545/workbuddy2api-panel"
 
+	"afree-proxy/internal/kit"
 	"afree-proxy/internal/workbuddy"
 )
 
@@ -330,6 +331,10 @@ func handleWorkbuddyShareSet(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusMethodNotAllowed, apiResponse{Error: "method not allowed"})
 		return
 	}
+	if kit.OnlyRouter() {
+		WriteAPI(w, http.StatusConflict, apiResponse{Error: "ONLY_ROUTER=true: config writes are disabled on read-only replica"})
+		return
+	}
 	if workbuddy.WorkbuddySub == nil || (*workbuddy.WorkbuddySub).SaveConfig == nil {
 		WriteAPI(w, http.StatusServiceUnavailable, apiResponse{Error: "workbuddy subsystem unavailable"})
 		return
@@ -445,7 +450,13 @@ func StartWorkbuddyShareOptimizeLoop(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for now := range ticker.C {
+		for {
+			var now time.Time
+			select {
+			case <-ctx.Done():
+				return
+			case now = <-ticker.C:
+			}
 			if workbuddy.WorkbuddySub == nil || (*workbuddy.WorkbuddySub).SaveConfig == nil {
 				continue
 			}
@@ -464,6 +475,17 @@ func StartWorkbuddyShareOptimizeLoop(ctx context.Context) {
 			workbuddy.WbShareOptMu.Lock()
 			last := workbuddy.WbShareLastMin
 			workbuddy.WbShareOptMu.Unlock()
+			// 首次见到 / 进程刚启动：从当前分钟起算，不回溯补跑历史匹配；
+			// 追赶窗口与订阅/重排 worker 同口径封顶，避免首轮千万次循环。
+			if last == 0 || last > nowMin {
+				workbuddy.WbShareOptMu.Lock()
+				workbuddy.WbShareLastMin = nowMin
+				workbuddy.WbShareOptMu.Unlock()
+				continue
+			}
+			if nowMin-last > cronCatchupMaxMinutes {
+				last = nowMin - cronCatchupMaxMinutes
+			}
 			// 检查 (last, nowMin] 区间内是否有命中的整分钟（30s tick 防漏防重）
 			fired := false
 			for m := last + 1; m <= nowMin; m++ {

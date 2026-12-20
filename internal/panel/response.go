@@ -46,7 +46,10 @@ func AdminCORS(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if ct := r.Header.Get("Content-Type"); ct != "" {
-				if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
+				// multipart/form-data 用于面板文件上传（WorkBuddy cockpit 导入），
+				// 仍受下方同源 Origin 校验约束。
+				if mt, _, err := mime.ParseMediaType(ct); err != nil ||
+					(mt != "application/json" && mt != "multipart/form-data") {
 					WriteAPI(w, http.StatusUnsupportedMediaType, ApiResponse{
 						Error: "state-changing admin requests must use Content-Type: application/json",
 					})

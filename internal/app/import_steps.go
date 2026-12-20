@@ -54,6 +54,10 @@ type importStep struct {
 // importSteps 导入流水线（顺序即语义，勿随意重排；改序会让
 // TestImportStepsOrder 红灯）。
 var importSteps = []importStep{
+	// 独享平台列表必须最先落：后续平台步骤的隐藏判定（runImportSteps 跳过 /
+	// stepMisakano 细筛）要使用本次备份后的有效隐藏集，否则同一备份前半段按
+	// 旧表、后半段按新表，隐藏判定分裂。
+	{"exclusive-platforms", nil, stepExclusivePlatforms},
 	{"cline-accounts", []string{"cline"}, stepClineAccounts},
 	{"global-clientkeys", nil, stepGlobalClientKeys},
 	{"cline-flags", nil, stepClineFlags},
@@ -512,12 +516,17 @@ func stepBlacklists(ic *importCtx) {
 		blacklist.ImportPlatformBlacklist(cb.PlatformBlacklist)
 		ic.imported["platformBlacklist"] = len(cb.PlatformBlacklist)
 	}
-	if cb.ExclusivePlatforms != nil {
-		if err := exclusive.Set(cb.ExclusivePlatforms); err != nil {
-			log.Printf("import exclusive platforms: %v", err)
-		} else {
-			ic.imported["exclusivePlatforms"] = len(cb.ExclusivePlatforms)
-		}
+}
+
+// stepExclusivePlatforms 先于所有平台步骤应用独享平台列表（见 importSteps 注释）。
+func stepExclusivePlatforms(ic *importCtx) {
+	if ic.cb.ExclusivePlatforms == nil {
+		return
+	}
+	if err := exclusive.Set(ic.cb.ExclusivePlatforms); err != nil {
+		log.Printf("import exclusive platforms: %v", err)
+	} else {
+		ic.imported["exclusivePlatforms"] = len(ic.cb.ExclusivePlatforms)
 	}
 }
 

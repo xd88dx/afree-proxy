@@ -187,7 +187,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 
 | 配置态（`*-config.json`，仅面板操作/凭据轮转才变）                                                       | 内容                                                                                                                    |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `afree-config.json`                                                                                      | 全局：会话密钥、网关客户端 key、面板请求日志开关、账号选号策略、Combos、模型/平台封禁表                                 |
+| `afree-config.json`                                                                                      | 全局：会话密钥、网关客户端 key、面板请求日志开关、账号选号策略、Combos、模型/平台封禁表、独享平台列表（`exclusivePlatforms`）、出站工具改名（`toolRename`） |
 | `proxy-config.json`                                                                                      | 出口代理池 + 出口策略 + 订阅 + 代理隔离段（开关/排除表/绑定上限）——纯代理域，无平台键                                  |
 | `cline-config.json`                                                                                      | Cline 全部：账号池（账号凭据、请求头）、走池开关、「仅展示插件免费」开关（「必须流式」结论只活进程内、当场重试，不落盘，2026-12 删除学习表）                            |
 | `zen-config.json`                                                                                        | OpenCode zen 全部：key 池与配置、key 代理绑定（`keyBindings`）、走池开关、egress 钉定表（死模型别名/端点结论只活进程内，2026-12 删除落盘）      |
@@ -208,7 +208,7 @@ Model:     cline:deepseek-v4.1-flash      （Cline 池）
 | `freepi-state.json`                                                                                     | FreePI key 级 token 记账、冷却、credits 余额与上游 slow_tier 降级惩罚快照、线程粘性绑定（stickySessions；迁移链/锁不落盘） |
 | `workbuddy/state.json`、`workbuddy/request-logs/`                                                        | WorkBuddy vendor 运行态/请求日志（vendor 目录结构）                                                                     |
 
-**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework|/xhxwork|/loomy/` 下 config.json、auths/(子目录显式登记)与顶层意志文件 trae/xhx/loomy-config.json(glob 自动收,2026-12-02 L1 审计纳管)；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
+**`config-manifest.json`（配置指纹清单）**：程序自动维护的全部配置态文件 sha256 清单（glob 收集顶层 `*-config.json`，子目录配置显式登记：wb 的 config/auths/model_limits 与 misakano 三平台的 `traework/`、`xhxwork/`、`loomy/` 下 config.json、auths/(子目录显式登记)与顶层意志文件 trae/xhx/loomy-config.json(glob 自动收,2026-12-02 L1 审计纳管)；entries 无变化时连 `updatedAt` 都不更新）。外部监测配置变更只需盯这一个文件——它变了才有配置真的变了。
 
 设计要点：token 记账/冷却/状态等使用痕迹**不进** `*-config.json`——配置文件保持"仅面板操作才变"，外部按 manifest 监测配置零噪声。**平台配置内聚**（2026-11-17 配置重组）：每个平台的凭据、走池开关、出口绑定、平台专属开关都住在自己的一份 `*-config.json` 里（afree 对 vendor 子系统的增量配置用 `trae-config.json` / `wkbd-config.json` 与 vendor 目录分治）；`proxy-config.json` 只剩代理域本体。凭据的代理绑定表（`keyBindings`）跟着凭据池留在各自的平台文件里（键是凭据明文，不重复存放）。冷却是 2026-10-28 起的持久化决策：重启后冷却保留（落 `*-state.json`），避免刚被限流的凭据立即回池。
 
@@ -278,7 +278,7 @@ go build $GOALL && go vet $GOALL   # workspace 模式 ./... 不穿透 modules/�
 docker compose up -d --build               # 源码构建（PROXY_PORT 换端口；需先在同目录建 .env 提供 API_KEY/ADMIN_PASSWORD，compose 以 ${VAR:?} 强制）
 ```
 
-CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`，再 Buildx 发布多架构镜像到 GHCR——`main` → `:latest`，`zen-harvest` → `:zencli`，tag `v0.9.0-harvest` → `:26.10.10`；Dockerfile 以 `TARGETARCH` 做 Go 原生交叉编译，无 QEMU、无内嵌 CLI 阶段。
+CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`（另含 `gofmt` 检查、端点审计、门面审计、vendor 脚本语法检查与主仓 shuffled 测试；vendor 由 `-race` 步骤覆盖），再 Buildx 发布多架构镜像到 GHCR——`main` → `:latest`，`zen-harvest` → `:zencli`，tag `v0.9.0-harvest` → `:26.10.10`；Dockerfile 以 `TARGETARCH` 做 Go 原生交叉编译，无 QEMU、无内嵌 CLI 阶段。
 
 代码结构：
 
