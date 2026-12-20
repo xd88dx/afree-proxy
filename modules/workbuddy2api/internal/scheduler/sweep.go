@@ -32,7 +32,9 @@ func (s *Scheduler) StartTaskSweep(ctx context.Context, interval time.Duration) 
 		return
 	}
 	s.sweepInterval.Store(int64(interval))
+	s.bgWG.Add(1)
 	go func() {
+		defer s.bgWG.Done()
 		var logged time.Duration
 		for {
 			cur := time.Duration(s.sweepInterval.Load())

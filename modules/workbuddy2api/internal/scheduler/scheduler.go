@@ -122,6 +122,9 @@ type Config struct {
 type Scheduler struct {
 	cfg Config
 
+	// bgWG 跟踪 StartBalanceRefresh/StartTaskSweep 等周期循环，供子系统 Stop 等待退出。
+	bgWG sync.WaitGroup
+
 	// mu/adoptTried 领养当日失败记录：uid → 自然日（CST）。门槛未达的账号当日不再重试，
 	// 避免同日多趟对上游重试轰炸；进程重启即清零（无需持久化）。
 	mu         sync.Mutex
@@ -1257,6 +1260,13 @@ func (s *Scheduler) periodicJitterFor(sweep bool) float64 {
 	return float64(s.balanceJitter.Load()) / 1000
 }
 
+// WaitBackground 等待 StartBalanceRefresh/StartTaskSweep 等周期循环退出（Stop 用）。
+func (s *Scheduler) WaitBackground() {
+	if s != nil {
+		s.bgWG.Wait()
+	}
+}
+
 // StartBalanceRefresh 后台周期性余额刷新（独立 ticker goroutine，ctx 取消即停）。
 // interval<=0 不启动（schedule.balance_refresh_enabled=false 时 main 不调用即可）。
 // 独立于 Run 的小时制排程：余额是分钟级观测量，不值得为它扩展 nextFire 的粒度。
@@ -1266,7 +1276,9 @@ func (s *Scheduler) StartBalanceRefresh(ctx context.Context, interval time.Durat
 		return
 	}
 	s.balanceInterval.Store(int64(interval))
+	s.bgWG.Add(1)
 	go func() {
+		defer s.bgWG.Done()
 		// 启动即刷一轮：进程重启（含升级到带按日批次的版本）后旧 state 可能没有
 		// credits_expiry_buckets；不等第一个 ticker，首页快照就能拿到与明细
 		// 同口径的完整数据，避免升级后前 5 分钟仍显示旧口径。

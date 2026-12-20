@@ -495,6 +495,8 @@ PRESERVE_RELATIVE = (
     Path("scheduler/checkin_retry.go"),
     Path("scheduler/checkin_retry_test.go"),
     Path("scheduler/scheduler.go"),
+    # 2026-12-20 审计续修：StartTaskSweep 补 bgWG 跟踪，Stop 等待周期循环退出。
+    Path("scheduler/sweep.go"),
     Path("scheduler/streak.go"),
     Path("scheduler/travel.go"),
     Path("server/admin_tasks.go"),

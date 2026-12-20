@@ -761,6 +761,15 @@ func (w *WorkbuddySubsystem) Stop() {
 			log.Printf("workbuddy: Stop wait background loops timeout (5s)")
 		}
 	}
+	if w.Scheduler != nil {
+		done := make(chan struct{})
+		go func() { w.Scheduler.WaitBackground(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			log.Printf("workbuddy: Stop wait scheduler loops timeout (5s)")
+		}
+	}
 	if w.Upstream != nil {
 		w.Upstream.CloseIdleConnections()
 	}

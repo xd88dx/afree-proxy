@@ -183,8 +183,40 @@ func startDiscoveryFor(s *Subsystem) {
 	if !s.discoveryStarted.CompareAndSwap(false, true) {
 		return
 	}
-	s.Up.StartHostDiscovery(s.discoveryCtx, s.discoveryEnabled,
-		time.Duration(s.discoveryHours)*time.Hour)
+	if !s.discoveryEnabled {
+		log.Printf("[domains] 自动跟进已关闭（upstream.host_discovery=false），agent 基址用常量/显式配置")
+		return
+	}
+	// 2026-12-20 审计续修：afree 自管发现协程并纳入 Subsystem.Bg，Stop 可显式等待；
+	// 逻辑与 vendor StartHostDiscovery 同口径（首轮立即跑，之后按 interval 循环）。
+	interval := time.Duration(s.discoveryHours) * time.Hour
+	if interval < time.Minute {
+		interval = time.Minute
+	}
+	ctx := s.discoveryCtx
+	if s.Bg != nil {
+		s.Bg.Add(1)
+	}
+	go func() {
+		if s.Bg != nil {
+			defer s.Bg.Done()
+		}
+		if err := s.Up.DiscoverHosts(ctx); err != nil {
+			log.Printf("[domains] 首轮发现未完全成功（已回退常量）：%v", err)
+		}
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := s.Up.DiscoverHosts(ctx); err != nil {
+					log.Printf("[domains] 周期刷新未完全成功（沿用现有基址）：%v", err)
+				}
+			}
+		}
+	}()
 }
 
 // ============ 路由参与表（tw-config.json 的 routing 段）============

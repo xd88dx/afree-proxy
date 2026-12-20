@@ -39,8 +39,8 @@
   2. 脏标记：`markRowDirty(row, kind)` 加 `.tr-dirty` 黄底 + 保存按钮 `.dirty-hint`；`clearDirtyMarks(tbodyId, btnId)` 复位。
   3. 保存：四张凭据表（wb/acc/misakano×3/KEY_TABLE×3）共用 `saveRowsSkeleton(spec)` 骨架（2026-12-06 A4 收敛）——各表保留行级 diff/POST 逻辑，骨架统一计数/清标/toast/重载。
 - **两张共享 JS 注册表**（新平台必改，漏一张即功能静默失效）：
-  - `KEY_TABLE`（html.go:1172-1176）：zen/other/freepi 三张 key 表的 stage/clear/save 差异声明——新 key 池平台加一行 spec。
-  - `PLATFORM_SPECS`（html.go:2996-3003）：8 张表的 keep/ban/tbody 平台键单一事实源（派生 EG_KIND_TO_PK/BIND_TBODY/REORDER/BLACKLIST/PLATFORM_BAN_BASE）——新平台加一行。
+  - `KEY_TABLE`（`internal/panel/html.go` 的 `const KEY_TABLE`）：zen/other/freepi 三张 key 表的 stage/clear/save 差异声明——新 key 池平台加一行 spec。
+  - `PLATFORM_SPECS`（`internal/panel/html.go` 的 `const PLATFORM_SPECS`）：8 张表的 keep/ban/tbody 平台键单一事实源（派生 EG_KIND_TO_PK/BIND_TBODY/REORDER/BLACKLIST/PLATFORM_BAN_BASE）——新平台加一行。
 - 启用（Pool/路由）列放表格**最后一列**（横向滚动区内；自动化测试对离屏元素要用 evaluate dispatchEvent）。
 - 空态统一词条：`'No accounts yet' → '暂无账号信息,请添加'`。
 
@@ -70,7 +70,7 @@
 
 ## 7. key 池平台页面版式约定（Other 页是现状实证；AMDCloud/TokenHarbor/OpenRouter 同版式已删）
 
-- **模型列表用多选下拉**（`multi-select` + 搜索 + 全选/清选，panel_tab.html:76-101）+ 手动添加 + 真实会话——`.model-tag free` 行样式如今用在 Cline/OpenCode 页目录（html.go:4519）。
+- **模型列表用多选下拉**（`multi-select` + 搜索 + 全选/清选，`internal/other/panel_tab.html` 的 `#otherModelSelect` 块）+ 手动添加 + 真实会话——`.model-tag free` 行样式如今用在 Cline/OpenCode 页目录（`internal/panel/html.go` 的 `.model-tag free` 渲染）。
 - **无描述框**：添加凭据弹窗与 key 表都没有"备注/描述"列——key 本身自解释。
 - **信号量语义**（后端 MaxConcurrency）在平台设置区暴露为"最大并发"数字框。
 - **页面全量 i18n**：接入验收 = 面板 EN 模式与 ZH 模式都无英文残留词条缺失。
@@ -80,12 +80,12 @@
 
 misakano 面板族（traework/xhxwork/loomy + 未来新平台）的前端接线在 2026-12-06 抽象重构后高度表驱动——新增家族平台的全部前端工作收敛为：
 
-1. **`MK_PLATFORMS` 表行**（internal/panel/html.go ~L8240）：八键 `{tbody, api, idField, summary, models, fold, proxy, showRate}`——凭据表渲染（`renderMisakanoKeys`）/启停/绑定/删除/备注/批量测试/配置读写全由此自动接线。
+1. **`MK_PLATFORMS` 表行**（`internal/panel/html.go` 的 `const MK_PLATFORMS`）：八键 `{tbody, api, idField, summary, models, fold, proxy, showRate}`——凭据表渲染（`renderMisakanoKeys`）/启停/绑定/删除/备注/批量测试/配置读写全由此自动接线。
 2. **`panel_tab.html` 片段**（平台包 go:embed）：凭据表区块（批量按钮行 + cred-fold + table.cred-grid + 下方按钮三区）+ 配置表单（`data-<x>-path` 声明式字段）+ 添加弹窗（mk-tabs 切换协议面板）+ 模型目录区块。
 3. **`i18n.go` 词条**：新平台专属文案。
 
 **已共享的**（不需要写）：
-- `renderMisakanoKeys(p, accs)` — 凭据行渲染（8 列：# / 昵称 / 状态+签到 / 积分 / 用量 / 最近使用 / 绑定列 / 操作列 Test+Delete / 反代勾选 / 总闸勾选）
+- `renderMisakanoKeys(p, accs)` — 凭据行渲染（列：# / 昵称 / 状态+签到 / 积分 / 用量 / 最近使用 / 绑定列 / 操作列 Test+Delete / 反代勾选 / 总闸勾选）
 - `misakanoHeads(cfg)` — 表头从 columns 派生
 - `saveMisakanoEdits(p)` / `saveRowsSkeleton(spec)` — 暂存 diff 保存骨架
 - `misakanoBatch(p, action)` — 批量动作（checkin/balance/keepalive/onboarding）
@@ -106,9 +106,9 @@ misakano 面板族（traework/xhxwork/loomy + 未来新平台）的前端接线�
 
 非 misakano 家族平台（zen/other/freepi/cline/wb）的前端接线不走 MK_PLATFORMS——注册点在两张共享 JS 表：
 
-- **`PLATFORM_SPECS`**（html.go:2996-3003）：8 张表的 keep/ban/tbody 平台键单一事实源，派生 `EG_KIND_TO_PK`/`BIND_TBODY`/`REORDER`/`BLACKLIST`/`PLATFORM_BAN_BASE` 五个运行时映射。新平台加一行 spec 即接入全部暂存编辑/批量操作/代理绑定/封禁/重排。
-- **`KEY_TABLE`**（html.go:1172-1176）：key 池平台（zen/other/freepi）批量路由/清代理/保存骨架的差异化声明——`{body, eg, attr, api, slug, snap}` 六字段。新 key 池平台加一行 spec 即接入 `saveKeyTableEdits`/`stageAllKeysRouting`/`stageClearKeysProxies` 共享实现。
+- **`PLATFORM_SPECS`**（`internal/panel/html.go` 的 `const PLATFORM_SPECS`）：8 张表的 keep/ban/tbody 平台键单一事实源，派生 `EG_KIND_TO_PK`/`BIND_TBODY`/`REORDER`/`BLACKLIST`/`PLATFORM_BAN_BASE` 五个运行时映射。新平台加一行 spec 即接入全部暂存编辑/批量操作/代理绑定/封禁/重排。
+- **`KEY_TABLE`**（`internal/panel/html.go` 的 `const KEY_TABLE`）：key 池平台（zen/other/freepi）批量路由/清代理/保存骨架的差异化声明——`{body, eg, attr, api, slug, snap}` 六字段。新 key 池平台加一行 spec 即接入 `saveKeyTableEdits`/`stageAllKeysRouting`/`stageClearKeysProxies` 共享实现。
 
 **misakano 家族不适用此表**——走 `MK_PLATFORMS` + `misakano*` 函数族（§8）。两套体系并行的原因：key 池平台的列结构/操作集/POST 路径与 misakano 账号表完全不同（key vs account、slug vs uid、keys/proxy vs accounts/proxy）。
 
-**zen 特有前端设施**（FakeZen 参照）：`zenKeyEditDialog` 行内编辑弹窗（panel_tab.html:107）、`ocProbeModel`/`ocOrgID`、压缩设置组、Rate-limit defense 组、`REORDER_LOADERS` 拖拽重排注册（html.go:3155）、`credFoldKey`。
+**zen 特有前端设施**（FakeZen 参照）：`zenKeyEditDialog` 行内编辑弹窗（`internal/zen/panel_tab.html` 的 `#zenKeyEditDialog`）、`ocProbeModel`/`ocOrgID`、压缩设置组、Rate-limit defense 组、`REORDER_LOADERS` 拖拽重排注册（`internal/panel/html.go` 的 `const REORDER_LOADERS`）、`credFoldKey`。
