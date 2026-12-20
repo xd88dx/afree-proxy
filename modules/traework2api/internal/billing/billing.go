@@ -147,6 +147,7 @@ func shardIndex(key string) int {
 // Client 回查计费。零值不可用，用 New 构造。
 type Client struct {
 	http    *http.Client
+	httpMu  sync.RWMutex
 	timeout time.Duration
 	// disabled 由配置开关控制；true 时所有调用立即返回 ok=false。
 	disabled atomic.Bool
@@ -196,6 +197,8 @@ func (c *Client) SetEgressLimiter(l *egresslimit.Limiter) {
 	if c == nil || l == nil {
 		return
 	}
+	c.httpMu.Lock()
+	defer c.httpMu.Unlock()
 	if c.http == nil {
 		c.http = &http.Client{Timeout: c.Timeout()}
 	}
@@ -322,7 +325,7 @@ func (c *Client) Fetch(ctx context.Context, base, accessToken, sessionID string)
 	// 上游只认这个前缀（Bearer 会 401）。实测于 2026-12-04。
 	req.Header.Set("Authorization", "Cloud-IDE-JWT "+accessToken)
 
-	resp, err := c.http.Do(req)
+	resp, err := c.httpDo(req)
 	if err != nil {
 		c.noteFail(FailNetwork, truncate(err.Error(), 120))
 		return Usage{}, false

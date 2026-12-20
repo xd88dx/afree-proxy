@@ -163,7 +163,8 @@ func (h *Handler) metrics(w http.ResponseWriter, r *http.Request) {
 // ModelCache 模型目录缓存（1h，失败 5min 负缓存）。
 type ModelCache struct {
 	up      *upstream.Client
-	mu      sync.Mutex
+	mu      sync.RWMutex
+	fetchMu sync.Mutex // 串行化上游拉取，不阻塞缓存读取
 	models  []config.Model
 	fetched time.Time
 	failed  time.Time
@@ -175,29 +176,52 @@ func NewModelCache(up *upstream.Client) *ModelCache {
 }
 
 // Get 取模型目录（优先缓存，其次上游，最后兜底表）。
+//
+// 2026-12-20 审计续修：网络 I/O 不再持 mu（原实现持锁跨 m.up.Models，慢上游
+// 会阻塞所有 /v1/models 读）；fetchMu 单飞上游刷新，mu 只保护短临界区快照。
 func (m *ModelCache) Get(ctx context.Context, session string) []config.Model {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	now := time.Now()
-	if len(m.models) > 0 && now.Sub(m.fetched) < time.Hour {
-		return m.models
+	models, fetched, failed := m.snapshot()
+	if len(models) > 0 && time.Since(fetched) < time.Hour {
+		return models
 	}
-	if !m.failed.IsZero() && now.Sub(m.failed) < 5*time.Minute {
-		return fallbackOr(m.models)
+	if !failed.IsZero() && time.Since(failed) < 5*time.Minute {
+		return fallbackOr(models)
 	}
 	if session == "" {
-		return fallbackOr(m.models)
+		return fallbackOr(models)
+	}
+
+	m.fetchMu.Lock()
+	defer m.fetchMu.Unlock()
+	// 等锁期间可能已有别的请求刷新完成：再判一次，避免重复打上游。
+	models, fetched, failed = m.snapshot()
+	if len(models) > 0 && time.Since(fetched) < time.Hour {
+		return models
+	}
+	if !failed.IsZero() && time.Since(failed) < 5*time.Minute {
+		return fallbackOr(models)
 	}
 	list, err := m.up.Models(ctx, session)
 	if err != nil || len(list) == 0 {
-		m.failed = now
+		m.mu.Lock()
+		m.failed = time.Now()
+		cached := m.models
+		m.mu.Unlock()
 		log.Printf("[models] 上游目录拉取失败：%v（回落到缓存/兜底表）", err)
-		return fallbackOr(m.models)
+		return fallbackOr(cached)
 	}
+	m.mu.Lock()
 	m.models = list
-	m.fetched = now
+	m.fetched = time.Now()
 	m.failed = time.Time{}
+	m.mu.Unlock()
 	return list
+}
+
+func (m *ModelCache) snapshot() ([]config.Model, time.Time, time.Time) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.models, m.fetched, m.failed
 }
 
 // Cached 只返回**已从上游拉到的**目录（未拉过返回 nil，不回落到编译期兜底表）。
@@ -205,8 +229,8 @@ func (m *ModelCache) Get(ctx context.Context, session string) []config.Model {
 // 严格模型校验必须用这个口径：兜底表是编译期快照，拿它判"模型不存在"会把上游
 // 新上的模型、以及测试里的假模型一起 404 掉。缓存为空时调用方应放行。
 func (m *ModelCache) Cached() []config.Model {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if len(m.models) == 0 {
 		return nil
 	}

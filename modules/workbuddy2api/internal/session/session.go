@@ -87,6 +87,7 @@ type Router struct {
 	entries map[string]entry
 	cfg     Config
 	stop    chan struct{}
+	done    chan struct{}
 }
 
 // New 构建路由器。若 cfg.Store 为 nil 则用 Noop（纯内存）；cfg.Available 为 nil 视为空池。
@@ -127,10 +128,13 @@ func (r *Router) StartGC() {
 		return
 	}
 	stop := make(chan struct{})
+	done := make(chan struct{})
 	r.stop = stop
+	r.done = done
 	r.mu.Unlock()
 
 	go func() {
+		defer close(done)
 		t := time.NewTicker(r.cfg.GCInterval)
 		defer t.Stop()
 		for {
@@ -144,13 +148,20 @@ func (r *Router) StartGC() {
 	}()
 }
 
-// StopGC 停止后台 GC（幂等）。
+// StopGC 停止后台 GC 并等待其退出（幂等）。
 func (r *Router) StopGC() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.stop != nil {
-		close(r.stop)
-		r.stop = nil
+	if r.stop == nil {
+		r.mu.Unlock()
+		return
+	}
+	close(r.stop)
+	r.stop = nil
+	done := r.done
+	r.done = nil
+	r.mu.Unlock()
+	if done != nil {
+		<-done
 	}
 }
 

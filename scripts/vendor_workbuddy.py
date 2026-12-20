@@ -584,7 +584,7 @@ def _gofmt_tree(pkg):
     if r.returncode != 0:
         raise RuntimeError(f"gofmt failed: {r.stderr[:300]}")
 
-def main(source_root=None, target_root=None, preserve_from=None, preserve=True) -> int:
+def _main_unstaged(source_root=None, target_root=None, preserve_from=None, preserve=True) -> int:
     """Vendor upstream into target_root. All args default to the module
     constants; sync_workbuddy.py overrides them to build merge inputs into
     temp dirs while PRESERVE_RELATIVE bytes still come from the live tree.
@@ -782,6 +782,39 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
     _gofmt_tree(pkg)
     print(f"copied {copied} Go files into {pkg} ({rewritten} rewritten)")
     return 0
+
+
+def main(source_root=None, target_root=None, preserve_from=None, preserve=True) -> int:
+    """原子重建入口（2026-12-20 审计续修）。
+
+    先把活树 internal 改名为同目录 backup，再在新路径上重建；任何提前 return
+    或异常都由 finally 把 backup 换回，避免旧实现 rmtree 后中途失败留下半成品
+    （或直接丢掉活树）。成功后才删除 backup。preserve_from 缺省指向 backup，
+    保证 PRESERVE 字节仍取自旧活树。
+    """
+    tgt_root = Path(target_root) if target_root else TARGET_ROOT
+    live_pkg = tgt_root / "modules" / "workbuddy2api" / "internal"
+    backup = live_pkg.with_name("internal.afree-old")
+    had_live = live_pkg.exists()
+    if backup.exists():
+        shutil.rmtree(backup)
+    if had_live:
+        live_pkg.rename(backup)
+        if preserve_from is None:
+            preserve_from = backup
+    rc = 1
+    try:
+        rc = _main_unstaged(source_root=source_root, target_root=target_root,
+                            preserve_from=preserve_from, preserve=preserve)
+        return rc
+    finally:
+        if rc != 0:
+            if live_pkg.exists():
+                shutil.rmtree(live_pkg, ignore_errors=True)
+            if backup.exists():
+                backup.rename(live_pkg)
+        elif backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
 
 
 if __name__ == "__main__":

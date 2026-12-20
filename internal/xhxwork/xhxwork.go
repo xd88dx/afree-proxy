@@ -52,6 +52,8 @@ type Subsystem struct {
 	// Sess 会话粘性 Router（2026-12-13 B4）：落字段供 Stop 关闭 gcLoop。
 	Sess   *xhbridge.SessionRouter
 	Cancel context.CancelFunc
+	// Bg 调度器后台循环的 join 点（2026-12-20 审计续修）。
+	Bg *sync.WaitGroup
 }
 
 var (
@@ -299,6 +301,18 @@ func Stop() {
 	if old.Cancel != nil {
 		old.Cancel()
 	}
+	// 等调度器循环退出（最多 5s），避免导入/重建时旧池继续出站。
+	done := make(chan struct{})
+	if old.Bg != nil {
+		go func() { old.Bg.Wait(); close(done) }()
+	} else {
+		close(done)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		log.Printf("[xhxwork] Stop wait scheduler timeout (5s)")
+	}
 	if old.Sess != nil {
 		old.Sess.Stop()
 	}
@@ -467,13 +481,15 @@ func Start() (*Subsystem, error) {
 	srv.MountPanel(pn)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	bg := &sync.WaitGroup{}
 	if kit.OnlyRouter() || exclusive.IsHidden("xhxwork") {
 		log.Printf("[only-router] ONLY_ROUTER=true: xhxwork 签到/保活/余额刷新调度已禁用（仅会话路由）")
 	} else {
-		go sch.Run(ctx)
+		bg.Add(1)
+		go func() { defer bg.Done(); sch.Run(ctx) }()
 	}
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Sess: sess, Cancel: cancel}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Sess: sess, Cancel: cancel, Bg: bg}
 	sub = s
 	return s, nil
 }

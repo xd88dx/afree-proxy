@@ -172,6 +172,15 @@ func applyTraeworkEgress() {
 		})
 	}
 	s.Up.ProxyFor = traework.TraeworkEgressRT
+	// 2026-12-20 审计续修：平台级与绑定路径都改用 vendor wire（h2/头名大小写/
+	// 头序/utls 指纹），只把裸拨号交给 afree 出口域；每出口独立连接池。
+	traePool, traeBillPool := traeWirePools()
+	traework.SetBindingRTFactory(func(url string, direct bool) http.RoundTripper {
+		if direct {
+			url = ""
+		}
+		return traePool.get(url)
+	})
 	// traework upstream 有 HTTP/StreamHTTP/BalanceCli 三个公开客户端字段。
 	// StreamHTTP nil 时 ChatStream 回落 HTTP——只给 HTTP 挂动态出口、StreamHTTP
 	// 也挂；BalanceCli 短超时语义保留（15s），同样走动态出口。
@@ -187,18 +196,22 @@ func applyTraeworkEgress() {
 	// upstream.New 一次建好，热改只改速率，包装层无需重建。
 	// 限流下沉至 egressRoundTripper 内层（2026-12-12 出口分桶修复）：
 	// URL 在内层已解析，按 DirectKeyOf 天然分桶，不再外包单桶 Transport。
-	base := egressRoundTripper{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter}
-	rt := http.RoundTripper(base)
+	rt := http.RoundTripper(&traeWireRT{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter, pool: traePool})
 	s.Up.HTTP = &http.Client{Timeout: short, Transport: rt}
 	s.Up.StreamHTTP = &http.Client{Transport: rt}
 	if s.Up.BalanceCli != nil {
-		s.Up.BalanceCli.Transport = rt
+		s.Up.BalanceCli.Transport = &traeWireRT{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter, pool: traeBillPool}
+	}
+	// 计费回查（2026-12-20 审计续修）：此前 billing.New 用默认直连 Transport，
+	// 绕开 afree 出口域；注入同一动态出口与限流口径。
+	if s.Billing != nil {
+		s.Billing.SetTransport(&traeWireRT{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter, pool: traeBillPool})
 	}
 	// host 发现客户端同样接管（vendor 注入钩子），并同样过出口闸（与上游
 	// discoveryHTTP 的语义一致：发现流量也算真实出站）。
 	traework.SetDiscoveryHTTP(func() *http.Client {
 		return &http.Client{Timeout: egressDiscoveryTimeout,
-			Transport: egressRoundTripper{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter}}
+			Transport: &traeWireRT{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter, pool: traePool}}
 	})
 }
 

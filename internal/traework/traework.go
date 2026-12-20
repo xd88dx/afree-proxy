@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,6 +44,12 @@ type EgressLimitTransport = twbridge.EgressLimitTransport
 // EgressLimiter 聚合出站速率闸本体别名，供 app 层动态出口字段声明。
 type EgressLimiter = twbridge.EgressLimiter
 
+// NewAfreeWireTransport 构造 vendor 同形态的 wire transport（h2/头名大小写/
+// 头序/utls 指纹），只把裸 TCP 拨号交给宿主出口域（2026-12-20 审计续修）。
+func NewAfreeWireTransport(dial func(context.Context, string, string) (net.Conn, error), idle, header time.Duration) http.RoundTripper {
+	return twbridge.UpNewAfreeWireTransport(dial, idle, header)
+}
+
 // ErrEgressLimited / ErrEgressLimitWait 见门面注释：app 层内层取令牌
 // 失败返回 ErrEgressLimitWait（≠取消），上层 vendor 翻译/识别统一走
 // upstream.ErrEgressLimited。直接用门面 var，勿另建 errors.New。
@@ -59,18 +66,21 @@ func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
 
 // Subsystem 进程内子系统（装配根唯一实例）。
 type Subsystem struct {
-	Mu    sync.Mutex
-	Cfg   *twbridge.TWConfig
-	Pool  *twbridge.Pool
-	Up    *twbridge.UpClient
-	Srv   *twbridge.Handler
-	Pnl   *twbridge.Panel
-	Usage *twbridge.UsageRec
-	Rlog  *twbridge.ReqlogRec
+	Mu      sync.Mutex
+	Cfg     *twbridge.TWConfig
+	Pool    *twbridge.Pool
+	Up      *twbridge.UpClient
+	Srv     *twbridge.Handler
+	Pnl     *twbridge.Panel
+	Usage   *twbridge.UsageRec
+	Rlog    *twbridge.ReqlogRec
+	Billing *twbridge.BillingClient
 	// Sess 会话粘性 Router（2026-12-13 B4）：此前只存局部变量，Stop 从不
 	// 调其 Stop，每次 Stop→Start 泄漏一个 gcLoop 协程+ ticker。
 	Sess   *twbridge.SessionRouter
 	Cancel context.CancelFunc
+	// Bg 调度器后台循环的 join 点（2026-12-20 审计续修）。
+	Bg *sync.WaitGroup
 	// discoveryCtx/discoveryPending 存 host 发现待启动参数（2026-12-13）：
 	// Start 时 SetUpstreamDiscoveryHTTP 尚未注入（接管在 Start 之后由
 	// initMisakanoPanels 的 applyPlatformEgress 完成），若立即启动首轮
@@ -419,6 +429,18 @@ func Stop() {
 	if old.Cancel != nil {
 		old.Cancel()
 	}
+	// 等调度器循环退出（最多 5s），避免导入/重建时旧池继续出站。
+	done := make(chan struct{})
+	if old.Bg != nil {
+		go func() { old.Bg.Wait(); close(done) }()
+	} else {
+		close(done)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		log.Printf("[traework] Stop wait scheduler timeout (5s)")
+	}
 	if old.Sess != nil {
 		old.Sess.Stop()
 	}
@@ -597,6 +619,7 @@ func Start() (*Subsystem, error) {
 	srv.MountPanel(pn)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	bg := &sync.WaitGroup{}
 	// host 发现装配（2026-12-07 审计：StartHostDiscovery 此前仅上游 cmd/server
 	// 调用，afree 无入口——面板 host_discovery 旋钮是死配置、SetDiscoveryHTTP
 	// 注入链悬空。真装配：引擎 Client 上启动周期发现，ctx 随子系统生命周期）。
@@ -613,10 +636,11 @@ func Start() (*Subsystem, error) {
 			log.Printf("[only-router] ONLY_ROUTER=true: traework 签到/保活/余额刷新调度已禁用（仅会话路由）")
 		}
 	} else {
-		go sch.Run(ctx)
+		bg.Add(1)
+		go func() { defer bg.Done(); sch.Run(ctx) }()
 	}
 
-	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Rlog: rlog, Sess: sess, Cancel: cancel}
+	s := &Subsystem{Cfg: cfg, Pool: p, Up: up, Srv: srv, Pnl: pn, Usage: usageRec, Rlog: rlog, Billing: bill, Sess: sess, Cancel: cancel, Bg: bg}
 	if pendingDiscovery {
 		s.discoveryCtx = ctx
 		s.discoveryEnabled = cfg.Upstream.HostDiscovery
@@ -687,6 +711,11 @@ func applyUpstream(up *twbridge.UpClient, c *twbridge.TWConfig) {
 	)
 	twbridge.UpSetIdentity(c.Upstream.UserAgent, c.Upstream.ClientVersion)
 	twbridge.UpSetDevice(c.Upstream.DeviceBrand, c.Upstream.OsVersion)
+	// TLS 指纹（2026-12-20 审计续修）：上游 cmd/server/main.go 有消费点，afree
+	// 未装配导致面板 tls_fingerprint 是死配置。值非法只记日志不拦启动。
+	if err := twbridge.UpSetTLSFingerprint(c.Upstream.TLSFingerprint); err != nil {
+		log.Printf("[upstream] TLS 指纹配置无效，沿用当前档位（%s）: %v", twbridge.UpTLSFingerprintName(), err)
+	}
 	// 聚合出站速率闸（2026-12-11 上游同步）：limiter 由 upstream.New 一次建好，
 	// 这里只热改速率；afree 替换了 HTTP/StreamHTTP/BalanceCli，故实际取令牌
 	// 由 internal/app/traework_egress.go 外包一层 egresslimit.Transport 完成。

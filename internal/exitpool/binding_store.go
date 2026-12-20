@@ -45,6 +45,10 @@ type BindingStore struct {
 	// realmFn per-凭据域钩子（traework 双域 cn/intl 经 auth.Realm 查询；nil =
 	// 平台级 DeclaredRealm(kind,"")，即 xhx/loomy 的无凭据域形态）。
 	realmFn func(id string) string
+	// rtFactory 可选绑定出口 Transport 工厂（2026-12-20 审计续修）：traework
+	// 注入 vendor wire（保留 h2/头名大小写/头序/utls 指纹）；nil = 原
+	// exitpool Chrome h1 缓存 transport。direct=true 表示直连哨兵。
+	rtFactory func(proxyURL string, direct bool) http.RoundTripper
 }
 
 // SetEgressWrap 注入出站限流包装（仅 traework 绑定 store 调用，app 装配期
@@ -97,6 +101,28 @@ func (s *BindingStore) SetEgressWrapKeyed(wrap func(key string, tr http.RoundTri
 	s.mu.Lock()
 	s.egressWrapKeyed = wrap
 	s.mu.Unlock()
+}
+
+// SetRTFactory 注入绑定出口 Transport 工厂（traework 装配期调用，nil = 原实现）。
+func (s *BindingStore) SetRTFactory(f func(proxyURL string, direct bool) http.RoundTripper) {
+	s.mu.Lock()
+	s.rtFactory = f
+	s.mu.Unlock()
+}
+
+func (s *BindingStore) bindingRT(proxyURL string, direct bool) http.RoundTripper {
+	s.mu.Lock()
+	f := s.rtFactory
+	s.mu.Unlock()
+	if f != nil {
+		if tr := f(proxyURL, direct); tr != nil {
+			return tr
+		}
+	}
+	if direct {
+		return bindingDirectRT{}
+	}
+	return ClientForProfile(proxyURL, ProfileChrome).Transport
 }
 
 // SetRealmFn 注入 per-凭据域钩子（差分改绑的 cn 冻结跳过与 Entries 域标注用）。
@@ -340,9 +366,9 @@ func (s *BindingStore) EgressRT(id string) (http.RoundTripper, bool) {
 		if !boundDirect {
 			return nil, true
 		}
-		return s.egressRTWrapFor(DirectKeyOf(url), bindingDirectRT{}), true
+		return s.egressRTWrapFor(DirectKeyOf(url), s.bindingRT("", true)), true
 	}
-	tr := ClientForProfile(url, ProfileChrome).Transport
+	tr := s.bindingRT(url, false)
 	s.mu.Lock()
 	record := s.recordFn
 	s.mu.Unlock()

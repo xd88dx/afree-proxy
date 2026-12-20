@@ -447,62 +447,60 @@ func handleWkbdShareOptimize(w http.ResponseWriter, r *http.Request) {
 
 // StartWorkbuddyShareOptimizeLoop 启动调度 worker（进程级单实例，随 subsystem）。
 func StartWorkbuddyShareOptimizeLoop(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			var now time.Time
-			select {
-			case <-ctx.Done():
-				return
-			case now = <-ticker.C:
-			}
-			if workbuddy.WorkbuddySub == nil || (*workbuddy.WorkbuddySub).SaveConfig == nil {
-				continue
-			}
-			sched, ok := (*workbuddy.WorkbuddySub).ShareOptimizeSched.Load().(*workbuddy.WbShareSched)
-			if !ok || sched == nil || !sched.Enabled {
-				continue
-			}
-			expr := strings.TrimSpace(sched.Cron)
-			if expr == "" {
-				continue
-			}
-			if validateCronExpr(expr) != nil {
-				continue // 面板已校验；手改配置文件的坏表达式静默跳过
-			}
-			nowMin := int(now.Unix() / 60)
-			workbuddy.WbShareOptMu.Lock()
-			last := workbuddy.WbShareLastMin
-			workbuddy.WbShareOptMu.Unlock()
-			// 首次见到 / 进程刚启动：从当前分钟起算，不回溯补跑历史匹配；
-			// 追赶窗口与订阅/重排 worker 同口径封顶，避免首轮千万次循环。
-			if last == 0 || last > nowMin {
-				workbuddy.WbShareOptMu.Lock()
-				workbuddy.WbShareLastMin = nowMin
-				workbuddy.WbShareOptMu.Unlock()
-				continue
-			}
-			if nowMin-last > cronCatchupMaxMinutes {
-				last = nowMin - cronCatchupMaxMinutes
-			}
-			// 检查 (last, nowMin] 区间内是否有命中的整分钟（30s tick 防漏防重）
-			fired := false
-			for m := last + 1; m <= nowMin; m++ {
-				if cronMatches(expr, time.Unix(int64(m)*60, 0).Local()) {
-					fired = true
-					break
-				}
-			}
-			if !fired || last == nowMin {
-				continue
-			}
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		var now time.Time
+		select {
+		case <-ctx.Done():
+			return
+		case now = <-ticker.C:
+		}
+		if workbuddy.WorkbuddySub == nil || (*workbuddy.WorkbuddySub).SaveConfig == nil {
+			continue
+		}
+		sched, ok := (*workbuddy.WorkbuddySub).ShareOptimizeSched.Load().(*workbuddy.WbShareSched)
+		if !ok || sched == nil || !sched.Enabled {
+			continue
+		}
+		expr := strings.TrimSpace(sched.Cron)
+		if expr == "" {
+			continue
+		}
+		if validateCronExpr(expr) != nil {
+			continue // 面板已校验；手改配置文件的坏表达式静默跳过
+		}
+		nowMin := int(now.Unix() / 60)
+		workbuddy.WbShareOptMu.Lock()
+		last := workbuddy.WbShareLastMin
+		workbuddy.WbShareOptMu.Unlock()
+		// 首次见到 / 进程刚启动：从当前分钟起算，不回溯补跑历史匹配；
+		// 追赶窗口与订阅/重排 worker 同口径封顶，避免首轮千万次循环。
+		if last == 0 || last > nowMin {
 			workbuddy.WbShareOptMu.Lock()
 			workbuddy.WbShareLastMin = nowMin
 			workbuddy.WbShareOptMu.Unlock()
-			workbuddy.RunWorkbuddyShareOptimize("cron " + expr)
+			continue
 		}
-	}()
+		if nowMin-last > cronCatchupMaxMinutes {
+			last = nowMin - cronCatchupMaxMinutes
+		}
+		// 检查 (last, nowMin] 区间内是否有命中的整分钟（30s tick 防漏防重）
+		fired := false
+		for m := last + 1; m <= nowMin; m++ {
+			if cronMatches(expr, time.Unix(int64(m)*60, 0).Local()) {
+				fired = true
+				break
+			}
+		}
+		if !fired || last == nowMin {
+			continue
+		}
+		workbuddy.WbShareOptMu.Lock()
+		workbuddy.WbShareLastMin = nowMin
+		workbuddy.WbShareOptMu.Unlock()
+		workbuddy.RunWorkbuddyShareOptimize("cron " + expr)
+	}
 }
 
 // workbuddy.RunWorkbuddyShareOptimize 执行一次权重优化：计算建议 → 与当前 pool 占比比对

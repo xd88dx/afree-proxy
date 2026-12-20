@@ -24,6 +24,9 @@ func (m *ModelCache) RefreshNow(ctx context.Context, session string) ([]config.M
 	if session == "" {
 		return nil, errors.New("没有可用登录态，无法拉取模型目录")
 	}
+	// 与 Get 共用 fetchMu 单飞上游刷新，但网络期间仍不持有 mu（读路径不阻塞）。
+	m.fetchMu.Lock()
+	defer m.fetchMu.Unlock()
 	list, err := m.up.Models(ctx, session)
 	if err != nil {
 		m.mu.Lock()

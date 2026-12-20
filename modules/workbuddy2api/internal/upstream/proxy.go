@@ -262,6 +262,41 @@ func (c *Client) doChat(req *http.Request, a *auth.Auth) (*http.Response, error)
 	return resp, err
 }
 
+// ResetProxyTransports 清空按出口 URL 缓存的代理 Transport 并关闭空闲连接。
+// 2026-12-20 审计续修：原缓存只增不减，且基座指纹/DNS 热改后旧派生池仍按
+// 旧拨号闭包建连；配置热更新与子系统停止时调用本方法回收。
+func (c *Client) ResetProxyTransports() {
+	if c == nil {
+		return
+	}
+	c.proxyMu.Lock()
+	old := c.proxyTransports
+	c.proxyTransports = make(map[string]*http.Transport)
+	c.proxyMu.Unlock()
+	for _, tr := range old {
+		if tr != nil {
+			tr.CloseIdleConnections()
+		}
+	}
+}
+
+// CloseIdleConnections 回收代理 transport 缓存、凭据池与基座空闲连接（Stop 用）。
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	c.ResetProxyTransports()
+	if c.connPools != nil {
+		c.connPools.closeAll()
+	}
+	if c.HTTP != nil {
+		c.HTTP.CloseIdleConnections()
+	}
+	if c.ChatHTTP != nil {
+		c.ChatHTTP.CloseIdleConnections()
+	}
+}
+
 // closeIdleEgress 传输层失败后清空闲连接（上游 chat 失败分支调用）。账号钉定
 // 出口时清对应的代理 Transport——上游原形态只清基础 chat Transport，钉定场景
 // 清错了对象；直连（ProxyFor 未挂/出口为空）回落基础 Transport，与上游一致。

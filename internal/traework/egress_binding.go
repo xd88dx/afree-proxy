@@ -95,6 +95,13 @@ func SetEgressWrap(wrap func(tr http.RoundTripper) http.RoundTripper) {
 	twBindingStore.SetEgressWrap(wrap)
 }
 
+// SetBindingRTFactory app 装配点注入：绑定出口 Transport 工厂（2026-12-20 审计
+// 续修）。注入 vendor wire 工厂后，绑定路径与平台级共用同一线上报文形态；
+// nil = 回落 exitpool Chrome h1 缓存 transport。
+func SetBindingRTFactory(f func(proxyURL string, direct bool) http.RoundTripper) {
+	twBindingStore.SetRTFactory(f)
+}
+
 // TraeworkEgressRT vendored client.ProxyFor 的实现(返回 RoundTripper 形态)：
 // 绑定 URL → 缓存 transport+观测；未绑定/隔离关 → (nil,true) 回落平台级；
 // direct 哨兵 → 真直连 RT(DISABLE_DIRECT 时不放行)；双不可用 → (nil,false)。

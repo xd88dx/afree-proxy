@@ -90,9 +90,14 @@ var (
 	SchedNew         = scheduler.New
 	ServerNewHandler = server.NewHandler
 	UpstreamNew      = upstream.New
-	UpSetIdentity    = upstream.SetIdentity
-	UpSetDevice      = upstream.SetDevice
-	ConfigRestart    = config.RestartFields
+	// UpNewAfreeWireTransport 构造 afree 动态出口使用的 vendor wire transport
+	// （保留 h2/头名大小写/头序/utls 指纹；2026-12-20 审计续修）。
+	UpNewAfreeWireTransport = upstream.NewAfreeWireTransport
+	UpSetIdentity           = upstream.SetIdentity
+	UpSetDevice             = upstream.SetDevice
+	UpSetTLSFingerprint     = upstream.SetTLSFingerprint
+	UpTLSFingerprintName    = upstream.TLSFingerprintName
+	ConfigRestart           = config.RestartFields
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

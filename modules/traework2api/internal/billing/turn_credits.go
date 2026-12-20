@@ -222,7 +222,7 @@ func (c *Client) fetchTurnRecord(ctx context.Context, base, accessToken, session
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Cloud-IDE-JWT "+accessToken)
 
-	resp, err := c.http.Do(req)
+	resp, err := c.httpDo(req)
 	if err != nil {
 		c.noteFail(FailNetwork, truncate(err.Error(), 120))
 		return nil, false, false

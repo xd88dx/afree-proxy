@@ -72,6 +72,9 @@ type WorkbuddySubsystem struct {
 	ShareOptimizeSched atomic.Value
 
 	Cancel context.CancelFunc
+	// Bg 后台循环（调度器/预热/权重优化 worker）的 join 点：Stop 先取消 ctx
+	// 再最多等 5s，避免导入/重启期间旧池协程继续写盘（2026-12-20 审计续修）。
+	Bg *sync.WaitGroup
 
 	Mu      sync.Mutex
 	Stopped bool
@@ -150,6 +153,9 @@ func applyWorkbuddyUpstream(up *wbbridge.UpClient, cfg *wbbridge.WBConfig) {
 	if err := up.SetTLSFingerprint(cfg.Upstream.TLSFingerprint); err != nil {
 		log.Printf("workbuddy: tls_fingerprint 配置无效，保持 node 档: %v", err)
 	}
+	// 派生代理 Transport 仍指向旧拨号闭包：指纹/DNS 热改后必须丢弃重建
+	// （2026-12-20 审计续修）。
+	up.ResetProxyTransports()
 	// keep_recent_rounds（上游 issue #99）：出站前只保留最近 N 轮对话，0=全量透传。
 	up.KeepRecentRounds.Store(int64(cfg.Prompt.KeepRecentRounds))
 	// 思考档位策略（thinking 节）：缺省启用（default_effort=max），不接则
@@ -614,6 +620,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	gwRef = h
 
 	ctx, cancel := context.WithCancel(context.Background())
+	bg := &sync.WaitGroup{}
 	// ONLY_ROUTER=true（2026-10-28 用户定）：仅会话路由——签到/保活/余额巡检/
 	// 补领清扫等维护任务一律不启动，面板调度开关被强制覆盖；token 续期、
 	// 积分倍率预热等请求路径支撑保留。
@@ -626,7 +633,8 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 			log.Printf("[only-router] ONLY_ROUTER=true: workbuddy 签到/保活/余额巡检等维护任务已禁用（仅会话路由）")
 		}
 	} else {
-		go sch.Run(ctx)
+		bg.Add(1)
+		go func() { defer bg.Done(); sch.Run(ctx) }()
 		sch.StartBalanceRefresh(ctx, cfg.BalanceRefreshInterval)
 		// 补领清扫周期启动（task_sweep_enabled=false 时 interval<=0，函数内部不启动）。
 		sch.StartTaskSweep(ctx, cfg.TaskSweepInterval)
@@ -636,7 +644,8 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 里 ModelRate 恒为空串，触底号会被当成「收费未知」放行并打穿。异步执行，
 	// 失败仅记日志。备用实例隐藏平台时不预热（零上游调用）。
 	if !hidden {
-		go WarmModelRates(ctx, up, p)
+		bg.Add(1)
+		go func() { defer bg.Done(); WarmModelRates(ctx, up, p) }()
 	}
 	Host.AttachLogSink(pn.Logs())
 
@@ -658,6 +667,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		TaskHist:   taskHist,
 		QuotaScan:  quotaScan,
 		Cancel:     cancel,
+		Bg:         bg,
 		// 模型限流映射 tracker 与其落盘路径（备份段读）。
 		ModelLimits:     modelLimits,
 		ModelLimitsPath: modelLimitsPath(stateFile),
@@ -673,8 +683,9 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	if so := WkbdConfigShareOptimize(); so != nil {
 		sub.ShareOptimizeSched.Store(&WbShareSched{Enabled: so.Enabled, Cron: so.Cron})
 	}
-	if !hidden && !kit.OnlyRouter() {
-		Host.StartShareOptimizeLoop(ctx)
+	if !hidden && !kit.OnlyRouter() && Host.StartShareOptimizeLoop != nil {
+		bg.Add(1)
+		go func() { defer bg.Done(); Host.StartShareOptimizeLoop(ctx) }()
 	}
 	log.Printf("WorkBuddy subsystem ready: accounts=%d auth_dir=%s", len(auths), cfg.AuthDir)
 	return sub, nil
@@ -739,6 +750,19 @@ func (w *WorkbuddySubsystem) Stop() {
 
 	if w.Cancel != nil {
 		w.Cancel()
+	}
+	// 等后台循环退出（最多 5s，避免在途网络/写盘把 Stop 永久挂住），再关资源。
+	if w.Bg != nil {
+		done := make(chan struct{})
+		go func() { w.Bg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			log.Printf("workbuddy: Stop wait background loops timeout (5s)")
+		}
+	}
+	if w.Upstream != nil {
+		w.Upstream.CloseIdleConnections()
 	}
 	if w.Pool != nil {
 		w.Pool.Flush()

@@ -81,6 +81,9 @@ LIVE_PRESERVE = {
     "traework2api": (
         "egresslimit/egress.go",
         "egresslimit/egress_test.go",
+        # afree 自有文件：出口 wire 桥接与 billing 传输注入（2026-12-20 审计续修）。
+        "upstream/afree_wire.go",
+        "billing/afree_egress.go",
     ),
 }
 
@@ -233,7 +236,7 @@ def apply_loomy_egress(pkg: Path) -> None:
 # 知道这一轮是否成功，故另开一个显式返回 error 的强制刷新文件（整文件写出，
 # re-vendor 由本常量重建，与 LOOMY_SERVER_FILE 同机制）。
 LOOMY_MODELS_REFRESH_FILE = "server/afree_models_refresh.go"
-LOOMY_MODELS_REFRESH_FILE_CONTENT = "package server\n\n// afree_models_refresh.go \u2014\u2014 \u5e26\u9519\u8bef\u8fd4\u56de\u7684\u76ee\u5f55\u5f3a\u5236\u5237\u65b0\uff08afree \u6ce8\u5165\uff0c2026-12-04\uff1b\n// \u7531 scripts/vendor_misakano_panels.py \u751f\u6210\uff0cre-vendor \u91cd\u5efa\uff09\u3002\n//\n// \u4e3a\u4ec0\u4e48\u9700\u8981\u5b83\uff1aModelCache.Get \u7684\u5951\u7ea6\u662f\u300c\u62ff\u4e0d\u5230\u5c31\u56de\u9000\u515c\u5e95\u8868\u300d\uff0c\u9519\u8bef\u53ea\u5199\u8fdb\n// \u65e5\u5fd7\u3001\u4e0d\u5411\u8c03\u7528\u65b9\u66b4\u9732\u3002afree \u7684\u76ee\u5f55 refresher \u9700\u8981\u77e5\u9053\u8fd9\u4e00\u8f6e\u5230\u5e95\u6210\u529f\u4e0e\u5426\n// \uff08\u5426\u5219\u4e0a\u6e38 401/\u8d85\u65f6\u65f6 refresher \u8bb0\u4e0d\u51fa\u4efb\u4f55\u5931\u8d25\uff09\uff0c\u6240\u4ee5\u53e6\u5f00\u4e00\u4e2a\u663e\u5f0f\u8fd4\u56de\n// error \u7684\u5f3a\u5236\u5237\u65b0\u5165\u53e3\uff0c\u4e0d\u6539\u52a8 Get \u7684\u65e2\u6709\u8bed\u4e49\u3002\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"time\"\n\n\t\"github.com/misakano7545/loomy2api-panel/internal/config\"\n)\n\n// RefreshNow \u5f3a\u5236\u91cd\u62c9\u4e0a\u6e38\u76ee\u5f55\u5e76\u8fd4\u56de\u9519\u8bef\uff08\u7a7a\u76ee\u5f55\u4e5f\u7b97\u5931\u8d25\uff09\u3002\n//\n// \u4e0e Get \u7684\u533a\u522b\uff1a\u4e0d\u5403 TTL\u3001\u4e0d\u56de\u9000\u515c\u5e95\u8868\u3001\u4e0d\u9759\u9ed8\u541e\u9519\u3002\u6210\u529f\u65f6\u4e0e Get \u4e00\u6837\n// \u5199\u56de\u7f13\u5b58\uff1b\u5931\u8d25\u65f6\u53ea\u7f6e\u5931\u8d25\u65f6\u95f4\u6233\uff0c\u4fdd\u7559\u4e0a\u4e00\u6b21\u7684\u7f13\u5b58\u5185\u5bb9\u3002\nfunc (m *ModelCache) RefreshNow(ctx context.Context, session string) ([]config.Model, error) {\n\tif session == \"\" {\n\t\treturn nil, errors.New(\"\u6ca1\u6709\u53ef\u7528\u767b\u5f55\u6001\uff0c\u65e0\u6cd5\u62c9\u53d6\u6a21\u578b\u76ee\u5f55\")\n\t}\n\tlist, err := m.up.Models(ctx, session)\n\tif err != nil {\n\t\tm.mu.Lock()\n\t\tm.failed = time.Now()\n\t\tm.mu.Unlock()\n\t\treturn nil, err\n\t}\n\tif len(list) == 0 {\n\t\tm.mu.Lock()\n\t\tm.failed = time.Now()\n\t\tm.mu.Unlock()\n\t\treturn nil, errors.New(\"\u4e0a\u6e38\u8fd4\u56de\u7a7a\u6a21\u578b\u76ee\u5f55\")\n\t}\n\tm.mu.Lock()\n\tm.models = list\n\tm.fetched = time.Now()\n\tm.failed = time.Time{}\n\tm.mu.Unlock()\n\treturn list, nil\n}\n"
+LOOMY_MODELS_REFRESH_FILE_CONTENT = 'package server\n\n// afree_models_refresh.go —— 带错误返回的目录强制刷新（afree 注入，2026-12-04；\n// 由 scripts/vendor_misakano_panels.py 生成，re-vendor 重建）。\n//\n// 为什么需要它：ModelCache.Get 的契约是「拿不到就回退兜底表」，错误只写进\n// 日志、不向调用方暴露。afree 的目录 refresher 需要知道这一轮到底成功与否\n// （否则上游 401/超时时 refresher 记不出任何失败），所以另开一个显式返回\n// error 的强制刷新入口，不改动 Get 的既有语义。\n\nimport (\n\t"context"\n\t"errors"\n\t"time"\n\n\t"github.com/misakano7545/loomy2api-panel/internal/config"\n)\n\n// RefreshNow 强制重拉上游目录并返回错误（空目录也算失败）。\n//\n// 与 Get 的区别：不吃 TTL、不回退兜底表、不静默吞错。成功时与 Get 一样\n// 写回缓存；失败时只置失败时间戳，保留上一次的缓存内容。\nfunc (m *ModelCache) RefreshNow(ctx context.Context, session string) ([]config.Model, error) {\n\tif session == "" {\n\t\treturn nil, errors.New("没有可用登录态，无法拉取模型目录")\n\t}\n\t// 与 Get 共用 fetchMu 单飞上游刷新，但网络期间仍不持有 mu（读路径不阻塞）。\n\tm.fetchMu.Lock()\n\tdefer m.fetchMu.Unlock()\n\tlist, err := m.up.Models(ctx, session)\n\tif err != nil {\n\t\tm.mu.Lock()\n\t\tm.failed = time.Now()\n\t\tm.mu.Unlock()\n\t\treturn nil, err\n\t}\n\tif len(list) == 0 {\n\t\tm.mu.Lock()\n\t\tm.failed = time.Now()\n\t\tm.mu.Unlock()\n\t\treturn nil, errors.New("上游返回空模型目录")\n\t}\n\tm.mu.Lock()\n\tm.models = list\n\tm.fetched = time.Now()\n\tm.failed = time.Time{}\n\tm.mu.Unlock()\n\treturn list, nil\n}\n'
 
 # ---- traework2api 目录自动刷新（2026-12-03）----
 # 成功 TTL 1h→10min（对齐 WorkBuddy），并暴露强制刷新方法供 afree 5 分钟协程调用。
@@ -266,6 +269,113 @@ def apply_loomy_models_refresh(pkg: Path) -> None:
     srv.mkdir(parents=True, exist_ok=True)
     (srv / Path(LOOMY_MODELS_REFRESH_FILE).name).write_text(
         LOOMY_MODELS_REFRESH_FILE_CONTENT, encoding="utf-8", newline=chr(10))
+
+
+LOOMY_MODELS_CACHE_BLOCK = r'''// ModelCache 模型目录缓存（1h，失败 5min 负缓存）。
+type ModelCache struct {
+	up      *upstream.Client
+	mu      sync.RWMutex
+	fetchMu sync.Mutex // 串行化上游拉取，不阻塞缓存读取
+	models  []config.Model
+	fetched time.Time
+	failed  time.Time
+}
+
+// NewModelCache 构造缓存。
+func NewModelCache(up *upstream.Client) *ModelCache {
+	return &ModelCache{up: up}
+}
+
+// Get 取模型目录（优先缓存，其次上游，最后兜底表）。
+//
+// 2026-12-20 审计续修：网络 I/O 不再持 mu（原实现持锁跨 m.up.Models，慢上游
+// 会阻塞所有 /v1/models 读）；fetchMu 单飞上游刷新，mu 只保护短临界区快照。
+func (m *ModelCache) Get(ctx context.Context, session string) []config.Model {
+	models, fetched, failed := m.snapshot()
+	if len(models) > 0 && time.Since(fetched) < time.Hour {
+		return models
+	}
+	if !failed.IsZero() && time.Since(failed) < 5*time.Minute {
+		return fallbackOr(models)
+	}
+	if session == "" {
+		return fallbackOr(models)
+	}
+
+	m.fetchMu.Lock()
+	defer m.fetchMu.Unlock()
+	// 等锁期间可能已有别的请求刷新完成：再判一次，避免重复打上游。
+	models, fetched, failed = m.snapshot()
+	if len(models) > 0 && time.Since(fetched) < time.Hour {
+		return models
+	}
+	if !failed.IsZero() && time.Since(failed) < 5*time.Minute {
+		return fallbackOr(models)
+	}
+	list, err := m.up.Models(ctx, session)
+	if err != nil || len(list) == 0 {
+		m.mu.Lock()
+		m.failed = time.Now()
+		cached := m.models
+		m.mu.Unlock()
+		log.Printf("[models] 上游目录拉取失败：%v（回落到缓存/兜底表）", err)
+		return fallbackOr(cached)
+	}
+	m.mu.Lock()
+	m.models = list
+	m.fetched = time.Now()
+	m.failed = time.Time{}
+	m.mu.Unlock()
+	return list
+}
+
+func (m *ModelCache) snapshot() ([]config.Model, time.Time, time.Time) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.models, m.fetched, m.failed
+}
+
+// Cached 只返回**已从上游拉到的**目录（未拉过返回 nil，不回落到编译期兜底表）。
+//
+// 严格模型校验必须用这个口径：兜底表是编译期快照，拿它判"模型不存在"会把上游
+// 新上的模型、以及测试里的假模型一起 404 掉。缓存为空时调用方应放行。
+func (m *ModelCache) Cached() []config.Model {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.models) == 0 {
+		return nil
+	}
+	return m.models
+}
+
+// Invalidate 强制下次重新拉取。
+func (m *ModelCache) Invalidate() {
+	m.mu.Lock()
+	m.fetched = time.Time{}
+	m.mu.Unlock()
+}
+
+'''
+
+
+def apply_loomy_models_cache_lock(pkg: Path) -> None:
+    """loomy ModelCache 锁粒度修正（2026-12-20 审计续修，幂等）。
+
+    上游 Get 持 mu 跨 m.up.Models 网络调用，慢上游会阻塞所有读；改成
+    fetchMu 单飞刷新 + mu 只保护短临界区。已有 fetchMu 标记则跳过。
+    """
+    path = pkg / "server" / "handler.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "fetchMu sync.Mutex" in text:
+        return
+    start = text.find("// ModelCache 模型目录缓存")
+    end = text.find("func fallbackOr", start)
+    if start < 0 or end < 0:
+        raise RuntimeError("loomy ModelCache 锁粒度补丁锚点缺失（handler.go）")
+    path.write_text(text[:start] + LOOMY_MODELS_CACHE_BLOCK + text[end:],
+                    encoding="utf-8", newline=chr(10))
 
 
 # ---- traework2api 测试夹具补丁（2026-12-02 审计 F2；9ac161f 误删定义后恢复）----
@@ -903,6 +1013,53 @@ def apply_traework_billing_restart_field(pkg: Path) -> None:
     if text.count(old) != 1:
         raise RuntimeError("traework config.go RestartFields anchor != 1")
     path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+
+def apply_traework_billing_transport_lock(pkg: Path) -> None:
+    """billing Transport 热替换读写锁（2026-12-20 审计续修，幂等）。
+
+    afree 装配层会替换 billing HTTP Transport；与在途回查并发时必须经
+    httpMu 互斥。billing.go 是上游文件，走锚点补丁；afree_egress.go 的
+    SetTransport/httpDo 由 LIVE_PRESERVE 保留。
+    """
+    path = pkg / "billing" / "billing.go"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    if "httpMu sync.RWMutex" in text:
+        return
+    old = "\thttp    *http.Client\n\ttimeout time.Duration"
+    new = "\thttp    *http.Client\n\thttpMu  sync.RWMutex\n\ttimeout time.Duration"
+    if text.count(old) != 1:
+        raise RuntimeError("traework billing Client http field anchor != 1")
+    text = text.replace(old, new, 1)
+    old = (
+        "func (c *Client) SetEgressLimiter(l *egresslimit.Limiter) {\n"
+        "\tif c == nil || l == nil {\n"
+        "\t\treturn\n"
+        "\t}\n"
+        "\tif c.http == nil {"
+    )
+    new = (
+        "func (c *Client) SetEgressLimiter(l *egresslimit.Limiter) {\n"
+        "\tif c == nil || l == nil {\n"
+        "\t\treturn\n"
+        "\t}\n"
+        "\tc.httpMu.Lock()\n"
+        "\tdefer c.httpMu.Unlock()\n"
+        "\tif c.http == nil {"
+    )
+    if text.count(old) != 1:
+        raise RuntimeError("traework billing SetEgressLimiter anchor != 1")
+    text = text.replace(old, new, 1)
+    if "c.http.Do(req)" in text:
+        text = text.replace("c.http.Do(req)", "c.httpDo(req)")
+    path.write_text(text, encoding="utf-8", newline=chr(10))
+    tc = pkg / "billing" / "turn_credits.go"
+    if tc.is_file():
+        t = tc.read_text(encoding="utf-8")
+        if "c.http.Do(req)" in t:
+            tc.write_text(t.replace("c.http.Do(req)", "c.httpDo(req)"), encoding="utf-8", newline=chr(10))
 
 
 def apply_traework_egress_note_comments(pkg: Path) -> None:
@@ -2358,6 +2515,8 @@ def _vendor_into_module(
         apply_loomy_egress(pkg)
         # 目录强制刷新带错误返回（2026-12-04）。
         apply_loomy_models_refresh(pkg)
+        # ModelCache 锁粒度修正（2026-12-20 审计续修）。
+        apply_loomy_models_cache_lock(pkg)
         try:
             apply_loomy_pool_rewrites(pkg)
             apply_loomy_unable_force(pkg)
@@ -2423,6 +2582,8 @@ def _vendor_into_module(
         apply_traework_panel_config_test_path(pkg)
         # RestartFields 补 billing 段（2026-12-11 审计，上游未修）。
         apply_traework_billing_restart_field(pkg)
+        # billing Transport 热替换读写锁（2026-12-20 审计续修）。
+        apply_traework_billing_transport_lock(pkg)
         # 出口分桶修复的注释注记（2026-12-12 审计，纯注释）。
         apply_traework_egress_note_comments(pkg)
         # 限流测试 fixture 的无锁 fixedClock（-race DATA RACE，上游未修）。
