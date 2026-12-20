@@ -124,6 +124,12 @@ type Scheduler struct {
 
 	// bgWG 跟踪 StartBalanceRefresh/StartTaskSweep 等周期循环，供子系统 Stop 等待退出。
 	bgWG sync.WaitGroup
+	// bgCtx 子系统级后台 ctx（Run 注入）：runBalanceRefresh 等无 ctx 入口改走此源，
+	// Stop 取消后 stagger 睡眠与轮询能立即收尾；未注入时为 Background（不改变旧行为）。
+	bgCtx atomic.Value // bgCtxBox{ctx}
+	// batchWG 跟踪 spread 模式下脱离 Run 的批次 goroutine（旧实现只靠 spreadRunning 标记）：
+	// Stop 经 WaitBackground 等它们收尾，避免导入/重建后旧协程继续写池。
+	batchWG sync.WaitGroup
 
 	// mu/adoptTried 领养当日失败记录：uid → 自然日（CST）。门槛未达的账号当日不再重试，
 	// 避免同日多趟对上游重试轰炸；进程重启即清零（无需持久化）。
@@ -229,7 +235,7 @@ func New(cfg Config) *Scheduler {
 	if cfg.KeepaliveRefreshWindow == 0 {
 		cfg.KeepaliveRefreshWindow = 7 * 24 * time.Hour
 	}
-	return &Scheduler{
+	s := &Scheduler{
 		cfg:            cfg,
 		adoptTried:     make(map[string]string),
 		rearmSchedule:  make(chan struct{}, 1),
@@ -238,6 +244,29 @@ func New(cfg Config) *Scheduler {
 		creditReminder: map[string]creditReminderMark{},
 		notify:         cfg.Notifier,
 	}
+	s.bgCtx.Store(bgCtxBox{context.Background()})
+	return s
+}
+
+type bgCtxBox struct{ ctx context.Context }
+
+// setBgCtx 记录子系统级后台 ctx（Run 注入，晚于 Run 的余额刷新入口沿用）。
+// atomic.Value 只允许一种具体类型：经 bgCtxBox 包装后 cancelCtx/valueCtx 等
+// 不同实现可共存，避免 "inconsistently typed value" panic。
+func (s *Scheduler) setBgCtx(ctx context.Context) {
+	if ctx != nil {
+		s.bgCtx.Store(bgCtxBox{ctx})
+	}
+}
+
+// bgContext 取当前后台 ctx；未注入（手动入口/测试）回落 Background。
+func (s *Scheduler) bgContext() context.Context {
+	if v := s.bgCtx.Load(); v != nil {
+		if box, ok := v.(bgCtxBox); ok && box.ctx != nil {
+			return box.ctx
+		}
+	}
+	return context.Background()
 }
 
 // ScheduleParams 排程热更新参数（面板保存配置后 Reconfigure 一次性传全量）。
@@ -611,6 +640,7 @@ func (s *Scheduler) waitSlot(ctx context.Context, next time.Time, step time.Dura
 // Run 主循环，阻塞直到 ctx 取消。
 // Reconfigure 触发 rearmSchedule 时提前唤醒重算（新时点/开关立即生效）。
 func (s *Scheduler) Run(ctx context.Context) {
+	s.setBgCtx(ctx)
 	// 启动补跑：进程停机（部署 / 重启 / 崩溃）跨过今天的时点，迟到唤醒补跑救不了
 	// ——它只管进程活着时 timer 被睡眠冻结。这里补一轮：各任务按天幂等，
 	// 重复一轮不会打出无意义请求。
@@ -675,9 +705,13 @@ func (s *Scheduler) runBatch(ctx context.Context, kinds []taskKind) {
 			continue
 		}
 		wg.Add(1)
+		if spread {
+			s.batchWG.Add(1)
+		}
 		go func(k taskKind) {
 			defer wg.Done()
 			if spread {
+				defer s.batchWG.Done()
 				defer spreadRunning[k].Store(false)
 			}
 			switch k {
@@ -1164,7 +1198,7 @@ func (s *Scheduler) runBalanceRefresh(dueOnly bool) {
 		wg.Add(1)
 		go func(a *auth.Auth, uid, realm string, wait time.Duration) {
 			defer wg.Done()
-			if wait > 0 && !sleepCtx(context.Background(), wait) {
+			if wait > 0 && !sleepCtx(s.bgContext(), wait) {
 				return
 			}
 			remain, total, expiring, earliestAt, earliestRemaining, buckets, err := s.cfg.Upstream.UserResourceSnapshot(a, expiringSoon)
@@ -1264,6 +1298,24 @@ func (s *Scheduler) periodicJitterFor(sweep bool) float64 {
 func (s *Scheduler) WaitBackground() {
 	if s != nil {
 		s.bgWG.Wait()
+		s.batchWG.Wait()
+	}
+}
+
+// WaitBackgroundCtx 等待消费者在 ctx 取消后有限时间内退出；超时返回 false（不无限挂）。
+// 供子系统 Stop 在 ctx 取消后真 join：正常毫秒级返回，通常 <1s；极端在途网络仍可能超过窗口，
+// 此时返回 false 由调用方记日志后继续关池（与旧 5s 仅兜底打日志同语义，但等待窗口可控）。
+func (s *Scheduler) WaitBackgroundCtx(ctx context.Context) bool {
+	if s == nil {
+		return true
+	}
+	done := make(chan struct{})
+	go func() { s.WaitBackground(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 

@@ -203,7 +203,10 @@ func applyTraeworkEgress() {
 		s.Up.BalanceCli.Transport = &traeWireRT{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter, pool: traeBillPool}
 	}
 	// 计费回查（2026-12-20 审计续修）：此前 billing.New 用默认直连 Transport，
-	// 绕开 afree 出口域；注入同一动态出口与限流口径。
+	// 绕开 afree 出口域；注入同一动态出口与限流口径。口径说明：回查当前走
+	// 平台级出口（traeWireRT 按请求解析出口池），不按账号绑定——billing 客户端
+	// 无账号维度，账单端点不敏感于来源 IP；如后续要求与 chat 同绑定，需由
+	// vendor 在 fetch 时传入账号并经 ProxyFor 解析，afree 侧不在此处伪造绑定。
 	if s.Billing != nil {
 		s.Billing.SetTransport(&traeWireRT{kind: exitpool.KindTraework, limiter: s.Up.EgressLimiter, pool: traeBillPool})
 	}

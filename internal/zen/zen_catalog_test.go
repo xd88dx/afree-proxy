@@ -74,8 +74,8 @@ func TestZenPruneRemovesStaleEntries(t *testing.T) {
 	}
 }
 
-// 目录同步成功即权威：free 列表大幅收缩时照常修剪（旧比例阈值会把死模型
-// 永久留在目录与路由中）；被修剪条目转入宽限表仍可解析。
+// 目录同步成功即权威：收缩在半数内的列表照常修剪（宽限表兜底解析）；
+// 收缩超过一半走小列表降级保护（见 TestZenPruneDegradedSmallListKeepsLive）。
 func TestZenPruneAcceptsSmallCompleteLiveList(t *testing.T) {
 	zenModelsMu.Lock()
 	savedModels := zenModels
@@ -93,15 +93,48 @@ func TestZenPruneAcceptsSmallCompleteLiveList(t *testing.T) {
 		zenModelsMu.Unlock()
 	}()
 
-	if pruned := PruneZenModelsTo(map[string]bool{"a": true}); pruned != 5 {
-		t.Fatalf("pruned = %d, want 5", pruned)
+	// 收缩在半数内（6→4）仍权威修剪，宽限表兜底解析。
+	if pruned := PruneZenModelsTo(map[string]bool{"a": true, "b": true, "c": true, "d": true}); pruned != 2 {
+		t.Fatalf("pruned = %d, want 2", pruned)
 	}
 	zenModelsMu.RLock()
 	defer zenModelsMu.RUnlock()
-	if len(zenModels) != 1 {
-		t.Fatalf("table size = %d, want 1 (complete live list is authoritative)", len(zenModels))
+	if len(zenModels) != 4 {
+		t.Fatalf("table size = %d, want 4 (complete live list is authoritative)", len(zenModels))
+	}
+	if _, ok := ResolveZenGrace("e"); !ok {
+		t.Error("pruned model e should remain resolvable in grace table")
+	}
+}
+
+// 小列表降级：收缩超过一半视为上游残缺响应，只进宽限、不删 live 条目，
+// 目录不整体缺项。完整列表（收缩在半数内）仍权威修剪（上一用例）。
+func TestZenPruneDegradedSmallListKeepsLive(t *testing.T) {
+	zenModelsMu.Lock()
+	savedModels := zenModels
+	savedGrace := zenGraceModels
+	zenModels = map[string]*ZenModel{}
+	zenGraceModels = map[string]ZenGraceEntry{}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		zenModels[id] = &ZenModel{ID: id, Source: "live"}
+	}
+	zenModelsMu.Unlock()
+	defer func() {
+		zenModelsMu.Lock()
+		zenModels = savedModels
+		zenGraceModels = savedGrace
+		zenModelsMu.Unlock()
+	}()
+
+	if pruned := PruneZenModelsTo(map[string]bool{"a": true}); pruned != 0 {
+		t.Fatalf("pruned = %d, want 0 (degraded small list must not prune live)", pruned)
+	}
+	zenModelsMu.RLock()
+	defer zenModelsMu.RUnlock()
+	if len(zenModels) != 6 {
+		t.Fatalf("table size = %d, want 6 (live kept on degraded sync)", len(zenModels))
 	}
 	if _, ok := ResolveZenGrace("b"); !ok {
-		t.Error("pruned model b should remain resolvable in grace table")
+		t.Error("degraded prune should still register grace entry for b")
 	}
 }

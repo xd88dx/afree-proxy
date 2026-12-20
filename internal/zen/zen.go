@@ -4100,7 +4100,9 @@ func ApplyZenCatalog(desired map[string]bool, overlay map[string]ZenModelOverlay
 
 // PruneZenModelsTo 修剪掉不在 live 结果中的条目：同步成功后以 live 为准，
 // 避免已下线/已转付费的模型继续挂出。防御：live 残表（接口抖动/改版）不清空
-// 本地列表 —— 要求 live 结果不少于现有条数的一半。返回移除数量。
+// 本地列表 —— 非空小列表（收缩超过一半）视为降级同步：只把条目转入宽限表
+// （请求仍可解析、目录不挂出），不删除 live 条目，避免目录整体消失。
+// 完整列表（收缩在半数内）照常权威修剪。返回移除数量。
 func PruneZenModelsTo(desired map[string]bool) int {
 	zenModelsMu.Lock()
 	defer zenModelsMu.Unlock()
@@ -4109,6 +4111,29 @@ func PruneZenModelsTo(desired map[string]bool) int {
 		if current > 0 {
 			log.Printf("zen model sync: empty live list (%d known), skipping prune", current)
 		}
+		return 0
+	}
+	// 小列表降级：正常目录有数十条，单轮突然只剩零星几条更可能是上游
+	// 残缺响应而非真实大规模下线。此时只进宽限（可解析、目录仍在），
+	// 避免 /v1/models 与面板整体缺项；连续多轮仍小则宽限到期后自然清除。
+	if len(desired)*2 < current {
+		now := time.Now()
+		kept := 0
+		for id, m := range zenModels {
+			if desired[id] {
+				kept++
+				continue
+			}
+			if _, inGrace := zenGraceModels[id]; !inGrace {
+				zenGraceModels[id] = ZenGraceEntry{m: m, prunedAt: now}
+			}
+		}
+		for id, e := range zenGraceModels {
+			if now.Sub(e.prunedAt) > ZenPruneGrace {
+				delete(zenGraceModels, id)
+			}
+		}
+		log.Printf("zen model sync: degraded small live list (%d live vs %d known), grace-only prune (%d kept live)", len(desired), current, kept)
 		return 0
 	}
 	pruned := 0

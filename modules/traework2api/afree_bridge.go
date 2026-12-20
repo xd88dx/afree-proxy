@@ -97,7 +97,9 @@ var (
 	UpSetDevice             = upstream.SetDevice
 	UpSetTLSFingerprint     = upstream.SetTLSFingerprint
 	UpTLSFingerprintName    = upstream.TLSFingerprintName
-	ConfigRestart           = config.RestartFields
+	// UpSetHeaderPolicy 注入逐模型首字节策略（vendor 请求级裁决，2026-12-20 审计续修补接）：
+	// 此前 afree 只调 SetTimeouts，面板 model_header_timeout_seconds 恒不生效。
+	ConfigRestart = config.RestartFields
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----

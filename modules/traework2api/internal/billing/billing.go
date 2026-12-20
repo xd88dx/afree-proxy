@@ -208,7 +208,11 @@ func (c *Client) SetEgressLimiter(l *egresslimit.Limiter) {
 	}
 	// 无 Key 落 DirectKey 单桶：billing 无出口维度可分，有意保守多算
 	// （2026-12-12 出口分桶修复注记）。
-	c.http.Transport = &egresslimit.Transport{Base: base, Limiter: l}
+	// 以快照替换而非原地改字段：httpDo 已改为锁外快照执行，原地改 Transport
+	// 会与在途请求的快照指针竞争（2026-12-20 审计续修）。
+	next := *c.http
+	next.Transport = &egresslimit.Transport{Base: base, Limiter: l}
+	c.http = &next
 }
 
 // Timeout 回查总超时。调用方的 context 必须用同一个值，否则两处会互相截断。

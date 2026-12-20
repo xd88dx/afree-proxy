@@ -461,17 +461,18 @@ func Stop() {
 	if old.Cancel != nil {
 		old.Cancel()
 	}
-	// 等调度器循环退出（最多 5s），避免导入/重建时旧池继续出站。
-	done := make(chan struct{})
+	// 等调度器循环退出（ctx 已取消，正常毫秒级；5s 兜底防在途网络永久挂住），
+	// 避免导入/重建时旧池继续出站。超时只记日志后继续关池。
 	if old.Bg != nil {
+		joinCtx, joinCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer joinCancel()
+		done := make(chan struct{})
 		go func() { old.Bg.Wait(); close(done) }()
-	} else {
-		close(done)
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		log.Printf("[traework] Stop wait scheduler timeout (5s)")
+		select {
+		case <-done:
+		case <-joinCtx.Done():
+			log.Printf("[traework] Stop wait scheduler timeout (5s)")
+		}
 	}
 	if old.Sess != nil {
 		old.Sess.Stop()
@@ -743,6 +744,9 @@ func applyUpstream(up *twbridge.UpClient, c *twbridge.TWConfig) {
 	)
 	twbridge.UpSetIdentity(c.Upstream.UserAgent, c.Upstream.ClientVersion)
 	twbridge.UpSetDevice(c.Upstream.DeviceBrand, c.Upstream.OsVersion)
+	// 逐模型首字节策略（2026-12-20 审计续修补接）：请求级裁决必须经此入口，
+	// 仅 SetTimeouts 的 Transport 兜底口径不一致且逐模型表恒为空。
+	up.SetHeaderPolicy(time.Duration(c.Upstream.HeaderTimeoutSeconds)*time.Second, c.ModelHeaderTimeoutDurations())
 	// TLS 指纹（2026-12-20 审计续修）：上游 cmd/server/main.go 有消费点，afree
 	// 未装配导致面板 tls_fingerprint 是死配置。值非法只记日志不拦启动。
 	if err := twbridge.UpSetTLSFingerprint(c.Upstream.TLSFingerprint); err != nil {

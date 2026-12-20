@@ -752,23 +752,21 @@ func (w *WorkbuddySubsystem) Stop() {
 		w.Cancel()
 	}
 	// 等后台循环退出（最多 5s，避免在途网络/写盘把 Stop 永久挂住），再关资源。
+	// 真 join：ctx 已取消，后台循环应快速收尾；等待窗口 5s 兜底防在途网络永久挂住。
+	// 超时只记日志后继续关池（与旧行为同语义），但正常路径是等到协程真正退出。
+	joinCtx, joinCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer joinCancel()
 	if w.Bg != nil {
 		done := make(chan struct{})
 		go func() { w.Bg.Wait(); close(done) }()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-joinCtx.Done():
 			log.Printf("workbuddy: Stop wait background loops timeout (5s)")
 		}
 	}
-	if w.Scheduler != nil {
-		done := make(chan struct{})
-		go func() { w.Scheduler.WaitBackground(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			log.Printf("workbuddy: Stop wait scheduler loops timeout (5s)")
-		}
+	if w.Scheduler != nil && !w.Scheduler.WaitBackgroundCtx(joinCtx) {
+		log.Printf("workbuddy: Stop wait scheduler loops timeout (5s)")
 	}
 	if w.Upstream != nil {
 		w.Upstream.CloseIdleConnections()

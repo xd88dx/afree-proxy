@@ -798,13 +798,29 @@ def main(source_root=None, target_root=None, preserve_from=None, preserve=True) 
     live_pkg = tgt_root / "modules" / "workbuddy2api" / "internal"
     backup = live_pkg.with_name("internal.afree-old")
     had_live = live_pkg.exists()
+    # 残留备份恢复优先于删除：上次运行若在“活树已改名为备份、尚未建完”时
+    # 被强杀，live_pkg 缺失而 backup 是唯一完好的活树。先无条件恢复备份，
+    # 再走正常重建流程；禁止先 rmtree 备份再恢复（2026-12-20 审计续修）。
+    if backup.exists() and not live_pkg.exists():
+        print("recovering leftover backup (killed mid-rebuild): internal.afree-old -> internal", file=sys.stderr)
+        backup.rename(live_pkg)
+        had_live = True
     if backup.exists():
-        shutil.rmtree(backup)
+        raise RuntimeError(
+            "stale backup internal.afree-old exists alongside live internal; "
+            "refusing to delete it automatically — inspect and remove manually, then retry"
+        )
     if had_live:
         live_pkg.rename(backup)
         if preserve_from is None:
             preserve_from = backup
     rc = 1
+    # recover-then-rebuild: if a previous run was killed after renaming live->backup,
+    # restore it first (handled above). The try/finally below also restores on
+    # normal failures. Version guard: require python >=3.9 for Path.rename semantics.
+    import sys as _sys
+    if _sys.version_info < (3, 9):
+        raise RuntimeError("vendor_workbuddy.py requires Python >= 3.9")
     try:
         rc = _main_unstaged(source_root=source_root, target_root=target_root,
                             preserve_from=preserve_from, preserve=preserve)

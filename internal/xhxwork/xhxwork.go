@@ -301,17 +301,18 @@ func Stop() {
 	if old.Cancel != nil {
 		old.Cancel()
 	}
-	// 等调度器循环退出（最多 5s），避免导入/重建时旧池继续出站。
-	done := make(chan struct{})
+	// 等调度器循环退出（ctx 已取消，正常毫秒级；5s 兜底防在途网络永久挂住），
+	// 避免导入/重建时旧池继续出站。超时只记日志后继续关池。
 	if old.Bg != nil {
+		joinCtx, joinCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer joinCancel()
+		done := make(chan struct{})
 		go func() { old.Bg.Wait(); close(done) }()
-	} else {
-		close(done)
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		log.Printf("[xhxwork] Stop wait scheduler timeout (5s)")
+		select {
+		case <-done:
+		case <-joinCtx.Done():
+			log.Printf("[xhxwork] Stop wait scheduler timeout (5s)")
+		}
 	}
 	if old.Sess != nil {
 		old.Sess.Stop()
