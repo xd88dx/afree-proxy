@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-20 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04，与 2026-12-19 基线一致，零新增（ls-remote 实测，现行基线 ecee2d04）。
+
 ### 2026-12-19 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - foxy1402/cline-proxy HEAD 仍 ecee2d04，与 2026-12-18 基线一致，零新增（ls-remote 实测，现行基线 ecee2d04）。
@@ -88,6 +92,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-20 — 55ddc70 → 9b83751（2 提交；签到四项 checkin summary 完成闭环；vendor 整树重建）
+
+- 上游 misakano7545/traework2api-panel：55ddc70 → 9b83751（2 提交：2575e72 签到汇总文案、9b83751 补齐四项推送与 checkin summary 完成闭环；上一轮「四项没同步」只改文案，本轮才完成汇总口径）。源树 fetch origin/main 后切至 9b83751，vendor_misakano_panels.py 整树重建。
+- 吸收项：签到四项展示与汇总闭环——errors.go 四项文案与 checkin summary 完成判定随上游进树；进度播报白名单口径不变。
+- 本地补丁重锚：脚本零报错，既有 rewrite 锚点零漂移；usage.credit 启动装配三字段保持不变（CreditsEnabled 与门、等待窗口透传），未被重建回退。
+- 丢弃项：无。
+- 验证：GOALL go build/vet 绿；go test GOALL 87 包全绿；全 GOALL race 87 包绿；i18n_audit.py 五遍 0 缺口；endpoint_audit.py 0 FAIL；facade_audit.py OK；gofmt -l 空。
 
 ### 2026-12-19 — 265c14c → 55ddc70（5 提交；usage.credit 精确积分回传 opt-in + 缓存命中防双计；vendor 整树重建）
 
@@ -456,6 +468,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-20 — 上游核对（0a13c1a 无新提交，零动作）
+
+- misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a，与基线一致，零新增（ls-remote 实测）。
+
 ### 2026-12-19 — 上游核对（0a13c1a 无新提交，零动作）
 
 - misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a，与基线一致，零新增（ls-remote 实测）。
@@ -555,6 +571,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-20 — ef88b1c → 68f4d67（1 提交；模型 ID 显示修正；vendor 三方合并干净无冲突）
+
+- 上游 misakano7545/workbuddy2api-panel：ef88b1c → 68f4d67（1 提交，面板模型 ID 显示口径修正）。源树先 fetch misakano main 再切至 68f4d67。
+- 方式：python scripts/sync_workbuddy.py 三方合并，干净无冲突，--seal 基线至 68f4d67。
+- 吸收项：面板模型 ID 展示修正随树进仓；本地双点装配（ToolOnlyOff 取反、SetExpiringTodayFirst）与 config.example.json 两键保持不变，未被合并回退。
+- afree 装配：WorkbuddyVersion → 2026.12.20-misakano+afree（注释基线注记同步至 68f4d67）。
+- 本地补丁重锚：vendor 脚本锚点零漂移（3 rewritten 不变）。
+- 丢弃项：无（上游全量吸收；cmd/server 装配文件不入 vendor 树，口径不变）。
+- 验证：同 TraeWork 批（GOALL 全绿、race 全绿、三审计 0）。
 
 ### 2026-12-19 — 8b4682e → ef88b1c（22 提交；Codex 原生模型目录 + 到期清仓硬路由 + toolonly 开关 + 11133 同号重试 + 面板多项；vendor 三方合并 87 文件 1 处冲突取 OURS 解决）
 
@@ -1193,6 +1219,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-20 — 上游核对（609d437 无新提交，零动作）
+
+- misakano7545/loomy2api-panel HEAD 仍 609d437，与基线一致，零新增（ls-remote 实测）。
+
 ### 2026-12-19 — 上游核对（609d437 无新提交，零动作）
 
 - misakano7545/loomy2api-panel HEAD 仍 609d437，与基线一致，零新增（ls-remote 实测）。
@@ -1297,6 +1327,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-20 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- cline-proxy 主线 HEAD 仍 ecee2d04（同 Cline 节）；副线 jasonxu114514/opencode2api HEAD 仍 2e938ef0（2026-12-07 基线），两线均零新增（ls-remote 实测）。
 
 ### 2026-12-19 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
 
@@ -1578,6 +1612,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-20 — 上游核对（625a6898 零新增，零动作）
+
+- pingmike2/freepi-magpie-plugin HEAD 仍 625a6898（CLIENT_VERSION 0.6.35），与基线一致，零新增（ls-remote 实测）。
+
 ### 2026-12-19 — 上游核对（625a6898 零新增，零动作）
 
 - pingmike2/freepi-magpie-plugin HEAD 仍 625a6898（CLIENT_VERSION 0.6.35），与基线一致，零新增（ls-remote 实测）。
@@ -1728,6 +1766,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-20 — 副线复核（opencode2api 零新增；magpie 9 提交零吸纳，基线推进至 f01ec127）
+
+- opencode2api（jasonxu114514/opencode2api）：HEAD 仍 2e938ef0（2026-12-07 基线），零新增（详见 OpenCode 节）。
+- magpie（yetone/magpie，纯参考）：基线 a1e56b7f（2026-12-19）→ f01ec127（compare ahead_by=9）。逐条扫读均为 magpie 自有面（桌面端工作树会话、mover/plugin 版本推进面），平台关键词命中为误命中或自有 provider 列表面，与本仓平台无关，零吸纳。
+- 基线推进：magpie 记到 f01ec127（2026-12-20 提交）；FreePI 零新增（见 FreePI 节），不计入本节。
 
 ### 2026-12-19 — 副线复核（opencode2api 零新增；magpie 177 提交零吸纳，基线推进至 a1e56b7f）
 
