@@ -502,6 +502,10 @@ PRESERVE_RELATIVE = (
     Path("server/continue.go"),
     Path("server/egress_backoff_test.go"),
     Path("server/handler.go"),
+    # 2026-12-20 同步 409d86f：上游新增的目录陈旧回放测试随树进仓，计数器改
+    # atomic.Int32（裸 int 在两腿并发下 -race 数据竞争，与 handler_test 同口径）；
+    # 整文件保留防 re-vendor 冲回裸 int。勿与 panel/models_stale_test.go 混淆。
+    Path("server/models_stale_test.go"),
     Path("server/handler_models_rate_filter_test.go"),
     Path("server/handler_strategy_test.go"),
     Path("server/handler_test.go"),

@@ -837,12 +837,13 @@ const (
 	// /v1/models 最多滞后一个 TTL。再短就不值得——每次失效都是 2 次上游探测。
 	dynamicModelsTTL        = 10 * time.Minute
 	modelsFetchFailCooldown = 5 * time.Minute
-	// modelsServeStaleMax TTL 过期后允许回放陈旧快照的上限。探测失败（尤其传输层
-	// 抖动）期间回放「上次真实探测结果」而非空名单——同 Cline 侧 model sync 的
-	// "using cached list"（回放的是动态快照，不是编造的静态假名单）：实测上游
-	// TLS/拨号抖动约每天一次、单次 10s+，没有这层兜底时一次抖动就把 /v1/models
-	// 打成 5 分钟空目录。超过该上限视为上游长期不可用，恢复空列表语义。
-	modelsServeStaleMax = time.Hour
+	// modelsServeStaleMax TTL 过期后允许回放陈旧快照的上限（含 TTL 窗口，实际
+	// 回放窗口为 TTL + 本值）。探测失败（尤其传输层抖动）期间回放「上次真实
+	// 探测结果」而非空名单——同 Cline 侧 model sync 的 "using cached list"
+	// （回放的是动态快照，不是编造的静态假名单）：实测上游 TLS/拨号抖动约
+	// 每天一次、单次 10s+，没有这层兜底时一次抖动就把 /v1/models 打成
+	// 5 分钟空目录。超过该上限视为上游长期不可用，恢复空列表语义。
+	modelsServeStaleMax = dynamicModelsTTL + time.Hour
 )
 
 // models 返回模型列表：纯动态（缓存 10min），无静态假名单兜底——目录内容一律
@@ -1296,18 +1297,6 @@ func (h *Handler) fetchGlobalModels() ([]string, *auth.Auth) {
 // 上游 9832283 的注释）；且 cachedModelsSnapshot（gateway_hint 判定）依赖缓存写入。
 func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 	dynamicModelsCache.RLock()
-<<<<<<< THEIRS
-	if len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL {
-		out := dynamicModelsCache.ids
-		dynamicModelsCache.RUnlock()
-		return out
-	}
-	// 失败负缓存：冷却期内不再请求上游。
-	if !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown {
-		stale := dynamicModelsCache.ids
-		dynamicModelsCache.RUnlock()
-		return stale
-=======
 	fresh := len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL
 	staleOK := len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < modelsServeStaleMax
 	stale := dynamicModelsCache.ids
@@ -1324,7 +1313,6 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 			return stale
 		}
 		return nil
->>>>>>> OURS
 	}
 
 	uids := h.cfg.Pool.AvailableUIDsForRealm("cn")
@@ -1349,13 +1337,6 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 			modelsFetchFailCooldown, err)
 		dynamicModelsCache.Lock()
 		dynamicModelsCache.lastFail = time.Now()
-<<<<<<< THEIRS
-		stale := dynamicModelsCache.ids
-		dynamicModelsCache.Unlock()
-		// 失败回退：TTL 已过也先沿用上次成功快照——直接返回空会让 /v1/models 的
-		// cn: 段整段消失（客户端缓存随之清空），等下一次拉取成功才回来。
-		return stale
-=======
 		age := time.Since(dynamicModelsCache.fetched)
 		dynamicModelsCache.Unlock()
 		if staleOK {
@@ -1368,7 +1349,6 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 			return stale
 		}
 		return nil
->>>>>>> OURS
 	}
 	dynamicModelsCache.Lock()
 	dynamicModelsCache.ids = infos

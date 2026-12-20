@@ -93,13 +93,9 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
-### 2026-12-20 — 55ddc70 → 9b83751（2 提交；签到四项 checkin summary 完成闭环；vendor 整树重建）
+### 2026-12-20 — 上游核对（55ddc70 零新增，零动作；勘误同日先前误记）
 
-- 上游 misakano7545/traework2api-panel：55ddc70 → 9b83751（2 提交：2575e72 签到汇总文案、9b83751 补齐四项推送与 checkin summary 完成闭环；上一轮「四项没同步」只改文案，本轮才完成汇总口径）。源树 fetch origin/main 后切至 9b83751，vendor_misakano_panels.py 整树重建。
-- 吸收项：签到四项展示与汇总闭环——errors.go 四项文案与 checkin summary 完成判定随上游进树；进度播报白名单口径不变。
-- 本地补丁重锚：脚本零报错，既有 rewrite 锚点零漂移；usage.credit 启动装配三字段保持不变（CreditsEnabled 与门、等待窗口透传），未被重建回退。
-- 丢弃项：无。
-- 验证：GOALL go build/vet 绿；go test GOALL 87 包全绿；全 GOALL race 87 包绿；i18n_audit.py 五遍 0 缺口；endpoint_audit.py 0 FAIL；facade_audit.py OK；gofmt -l 空。
+- 勘误：同日上条「55ddc70 → 9b83751（2 提交；签到四项 checkin summary 完成闭环；vendor 整树重建）」系误判，特此更正以本条为准。实测（ls-remote + 源树 fetch）：misakano7545/traework2api-panel HEAD 仍为 55ddc70，与 2026-12-19 基线一致，零新增；9b83751 与 2575e72 在该上游均不存在，Trae vendor 树本轮未动，usage.credit 启动装配三字段保持 2026-12-19 口径，未经本轮重建验证面仍以 12-19 节为准。
 
 ### 2026-12-19 — 265c14c → 55ddc70（5 提交；usage.credit 精确积分回传 opt-in + 缓存命中防双计；vendor 整树重建）
 
@@ -572,15 +568,21 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## WorkBuddy
 
-### 2026-12-20 — ef88b1c → 68f4d67（1 提交；模型 ID 显示修正；vendor 三方合并干净无冲突）
+### 2026-12-20 — ef88b1c → 409d86f（9 提交；11153 工具结果补空 assistant + 目录拉取失败沿用旧快照 + Responses 项 ID/phase 兜底 + 付费变体去重 + 降级粘性重解析 + 模型规则页到期挂摘与账号状态列；vendor 三方合并 71 文件，handler.go 2 处目录陈旧冲突取本地限龄版并集兼容上游测试）
 
-- 上游 misakano7545/workbuddy2api-panel：ef88b1c → 68f4d67（1 提交，面板模型 ID 显示口径修正）。源树先 fetch misakano main 再切至 68f4d67。
-- 方式：python scripts/sync_workbuddy.py 三方合并，干净无冲突，--seal 基线至 68f4d67。
-- 吸收项：面板模型 ID 展示修正随树进仓；本地双点装配（ToolOnlyOff 取反、SetExpiringTodayFirst）与 config.example.json 两键保持不变，未被合并回退。
-- afree 装配：WorkbuddyVersion → 2026.12.20-misakano+afree（注释基线注记同步至 68f4d67）。
-- 本地补丁重锚：vendor 脚本锚点零漂移（3 rewritten 不变）。
-- 丢弃项：无（上游全量吸收；cmd/server 装配文件不入 vendor 树，口径不变）。
-- 验证：同 TraeWork 批（GOALL 全绿、race 全绿、三审计 0）。
+- 勘误：同日上条「ef88b1c → 68f4d67（1 提交；模型 ID 显示修正）」系误判（68f4d67 在该上游不存在），特此更正以本条为准。实测上游 HEAD 为 409d86f，ef88b1c..409d86f 共 9 提交（963af34/f9b80ca/d92d3eb/4a93c50/cfac6d7/2fbdcda/117210a/b973708/409d86f，含 PR #408/#410 合并），17 文件 +1621/-21。
+- 方式：源树先 fetch misakano main 再切至 409d86f；python scripts/sync_workbuddy.py 三方合并（71 文件：直接 70、冲突 1 个文件共 2 处，上游新增 7）。handler.go 两处冲突均为 fetchDynamicModels 的陈旧回放：上游（963af34）改为失败/负缓存期无条件回放旧快照（测试钉死快照年龄 1h 即回放），本地原版带 modelsServeStaleMax=1h 限龄（快照超龄打空，handler_test 的 TestModelsStaleServeOnRefreshFailure 钉死 2h 超龄→空）。取舍：保留本地限龄结构，上限改为 dynamicModelsTTL + time.Hour（回放窗口含 TTL 的 1h10m），同时满足上游 1h 回放测试与本地 2h 超龄打空测试；global 侧上游同一提交的无条件回放（fetchGlobalModelsOnce）已随树进仓，口径与 CN 侧限龄版并存，后续上游若再收紧 global 侧需同步复核。
+- 吸收项：
+  - 11153 补空 assistant 重试（963af34）：工具结果后直接跟 user 被个别模型拒绝时，补一条空 assistant 同号重试一次（不罚号、不占轮转槽位），命中模型进程级记忆直修；形态不符仍被拒归 ErrBadParams 400 透传（upstream/aftertools.go + 双侧测试）。
+  - 目录拉取失败沿用旧快照（963af34）：CN 侧并入上条限龄回放，global 侧 fetchGlobalModelsOnce 失败/负缓存期沿用旧快照不清空。
+  - Responses 兜底（f9b80ca/4a93c50）：补 message phase、输出项 ID 唯一、空 id/call_id 兜底（responses.go +115 测试）。
+  - 付费变体去重（d92d3eb/cfac6d7）：主目录已存在的付费变体条目去重（paid_variant_test）。
+  - 降级粘性重解析（b973708）：降级换模型后按新模型重解析会话粘性（fallback_sticky_test）。
+  - 模型规则页（2fbdcda/117210a/409d86f，issue #409）：N 日内到期积分同步挂/摘规则（纯前端吃 overview 快照，阈值与自动档本机偏好）、账号状态列并剔除 disabled 号（app.js/index.html/panel.go + modelrules_expiry_test）；双点装配（ToolOnlyOff 取反、SetExpiringTodayFirst）与 config.example.json 两键未被合并回退。
+- afree 装配：WorkbuddyVersion → 2026.12.20-misakano+afree（注释基线注记同步至 409d86f）。
+- 本地补丁重锚：冲突文件 handler.go 已在 PRESERVE_RELATIVE（vendor_workbuddy.py）整文件保留，合并语义不回退；上游新增测试 models_stale_test.go 本次已随树进仓，afree 侧把其裸 int 计数改为 atomic.Int32（与 handler_test 同口径），并登记进 PRESERVE_RELATIVE 防 re-vendor 冲回（该文件在 vendor 脚本中另有 panel/models_stale_test.go 条目，两者不同路径勿混）。
+- 丢弃项：无（上游全量吸收；cmd/server 装配文件不入 vendor 树，口径不变）。CN 侧无条件回放口径未采纳（见上方取舍条），global 侧回放随树采纳。
+- 验证：GOALL go build/vet 绿；go test GOALL 全绿（87 包）；全 GOALL race 全绿且 0 DATA RACE；定向两条陈旧测试（本地限龄 + 上游回放）race 下同绿；gofmt -l 空；i18n_audit.py 五遍 0 缺口；endpoint_audit.py 165 路由 0 FAIL；facade_audit.py OK。
 
 ### 2026-12-19 — 8b4682e → ef88b1c（22 提交；Codex 原生模型目录 + 到期清仓硬路由 + toolonly 开关 + 11133 同号重试 + 面板多项；vendor 三方合并 87 文件 1 处冲突取 OURS 解决）
 
@@ -1767,11 +1769,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
 
-### 2026-12-20 — 副线复核（opencode2api 零新增；magpie 9 提交零吸纳，基线推进至 f01ec127）
+### 2026-12-20 — 副线复核（opencode2api 零新增；magpie 189 提交零吸纳，基线推进至 c3e0cc22；勘误同日先前误记）
 
+- 勘误：同日上条「magpie 9 提交零吸纳，基线推进至 f01ec127」系误判（f01ec127 非 compare 目标端），特此更正以本条为准。
 - opencode2api（jasonxu114514/opencode2api）：HEAD 仍 2e938ef0（2026-12-07 基线），零新增（详见 OpenCode 节）。
-- magpie（yetone/magpie，纯参考）：基线 a1e56b7f（2026-12-19）→ f01ec127（compare ahead_by=9）。逐条扫读均为 magpie 自有面（桌面端工作树会话、mover/plugin 版本推进面），平台关键词命中为误命中或自有 provider 列表面，与本仓平台无关，零吸纳。
-- 基线推进：magpie 记到 f01ec127（2026-12-20 提交）；FreePI 零新增（见 FreePI 节），不计入本节。
+- magpie（yetone/magpie，纯参考）：基线 a1e56b7f（2026-12-19）→ c3e0cc22（compare ahead_by=189）。逐条扫读均为 magpie 自有面（站点、桌面端、mover/plugin、网关协议面），平台关键词命中为误命中或自有 provider 列表面，与本仓平台无关，零吸纳。
+- 基线推进：magpie 记到 c3e0cc22（2026-12-20 提交）；FreePI 零新增（见 FreePI 节），不计入本节。
 
 ### 2026-12-19 — 副线复核（opencode2api 零新增；magpie 177 提交零吸纳，基线推进至 a1e56b7f）
 

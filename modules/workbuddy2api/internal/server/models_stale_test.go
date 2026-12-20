@@ -1,6 +1,7 @@
 package server
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,9 +25,11 @@ func TestFetchDynamicModelsFallsBackToStaleSnapshot(t *testing.T) {
 		dynamicModelsCache.Unlock()
 	}()
 
-	var calls int
+	// 计数必须原子：FetchModels 的 v3/enterprise 两腿并发打同一假上游，
+	// 裸 int 自增在 -race 下是数据竞争（handler_test 同口径）。
+	var calls atomic.Int32
 	up := newFakeUpstream(t, func(string) (int, string, bool) {
-		calls++
+		calls.Add(1)
 		return 500, `{"code":0,"msg":"boom"}`, false
 	})
 	h := NewHandler(Config{Pool: testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999}), Upstream: up})
@@ -35,7 +38,7 @@ func TestFetchDynamicModelsFallsBackToStaleSnapshot(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "stale-cn-model" {
 		t.Fatalf("失败应回退上次成功快照，got=%v", got)
 	}
-	if calls == 0 {
+	if calls.Load() == 0 {
 		t.Fatal("TTL 已过应真去拉一次上游")
 	}
 	if len(h.fetchDynamicModels()) != 1 {
