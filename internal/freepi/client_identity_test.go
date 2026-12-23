@@ -12,11 +12,12 @@ import (
 // authorization + content-type + x-session-id + x-client-version + x-turn-id；
 // /ads/next 另带 os/arch/locale/timezone + x-ad-context/x-ad-trigger/x-ad-layout。
 func TestSendChatClientIdentityHeaders(t *testing.T) {
-	var gotUA, gotVer, gotTurn string
+	var gotUA, gotVer, gotTurn, gotAdCtx string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUA = r.Header.Get("User-Agent")
 		gotVer = r.Header.Get("x-client-version")
 		gotTurn = r.Header.Get("x-turn-id")
+		gotAdCtx = r.Header.Get("x-ad-context")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
 	}))
@@ -36,6 +37,11 @@ func TestSendChatClientIdentityHeaders(t *testing.T) {
 	}
 	if gotTurn != "turn-1" {
 		t.Fatalf("x-turn-id = %q, want turn-1", gotTurn)
+	}
+	// x-ad-context: none（插件 b2c0d169）：relay 在 caller 像广告面时给正文
+	// append 推广尾注，CLI 的 opt-out 值即 "none"——chat 每次 attempt 必带。
+	if gotAdCtx != "none" {
+		t.Fatalf("x-ad-context = %q, want none", gotAdCtx)
 	}
 }
 

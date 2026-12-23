@@ -9,6 +9,7 @@
     "max_payload_bytes": 67108864
   },
   "panel": {
+    "path": "/panel",
     "package_detail_limit": 5,
     "poll_interval_sec": 0
   },
@@ -158,6 +159,7 @@
     "idle_weight_max": 5.0,
     "prefer_expiring": true,
     "expiring_today_first": false,
+    "expiring_first_days": 1,
     "expiring_soon": "168h",
     "account_priority": {},
     "account_share": {},

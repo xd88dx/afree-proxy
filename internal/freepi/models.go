@@ -19,18 +19,54 @@ import (
 // 拉不到回落 staticModels（2026-11-10 目录快照，参考 plugin MODELS）。
 // 勾选暴露机制刻意没有（other 有）：目录即上游真值，全量暴露。
 
-// 上下文/输出声明与参考插件同口径（2026-12-12 起，2026-12-14 移植 625a6898）：
-// CLI 自行配置 CONTEXT_WINDOW=420000、MAX_OUTPUT_TOKENS=32768，且对 live relay
-// 实测不在 200K 截断（savant-1.4 吃下 993657 tokens、glm-5.3-flash 248408 且
-// 针找回正确）。目录端点不暴露逐模型窗口；插件 2026-12-14 以 filler 压测到
-// relay 413 context_too_long 逐模型实测后改为声明表（见 modelWindow）：默认
-// 450000（379446-380805 accepted at 420K target → 450K ceiling），例外：
-// savant-1.4=1000000（813016 accepted、700K+ 仍 fine）、gemma 族 65536
-// （59253 accepted、200K→413）、solar-pro-4=32000（便宜档，MODELS 已声明）。
+// 上下文/输出声明与参考插件同口径（2026-12-12 起，2026-12-14 移植 625a6898，
+// 2026-12-23 移植 af903eef）：窗口数改取随附 CLI（0.6.44）的 CONTEXT_WINDOWS
+// 厂商表，不再用 relay filler 探针估值（savant-1.4 探针停在 1M、厂商表为
+// 3.4M；deepseek-v4.1-flash 探针天花板 450K、厂商表 850K 且 50 万 token 实测
+// 200）。未命名的模型回落 UNKNOWN_MODEL_WINDOW=262144（插件 LIMIT.context），
+// 不再用 450K 统一猜测——猜高了客户端会吃到看不见的 413。lookup 与 CLI
+// contextWindowFor() 同口径：先剥 vendor/ 前缀取末段，再小写（插件侧
+// CONTEXT_BY_MODEL 的键即 CLI 拼写），deepseek-v4* 前缀形回落主表 deepseek 档。
+// gemma 族 65536 与 solar-pro-4=32000/8192 维持（前者 413 实测、后者便宜档）。
 const (
-	modelContextLimit = 450000
+	modelContextLimit = 262144
 	modelOutputLimit  = 32768
 )
+
+// contextByModel 逐模型上下文窗口声明（插件 CONTEXT_BY_MODEL，CLI 0.6.44
+// CONTEXT_WINDOWS 厂商表，2026-12-23 af903eef 移植）：键为 CLI 拼写的裸模型
+// 名（小写）；savant-1.4=3.4M 为长上下文档，其余 850K 为 CLI 默认档。
+var contextByModel = map[string]int{
+	"particle":                           850000,
+	"deepseek-v4.1-flash":                850000,
+	"deepseek-v4-flash":                  850000,
+	"deepseek-v4-pro":                    850000,
+	"glm-5.3-flash":                      850000,
+	"hy4-flash":                          850000,
+	"ling-3.1-flash":                     850000,
+	"fusion":                             850000,
+	"gemini-4-hydrogen":                  850000,
+	"gemini-4-argon":                     850000,
+	"gemini-4-argon-flex":                850000,
+	"claude-opus-5.6":                    850000,
+	"claude-sonnet-5.6":                  850000,
+	"savant-1.4":                         3400000,
+	"solar-mini-4":                       445000,
+	"ling-3.0-tiny":                      262144,
+	"ling-3.0-flash":                     262144,
+	"qwen3.5-35b-darkbloom":              262144,
+	"gpt-oss-20b":                        131072,
+	"qwen3.7-flash":                      185000,
+	"gpt-6.2-astra":                      195000,
+	"gpt-6.3-astra":                      195000,
+	"deepseek-v4.1-flash-1017-ultrafast": 200000,
+	"deepseek-v4.1-flash-600tps":         200000,
+	"abliterated-large-v2":               200000,
+	"qwen4-35b-a3b-fp8-uncensored":       131072,
+	"gemma-4-uncensored":                 65536,
+	"uncensored-1.2":                     65536,
+	"solar-pro-4":                        32000,
+}
 
 // staticModels 静态兜底目录（plugin 2026-11-10 抓取的 17 条）。窗口字段不在此
 // 重复声明：统一由 modelWindow 给出（2026-12-12 审计，避免静态表与 fetched
@@ -56,17 +92,32 @@ var staticModels = []Model{
 }
 
 // modelWindow 逐模型上下文/输出声明（单一事实源，2026-12-12 起；
-// 2026-12-14 移植插件 625a6898 的 CONTEXT_BY_MODEL 实测表）：fetched 目录、
-// 静态兜底与旧落盘目录的归一都走这里。例外为 relay 413 实测天花板
-// （最高 200 探针值），不是猜测值；solar-pro-4 输出仍按其便宜档 8192。
+// 2026-12-23 改移植插件 af903eef 的 CLI 0.6.44 CONTEXT_BY_MODEL 厂商表）：
+// fetched 目录、静态兜底与旧落盘目录的归一都走这里。
 func modelWindow(id string) (ctx, out int) {
-	switch id {
-	case "solar-pro-4":
-		return 32000, 8192
-	case "savant-1.4":
-		return 1000000, modelOutputLimit
-	case "gemma-4-uncensored", "uncensored-1.2":
-		return 65536, modelOutputLimit
+	// solar-pro-4 输出仍按其便宜档 8192（MODELS 已声明），窗口走表 32000。
+	if id == "solar-pro-4" {
+		return contextByModel["solar-pro-4"], 8192
+	}
+	if v, ok := contextByModel[id]; ok {
+		return v, modelOutputLimit
+	}
+	// 归一（插件 contextOf 同款）：剥 vendor/ 前缀取末段后小写再查；
+	// deepseek-v4.1-flash / deepseek-v4-flash 前缀形（如 -1017 变体已在表内者
+	// 先命中，此处兜未收录的同前缀变体）回落主表 deepseek 档。
+	bare := id
+	if i := strings.LastIndexByte(bare, '/'); i >= 0 {
+		bare = bare[i+1:]
+	}
+	lower := strings.ToLower(bare)
+	if v, ok := contextByModel[bare]; ok {
+		return v, modelOutputLimit
+	}
+	if v, ok := contextByModel[lower]; ok {
+		return v, modelOutputLimit
+	}
+	if strings.HasPrefix(lower, "deepseek-v4.1-flash") || strings.HasPrefix(lower, "deepseek-v4-flash") {
+		return contextByModel["deepseek-v4.1-flash"], modelOutputLimit
 	}
 	return modelContextLimit, modelOutputLimit
 }

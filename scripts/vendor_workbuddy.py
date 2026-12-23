@@ -358,7 +358,9 @@ def apply_panel_iframe_rewrites(pkg: Path) -> None:
         # '/panel/api/logs/export?...'），挂载重写后浏览器请求打 afree 根路径
         # 必 404——与 fetch 形态同源问题，锚点改相对化（HEAD/location.href 共用）。
         "panel/app.js": (
-            ("const url = '/panel/api/logs/export?days='", "const url = 'api/logs/export?days='", 1),
+            # 双形态（2026-12-23）：基线树绝对路径需相对化；新上游已相对
+            # （22afd9d 起 url = 'api/logs/export?days='），命中 0 放行。
+            ("const url = '/panel/api/logs/export?days='", "const url = 'api/logs/export?days='", (0, 1)),
         ),
         # 2026-12-09：app.js 的出站基址在挂载时被改写成相对 `api/`（见
         # copy 段），上游该测试仍断言绝对 `/panel/api/`——只改这一处期望值，
@@ -497,6 +499,9 @@ PRESERVE_RELATIVE = (
     Path("scheduler/scheduler.go"),
     # 2026-12-20 审计续修：StartTaskSweep 补 bgWG 跟踪，Stop 等待周期循环退出。
     Path("scheduler/sweep.go"),
+    # 2026-12-23 补登记（干跑双向比对抓出）：28f1ac3 新增的 bgWG/join 回归测试，
+    # 被测符号在 PRESERVE 的 scheduler.go/sweep.go 中；不登记则 re-vendor 静默删测试。
+    Path("scheduler/waitbackground_test.go"),
     Path("scheduler/streak.go"),
     Path("scheduler/travel.go"),
     Path("server/admin_tasks.go"),
@@ -657,12 +662,17 @@ def _main_unstaged(source_root=None, target_root=None, preserve_from=None, prese
             text = source_file.read_text(encoding="utf-8")
             new_text = text
             if package == "panel" and source_file.name == "app.js":
+                # 双形态基址（2026-12-23 WB 同步 22afd9d）：上游已改相对路径
+                # fetch('api/...')，挂载下天然正确，本段改写变 no-op；基线树
+                # 仍是绝对 /panel/api/ 需相对化。用「绝对+相对」二者必居其一
+                # 守门，两者皆无才判漂移 fail-closed；绝对残留必须清零。
+                if "/panel/api/" in new_text and "fetch('/panel/api/" not in new_text:
+                    pass  # 仅注释中的 /panel/api/ 提及，不动
                 hits = new_text.count("fetch('/panel/api/")
-                if hits == 0:
-                    # 上游把前端基址改了写法（如 api.js/basePath）时这里会命中 0；
-                    # 旧行为是静默 no-op，面板整页 404。宁可失败也不产出坏前端。
+                rel_hits = new_text.count("fetch('api/")
+                if hits == 0 and rel_hits == 0:
                     print(
-                        "panel/app.js: no fetch('/panel/api/ anchor found (upstream base rewrite drift)",
+                        "panel/app.js: no fetch('/panel/api/ nor fetch('api/ anchor found (upstream base rewrite drift)",
                         file=sys.stderr,
                     )
                     return 1

@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-23 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测，与 2026-12-20 基线一致），零新增；Cline 与 OpenCode 两线本次均无动作（实际同步为 WorkBuddy/FreePI，见对应节）。
+
 ### 2026-12-20 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - foxy1402/cline-proxy HEAD 仍 ecee2d04，与 2026-12-19 基线一致，零新增（ls-remote 实测，现行基线 ecee2d04）。
@@ -92,6 +96,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-23 — 上游核对（55ddc70 零新增，零动作）
+
+- misakano7545/traework2api-panel HEAD 仍 55ddc70（ls-remote 实测，与 2026-12-20 基线一致），零新增；vendor 树未动。
 
 ### 2026-12-20 — 上游核对（55ddc70 零新增，零动作；勘误同日先前误记）
 
@@ -464,6 +472,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-23 — 上游核对（0a13c1a 无新提交，零动作）
+
+- misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a（ls-remote 实测），无新提交；vendor 树未动。
+
 ### 2026-12-20 — 上游核对（0a13c1a 无新提交，零动作）
 
 - misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a，与基线一致，零新增（ls-remote 实测）。
@@ -567,6 +579,30 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-23 — 409d86f → 22afd9d（32 提交；断流补 error 帧 #418 + 到期窗口 1~7 日 + panel.path + 面板跨站写闸/413/落盘写互斥；vendor 三方合并 64 文件，3 文件冲突手工并集，app.js 基址锚点双形态改造）
+
+- 上游 misakano7545/workbuddy2api-panel：409d86f → 22afd9d（32 提交含 PR #416/#421/#422/#424/#425 合并，64 文件 +2864/-468）。源树工作区已不存在（D:/下载/Github/workbuddy2api-panel-misakano 已移除），本次以 .tmp 临时克隆为 --source 源；后续同步需恢复源树或继续临时克隆。合并方式：scripts/sync_workbuddy.py 三方合并（干净 99 / 冲突 3 / 上游新增 14），基线 seal 至 22afd9d。
+- vendor 脚本锚点改造（scripts/vendor_workbuddy.py）：上游 app.js 的 fetch 基址自本区间起已改相对路径 fetch('api/...')（三处：api() 助手、accounts/export、import/cockpit）且 logs/export 变量同步相对化——旧「fetch('/panel/api/ 必命中」守门在新树恒 0 误报漂移。改为双形态：绝对（基线树）相对化、相对（新树）no-op，两种皆无才 fail-closed；logs 锚点计数改 (0,1)。活树 app.js 人工比对：相对化结果与活树既有相对写法一致，三方合并零漂移。
+- 吸收项：
+  - 断流收尾改补 error 帧（06eca65，#418）：无 finish/[DONE] 断流不再伪装 finish_reason=length，改补 upstream.StreamInterruptedPayload（code upstream_stream_interrupted），responses 折 response.failed、messages 折 event: error；FrameKind 对自补帧返回 ErrNone 不罚号；非流式 Aggregate 保持 length。本地并集：continue.go 保留 synthTruncation 置位（handler outcome=truncated 单列口径不变），收尾帧走 emitStreamInterrupted；handler.go 的 SawErrorFrame 分支对「自补断流帧」显式让路至 SyntheticTruncation 分支（否则新 error 帧形态会被上游分支记 stream_error 遮蔽 truncated 单列——TestRequestMetricsRecordsTruncated 实测抓出并修）。emitTruncationTerminal 随上游删除，TruncationFinishReason 留给非流式路径。
+  - 到期积分硬路由窗口 1~7 日（535a8ba/600714a/b5a7219 + PR #421/#422）：pool.expiring_first_days（默认 1）+ SetExpiringFirst 原子注入开关与窗口；仅命中窗口候选时绕过会话粘性（HasExpiringFirstCandidate）。本地双点装配：启动（internal/workbuddy/workbuddy.go）与热更新（workbuddy_config.go）由旧 SetExpiringTodayFirst(bool) 换 SetExpiringFirst(enabled, days)——Pool 为类型别名直调方法，无需新门面导出。config 消费面已核：normalize 夹紧 1..7、WB2A_EXPIRING_FIRST_DAYS env、EnvironmentManagedFields 登记随树进仓。
+  - 面板访问路径 panel.path（22afd9d，含 06c4751 根重定向的回撤）：server.Config.PanelPath + NormalizePanelPath（缺省 /panel、片段字符集、保留顶层路由首段校验）+ panelAt 前缀改写；config 层 normalize 保存时点名报错。afree 形态裁决：源面板在 afree 经 AdminHandler 挂 /admin/workbuddy/（自有改写 /panel 前缀），upstream server.Handler 的 Panel/PanelPath 在本仓恒 nil（Panel: nil 装配）——panel.path 字段随 config 树进仓但不接线、不暴露面板控件（死配置红线：无挂载方消费）；若将来 afree 直挂 vendor Handler 再接 PanelPath=cfg.Panel.Path。root_redirect_test 随上游删除，panel_path_test 随树进仓（server 包测试覆盖 NormalizePanelPath 与挂载改写）。
+  - 面板跨站写闸与安全（419e182/c6506b7/7376163 + csrf_test）：非 GET 且跨站证据（Sec-Fetch-Site 优先、Origin/Referer 与 Host 不符）403 cross_site_request_blocked；反代同源保存不误拦（Sec-Fetch-Site 为准）；API no-store。
+  - 413 payload_too_large 统一（db4f7e5/8bbd685 + body_limit_small_endpoints_test）：search/fetch/videos/audio/messages 入站体超限口径统一。
+  - 落盘写互斥与坏文件降级（ff1f2c9/172c639 + balance/quotascan persist_guard、usage flush_serial、panel taskjobs_corrupt、ratelimit policy_serial）：state 写入串行互斥、坏文件降级恢复 dirty；任务日志落盘失败不再清 dirty。
+  - 工具调用首片无 name 不吞后到 name（9234433/9c6a652 + late_tool_name_test）；system/developer 前插消息后移（5cb9471/#419 + tool_pairing_issue419_test）。
+  - 面板增量：语音合成/识别开关（bb10e89/#414，features.tts_enabled/asr_enabled 补表单+CFG_MAP，守护测试 voice_toggle_ui_test 随树进仓——后端 on/off 与 livecfg 热生效均为既有装配，无需新接线）、到期分布账号×天数矩阵（cbbcb23/+PR #416）、闲置补偿 0 回落默认标注（33505d9）、吐字速率空档淡虚线（942bfe1）、模型 ID 复制按钮（313b539/977f39f +PR #425）、跟随上游限流行标「不拦截」（bd3221e/#420）、清仓窗口 4/5/6 下拉补齐（b5a7219）。
+  - agentcfg OpenCode 模板切 2.x 语法（da0c8b3/#417）；启动期字段重启提示补齐（c33a112）；config.example 覆盖守护测试（ca43d6e，cmd 侧测试不进 vendor，样例冲突见下）。
+- 冲突解决（3 处手工并集，均保留本地语义）：
+  - config/config.go（PRESERVE 整文件）：上游 normalize 新增 Panel.Path 校验落在本仓已删 Watchdog/Update 段的删除区——取并集：吸收 NormalizePanelPath 校验段（panel.path 随树进仓），Watchdog/Update 两段维持删除（2026-11-15 死配置清理裁决不变）。同文件 ExpiringFirstDays 字段/normalize/env 随上游干净进仓。
+  - config/config_test.go（PRESERVE 整文件）：上游 TestPanelPathNormalize 与本地 TestModelRateFilterDefaultsAndValidation 插入点相邻冲突——两测并存（PanelPath 测在前、倍率测在后），函数体均完整。
+  - server/continue.go（PRESERVE 整文件）：#418 收尾帧二选一冲突——取并集：保留本地 synthTruncation=true 置位 + 上游 emitStreamInterrupted()，弃 emitTruncationTerminal 调用（定义随上游删除，handler 经 SyntheticTruncation() 仍可读标记）。
+- config.example.json：上游样例增量（panel.path、alerting/task_sweep/cn.billing_*/models.aliases/routes、pool.expiring_first_days 等 30+ 键）按既有样例纪律三分：活树需字段（expiring_first_days、panel.path 及结构键）手工吸收进 afree 快照；alerting/watchdog 死配置键不吸收（本仓已删节）；pool.schedule 等既有本地键保留。TestConfigExampleParses targeted run 通过（样例覆盖守护以解析成功为准，白名单外的实验键不进 afree 快照）。
+- afree 装配与版本号：WorkbuddyVersion → 2026.12.23-misakano+afree（基线注记同步 22afd9d）；到期窗口双点装配 SetExpiringFirst (above)；panel.path 不接线（理由见上）。
+- 本地定制保留清单不变：ERROR 帧 outcome 的 truncated 单列（SyntheticTruncation）、continue 三适配器接缝、config 三节死配置删除（alerting/watchdog/update）及对应 PRESERVE 纪律、目录限龄回放（handler.go 既有并集）、handler.go/logging.go/continue.go 整文件 PRESERVE。
+- 验证：GOALL go build/vet 绿；go test $GOALL 全绿（含冲突三包 targeted 复跑，TestRequestMetricsRecordsTruncated 按新 error 帧口径更新（handler SawErrorFrame 让路 + logging_test.go 断言改 StreamInterruptedPayload）后通过）；go test -race $GOALL 绿；i18n/endpoint/facade 审计 0 缺口；vendor 干跑双向比对（differing/extra_in_live 均为空，app.js 双形态锚点在基线+新树两代皆命中）；本机容器冒烟 /health 200、/v1/models 200（digest 与新镜像一致）。
+- 遗留：源工作树 D:/下载/Github/workbuddy2api-panel-misakano 不存在，本轮以 .tmp 临时克隆代替；sync_workbuddy 默认源路径仍指向该不存在目录，下次同步前需重建源树或显式 --source。
 
 ### 2026-12-20 — ef88b1c → 409d86f（9 提交；11153 工具结果补空 assistant + 目录拉取失败沿用旧快照 + Responses 项 ID/phase 兜底 + 付费变体去重 + 降级粘性重解析 + 模型规则页到期挂摘与账号状态列；vendor 三方合并 71 文件，handler.go 2 处目录陈旧冲突取本地限龄版并集兼容上游测试）
 
@@ -1221,6 +1257,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-23 — 上游核对（609d437 无新提交，零动作）
+
+- misakano7545/loomy2api-panel HEAD 仍 609d437（ls-remote 实测），无新提交；vendor 树未动。
+
 ### 2026-12-20 — 上游核对（609d437 无新提交，零动作）
 
 - misakano7545/loomy2api-panel HEAD 仍 609d437，与基线一致，零新增（ls-remote 实测）。
@@ -1329,6 +1369,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-23 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测），零新增；副线 jasonxu114514/opencode2api HEAD 仍 2e938ef0（ls-remote 实测，2026-12-07 基线），零新增。本次无动作（实际同步为 WorkBuddy/FreePI，见对应节）。
 
 ### 2026-12-20 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
 
@@ -1614,6 +1658,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-23 — 625a6898 → b2c0d169（2 提交；CLI 0.6.44 逐模型窗口表 + x-ad-context:none + session 黑名单 426 恢复；单点移植）
+
+- 范围：pingmike2/freepi-magpie-plugin `625a6898 → b2c0d169`（af903eef + b2c0d169 共 2 提交，index.mjs +157/-64、package.json 版本行；插件版本 0.3.34→0.3.39，pinnedVersion 未 bump 仍 0.6.35）。
+- **逐模型窗口改采 CLI 厂商表（移植 af903eef）**：`internal/freepi/models.go` 的 `modelWindow` 改三级 lookup——contextByModel 27 键厂商表（CLI 0.6.44 CONTEXT_WINDOWS，savant-1.4=3400000、deepseek-v4.1-flash/particle/glm-5.3-flash 等 850000、solar-mini-4=445000、gpt-oss-20b/qwen4-35b=131072、qwen3.7-flash=185000、astra 系=195000、ultrafast/600tps/abliterated=200000、ling-3.0 系/qwen3.5-darkbloom=262144、gemma 族=65536、solar-pro-4=32000）→ 归一查（剥 vendor/ 前缀末段后裸名/小写两查）→ deepseek-v4.1-flash/deepseek-v4-flash 前缀形回落主档 → 未收录回落 modelContextLimit 450000→262144（插件 LIMIT.context，未知模型不再猜高）。fetched 目录、静态兜底、旧落盘目录归一三处共用 modelWindow 单一事实源不变；solar-pro-4 输出仍 8192。依据取舍：此前 450K 默认与 savant 1M 为 relay filler 探针估值（探针停得早），厂商表为权威且 deepseek 850K 有 50 万 token 实测 200 背书（插件提交原文）；与 2026-12-14 移植 625a6898 的判断口径一致（跟随插件声明表推进）。
+- **x-ad-context: none（移植 b2c0d169）**：chat 出站统一打 `x-ad-context: none`（CLI AD_CONTEXT_OPT_OUT 值，relay 按 caller 像广告面才 append 推广尾注；插件在 loader 首发 + 三道闸门重试四站点全打）。本仓四站点同收口于 sendChat 一处（client.go sendChat 头段），首发与闸门重试全覆盖；promo.go 的出口剥离保留兜底（采样注入概率性，见 promo.go 头注）。回归：TestSendChatClientIdentityHeaders 补 x-ad-context 断言。
+- **session 黑名单 426 恢复（移植 af903eef，本仓等价形态）**：插件侧 persistent sessionId 被 relay 拉黑后恒 426（新 uuid 同 body 200），修复是先校准版本再 resetSessionId 换新 id 重试。本仓 attemptWithGates 每 key 尝试本就铸新 session/turn（uuid4×2），无跨请求持久 session 需重置——等价恢复落地为：426 时无条件 TrySync 校准 + 铸新 session/turn + 同步强打曝光对后重试一次（upgraded 一次性闩不变）；弃旧口径「校准没抬版本就不重试」（该口径会把 session 拉黑形态漏成死 key 返错）。与插件语义差异记录在案：插件换的是持久 lease id（落盘），本仓换的是本次 attempt 的一次性 id 集合。
+- 不吸收：插件 withHeaders/redirect-manual 与 chat.headers hook（magpie 宿主 fetch 包装面，本仓直发 Go http 无对应面；x-client-version 头本仓 sendChat 已恒带）；package.json 插件版本行（本仓无插件托管面）。
+- CLIENT_VERSION 维持 0.6.35：与插件 pinnedVersion 同值未 bump（CLI 0.6.44 仅为窗口表来源版本，非本仓指纹版本）；版本闸自校准（CalibrateClientVersion 高水位）口径不变，服务端若再抬 min 由 /client-version 校准覆盖。
+- 验证：go test ./internal/freepi/ 全绿（新增 TestModelWindowCLITable 覆盖厂商表/归一/前缀回落/未收录回落/solar 输出）；GOALL build/vet/test 全量随轮复跑；三审计脚本 0 缺口。
+
 ### 2026-12-20 — 上游核对（625a6898 零新增，零动作）
 
 - pingmike2/freepi-magpie-plugin HEAD 仍 625a6898（CLIENT_VERSION 0.6.35），与基线一致，零新增（ls-remote 实测）。
@@ -1768,6 +1822,17 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-23 — 副线复核（opencode2api 零新增；magpie 476 提交零吸纳，基线推进至 5c8fe913）
+
+- opencode2api（jasonxu114514/opencode2api）：HEAD 仍 2e938ef0（2026-12-07 基线，ls-remote 实测），零新增（详见 OpenCode 节）。
+- magpie（yetone/magpie，纯参考）：基线 c3e0cc22（2026-12-20）→ 5c8fe913（2026-12-23，compare ahead_by=476；git log 区间核对 476 条）。逐条标题扫读 + 平台关键词（workbuddy/codebuddy/cline/zen/opencode/trae/freepi/loomy/xiaohuanxiong/deepseek）全消息命中 54 条，细读其中与本仓平台/网关相邻的下列项后均为 magpie 自有面或形态不适用，零吸纳：
+  - WorkBuddy mover 系列（6c6e0de9 raise min 0.2.80、7820a305 raise 0.2.79、75c615b0/be52fb84 plugins#2156 续登租锁）：magpie 给桌面端写登录文件的 mover 版本闸面，magpie 插件执行面；本仓 WB 为独立 vendor 网关、不写桌面端登录文件（同 2026-12-19 mover 口径），与本轮 vendor 基线 22afd9d 无交集。
+  - sessions 计数（6e24f81b #10987）：magpie 读桌面端会话库统计 Prompts/Replies 面，本仓无桌面端会话库面。
+  - OpenCode Go 目录（a5721514 DeepSeek V4.1 Flash takes none、1badf925 best-in-family 48 族）：magpie catalog 给其路由组选模型的目录面；本仓 zen 目录走 /models 同步 + servedModelEntries 单一事实源，无 families 选取面，OpenCode Go 付费层本仓恒拒（既有口径）。
+  - gateway 相邻面细读：85fdaa97（#10995 补 thinking.budget_tokens + ZCode reasoningLevel.map 保全）——magpie 的 Anthropic 入站归一面；本仓 thinking 档位是出站单向改写（effort_policy，wb 线）/zen effortModels 下发，无 budget 反解形态，同 2026-11-29 取证口径零吸纳。ec0a1ced（#10934 CommandCode-Session-Id + 400 session_id_required 换成员）：magpie 路由组 failover 语义，本仓 freepi 会话是 sticky 钉 key 绝不换成员（2026-12-09 用户定），形态不适用。e0ee4465/a50aca2f（response id 双会话同名不认领 / reasoning 只留在自己会话）：magpie prevResponses/会话档案的归属面；本仓 responses 有状态回程在 WB vendor 内（respStore），归属判定随 vendor 线走，magpie 侧规则无对应消费点。9f708329（#10966 catalog live 列表读 context_window/max_input_tokens/max_output_length）：magpie 把上游目录字段读进自家目录面；本仓对外目录为统一 7 字段口径（normalizeModelEntry），平台富元数据不外透（2026-11-28 用户定），且各平台目录窗口另有声明口径（freepi 本轮已按 CLI 表推进）。a91f93d4（#10952 prevResponses 缓存上限按内存 1/4）：容量调参面，本仓 respStore 为 vendor 内 TTL 表，无对应旋钮面。42688ee9（#10945 忽略纯通配 Accept 转发）：转发头卫生面，本仓出站头由各平台 client 自行构造、不透传客户端 Accept 通配，问题域不存在。919cc289（~~~ 围栏计入 think 块闭合扫描）：magpie think 块解析面，本仓无 think 块扫描消费面（toolrename/DSML 为另一套）。
+  - 其余命中均为 magpie GUI/site/routing/usage/mover 自有面或 DeepSeek key 粘性（e2a7e046 In turn）等该网关特有策略，与本仓 8 平台无对应面。
+- 基线推进：magpie 记到 5c8fe913（2026-12-23 提交）；FreePI 本节不计（见 FreePI 节，b2c0d169 已移植）。
 
 ### 2026-12-20 — 副线复核（opencode2api 零新增；magpie 189 提交零吸纳，基线推进至 c3e0cc22；勘误同日先前误记）
 
@@ -2008,6 +2073,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 ## magpie（全平台参考线，2026-11-06 立项）
 
 **定位（用户 2026-11-06 定）**：`yetone/magpie`（30k stars，Go + Bun 插件的本地 AI 网关）几乎覆盖所有平台的反代/协议互译/配额 failover，计入**所有平台**的副线——纯参考不合并，按需单点吸纳，每次排查在本节记基线（排查到哪条 commit、吸纳什么、丢弃什么），方便下回增量回溯。排查方法与评估口径见 `.agents/skills/sync-upstream/SKILL.md` §2.5。
+
+
+### 2026-12-23 — c3e0cc22 → 5c8fe913（476 提交，零吸纳；评估明细见「副线」节同日条目）
+
+- 区间 476 提交（2026-12-20→12-23）全量标题扫读 + 平台关键词命中细读，结论与逐条归因见上方「副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线」节 2026-12-23 条目，此处不重复。
+- 基线推进至 `5c8fe913`。
 
 ### 2026-11-29 — 2c5e4e9e → 706ccf80（约 287 提交/11-28~11-29 两日，零吸纳 + 2 取证）
 

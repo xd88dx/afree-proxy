@@ -12,6 +12,7 @@ import (
 
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
 	"github.com/misakano7545/workbuddy2api-panel/internal/reqlog"
+	"github.com/misakano7545/workbuddy2api-panel/internal/upstream"
 )
 
 // captureStdout 重定向 os.Stdout（连同 chatLogOut，见 SetChatLogOutput 的注入点）
@@ -763,9 +764,12 @@ func TestChatStatDoneReattributesSuccessOnClientGone(t *testing.T) {
 }
 
 // TestRequestMetricsRecordsTruncated 锁定端到端归因：上游 200 但段无终态结束
-// （无 finish_reason、无 [DONE]）时，continue 层降级补截断终态、StreamHint 补
-// [DONE] 正常返回，outcome 记 truncated（reqlog.Truncated 单列），不与完整交付
-// 混在 success（2026-11-12 生产 trace 实测的截断隐形问题）。
+// （无 finish_reason、无 [DONE]）时，continue 层降级补断流收尾（#418 起为
+// error 帧 upstream.StreamInterruptedPayload，此前为 finish_reason=length
+// 截断终态）、StreamHint 补 [DONE] 正常返回，outcome 记 truncated
+// （reqlog.Truncated 单列），不与完整交付混在 success（2026-11-12 生产 trace
+// 实测的截断隐形问题；#418 后自补帧与真 error 帧同形，handler 须按
+// SyntheticTruncation 标记分流到 truncated 而非 stream_error）。
 func TestRequestMetricsRecordsTruncated(t *testing.T) {
 	up := newFakeUpstream(t, func(string) (int, string, bool) {
 		// 有正文、无 finish_reason、无 [DONE]：上游说到一半断线的形态。
@@ -790,8 +794,12 @@ func TestRequestMetricsRecordsTruncated(t *testing.T) {
 	if e := s.Recent[0]; e.Outcome != reqlog.OutcomeTruncated {
 		t.Fatalf("event outcome=%q, want truncated", e.Outcome)
 	}
-	// 客户端协议侧仍是完整收尾：length 截断终态 + [DONE]（网关兜底，客户端可分辨）。
-	if !strings.Contains(rec.Body.String(), `"finish_reason":"length"`) || !strings.Contains(rec.Body.String(), "data: [DONE]") {
-		t.Fatalf("客户端必须拿到 length 截断终态与 [DONE]，实际 body:\n%s", rec.Body.String())
+	// 客户端协议侧收尾：#418 断流补 error 帧 + [DONE]，不再补 finish_reason=length
+	// （那会让客户端误判成额度用尽而放弃重试，见 upstream.StreamInterruptedPayload）。
+	if !strings.Contains(rec.Body.String(), upstream.StreamInterruptedPayload) || !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Fatalf("客户端必须拿到断流 error 帧与 [DONE]，实际 body:\n%s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"finish_reason":"length"`) {
+		t.Fatalf("断流不该再补 finish_reason=length，实际 body:\n%s", rec.Body.String())
 	}
 }

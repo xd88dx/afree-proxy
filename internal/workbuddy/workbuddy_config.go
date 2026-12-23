@@ -137,7 +137,7 @@ func SaveWorkbuddyConfig(
 	p.SetCreditFloor(newCfg.Pool.CreditFloor)
 	p.SetWeights(newCfg.Pool.IdleWeightPerHour, newCfg.Pool.IdleWeightMax)
 	p.SetPreferExpiring(newCfg.Pool.PreferExpiring, newCfg.ExpiringSoonDur)
-	p.SetExpiringTodayFirst(newCfg.Pool.ExpiringTodayFirst)
+	p.SetExpiringFirst(newCfg.Pool.ExpiringTodayFirst, newCfg.Pool.ExpiringFirstDays)
 	_ = p.SetScheduling(newCfg.Pool.Strategy, newCfg.Pool.AccountOrder)
 	// misakano 线新增热键：保留积分（normalize 保证非 nil 且 >=0）、账号优先级/
 	// 占比（issue #62）、保底倍率上限、补领清扫间隔。

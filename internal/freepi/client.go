@@ -577,6 +577,12 @@ func sendChat(ctx context.Context, client *http.Client, endpoint string, bodyJSO
 	req.Header.Set("x-session-id", sessionID)
 	applyUserAgent(req)
 	req.Header.Set("x-client-version", Get().EffectiveClientVersion())
+	// caller 看起来像广告面时 relay 会给正文append推广尾注（2026-12-23 插件
+	// b2c0d169：withHeaders 四个请求点全打 x-ad-context:none，即 CLI
+	// AD_CONTEXT_OPT_OUT 本值）。本仓是同一收口 sendChat，首发与三道闸门重试
+	// 全走这里，一处即全覆盖；下游出口 promo.go 剥离留作兜底（采样注入概率性，
+	// 只靠头降概率不根治，见 promo.go 头注）。
+	req.Header.Set("x-ad-context", "none")
 	req.Header.Set("x-turn-id", turnID)
 	resp, err := client.Do(req)
 	if err != nil {
@@ -645,15 +651,20 @@ func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key
 			return at.resp, nil
 		}
 		text := string(at.body)
-		// 版本闸 426：先按服务端 min/latest 校准高水位，再用新版本重试一次；
-		// 校准没抬上去（网络失败/版本已是最高）就不再空转，走原错误路径。
+		// 426 双因同码（插件 af903eef，2026-12-23 实测）：① pin 版本落后于服务端
+		// min；② x-session-id 被 relay 整段拉黑——曾回 426 后，该 id 对所有模型
+		// 恒拒，新 uuid 同 body 恒 200。本仓每 key 尝试本就铸新 session/turn
+		// （attemptWithGates 入口），故「session 黑名单」在本仓的等价恢复是：
+		// 校准版本后铸新 session+turn、用新曝光对重试一次（warmAds 同步强打）。
+		// upgraded 一次性闩防死循环不变；旧口径「校准没抬版本就不重试」会把
+		// session 拉黑形态直接漏成死 key，故弃。
 		if at.status == http.StatusUpgradeRequired && !upgraded {
 			upgraded = true
-			before := Get().EffectiveClientVersion()
 			_, _ = TrySync()
-			if Get().EffectiveClientVersion() != before {
-				continue
-			}
+			sessionID, turnID = uuid4(), uuid4()
+			warmAds(client, key, sessionID, turnID)
+			noteAdsLanded(key)
+			continue
 		}
 		if at.status == http.StatusForbidden && strings.Contains(text, "ads_required") && adsLeft > 0 {
 			adsLeft--

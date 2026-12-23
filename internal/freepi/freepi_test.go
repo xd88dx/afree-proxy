@@ -329,3 +329,32 @@ func TestCalibrateClientVersion(t *testing.T) {
 	}
 	serverVersion.Store("")
 }
+
+// TestModelWindowCLITable 窗口表与插件 af903eef（CLI 0.6.44 CONTEXT_BY_MODEL）
+// 同值：厂商表权威值优先于旧 relay 探针估值（savant 3.4M 非 1M、deepseek
+// 850K 非 450K）；未收录回落 262144；vendor/ 前缀与大小写归一；
+// deepseek-v4* 前缀形回落主表档；solar-pro-4 输出仍 8192。
+func TestModelWindowCLITable(t *testing.T) {
+	cases := []struct {
+		id      string
+		wantCtx int
+		wantOut int
+	}{
+		{"savant-1.4", 3400000, modelOutputLimit},
+		{"deepseek-v4.1-flash", 850000, modelOutputLimit},
+		{"particle", 850000, modelOutputLimit},
+		{"solar-pro-4", 32000, 8192},
+		{"solar-mini-4", 445000, modelOutputLimit},
+		{"gpt-oss-20b", 131072, modelOutputLimit},
+		{"totally-unknown-model", 262144, modelOutputLimit},
+		{"vendor/deepseek-v4.1-flash", 850000, modelOutputLimit},
+		{"DeepSeek-V4-Flash", 850000, modelOutputLimit},
+		{"deepseek-v4.1-flash-custom-variant", 850000, modelOutputLimit},
+	}
+	for _, tc := range cases {
+		ctx, out := modelWindow(tc.id)
+		if ctx != tc.wantCtx || out != tc.wantOut {
+			t.Errorf("modelWindow(%q) = %d/%d, want %d/%d", tc.id, ctx, out, tc.wantCtx, tc.wantOut)
+		}
+	}
+}

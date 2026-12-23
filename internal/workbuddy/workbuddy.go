@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 409d86f（2026-12-20 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.20-misakano+afree"
+// 与同步日期；基线 misakano/main 22afd9d（2026-12-23 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.23-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -241,7 +241,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	p.SetCreditFloor(cfg.Pool.CreditFloor)
 	p.SetWeights(cfg.Pool.IdleWeightPerHour, cfg.Pool.IdleWeightMax)
 	p.SetPreferExpiring(cfg.Pool.PreferExpiring, cfg.ExpiringSoonDur)
-	p.SetExpiringTodayFirst(cfg.Pool.ExpiringTodayFirst)
+	p.SetExpiringFirst(cfg.Pool.ExpiringTodayFirst, cfg.Pool.ExpiringFirstDays)
 	_ = p.SetScheduling(cfg.Pool.Strategy, cfg.Pool.AccountOrder)
 	// misakano 线新增：保留积分（normalize 保证非 nil 且 >=0）、账号优先级/占比
 	//（issue #62）、保底倍率上限——与 SaveWorkbuddyConfig 热应用同键。
