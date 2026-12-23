@@ -39,6 +39,10 @@ func refreshQuotasCtx(ctx context.Context) (ok, failed, skipped int) {
 	// per-账号预算（2026-12-06 审计 S10）：此前全账号共享 120s 总预算，一个
 	// 慢账号会吃掉后续账号的时间导致集体超时失败。单账号 30s 各自计时。
 	const perAccount = 30 * time.Second
+	// changed 任一账号额度真变了才落 state.json（无变化只推进内存
+	// QuotaAt 不写盘，避免每轮刷新都改 state 指纹触发全量推送，
+	// 2026-12-24）。auths 的省写在 refreshQuota 内。
+	changed := false
 	for _, a := range s.Pool.All() {
 		if ctx.Err() != nil {
 			skipped++
@@ -56,12 +60,15 @@ func refreshQuotasCtx(ctx context.Context) (ok, failed, skipped int) {
 			log.Printf("[loomy] quota refresh %s: no usable egress (fail-closed)", a.Name)
 			continue
 		}
-		err := refreshQuota(actx, a, s)
+		oneChanged, err := refreshQuota(actx, a, s)
 		cancelOne()
 		if err != nil {
 			failed++
 			log.Printf("[loomy] quota refresh %s: %v", a.Name, err)
 			continue
+		}
+		if oneChanged {
+			changed = true
 		}
 		ok++
 	}
@@ -70,26 +77,59 @@ func refreshQuotasCtx(ctx context.Context) (ok, failed, skipped int) {
 	}
 	// 只改账号字段不会让 pool 变脏，autosave 不会触发；显式 Flush 把新额度
 	// 写进 state.json，避免重启时 ApplyState 用旧快照覆盖 auths 里的新值。
-	// 已停止的旧子系统不再落盘（ctx 被取消时直接返回）。
-	if ok > 0 && ctx.Err() == nil {
+	// 额度全未变时跳过 Flush：state 每轮重写同样制造同步指纹噪音
+	//（2026-12-24）。已停止的旧子系统不再落盘（ctx 被取消时直接返回）。
+	if changed && ctx.Err() == nil {
 		s.Pool.Flush()
 	}
 	return ok, failed, skipped
 }
 
-// refreshQuota 拉一次额度并写回账号缓存，再落盘。
-func refreshQuota(ctx context.Context, a *lmbridge.Account, s *Subsystem) error {
+// quotaChanged 比对新快照与账号当前额度缓存（不含 RefreshedAt）：
+// 只有任一额度字段真变了才值得落盘。RefreshedAt 每轮必变（上游
+// Quota 现场盖时间戳），若拿它当变化信号，auths/*.json 每轮刷新
+// 都被重写、内容指纹必变，进而触发同步链每轮全量推送（2026-12-24）。
+func quotaChanged(a *lmbridge.Account, q *lmbridge.UpQuota) bool {
+	if q == nil {
+		return false
+	}
+	pub := a.Public()
+	return !int64PtrEqual(ptrOr(q.Balance, pub["balance"]), ptrOfAny(pub["balance"])) ||
+		!int64PtrEqual(ptrOr(q.Daily, pub["daily_balance"]), ptrOfAny(pub["daily_balance"])) ||
+		!int64PtrEqual(ptrOr(q.Available, pub["available"]), ptrOfAny(pub["available"])) ||
+		!int64PtrEqual(ptrOr(q.Permanent, pub["permanent"]), ptrOfAny(pub["permanent"])) ||
+		!int64PtrEqual(ptrOr(q.DailyQuota, pub["daily_quota"]), ptrOfAny(pub["daily_quota"])) ||
+		!int64PtrEqual(ptrOr(q.DailyUsed, pub["daily_used"]), ptrOfAny(pub["daily_used"])) ||
+		strOr(q.CycleDate, pub["daily_cycle_date"]) != strOfAny(pub["daily_cycle_date"])
+}
+
+func int64PtrEqual(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// refreshQuota 拉一次额度并写回账号缓存，额度真变了才落盘；未变时
+// 仍推进内存 QuotaAt（面板新鲜度），但不重写 auths，避免无变化刷新
+// 制造同步指纹噪音（2026-12-24）。返回的 changed 供调用方决定是否
+// Flush state.json。
+func refreshQuota(ctx context.Context, a *lmbridge.Account, s *Subsystem) (bool, error) {
 	q, err := s.Up.Quota(ctx, a.Session)
 	if err != nil {
-		return err
+		return false, err
 	}
 	quotaApplyMu.Lock()
 	defer quotaApplyMu.Unlock()
+	changed := quotaChanged(a, q)
 	a.SetQuota(q)
-	if err := lmbridge.PoolSaveAccount(authsDir(), a); err != nil {
-		return err
+	if !changed {
+		return false, nil
 	}
-	return nil
+	if err := lmbridge.PoolSaveAccount(authsDir(), a); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // QuotaRefreshInterval 额度刷新间隔（读当前配置）。热改语义：已在途的

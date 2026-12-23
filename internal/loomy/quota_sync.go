@@ -46,7 +46,9 @@ func QuotaSyncSnapshots() []quotasync.Snapshot {
 
 // ApplyQuotaSnapshots 把主实例快照写回本地账号额度。返回 applied/skipped/
 // failed（skipped = 本地没有该账号，failed = 落盘失败）与成功应用的 identity。
-// nil 字段保留原值。
+// nil 字段保留原值。额度与本地现值完全一致（只有 UpdatedAt 先进）时只认
+// applied 推进 seen 水位、不落盘：副本每 10 分钟被推一次相同快照时，
+// 无条件 SaveAccount+Flush 会让本地 auths/state 每轮改指纹（2026-12-24）。
 func ApplyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped, failed int, appliedIDs []string) {
 	s := Current()
 	if s == nil || s.Pool == nil {
@@ -58,6 +60,7 @@ func ApplyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped, failed i
 	}
 	quotaApplyMu.Lock()
 	defer quotaApplyMu.Unlock()
+	flushed := false
 	for _, it := range items {
 		name, ok := nameByID[it.Identity]
 		if !ok {
@@ -80,6 +83,12 @@ func ApplyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped, failed i
 			CycleDate:   strOr(it.CycleDate, pub["daily_cycle_date"]),
 			RefreshedAt: int64Or(it.UpdatedAt, pub["quota_updated_at"]),
 		}
+		if !quotaChanged(a, q) {
+			a.SetQuota(q)
+			appliedIDs = append(appliedIDs, it.Identity)
+			applied++
+			continue
+		}
 		a.SetQuota(q)
 		if err := lmbridge.PoolSaveAccount(authsDir(), a); err != nil {
 			failed++
@@ -87,8 +96,9 @@ func ApplyQuotaSnapshots(items []quotasync.Snapshot) (applied, skipped, failed i
 		}
 		appliedIDs = append(appliedIDs, it.Identity)
 		applied++
+		flushed = true
 	}
-	if applied > 0 {
+	if flushed {
 		s.Pool.Flush()
 	}
 	return applied, skipped, failed, appliedIDs
