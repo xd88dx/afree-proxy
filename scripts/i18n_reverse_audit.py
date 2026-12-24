@@ -11,7 +11,7 @@ import html as htmlmod
 if len(sys.argv) > 1:
     _paths = [sys.argv[1]]
 else:
-    _paths = ["internal/panel/i18n.go", "internal/panel/html.go"] + [
+    _paths = ["internal/panel/i18n.go"] + ["internal/panel/html.go","internal/panel/html_head.go","internal/panel/html_js_core.go","internal/panel/html_js_workbuddy.go","internal/panel/html_js_accounts.go","internal/panel/html_js_admin.go","internal/panel/html_js_proxy.go","internal/panel/html_js_platforms.go","internal/panel/html_js_init.go"] + [
         "internal/%s/panel_tab.html" % p for p in ("cline", "zen", "workbuddy", "other", "freepi", "traework", "xhxwork", "loomy")
     ] + ["internal/%s/panel_nav.html" % p for p in ("cline", "zen", "workbuddy", "other", "freepi", "traework", "xhxwork", "loomy")]
 path = ",".join(_paths)

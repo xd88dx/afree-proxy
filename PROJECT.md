@@ -23,7 +23,7 @@
 
 **vendor 独立 module 化（2026-11-17，2026-11-30 扩至四条线）**：四棵树迁至 `modules/`，go.mod 沿用上游 module 路径（wb=`github.com/misakano7545/workbuddy2api-panel`，traework=`traework2api`，xhx=`github.com/misakano7545/xiaohuanxiong2api-panel`，loomy=`github.com/misakano7545/loomy2api-panel`），主 go.mod `replace` 指本地、`go.work` 汇总；树内 import 与上游零差异，vendor 脚本不再做 import 前缀改写。主 module 只能经各自根门面消费 vendor 的 internal 包（Go internal 可见性强制，门面即显式契约）。**workspace 模式下 `./...` 不穿透 modules/ 子目录 module**（实测 `go list ./...` 仅主仓包——2026-12-09 核对为 27 个（B3 新增 internal/xconfig、独享/额度同步新增 exclusive/quotasync），随新增平台包增长；关键论点是 modules/ 四个子 module 不在列表）——构建/测试必须显式列模块路径，见 §4。
 
-管理面板前端 **P5 拆分**：共享骨架（head/CSS/导航骨架/共享 tab/JS）在 `internal/panel/html.go`；**平台导航项与 tab 片段在 `internal/<x>/panel_nav.html` / `panel_tab.html`**（各平台包 embed，panel 按拆分前顺序拼装，产物与拆分前字节一致——切分时机器验证）。`oc*` 属于 OpenCode 而不是 Cline。改平台 UI 片段去平台包，改共享 UI 去panel/html.go。
+管理面板前端 **P5 拆分**：共享骨架（head/CSS/导航骨架/共享 tab/JS）在 `internal/panel/html.go`（拼装）+ `html_head.go` + `html_js_*.go` 分段（2026-12-24 上帝文件拆分）；**平台导航项与 tab 片段在 `internal/<x>/panel_nav.html` / `panel_tab.html`**（各平台包 embed，panel 按拆分前顺序拼装，产物与拆分前字节一致——切分时机器验证）。`oc*` 属于 OpenCode 而不是 Cline。改平台 UI 片段去平台包，改共享 UI 去 panel/html_head.go 与 html_js_*.go。
 
 ## 3. 上游同步：八条线（主线 merge/vendor/移植参考 + 副线吸纳）+ magpie 参考线，台账 `MERGE.md`
 
@@ -713,6 +713,24 @@ workbuddy server `TestGatewayReusesUpstreamConnection/direct` 单独
 
 面板默认语言：用户 2026-12-24 选 B——无 localStorage 偏好时跟随
 浏览器语言（中文浏览器给中文、其他英文），已存偏好优先，登录页与
-主面板规则一致。未做/待定：上帝文件拆分
-（panel/html.go、zen/zen.go、gateway/proxy.go）单独排期，不与功能
-改动混提交；真实平台凭据链路未验证（用户定修复完再说）。
+主面板规则一致。未做/待定：真实平台凭据链路未验证（用户定修复完再说）。
+
+## 19. 2026-12-24 上帝文件拆分台账（纯搬运，零行为变化）
+
+三文件按主题切分到同包多文件，不改任何逻辑/文案/顺序：
+
+- `internal/panel/html.go` 8871→56 行（仅 AdminHTML 拼装）；骨架段入
+  `html_head.go`，JS 按段入 `html_js_core/workbuddy/accounts/admin/
+  proxy/platforms/init.go`。拼装产物与拆分前逐字节一致（脚本比对
+  sha256 一致）；审计脚本（endpoint/i18n/i18n_reverse）扫描清单同步
+  改为分段文件全集（拼装序），计数与拆分前一致。
+- `internal/zen/zen.go` 4223→347 行（模型定义/解析）；其余入
+  `zen_config_data/keys/body/responses/call/catalog.go`。
+- `internal/gateway/proxy.go` 4151→449 行（入口/鉴权/三端点）；其余入
+  `proxy_zen/proxy_stream/anthropic_translate/anthropic_handler/
+  models_catalog.go`。
+
+验证：GOALL build/vet 全绿；panel/zen/gateway 包测试全过；拆分前后
+同一空池实例逐界面截图对照（登录页 + 13 tab，1440×900）：10 张
+像素级一致，其余 4 张仅动态数据差异（统计起始时间/滚动条/加载
+时序），布局无偏差。

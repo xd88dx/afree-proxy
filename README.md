@@ -301,7 +301,7 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`（
 │   ├── freepi/              FreePI（freepi.ai）免费日额度 key 池：三道闸门自愈（ads/session/concurrent）、credits 余额快照、上游 slow_tier 降级惩罚视同冷却
 │   ├── exitpool/            代理域：出口池/隔离绑定/健康/探测（proxy-config/proxy-state）
 │   ├── blacklist/           模型黑名单 + 平台封禁（存储与判定）
-│   ├── panel/               管理面板：认证、html.go 共享骨架（约 8800 行，I18N 词典已迁 i18n.go）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
+│   ├── panel/               管理面板：认证、html.go 拼装 + html_head/html_js_*.go 分段共享骨架（I18N 词典在 i18n.go）+ 各平台 panel_nav/panel_tab.html 片段（P5 拆分）、响应原语
 │   ├── backup/              配置备份导出/导入
 │   ├── reqlog/              请求日志与 per-route 统计
 │   ├── gwconfig/            afree 全局配置、env 解析、config-manifest

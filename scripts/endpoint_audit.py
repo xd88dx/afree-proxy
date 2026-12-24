@@ -27,7 +27,7 @@ import re
 import sys
 
 APP_FILES = "internal/app/*.go"
-PANEL_SOURCES = ["internal/panel/html.go"] + [
+PANEL_SOURCES = ["internal/panel/html.go","internal/panel/html_head.go","internal/panel/html_js_core.go","internal/panel/html_js_workbuddy.go","internal/panel/html_js_accounts.go","internal/panel/html_js_admin.go","internal/panel/html_js_proxy.go","internal/panel/html_js_platforms.go","internal/panel/html_js_init.go"] + [
     "internal/%s/panel_tab.html" % p for p in ("cline", "zen", "workbuddy", "other", "freepi", "traework", "xhxwork", "loomy")
 ]
 WB_VENDOR_GLOB = "modules/workbuddy2api/internal/panel/*.go"
