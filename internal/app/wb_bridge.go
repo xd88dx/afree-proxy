@@ -45,8 +45,6 @@ var wbProxyLoaded = &workbuddy.WbProxyLoaded
 
 func loadWorkbuddyProxyBindingsLocked() { workbuddy.LoadWorkbuddyProxyBindingsLocked() }
 
-func saveWorkbuddyProxyBindingsLocked() { workbuddy.SaveWorkbuddyProxyBindingsLocked() }
-
 func saveWorkbuddyConfig(path string, raw []byte, live *wbbridge.LivecfgHolder, p *wbbridge.Pool,
 	up *wbbridge.UpClient, sch *wbbridge.Scheduler, gw *wbbridge.Handler, pn *wbbridge.Panel,
 	authDir, stateFile string) ([]string, error) {
@@ -91,14 +89,7 @@ type wkbdConfigData = workbuddy.WkbdConfigData
 
 func clearAllWorkbuddyProxyBindings() int { return workbuddy.ClearAllWorkbuddyProxyBindings() }
 
-const (
-	wbRealmPrefixCN         = workbuddy.WbRealmPrefixCN
-	wbRealmPrefixGlobal     = workbuddy.WbRealmPrefixGlobal
-	vendorRealmPrefixCN     = workbuddy.VendorRealmPrefixCN
-	vendorRealmPrefixGlobal = workbuddy.VendorRealmPrefixGlobal
-)
-
-func wkbdConfigUseProxies() *bool { return workbuddy.WkbdConfigUseProxies() }
+const ()
 
 // ---- Host 注入：请求日志槽位 / 面板日志 sink / 权重优化循环 ----
 

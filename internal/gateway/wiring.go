@@ -246,8 +246,6 @@ type UpstreamHTTPError = upstreamHTTPError
 
 func ChatToolArguments(args string) string { return chatToolArguments(args) }
 
-func ApiModelList() []map[string]any { return apiModelList() }
-
 func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ...ZenCallOpts) (*http.Response, int, error) {
 	return callZenAPI(ctx, params, stream, opts...)
 }

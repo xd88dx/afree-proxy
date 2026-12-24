@@ -52,9 +52,7 @@ func cronField(field string, lo, hi int) (map[int]bool, error) {
 		start, end := lo, hi
 		switch {
 		case part == "*":
-			if step == 1 && len(allowed) == 0 && strings.Contains(field, "*") && !strings.Contains(part, "-") {
-				// 全域：由下方循环自然覆盖
-			}
+			// 全域：start/end 已是 lo/hi，由下方循环自然覆盖
 		default:
 			if i := strings.Index(part, "-"); i >= 0 {
 				a, err1 := strconv.Atoi(part[:i])
@@ -101,6 +99,11 @@ func validateCronExpr(expr string) error {
 }
 
 // cronMatches 报告时刻 t 是否命中表达式。调用方保证表达式已通过 validateCronExpr。
+//
+// 日（字段 3）与周（字段 5）按标准 cron 语义：两者都受限（非 *）时
+// 任一命中即命中（OR），只有一个受限时以受限者为准。此前是五字段全
+// AND，用户按标准 cron 写的 "0 4 1 * 1"（每月 1 号和每周一）只会在
+// “1 号恰好是周一”时触发，与所有 cron 文档的预期相反。
 func cronMatches(expr string, t time.Time) bool {
 	fields := strings.Fields(expr)
 	if len(fields) != 5 {
@@ -108,6 +111,7 @@ func cronMatches(expr string, t time.Time) bool {
 	}
 	ranges := [][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
 	vals := []int{t.Minute(), t.Hour(), t.Day(), int(t.Month()), int(t.Weekday())}
+	hit := make([]bool, 5)
 	for i, f := range fields {
 		allowed, err := cronField(f, ranges[i][0], ranges[i][1])
 		if err != nil {
@@ -117,11 +121,17 @@ func cronMatches(expr string, t time.Time) bool {
 		if i == 4 && v == 0 && !allowed[0] && allowed[7] {
 			v = 7 // 周日：0 与 7 等价（字段写 7 时也命中）
 		}
-		if !allowed[v] {
-			return false
-		}
+		hit[i] = allowed[v]
 	}
-	return true
+	if !hit[0] || !hit[1] || !hit[3] {
+		return false
+	}
+	domRestricted := fields[2] != "*"
+	dowRestricted := fields[4] != "*"
+	if domRestricted && dowRestricted {
+		return hit[2] || hit[4]
+	}
+	return hit[2] && hit[4]
 }
 
 // refreshProxySubscription 拉取订阅并整池替换 Proxies，返回替换条数。

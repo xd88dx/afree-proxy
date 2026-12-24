@@ -23,9 +23,9 @@ func setupEgressTest(t *testing.T, proxies []string) {
 	t.Setenv("DATA_DIR", testDataDir(t))
 	// 代理池在 proxy-config.json（proxy_pool_config.go），测试重定向路径并
 	// 保存/恢复现池——与 setupBindingTest 同一隔离套路。
-	savedPoolPath := exitpool.PathOverride
-	exitpool.PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { exitpool.PathOverride = savedPoolPath })
+	savedPoolPath := exitpool.GetPathOverride()
+	exitpool.SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { exitpool.SetPathOverride(savedPoolPath) })
 	savedPool := *getProxyPool()
 	t.Cleanup(func() { setProxyPool(&savedPool) })
 	setProxyPool(&proxyPoolConfigData{Proxies: proxies, Strategy: "round_robin"})

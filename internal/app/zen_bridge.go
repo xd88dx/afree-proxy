@@ -28,7 +28,6 @@ type zenConfigData = zen.ZenConfigData
 type zenConfigFileData = zen.ZenConfigFileData
 type zenHTTPError = zen.ZenHTTPError
 type zenSessionEntry = zen.ZenSessionEntry
-type zenUsageFile = zen.ZenUsageFile
 
 type ZenConfigData = zen.ZenConfigData
 type ZenConfigFileData = zen.ZenConfigFileData
@@ -67,8 +66,6 @@ var zenSessions = zen.ZenSessionsPtr()
 
 var egressMu = &zen.EgressMu
 
-var egressLoaded = &zen.EgressLoaded
-
 var egressBindings = &zen.EgressBindings
 
 type egressBinding = zen.EgressBinding
@@ -103,10 +100,6 @@ var zenSessFailedMu = zen.ZenSessFailedMuPtr()
 
 var zenSessFailed = zen.ZenSessFailedPtr()
 
-func zenSessionRefreshedRecently(key string, now time.Time) bool {
-	return zen.ZenSessionRefreshedRecently(key, now)
-}
-
 var zenDepMu = zen.ZenDepMuPtr()
 
 var zenDepAliases = zen.ZenDepAliasesPtr()
@@ -136,7 +129,6 @@ func importZenStateFacts(f *ZenUsageFile)              { zen.ImportZenStateFacts
 func isRateLimited(status int, body string) bool       { return zen.IsRateLimited(status, body) }
 func isWrongEndpoint(err error) bool                   { return zen.IsWrongEndpoint(err) }
 func isWrongEndpointResponses(err error) bool          { return zen.IsWrongEndpointResponses(err) }
-func isZenFreeModel(m *ZenModel) bool                  { return zen.IsZenFreeModel(m) }
 func keyIndex(key string) int                          { return zen.KeyIndex(key) }
 func learnZenEndpoint(modelID string, upstream string) { zen.LearnZenEndpoint(modelID, upstream) }
 func loadEgressBindings()                              { zen.LoadEgressBindings() }
@@ -165,7 +157,6 @@ func reconcileZenKeyRouting(next *ZenConfigData, cur *ZenConfigData) {
 	zen.ReconcileZenKeyRouting(next, cur)
 }
 func recordZenKeyTokens(key string, tokens int64)               { zen.RecordZenKeyTokens(key, tokens) }
-func reorderZenKeys(order []int) error                          { return zen.ReorderZenKeys(order) }
 func requestSessionID(r map[string]any, hdr http.Header) string { return zen.RequestSessionID(r, hdr) }
 func resolveZenFreeModel(id string) (*ZenModel, bool)           { return zen.ResolveZenFreeModel(id) }
 func resolveZenModel(id string) (*ZenModel, bool)               { return zen.ResolveZenModel(id) }
@@ -296,8 +287,6 @@ var ZenGateToolSpecs = zen.ZenGateToolSpecs
 
 var proxyRuleKinds = exitpool.ProxyRuleKinds
 
-func responsesContentToInput(m map[string]any) { zen.ResponsesContentToInput(m) }
-
 func StrField(m map[string]any, key string) string { return zen.StrField(m, key) }
 
 func ToolCallIDs(m map[string]any) []string { return zen.ToolCallIDs(m) }
@@ -323,16 +312,6 @@ var zenParkInitial = zen.ZenParkInitial
 func zenKeyParked(key string) (time.Time, bool) { return zen.ZenKeyParked(key) }
 
 func zenAllParkedUntil() (time.Time, bool) { return zen.ZenAllParkedUntil() }
-
-func zenDeprecatedReplacement(id string) string { return zen.ZenDeprecatedReplacement(id) }
-
-func zenModelDead(id string) bool { return zen.ZenModelDead(id) }
-
-const zenDeadTTL = zen.ZenDeadTTL
-
-func zenSessionLive(key string) bool { return zen.ZenSessionLive(key) }
-
-func zenSessionDesc(key string) string { return zen.ZenSessionDesc(key) }
 
 func zenSessionFailed(key string) { zen.ZenSessionFailed(key) }
 

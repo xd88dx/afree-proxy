@@ -147,9 +147,9 @@ func TestMisakanoBindingStoreCharacterization(t *testing.T) {
 	// 隔离的测试池，避免污染真实池状态。清理时必须把内存池也换回原值——
 	// ActivatePool 改的是全局单例，只还原 PathOverride 会让测试池泄漏进
 	// 同包后续测试（zen fanout 系列按池内出口拨号，实证被污染）。
-	savedPath := exitpool.PathOverride
+	savedPath := exitpool.GetPathOverride()
 	savedPool := *exitpool.GetPool()
-	exitpool.PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
+	exitpool.SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
 	exitpool.ActivatePool(&exitpool.PoolConfig{Proxies: []string{
 		"socks5://10.0.0.1:1#p1", "socks5://10.0.0.1:2#p2", "socks5://10.0.0.1:3#p3",
 		"socks5://10.0.0.1:4#p4", "socks5://10.0.0.1:9#p9",
@@ -158,7 +158,7 @@ func TestMisakanoBindingStoreCharacterization(t *testing.T) {
 		poolCopy := savedPool
 		poolCopy.Proxies = append([]string(nil), savedPool.Proxies...)
 		exitpool.ActivatePool(&poolCopy) // PathOverride 仍指向临时文件，原文件不受影响
-		exitpool.PathOverride = savedPath
+		exitpool.SetPathOverride(savedPath)
 	})
 
 	type storeCase struct {

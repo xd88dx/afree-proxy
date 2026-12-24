@@ -30,8 +30,8 @@ func TestZoneCompatible(t *testing.T) {
 // 区分）；声明后有 cn/gb 两侧的平台（wb/traework）国内凭据返回 cn、其余返回
 // gb；只有国内一侧的平台（loomy 等）全部凭据返回 cn。
 func TestDeclaredRealmPlatformSplit(t *testing.T) {
-	PathOverride = t.TempDir() + "/proxy-config.json"
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(t.TempDir() + "/proxy-config.json")
+	t.Cleanup(func() { SetPathOverride("") })
 	ActivatePool(&PoolConfig{Strategy: "round_robin"})
 	t.Cleanup(func() { ActivatePool(&PoolConfig{Strategy: "round_robin"}) })
 

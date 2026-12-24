@@ -4,11 +4,9 @@ package app
 // BanReason*/plat* 常量与 ModelBlacklistMu/Items 锁与内存真身指针别名。
 
 import (
-	"afree-proxy/internal/gateway"
 	"net/http"
 
 	"afree-proxy/internal/blacklist"
-	"afree-proxy/internal/gwconfig"
 )
 
 const (
@@ -22,9 +20,6 @@ const (
 	platCline     = blacklist.PlatCline
 	platOther     = blacklist.PlatOther
 	platFreepi    = blacklist.PlatFreepi
-	platTraework  = blacklist.PlatTraework
-	platXhxwork   = blacklist.PlatXhxwork
-	platLoomy     = blacklist.PlatLoomy
 )
 
 var modelBlacklistMu = &blacklist.ModelBlacklistMu
@@ -42,10 +37,6 @@ var platformBanLoaded = &blacklist.PlatformBanLoaded
 func withModelBlacklistScan(h http.HandlerFunc) http.HandlerFunc { return WithModelBlacklistScan(h) }
 
 func modelBlacklistSnapshot() []map[string]any { return blacklist.ModelBlacklistSnapshot() }
-
-func ensureModelBlacklistLoaded() { blacklist.EnsureModelBlacklistLoaded() }
-
-func flushModelBlacklist() { blacklist.FlushModelBlacklist() }
 
 func platformOfModel(model string) string { return blacklist.PlatformOfModel(model) }
 
@@ -71,11 +62,7 @@ func UnblockModel(platform, model string) bool { return blacklist.UnblockModel(p
 
 func businessCodeOf(body string) string { return blacklist.BusinessCodeOf(body) }
 
-func businessCodeIn(body string) string { return blacklist.BusinessCodeIn(body) }
-
 func modelRoutePlatformKey(model string) string { return ModelRoutePlatformKey(model) }
-
-func bannedPlatformOf(model string) string { return gateway.BannedPlatformOfExport(model) }
 
 func IsPlatformBanned(platform string) bool { return blacklist.IsPlatformBanned(platform) }
 
@@ -84,13 +71,3 @@ func BanPlatform(platform string) bool { return blacklist.BanPlatform(platform) 
 func UnbanPlatform(platform string) bool { return blacklist.UnbanPlatform(platform) }
 
 func platformBanSnapshot() []map[string]any { return blacklist.PlatformBanSnapshot() }
-
-func exportPlatformBlacklist() map[string]*gwconfig.PlatformBanEntry {
-	return blacklist.ExportPlatformBlacklist()
-}
-
-func importPlatformBlacklist(in map[string]*gwconfig.PlatformBanEntry) {
-	blacklist.ImportPlatformBlacklist(in)
-}
-
-func flushPlatformBan() { blacklist.FlushPlatformBan() }

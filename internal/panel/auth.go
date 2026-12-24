@@ -291,12 +291,17 @@ button:disabled{opacity:.6;cursor:wait}
 <button id="go">Log in</button></div>
 <script>
 // 与主面板共享 localStorage 偏好（同源）；切换即刷新，字典以英文原文为键。
-let LANG = localStorage.getItem('lang') === 'zh' ? 'zh' : 'en';
+let LANG = localStorage.getItem('lang') === 'zh' ? 'zh' : (localStorage.getItem('lang') === 'en' ? 'en' : ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en')); // 与主面板一致：已存偏好优先，无偏好跟随浏览器
 const ZH = {
   'AFree Proxy - Login': 'AFree Proxy - 登录',
   'AFree Proxy Admin Login': 'AFree Proxy 管理登录',
   'Admin password (ADMIN_PASSWORD)': '管理面板密码（ADMIN_PASSWORD）',
-  'Log in': '登录'
+  'Log in': '登录',
+  'wrong password': '密码错误',
+  'too many login attempts, wait a minute': '登录尝试过多，请一分钟后再试',
+  'method not allowed': '请求方法不允许',
+  'invalid JSON': '请求格式错误',
+  'session mint failed': '会话创建失败，请重试'
 };
 function applyLang() {
   document.getElementById('lang').textContent = LANG === 'zh' ? 'EN' : '中';
@@ -320,7 +325,7 @@ async function login(){b.disabled=true;e.textContent='';
  try{const r=await fetch('/admin/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('pw').value})});
  const d=await r.json();
  if(r.ok&&d.success){location.reload();return;}
- e.textContent=d.error||('HTTP '+r.status);}catch(err){e.textContent=err.message;}
+ e.textContent=(LANG==='zh'&&ZH[d.error])||d.error||('HTTP '+r.status);}catch(err){e.textContent=err.message;}
  b.disabled=false;}
 b.onclick=login;document.getElementById('pw').addEventListener('keydown',ev=>{if(ev.key==='Enter')login();});
 </script></body></html>`

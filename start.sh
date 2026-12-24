@@ -38,10 +38,12 @@ fi
 
 HOST="${HOST:-127.0.0.1}"
 case "$HOST" in
-  127.0.0.1|localhost|::1) ;;
+  127.*|localhost|::1) ;;
   *)
-    if [ -z "${API_KEY:-}" ] || { [ -z "${ADMIN_PASSWORD:-}" ] && [ "${REQUIRE_ADMIN_AUTH:-true}" != "false" ]; }; then
-      echo "错误: HOST=$HOST 为非环回地址，必须同时设置 API_KEY 与 ADMIN_PASSWORD（网关 fail-closed），或改回默认本机启动。" >&2
+    # 与网关口径一致：API_KEY_FILE/ADMIN_PASSWORD_FILE（docker secrets）
+    # 同样算已设置，不能只认明文变量把密钥文件部署误拦在门外。
+    if { [ -z "${API_KEY:-}" ] && [ -z "${API_KEY_FILE:-}" ]; } || { [ -z "${ADMIN_PASSWORD:-}" ] && [ -z "${ADMIN_PASSWORD_FILE:-}" ] && [ "${REQUIRE_ADMIN_AUTH:-true}" != "false" ]; }; then
+      echo "错误: HOST=$HOST 为非环回地址，必须同时设置 API_KEY 与 ADMIN_PASSWORD（或对应的 _FILE 密钥文件，网关 fail-closed），或改回默认本机启动。" >&2
       exit 1
     fi
     ;;
@@ -89,7 +91,7 @@ else
     --rm -i --name afree-proxy-local
     -p "$HOST:$PORT:3457"
     -v "$ROOT_DIR/data:/app/data"
-    -e API_KEY -e ADMIN_PASSWORD -e REQUIRE_ADMIN_AUTH
+    -e API_KEY -e API_KEY_FILE -e ADMIN_PASSWORD -e ADMIN_PASSWORD_FILE -e REQUIRE_ADMIN_AUTH
   )
   # override.md 存在才挂载，避免 Docker 把它创建成目录
   if [ -f override.md ]; then

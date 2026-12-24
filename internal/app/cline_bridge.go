@@ -38,8 +38,6 @@ func savePool() { cline.SavePool() }
 
 func savePoolLocked() { cline.SavePoolLocked() }
 
-func mutatePoolConfig(fn func(p *AccountPool)) { cline.MutateConfig(fn) }
-
 func poolDataPath() string { return cline.DataPath() }
 
 func poolAccountCount() int { return cline.PoolAccountCount() }
@@ -86,8 +84,6 @@ func resetTodayUsage(acc *Account) { cline.ResetTodayUsage(acc) }
 
 func recordAccountTokens(acc *Account, tokens int64) { cline.RecordAccountTokens(acc, tokens) }
 
-func describePoolStatus() string { return cline.DescribePoolStatus() }
-
 func AddAccountFromDeviceAuth() (*Account, error) { return cline.AddAccountFromDeviceAuth() }
 
 func pickAccount() *Account { return cline.PickAccount() }
@@ -103,8 +99,6 @@ func persistProxyConfig(cfg *proxyConfigData) { cline.SetHeaders(cfg.Headers) }
 
 // clineAPIError 上游错误类型（proxy.go 分发链判 429/5xx 换号）。
 type clineAPIError = cline.APIError
-
-func accountNumber(acc *Account) int { return cline.AccountNumber(acc) }
 
 const maxCooldown = cline.MaxCooldown
 
@@ -140,13 +134,7 @@ func setGlobalClineCatalogFeedOnly(v bool) { cline.SetCatalogFeedOnly(v) }
 
 func poolUsagePath() string { return cline.UsagePath() }
 
-func savePoolUsage() { cline.SaveUsage() }
-
-func poolStateBackupSnapshotLocked() *poolUsageData { return cline.StateBackupSnapshotLocked() }
-
 func importPoolStateFactsLocked(f *poolUsageData) { cline.ImportStateFactsLocked(f) }
-
-func prunePoolUsageLocked(valid map[string]bool) { cline.PruneUsageLocked(valid) }
 
 func AccountStatus(acc *Account) string { return cline.AccountStatus(acc) }
 
@@ -162,17 +150,11 @@ func usagePeekLocked(acc *Account) *accountUsage { return cline.UsagePeekLocked(
 
 func savePoolUsageLocked() { cline.SaveUsageLocked() }
 
-func clearPoolUsageLocked() { cline.ClearUsageLocked() }
-
-func importPoolStateBackupLocked(f *poolUsageData) { cline.ImportStateBackupLocked(f) }
-
 func flushPoolNow() { cline.FlushNow() }
 
 func poolDirtyFlag() bool { return cline.DirtyFlag() }
 
 func startPoolFlusher() { cline.StartFlusher() }
-
-func ensureRefreshFlightCaller() {}
 
 // ---- 流式指纹 ----
 
@@ -192,23 +174,11 @@ func callClineAPI(ctx context.Context, params map[string]any, stream, useProxies
 
 func clineHeaders(token, sessionID string) http.Header { return cline.ClineHeaders(token, sessionID) }
 
-func buildUpstreamBody(params map[string]any, stream bool) map[string]any {
-	return cline.BuildUpstreamBody(params, stream)
-}
-
 func normalizeRequestModel(id string) string { return cline.NormalizeRequestModel(id) }
-
-func strictModelGate(model string) string { return cline.StrictModelGate(model) }
 
 func clineModelCooling(id string) bool { return cline.ClineModelCooling(id) }
 
 func modelInClineList(id string) bool { return cline.ModelInClineList(id) }
-
-func recordModelFailure(id string, status int, body string) {
-	cline.RecordModelFailure(id, status, body)
-}
-
-func recordModelSuccess(id string) { cline.RecordModelSuccess(id) }
 
 func modelNeedsStream(id string) bool { return cline.ModelNeedsStream(id) }
 
@@ -224,19 +194,12 @@ func getFreeModels() []*ModelInfo { return cline.GetFreeModels() }
 
 func firstActiveModel() string { return cline.FirstActiveModel() }
 
-func modelsSyncSnapshot() (time.Time, bool) { return cline.ModelsSyncSnapshot() }
-
 func usageTokens(u map[string]any, params map[string]any) int64 { return kit.UsageTokens(u, params) }
-
-func accountUsageFn(acc *Account, params map[string]any) func(map[string]any) {
-	return cline.AccountUsageFn(acc, params)
-}
 
 // ---- 指纹常量/探测路径（admin 探测与面板指纹头升级消费）----
 
 const (
 	defaultReasoningEffort = cline.DefaultReasoningEffort
-	defaultMaxTokens       = cline.DefaultMaxTokens
 )
 
 func clineAPIBase() string { return cline.APIBase }
@@ -262,8 +225,6 @@ var modelsMu = &cline.ModelsMu
 func NormalizeModelEntryFields(m map[string]any) { cline.NormalizeModelEntryFields(m) }
 
 func ClineListLookupLocked(id string) (string, bool) { return cline.ClineListLookupLocked(id) }
-
-func getMsgCount(params map[string]any) int { return cline.GetMsgCount(params) }
 
 // passThroughKeys 只读别名（zen_body_wire 等测试消费）。
 var passThroughKeys = cline.PassThroughKeys

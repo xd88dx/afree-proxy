@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"afree-proxy/internal/kit"
@@ -58,16 +59,26 @@ type FileData struct {
 	ZoneRealms                 []string            `json:"zoneRealms,omitempty"`
 }
 
-var (
-	fileMu sync.Mutex
-	// PathOverride 测试钩子：非空时覆盖配置文件路径。
-	PathOverride string
-)
+var fileMu sync.Mutex
 
-// ConfigPath proxy-config.json 路径（测试可经 PathOverride 覆盖）。
+// pathOverride 测试钩子：非空时覆盖配置文件路径。用 atomic 而非裸
+// string——异步故障转移 goroutine 会在测试 cleanup 写回旧值时并发读
+// ConfigPath，裸变量被 -race 实测抓到数据竞争。
+var pathOverride atomic.Value // string
+
+func GetPathOverride() string {
+	if v := pathOverride.Load(); v != nil {
+		return v.(string)
+	}
+	return ""
+}
+
+func SetPathOverride(p string) { pathOverride.Store(p) }
+
+// ConfigPath proxy-config.json 路径（测试可经 SetPathOverride 覆盖）。
 func ConfigPath() string {
-	if PathOverride != "" {
-		return PathOverride
+	if p := GetPathOverride(); p != "" {
+		return p
 	}
 	return kit.ResolveDataPath("proxy-config.json")
 }

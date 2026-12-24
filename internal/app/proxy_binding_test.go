@@ -167,11 +167,11 @@ func setupBindingTest(t *testing.T, cfg *zenTestConfig) {
 
 	t.Setenv("DATA_DIR", dir)
 
-	savedProxyPath := exitpool.PathOverride
+	savedProxyPath := exitpool.GetPathOverride()
 
-	exitpool.PathOverride = filepath.Join(dir, "proxy-config.json")
+	exitpool.SetPathOverride(filepath.Join(dir, "proxy-config.json"))
 
-	t.Cleanup(func() { exitpool.PathOverride = savedProxyPath })
+	t.Cleanup(func() { exitpool.SetPathOverride(savedProxyPath) })
 
 	savedZen := getZenConfig()
 

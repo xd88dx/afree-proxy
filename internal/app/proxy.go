@@ -208,7 +208,7 @@ func StartProxy(host string, port int) error {
 
 	fmt.Println("")
 	fmt.Println(strings.Repeat("=", 58))
-	fmt.Println("  AFree Proxy v1.0 - No CLI Required")
+	fmt.Printf("  AFree Proxy %s - No CLI Required\n", version)
 	fmt.Println(strings.Repeat("=", 58))
 	fmt.Printf("  http://%s\n", addr)
 	fmt.Printf("  http://%s/v1\n", addr)

@@ -5,7 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -86,23 +86,9 @@ func buildAndStart(host string, port int) {
 	}
 	fmt.Println("Build complete.")
 
-	running := false
-	if runtime.GOOS == "windows" {
-		out, _ := exec.Command("powershell", "-Command",
-			"Get-Process afree-proxy -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id").Output()
-		if len(out) > 0 {
-			running = true
-		}
-	} else {
-		// Linux/macOS: 用端口探测代替进程名检查（二进制名可能不同）
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
-		if err == nil {
-			conn.Close()
-			running = true
-		}
-	}
-
-	if running {
+	// 是否已在运行以 /health 为准：端口被别的程序占用、或同名进程
+	// 存在，都不等于 afree-proxy 在服务。
+	if proxyHealthy(port) {
 		fmt.Println("Proxy is already running.")
 	} else {
 		fmt.Println("Starting proxy...")
@@ -113,7 +99,25 @@ func buildAndStart(host string, port int) {
 			fmt.Printf("Start failed: %v\n", err)
 			os.Exit(1)
 		}
-		time.Sleep(2 * time.Second)
+		// 等健康检查通过才宣称启动成功：子进程可能因 fail-closed
+		// （非环回无密钥）或端口占用立即退出，固定 sleep 后报成功
+		// 只会把用户送到一个打不开的面板地址。
+		exited := make(chan error, 1)
+		go func() { exited <- startCmd.Wait() }()
+		deadline := time.Now().Add(15 * time.Second)
+		for !proxyHealthy(port) {
+			select {
+			case err := <-exited:
+				fmt.Printf("Proxy exited before becoming healthy: %v\n", err)
+				os.Exit(1)
+			default:
+			}
+			if time.Now().After(deadline) {
+				fmt.Println("Proxy did not become healthy within 15s; check the log output above.")
+				os.Exit(1)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
 		fmt.Println("Proxy started.")
 	}
 
@@ -128,4 +132,15 @@ func buildAndStart(host string, port int) {
 	default:
 		exec.Command("xdg-open", url).Start()
 	}
+}
+
+// proxyHealthy 探活本机网关 /health。
+func proxyHealthy(port int) bool {
+	client := &http.Client{Timeout: time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }

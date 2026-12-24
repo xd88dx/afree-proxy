@@ -50,8 +50,6 @@ func defaultProxyPoolConfig() *proxyPoolConfigData {
 
 func proxiesChanged(a, b []string) bool { return exitpool.ProxiesChanged(a, b) }
 
-func setProxyTestTarget(target string) { exitpool.SetTestTarget(target) }
-
 func proxyClientFor(proxyURL string) *http.Client { return exitpool.ClientFor(proxyURL) }
 
 // otherClientFor other 平台出站客户端工厂：Chrome 指纹（2026-11-19 用户定）。
@@ -95,8 +93,6 @@ func flushProxyHealthManual() { exitpool.FlushHealthManual() }
 func flushProxyHealth() { exitpool.FlushHealth() }
 
 func ensureProxyHealthLoaded() { exitpool.EnsureHealthLoaded() }
-
-func startProxyHealthFlushLoop() { exitpool.StartHealthFlushLoop() }
 
 func proxyHealthSnapshot() []map[string]any { return exitpool.HealthSnapshot() }
 
@@ -158,8 +154,6 @@ func platformCooldownRows(idx int) []exitpool.PlatformCooldownEntry {
 
 // ---- 隔离/绑定核心（P3b-③ 出包别名；消费面零改动）----
 
-func proxyIsolationEnv() (bool, bool) { return exitpool.IsolationEnv() }
-
 func proxyIsolationEnvLocked() bool { return exitpool.IsolationEnvLocked() }
 
 func proxyIsolationEnabled() bool { return exitpool.IsolationEnabled() }
@@ -182,8 +176,6 @@ func boundProxiesRoutableFor(kind, main, backup string) bool {
 	return exitpool.BoundProxiesRoutableFor(kind, main, backup)
 }
 
-func exitStateLabel(raw string) string { return exitpool.ExitStateLabel(raw) }
-
 func boundExitDetail(main, backup string) string { return exitpool.BoundExitDetail(main, backup) }
 
 func validateProxyBinding(main, backup string) error {
@@ -193,8 +185,6 @@ func validateProxyBinding(main, backup string) error {
 func proxyExitType(proxyURL, main, backup string, bound bool) string {
 	return exitpool.ProxyExitType(proxyURL, main, backup, bound)
 }
-
-func sameProxyAlias(a, b string) bool { return exitpool.SameAlias(a, b) }
 
 // ---- 隔离/绑定段 ----
 

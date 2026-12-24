@@ -60,10 +60,6 @@ func (s *BindingStore) SetEgressWrap(wrap func(tr http.RoundTripper) http.RoundT
 	s.mu.Unlock()
 }
 
-func (s *BindingStore) egressRTWrap(tr http.RoundTripper) http.RoundTripper {
-	return s.egressRTWrapFor("", tr)
-}
-
 // egressRTWrapFor 按出口键包限流：key 非空且已注册 Keyed 版则用之，
 // 否则沿用通用 wrap（DirectKey 桶，兼容旧注入）。
 func (s *BindingStore) egressRTWrapFor(key string, tr http.RoundTripper) http.RoundTripper {

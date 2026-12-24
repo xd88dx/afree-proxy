@@ -43,8 +43,6 @@ func ZenCaptureDir() string {
 	return strings.TrimSpace(os.Getenv("ZEN_CAPTURE_DIR"))
 }
 
-func ZenCaptureEnabled() bool { return ZenCaptureDir() != "" }
-
 // RedactZenSecrets 把所有配置中的 key 从字符串里抹掉。
 // 抓包内容来自客户端，理论上不含 key，但 Authorization 头与可能的
 // 客户端回显都可能带上——宁可多替换一次。

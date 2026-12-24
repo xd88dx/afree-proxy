@@ -43,6 +43,12 @@ func TestCronMatches(t *testing.T) {
 		{"* * * * 7", time.Date(2026, 10, 18, 0, 0, 0, 0, time.Local), true},        // 周日=0/7 等价
 		{"10-40/5 * * * *", time.Date(2026, 10, 19, 1, 20, 0, 0, time.Local), true},
 		{"10-40/5 * * * *", time.Date(2026, 10, 19, 1, 21, 0, 0, time.Local), false},
+		// 标准 cron 日/周 OR 语义：2026-10-19 周一、2026-11-01 周日
+		{"0 4 1 * 1", time.Date(2026, 10, 19, 4, 0, 0, 0, time.Local), true},  // 周一命中（非 1 号）
+		{"0 4 1 * 1", time.Date(2026, 11, 1, 4, 0, 0, 0, time.Local), true},   // 1 号命中（非周一）
+		{"0 4 1 * 1", time.Date(2026, 10, 20, 4, 0, 0, 0, time.Local), false}, // 两者都不命中
+		{"0 4 1 * *", time.Date(2026, 10, 19, 4, 0, 0, 0, time.Local), false}, // 只有日受限
+		{"0 4 * * 1", time.Date(2026, 11, 1, 4, 0, 0, 0, time.Local), false},  // 只有周受限
 	}
 	for _, c := range cases {
 		if got := cronMatches(c.expr, c.t); got != c.want {

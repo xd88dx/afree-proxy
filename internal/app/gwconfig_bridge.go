@@ -28,10 +28,6 @@ func mutateGlobalConfig(fn func(*gwconfig.GlobalConfigData)) { gwconfig.MutateGl
 
 func globalConfigPath() string { return gwconfig.GlobalConfigPath() }
 
-func globalSessionSecretHex() (string, bool) { return gwconfig.GlobalSessionSecretHex() }
-
-func setGlobalSessionSecret(hexSecret string) { gwconfig.SetGlobalSessionSecret(hexSecret) }
-
 func globalStrategy() string { return gwconfig.GlobalStrategy() }
 
 func setGlobalStrategy(s string) { gwconfig.SetGlobalStrategy(s) }
@@ -45,8 +41,6 @@ func globalClientKeys() []string { return gwconfig.GlobalClientKeys() }
 func setGlobalClientKeys(keys []string) { gwconfig.SetGlobalClientKeys(keys) }
 
 // ---- config-manifest ----
-
-func rebuildConfigManifest() { gwconfig.RebuildConfigManifest() }
 
 func startConfigManifestWatcher() { gwconfig.StartConfigManifestWatcher() }
 
@@ -85,5 +79,3 @@ func ClineForceStream() bool { return gwconfig.ClineForceStream() }
 func poolStrategyEnvLocked() bool { return gwconfig.PoolStrategyEnvLocked() }
 
 func clineProxiesEnabled() bool { return poolClineUseProxies() }
-
-func defaultGlobalConfig() *gwconfig.GlobalConfigData { return gwconfig.DefaultGlobalConfig() }

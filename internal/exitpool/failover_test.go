@@ -32,8 +32,8 @@ func TestRegionOf(t *testing.T) {
 
 // setupFailoverPool 测试池：a-jp / x-us / y-jp / z-au，binding 段走临时文件。
 func setupFailoverPool(t *testing.T) {
-	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { SetPathOverride("") })
 	ActivatePool(&PoolConfig{Proxies: []string{
 		"socks5://h:1#a-jp",
 		"socks5://h:2#x-us",
@@ -125,8 +125,8 @@ func TestPickReplacementSkipsBoundAndExcluded(t *testing.T) {
 
 // TestAutoFailoverDefaultOff 开关缺省关闭（nil = 关）。
 func TestAutoFailoverDefaultOff(t *testing.T) {
-	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { SetPathOverride("") })
 	if AutoFailoverEnabled() {
 		t.Fatal("auto failover must default to off")
 	}
@@ -371,8 +371,8 @@ func (f realmFake) RebindAll(from, to string) int { return 0 }
 // 当普通候选（同地区优先）；声明国际（gb）凭据在场 → 替补限定不限出口。国内域
 // 槽位由适配器 Rebind 跳过（不参与改绑）。
 func TestPickReplacementZoneRealm(t *testing.T) {
-	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { SetPathOverride("") })
 	ActivatePool(&PoolConfig{Proxies: []string{
 		"socks5://h:1#x-us", // 不限
 		"socks5://h:2#f-jp", // 故障出口（不限）
@@ -557,8 +557,8 @@ func setHS(t *testing.T, url string, hs int64) {
 // 出口不进供给；无域慢条目（未声明平台）不区分出口属性——国内出口当普通
 // 候选（同地区优先）；声明国际的快条目冻结。
 func TestRunReorderForKind(t *testing.T) {
-	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { SetPathOverride("") })
 	ActivatePool(&PoolConfig{Proxies: []string{
 		"socks5://h:1#a-jp",
 		"socks5://h:2#b-us",
@@ -602,8 +602,8 @@ func TestRunReorderForKind(t *testing.T) {
 // TestRunReorderForKindIntlBlock 有国内平台的国际（gb）凭据不可被重排到国内
 // 出口（2026-12-05 简化：国际凭据只用非国内出口）。
 func TestRunReorderForKindIntlBlock(t *testing.T) {
-	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { SetPathOverride("") })
 	ActivatePool(&PoolConfig{Proxies: []string{
 		"socks5://h:1#a-jp",
 		"socks5://h:2#b-us",
@@ -640,8 +640,8 @@ func TestRunReorderForKindIntlBlock(t *testing.T) {
 // 完全不参与（既有口径）。此前 reorder 用 eurl=="" 判直连（错把全局行当
 // 直连、漏掉 direct 行），且改绑传 "direct" 给适配器的别名匹配恒不中。
 func TestRunReorderForKindDirect(t *testing.T) {
-	PathOverride = filepath.Join(t.TempDir(), "proxy-config.json")
-	t.Cleanup(func() { PathOverride = "" })
+	SetPathOverride(filepath.Join(t.TempDir(), "proxy-config.json"))
+	t.Cleanup(func() { SetPathOverride("") })
 	ActivatePool(&PoolConfig{Proxies: []string{
 		"socks5://h:1#a-jp",
 		"socks5://h:2#b-us",

@@ -689,3 +689,30 @@ afree → `freepi:deepseek-v4.1-flash`）的回答正文末尾多出 FreePI 广�
 零宽后缀/正文引用不误伤）、`TestGuardFreepiStripsPromoChat/SSE`（含非 freepi 不误伤、
 [DONE] 与 finish/usage 帧保真）、`TestSendChatClientIdentityHeaders`（UA=node）、
 `TestAdsNextHeadersMatchCLI`（13 头逐项）、`TestPlainRequestOnlyUserAgent`。
+
+## 18. 2026-12-24 全仓审计修复台账（追加式）
+
+基线 `cb65ffa`。口径：只以当前代码/实测为据；vendor 树优先级最低，
+本轮未手改 vendor。基线全量测试 85 包 ok、3 个 vendor 包失败：
+traework pool/server 两例单独复跑 3 次全过（全量并行 flaky）；
+workbuddy server `TestGatewayReusesUpstreamConnection/direct` 单独
+复跑仍稳定失败（后 3 个请求新开 1 条上游连接），属 vendor 既有
+问题，修复须走 sync 三方合并/登记流程，本轮记账未改。
+
+| 项 | 根因 | 修复 |
+|---|---|---|
+| 桥接层死代码 | 结构重构留下的 `internal/app/*_bridge.go` 消费面别名大量零引用（全仓 token 计数 = 1），另有 `ApiModelList`/`PLATFORM_BY_KEY`/`ZenCaptureEnabled`/zen 测试指针等 | 删除 71 个零引用定义 + 8 个死常量及随之无用的 import；判据为全仓（含 tests/vendor/html/scripts）引用计数，删除后 build/vet 复核 |
+| admin 请求体整读 | 请求日志中间件注释称 admin 不必读体，代码却仍 `ReadAll` 全量缓冲再重放，大体积配置导入白多一份拷贝 | admin 路径不读体；声明长度超限直接 413，chunked 由下游限幅 |
+| 延迟测试误触发 | 非法 JSON 被忽略解析错误，零值请求被当成全池批量测试；且用 `context.Background()`，关页后继续跑 | 非法 JSON 400；跟随请求 context 取消；批量改固定 worker；`proxyTestOverall` 120s 总超时此前只定义未接线，现接上；取消批次不覆盖上一轮结果 |
+| cron 日/周语义 | 自实现 cron 五字段全 AND，与标准 cron「日/周都受限时 OR」相反，`0 4 1 * 1` 只在 1 号恰为周一时触发 | 改标准 OR 语义 + 回归测试。**行为变化**：日/周都受限的表达式触发更频繁，存量配置请按标准 cron 复核 |
+| `-start` 假成功 | 固定 sleep 2s 后宣称启动成功，子进程可能已因 fail-closed/端口占用退出；已运行判定只看同名进程/端口占用 | 以 `/health` 探活为准，子进程提前退出或 15s 不健康直接报错；横幅版本号改用版本常量（此前写死 v1.0 与 `go-1.1` 不一致） |
+| start.sh 密钥文件 | 只认 `API_KEY`/`ADMIN_PASSWORD` 明文变量，`_FILE` 密钥文件部署被误拦，Docker 路径也不透传 | 与网关口径一致认 `_FILE` 并透传（容器内路径仍须自行挂载） |
+| Docker arm64 构建走 QEMU 模拟编译 | Dockerfile 注释称原生交叉编译，但 builder 阶段没写 `--platform=$BUILDPLATFORM`，arm64 构建实际在模拟器里跑整个 Go 编译（InstaBox 实测数分钟未完成） | builder 阶段加 `--platform=$BUILDPLATFORM`，`GOOS/GOARCH=$TARGET*` 原生交叉编译 |
+| exitpool 路径覆盖数据竞争 | 全口径 `-race` 实测：异步故障转移 goroutine 读 `ConfigPath` 与测试 cleanup 写回裸 `PathOverride` 并发 | 改 atomic Get/Set（与 cline 既有口径一致） |
+| 登录页汉化遗漏 | 登录错误提示（密码错误/尝试过多等）只有英文 | 登录页词典补齐并按语言渲染 |
+
+面板默认语言：用户 2026-12-24 选 B——无 localStorage 偏好时跟随
+浏览器语言（中文浏览器给中文、其他英文），已存偏好优先，登录页与
+主面板规则一致。未做/待定：上帝文件拆分
+（panel/html.go、zen/zen.go、gateway/proxy.go）单独排期，不与功能
+改动混提交；真实平台凭据链路未验证（用户定修复完再说）。

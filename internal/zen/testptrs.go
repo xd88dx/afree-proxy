@@ -23,22 +23,12 @@ func ZenKeyIdxPtr() *int                            { return &ZenKeyIdx }
 func ZenKeyCoolPtr() *map[string]time.Time          { return &zenKeyCool }
 func ZenKeyTokensPtr() *map[string]ZenKeyTokenStats { return &zenKeyTokens }
 func ZenKeyParkPtr() *map[string]ZenParkState       { return &zenKeyPark }
-func ZenGraceModelsPtr() *map[string]ZenGraceEntry  { return &zenGraceModels }
 func ZenDepMuPtr() *sync.Mutex                      { return &DepMu }
 func ZenDepAliasesPtr() *map[string]*ZenDepEntry    { return &DepAliasesVar }
-func ZenOrgMuPtr() *sync.Mutex                      { return &zenOrgMu }
 
-func ZenOrgDataPtr() *ZenOrgStore                  { return &zenOrgData }
-func ZenOrgLoadedPtr() *bool                       { return &zenOrgLoaded }
-func ZenOrgFlightPtr() *map[string]*sync.WaitGroup { return &zenOrgFlight }
-func ZenSessFailedMuPtr() *sync.Mutex              { return &zenSessFailedMu }
-func ZenSessFailedPtr() *map[string]int            { return &zenSessFailed }
-func ZenStateMuPtr() *sync.Mutex                   { return &zenStateMu }
-func ZenNativeUAPtr() *string                      { return &zenNativeUA }
-func ZenModelPrefixPtr() *string                   { return &ZenModelPrefix }
+func ZenSessFailedMuPtr() *sync.Mutex   { return &zenSessFailedMu }
+func ZenSessFailedPtr() *map[string]int { return &zenSessFailed }
+func ZenStateMuPtr() *sync.Mutex        { return &zenStateMu }
+func ZenNativeUAPtr() *string           { return &zenNativeUA }
 
-func ZenConfigPathOverride() string     { return zenConfigPathOverride }
 func SetZenConfigPathOverride(v string) { zenConfigPathOverride = v }
-
-func ZenUsagePathOverride() string     { return zenUsagePathOverride }
-func SetZenUsagePathOverride(v string) { zenUsagePathOverride = v }

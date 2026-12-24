@@ -618,7 +618,19 @@ func RequestLogMiddleware(next http.Handler, classify RouteClassifier) http.Hand
 		if logEnabled && !adminPath && strings.HasPrefix(r.URL.Path, "/v1/") && Host.APIKeyValid != nil && !Host.APIKeyValid(r) {
 			precheckFail = true
 		}
-		if logEnabled && !precheckFail {
+		if adminPath && r.ContentLength > gwconfig.MaxRequestBodyBytes() {
+			// admin 不读体（见上），但超限语义保留：声明长度超限直接 413，
+			// 不必把 body 读进来才发现。chunked 无声明长度时由下游各 handler
+			// 的 LimitReader/MaxBytesReader 限幅。
+			tooLarge = true
+			writeJSONLocal(sw, http.StatusRequestEntityTooLarge, map[string]any{
+				"error": map[string]string{
+					"message": fmt.Sprintf("request body too large (limit %d MB)", gwconfig.MaxRequestBodyBytes()>>20),
+					"type":    "invalid_request_error",
+				},
+			})
+		}
+		if logEnabled && !adminPath && !precheckFail {
 			// 读取请求体提取模型，并放回，避免影响后续处理
 			bodyBytes, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -634,13 +646,11 @@ func RequestLogMiddleware(next http.Handler, classify RouteClassifier) http.Hand
 				})
 			} else if len(bodyBytes) > 0 {
 				r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-				if !adminPath {
-					var probe struct {
-						Model string `json:"model"`
-					}
-					if json.Unmarshal(bodyBytes, &probe) == nil {
-						model = probe.Model
-					}
+				var probe struct {
+					Model string `json:"model"`
+				}
+				if json.Unmarshal(bodyBytes, &probe) == nil {
+					model = probe.Model
 				}
 				// 共享给内层 blacklist 闸复用同一份字节+model（同口径：
 				// model 只在非 admin 路径解出，与闸的探测面一致）；

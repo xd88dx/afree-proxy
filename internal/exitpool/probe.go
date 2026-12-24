@@ -239,29 +239,43 @@ func testRow(raw string, ent *TestEntry) map[string]any {
 // 结果按池内顺序写入 testStats 并立即落盘，返回面板行（URL 打码）。
 // 纯测量：不触碰冷却/统计（见文件头红线）。
 func RunProxyLatencyBatch(ctx context.Context) []map[string]any {
+	// 总兜底超时此前只定义了常量从未接线：池子大/出口全挂时批量测试
+	// 可远超 120s。父 ctx 取消（面板关页）与超时都经此收口。
+	ctx, cancel := context.WithTimeout(ctx, proxyTestOverall)
+	defer cancel()
 	cfg := GetPool()
 	type result struct {
 		idx int
 		ent *TestEntry
 	}
 	results := make(chan result, len(cfg.Proxies))
-	sem := make(chan struct{}, proxyTestConcurrency)
+	// 固定 worker 数而非每出口一 goroutine：池子有上千条时旧写法
+	// 先起上千个 goroutine 堵在信号量上，纯属浪费。
+	jobs := make(chan result, proxyTestConcurrency)
 	var wg sync.WaitGroup
 	start := time.Now()
-	for idx, raw := range cfg.Proxies {
-		wg.Add(1)
-		go func(idx int, raw string) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				results <- result{idx, &TestEntry{Err: "aborted"}}
-				return
-			}
-			results <- result{idx, ProbeProxyLatency(ctx, raw)}
-		}(idx, raw)
+	workers := proxyTestConcurrency
+	if workers > len(cfg.Proxies) {
+		workers = len(cfg.Proxies)
 	}
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				raw := cfg.Proxies[job.idx]
+				if ctx.Err() != nil {
+					results <- result{job.idx, &TestEntry{Err: "aborted"}}
+					continue
+				}
+				results <- result{job.idx, ProbeProxyLatency(ctx, raw)}
+			}
+		}()
+	}
+	for idx := range cfg.Proxies {
+		jobs <- result{idx: idx}
+	}
+	close(jobs)
 	wg.Wait()
 	close(results)
 
@@ -278,7 +292,11 @@ func RunProxyLatencyBatch(ctx context.Context) []map[string]any {
 			ent = &TestEntry{Err: "aborted"}
 		}
 		ent.At = now
-		testStats[RuleKeyOf(raw)] = ent
+		// 批次被取消（面板关页/超时）时不覆盖上一轮结果：
+		// aborted 不是测量结论，写进去等于把好数据冲掉。
+		if ent.Err != "aborted" {
+			testStats[RuleKeyOf(raw)] = ent
+		}
 		rows = append(rows, testRow(raw, ent))
 	}
 	testMu.Unlock()
@@ -305,14 +323,17 @@ func RunProxyLatencyOne(ctx context.Context, panelID string) ([]map[string]any, 
 		return nil, false
 	}
 	raw := cfg.Proxies[idx]
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, proxyTestSingleOverall)
 	defer cancel()
 	start := time.Now()
 	ent := ProbeProxyLatency(ctx, raw)
 	ent.At = time.Now()
-	testMu.Lock()
-	testStats[RuleKeyOf(raw)] = ent
-	testMu.Unlock()
+	if parent.Err() == nil {
+		testMu.Lock()
+		testStats[RuleKeyOf(raw)] = ent
+		testMu.Unlock()
+	}
 	healthMu.Lock()
 	healthDirty = true
 	healthMu.Unlock()

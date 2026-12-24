@@ -22,10 +22,23 @@ func handleProxyPoolLatencyTest(w http.ResponseWriter, r *http.Request) {
 		Proxies []string `json:"proxies"`
 		Target  string   `json:"target,omitempty"`
 	}
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	_ = json.Unmarshal(body, &req)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, apiResponse{Error: "read body: " + err.Error()})
+		return
+	}
+	// 非法 JSON 必须 400：此前忽略解析错误，req 为零值会被当成
+	// “全池批量测试”执行——一次手滑的坏请求触发最贵的操作。
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "invalid JSON"})
+			return
+		}
+	}
+	// 跟随请求 context：面板关掉页面/请求取消时测试随之停止，
+	// 不再用 Background 让批量探测在无人等待时继续跑满。
 	if req.Proxy != "" {
-		rows, ok := exitpool.RunProxyLatencyOne(context.Background(), req.Proxy)
+		rows, ok := exitpool.RunProxyLatencyOne(r.Context(), req.Proxy)
 		if !ok {
 			writeAPI(w, http.StatusNotFound, apiResponse{Error: "proxy is not in the current pool"})
 			return
@@ -33,7 +46,7 @@ func handleProxyPoolLatencyTest(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: rows})
 		return
 	}
-	rows := runProxyLatencyBatch(context.Background())
+	rows := runProxyLatencyBatch(r.Context())
 	writeAPI(w, http.StatusOK, apiResponse{Success: true, Data: rows})
 }
 

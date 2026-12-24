@@ -1279,7 +1279,7 @@ async function saveKeyTableEdits(plat, reload) {
 // 切换语言 = 保存 localStorage 偏好 + location.reload()（避免维护反向映射，
 // 也保证重载后静态文本从首次渲染起就是目标语言）。
 const LANGS = ['en', 'zh']; // 加语言：在此追加语言码，并给 I18N 每个 key 加同名语言列
-let LANG = LANGS.includes(localStorage.getItem('lang')) ? localStorage.getItem('lang') : 'en';
+let LANG = LANGS.includes(localStorage.getItem('lang')) ? localStorage.getItem('lang') : ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'); // 无偏好时跟随浏览器语言
 function lookup(key) { // 按当前语言查词条；缺 key/缺语言列回退 en，没有则回退 key 本身
   const e = I18N[key];
   if (!e) return key;
@@ -3066,7 +3066,6 @@ const PLATFORM_SPECS = [
   { key: 'traework', kind: 'traework',  label: 'TraeWork',  keep: 'traework',  ban: 'traework',  tbody: '#traeworkAccountsBody',    tab: 'traework' },
   { key: 'other',    kind: 'other',     label: 'Other',     keep: 'other',     ban: null,        tbody: '#otherKeysBody',           tab: 'other' }
 ];
-const PLATFORM_BY_KEY = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s]));
 const EG_KIND_TO_PK = Object.fromEntries(PLATFORM_SPECS.map(s => [s.key, s.kind]));
 // 备用实例（BACKUP_NODE=true）上「独享且当前隐藏」的平台键：由 loadExclusivePlatforms
 // 填充。所有平台选择控件共用 platformKeyHidden 判定，与页签/服务端闸同口径。

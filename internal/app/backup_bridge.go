@@ -6,31 +6,12 @@ package app
 import (
 	"afree-proxy/internal/backup"
 	"afree-proxy/internal/gwconfig"
-	"afree-proxy/internal/zen"
 )
 
 const configBackupVersion = backup.ConfigBackupVersion
 
-func configBackupVersionOK(v int) bool { return backup.ConfigBackupVersionOK(v) }
-
-func zenBackupSnapshot() *zen.ZenConfigData { return backup.ZenBackupSnapshot() }
-
-func exportWorkbuddyBackup() *backup.WorkbuddyBackup { return backup.ExportWorkbuddyBackup() }
-
-func importWorkbuddyBackup(wb *backup.WorkbuddyBackup, keepWbEnabled, includeStats bool) (int, bool) {
-	return backup.ImportWorkbuddyBackup(wb, keepWbEnabled, includeStats)
-}
-
-func exportWorkbuddyProxyBindings() map[string]workbuddyProxyBinding {
-	return backup.ExportWorkbuddyProxyBindings()
-}
-
 func importWorkbuddyProxyBindings(in map[string]workbuddyProxyBinding) int {
 	return backup.ImportWorkbuddyProxyBindings(in)
-}
-
-func exportModelBlacklist() map[string]*gwconfig.ModelBlacklistEntry {
-	return backup.ExportModelBlacklist()
 }
 
 func importModelBlacklist(in map[string]*gwconfig.ModelBlacklistEntry) {

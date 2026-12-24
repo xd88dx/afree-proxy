@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 
 # BuildKit supplies these on multi-arch builds: cross-compile the Go binary
 # natively on the builder arch instead of running the whole compile under QEMU.

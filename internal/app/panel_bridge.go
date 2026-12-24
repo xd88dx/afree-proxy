@@ -21,8 +21,6 @@ func WriteAPI(w http.ResponseWriter, status int, resp apiResponse) {
 
 func adminCORS(h http.HandlerFunc) http.HandlerFunc { return panel.AdminCORS(h) }
 
-func adminOriginAllowed(r *http.Request) bool { return panel.AdminOriginAllowed(r) }
-
 func AdminAuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return panel.AdminAuthMiddleware(next)
 }
@@ -31,28 +29,4 @@ func AdminAuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 
 func adminAuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return panel.AdminAuthMiddleware(next)
-}
-
-func writeCatalogResult(w http.ResponseWriter, platform string, added, total int) {
-	panel.WriteCatalogResult(w, platform, added, total)
-}
-
-func writeCatalogResultExtra(w http.ResponseWriter, platform string, added, total int, extra map[string]any) {
-	panel.WriteCatalogResultExtra(w, platform, added, total, extra)
-}
-
-func writeCatalogNoCredential(w http.ResponseWriter, platform string) {
-	panel.WriteCatalogNoCredential(w, platform)
-}
-
-func writeCatalogSyncFailed(w http.ResponseWriter, platform string, err error) {
-	panel.WriteCatalogSyncFailed(w, platform, err)
-}
-
-func writeCatalogSyncStarted(w http.ResponseWriter, platform string) {
-	panel.WriteCatalogSyncStarted(w, platform)
-}
-
-func writeCatalogAlreadyRunning(w http.ResponseWriter, platform string) {
-	panel.WriteCatalogAlreadyRunning(w, platform)
 }
