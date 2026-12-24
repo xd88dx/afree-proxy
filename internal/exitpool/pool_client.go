@@ -464,9 +464,10 @@ func BuildTransport(dial func(ctx context.Context, network, addr string) (net.Co
 func BuildTransportProfile(dial func(ctx context.Context, network, addr string) (net.Conn, error), hello utls.ClientHelloID) *http.Transport {
 	t := &http.Transport{
 		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 10,
-		IdleConnTimeout:     90 * time.Second,
-		DisableCompression:  false,
+		MaxIdleConnsPerHost: 32,
+		// agent 多轮间隔常达数分钟，空闲连接保留 10 分钟免每轮重做代理 CONNECT+TLS 握手（2026-12-24）
+		IdleConnTimeout:    10 * time.Minute,
+		DisableCompression: false,
 		// 上游"接受连接后不再回任何字节"时必须能自愈。这条 transport 同时服务
 		// zen 与 cline：zen 恒 stream=true（首字节很快），但 cline 的非流式请求
 		// 上游要等生成完成才发响应头，长生成合法地可能好几分钟 —— 所以取 5 分钟

@@ -4,6 +4,7 @@ package zen
 
 import (
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/toolrename"
 	"bytes"
@@ -97,6 +98,9 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 	}
 
 	for attempt := 0; attempt < MaxZenAttempts; attempt++ {
+		if !kit.ConsumeAttempt(ctx) {
+			break
+		}
 		// 全池停放（日额度耗尽）：与 chat 路径一致，不发上游往返，
 		// 直接给出带恢复时刻的错误。
 		if attempt == 0 && o.PinKey == "" && PinnedZenKey() == "" {
@@ -257,6 +261,7 @@ func CallZenResponsesAPI(ctx context.Context, params map[string]any, stream bool
 			}
 			if stream {
 				resp.Header.Set("X-Afree-Used-Key", key)
+				keypool.RecordSuccess("zen", key)
 				return resp, rateLimited, nil
 			}
 			// 非流式：内部聚合为 chat completions 形态后返回
@@ -564,6 +569,9 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 	toolRetryDone := false
 
 	for attempt := 0; attempt < MaxZenAttempts; attempt++ {
+		if !kit.ConsumeAttempt(ctx) {
+			break
+		}
 		// 全池停放（日额度耗尽）：连一个上游往返都不发，直接给出带恢复
 		// 时刻的明确错误。这是停放的真正收益——IDE 的重试风暴不会再
 		// 逐个变成上游请求，用户看到的是"X 点恢复"而不是一串 429。
@@ -718,6 +726,7 @@ func CallZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 			if stripTools {
 				log.Printf("  zen fingerprint gate bypassed: request served without client tools (key#%d) — client tool capability lost for this round", KeyIndex(key))
 			}
+			keypool.RecordSuccess("zen", key)
 			return resp, rateLimited, nil
 		}
 

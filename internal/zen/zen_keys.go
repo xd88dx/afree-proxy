@@ -4,6 +4,7 @@ package zen
 
 import (
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/kit"
 	"errors"
 	"fmt"
@@ -543,7 +544,9 @@ func PickZenKey() string {
 		// 请求拿到相同时间戳，random 会退化成固定选一个。
 		picked = candidates[rand.IntN(len(candidates))]
 	default:
-		// round_robin：轮转头的候选，游标推进到它之后
+		// round_robin：健康分排序后取头（最近失败的排后面，见 keypool/health.go），
+		// 游标推进到它之后
+		keypool.SortByHealth("zen", candidates)
 		picked = candidates[0]
 		for i, k := range keys {
 			if k == picked {
@@ -625,6 +628,7 @@ func CooldownZenKey(key string, d time.Duration) time.Duration {
 	zenKeyMu.Lock()
 	zenKeyCool[key] = time.Now().Add(d)
 	zenKeyMu.Unlock()
+	keypool.RecordFail("zen", key)
 	SaveZenUsage() // 冷却落盘持久化（2026-10-28）：重启后冷却保留
 	return d
 }

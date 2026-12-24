@@ -44,6 +44,22 @@ type GlobalConfigData struct {
 	// 请求侧把客户端工具名改写为 Prefix+SHA256 前 12 位，响应侧还原真名。
 	// 无独立开关：platforms 有勾选即开启（2026-11-21 用户定）。
 	ToolRename *ToolRenameConfig `json:"toolRename,omitempty"`
+	// HedgeEnabled 对冲请求全局开关（2026-12-24 主人定，网关设置页）：
+	// nil/缺省 = 启用；关 = 全部平台不发对冲第二尝试。
+	HedgeEnabled *bool `json:"hedgeEnabled,omitempty"`
+}
+
+// GlobalHedgeEnabled 对冲请求是否启用（缺省启用）。
+func GlobalHedgeEnabled() bool {
+	GlobalCfgMu.Lock()
+	defer GlobalCfgMu.Unlock()
+	g := LoadGlobalConfigLocked()
+	return g.HedgeEnabled == nil || *g.HedgeEnabled
+}
+
+// SetGlobalHedgeEnabled 保存对冲开关（面板保存口）。
+func SetGlobalHedgeEnabled(v bool) {
+	MutateGlobalConfig(func(g *GlobalConfigData) { g.HedgeEnabled = &v })
 }
 
 // ToolRenameConfig 工具改名全局配置。Platforms 键=平台 kind（cline/zen/trae/

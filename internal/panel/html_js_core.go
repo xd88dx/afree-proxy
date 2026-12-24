@@ -418,7 +418,7 @@ function switchTab(name) {
   if (name === 'dashboard') { loadStats(); loadAccounts(); }
   if (name === 'accounts') { loadAccounts(); loadModels(); }
   if (name === 'traework' || name === 'xhxwork' || name === 'loomy') misakanoSwitchTab(name);
-  if (name === 'settings') { loadKeys(); loadConfig(); loadPlatformBans(); loadExclusivePlatforms(); loadAccountStrategy(); loadToolRename(); }
+  if (name === 'settings') { loadKeys(); loadConfig(); loadPlatformBans(); loadExclusivePlatforms(); loadAccountStrategy(); loadHedgeEnabled(); loadToolRename(); }
   if (name === 'logs') loadLogs();
   if (name === 'proxypool') loadProxyPool();
   if (name === 'opencode') { loadOcConfig(); loadOcModels(); loadModels(); }

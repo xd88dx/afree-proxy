@@ -173,6 +173,7 @@ func HandleModels(w http.ResponseWriter, r *http.Request) {
 
 // HandleChat /v1/chat/completions 分发链。
 func HandleChat(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(kit.WithAttemptBudget(r.Context()))
 	// G3 终局：任一分发返回前冲刷外层还原出口扣留字节（finishRestoreWriter
 	// 对非还原出口 no-op）；包装在各平台分支内完成，defer 统一收尾。
 	defer func() { FinishRestoreWriter(w) }()

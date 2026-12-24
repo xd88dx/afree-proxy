@@ -115,9 +115,6 @@ func callZenAPI(ctx context.Context, params map[string]any, stream bool, opts ..
 func callZenResponsesAPI(ctx context.Context, params map[string]any, stream bool, opts ...ZenCallOpts) (*http.Response, int, error) {
 	return zen.CallZenResponsesAPI(ctx, params, stream, opts...)
 }
-func captureZenRequest(label string, params map[string]any, h http.Header) {
-	zen.CaptureZenRequest(label, params, h)
-}
 func cleanupCompactStates()                            { zen.CleanupCompactStates() }
 func defaultZenConfig() *ZenConfigData                 { return zen.DefaultZenConfig() }
 func egressBindingActive() bool                        { return zen.EgressBindingActive() }

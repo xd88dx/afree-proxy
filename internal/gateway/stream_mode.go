@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/kit"
 )
 
 // liveChatAttempt 真流式模式下的单次 chat 尝试：调用一次 attempt，把上游
@@ -29,7 +30,8 @@ import (
 // 记账口径与缓冲模式一致（只记最终这次）。不缓冲、不重试、不做写 200 前的
 // 守卫。
 func liveChatAttempt(w http.ResponseWriter, r *http.Request, plat, model string, params map[string]any, attempt streamAttemptFn) {
-	resp, usageFn, err := attempt(r.Context())
+	resp, usageFn, err, cancel := hedgedAttempt(r.Context(), plat, attempt)
+	defer cancel()
 	if err != nil {
 		log.Printf("  %s live stream attempt api error: %v", plat, err)
 		writeUpstreamAPIError(w, model, err, zenClientErrorStatus(err))
@@ -158,6 +160,9 @@ func serveWorkBuddyChatBuffered(w http.ResponseWriter, r *http.Request, params m
 	model, _ := params["model"].(string)
 	attempts := StreamMaxAttempts()
 	for n := 1; n <= attempts; n++ {
+		if !kit.ConsumeAttempt(r.Context()) {
+			break
+		}
 		if r.Context().Err() != nil {
 			return
 		}

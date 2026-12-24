@@ -957,6 +957,29 @@ async function saveAccountStrategy() {
     loadProxyPool();
   }
 }
+// loadHedgeEnabled 回显对冲请求全局开关(网关设置页)。缺省启用。
+async function loadHedgeEnabled() {
+  const cb = _('ppHedgeEnabled');
+  if (!cb) return;
+  try {
+    const d = await api('GET', '/config');
+    cb.checked = (d.data || {}).hedgeEnabled !== false;
+  } catch (e) { /* 面板首屏容错:读不到就保持默认勾选 */ }
+}
+
+// saveHedgeEnabled 保存对冲请求全局开关（POST /admin/api/config/update）。
+async function saveHedgeEnabled() {
+  const cb = _('ppHedgeEnabled');
+  if (!cb) return;
+  try {
+    await api('POST', '/config/update', { hedgeEnabled: cb.checked });
+    toast(T('saved'), 'success');
+    loadHedgeEnabled();
+  } catch (e) {
+    toast(T('save_failed') + e.message, 'error');
+    loadHedgeEnabled();
+  }
+}
 // ---- 工具改名（封禁平台同款点选下拉）----
 // trStaged 暂存勾选集。
 let trStaged = new Set();

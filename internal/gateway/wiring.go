@@ -104,9 +104,6 @@ func isWrongEndpointResponses(err error) bool          { return zen.IsWrongEndpo
 func learnZenEndpoint(modelID string, upstream string) { zen.LearnZenEndpoint(modelID, upstream) }
 func recordZenKeyTokens(key string, tokens int64)      { zen.RecordZenKeyTokens(key, tokens) }
 func zenClientErrorStatus(err error) int               { return zen.ZenClientErrorStatus(err) }
-func captureZenRequest(label string, params map[string]any, h http.Header) {
-	zen.CaptureZenRequest(label, params, h)
-}
 func callZenAPI(ctx context.Context, params map[string]any, stream bool, opts ...ZenCallOpts) (*http.Response, int, error) {
 	return zen.CallZenAPI(ctx, params, stream, opts...)
 }

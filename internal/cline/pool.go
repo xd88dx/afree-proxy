@@ -2,6 +2,7 @@ package cline
 
 import (
 	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/kit"
 	"encoding/json"
 	"fmt"
@@ -156,6 +157,43 @@ func loadPoolLocked() *AccountPool {
 	// 旧文件里的痕迹键。
 	loadPoolUsage()
 	return pool
+}
+
+// ReloadAccountBindings 绑定段热重载（2026-12-24 主备同步）：同步脚本把
+// 新 cline-config.json 原子写到备机后调用，只按 AccountID 更新内存账号的
+// ProxyMain/ProxyBackup，不重启、不中断在途请求、不动 usage/冷却、不回写
+// 落盘。文件里没有的账号不动，内存没有的账号不新增（结构性变更走重启）。
+// 只读解析，不走 loadPoolLocked——那条路对损坏文件会改名隔离并置空池，
+// 半截/损坏文件时绝不能动当前有效配置，直接返回 error。
+func ReloadAccountBindings() (int, error) {
+	raw, err := os.ReadFile(DataPath())
+	if err != nil {
+		return 0, fmt.Errorf("reload cline bindings: read: %w", err)
+	}
+	var p AccountPool
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return 0, fmt.Errorf("reload cline bindings: parse: %w", err)
+	}
+	bindings := make(map[string][2]string, len(p.Accounts))
+	for _, a := range p.Accounts {
+		if a != nil && a.AccountID != "" {
+			bindings[a.AccountID] = [2]string{a.ProxyMain, a.ProxyBackup}
+		}
+	}
+	PoolMu.Lock()
+	defer PoolMu.Unlock()
+	pool := loadPoolLocked()
+	updated := 0
+	for _, a := range pool.Accounts {
+		if a == nil {
+			continue
+		}
+		if b, ok := bindings[a.AccountID]; ok {
+			a.ProxyMain, a.ProxyBackup = b[0], b[1]
+			updated++
+		}
+	}
+	return updated, nil
 }
 
 // SetHeaders 把调度策略与自定义请求头写入账号池文件（重启后由
@@ -729,6 +767,7 @@ func PickAccount() *Account {
 		//（同 zen.go 修复结论）——用 crypto 随机。
 		acc = active[kit.RandIntn(len(active))]
 	default: // round_robin
+		sortAccountsByHealth(active)
 		// 下界也要夹：state 文件被手改/旧版写入负值时 active[-n] 会 panic，
 		// 请求路径有 recover 兜，后台目录同步 goroutine 没有 —— panic 会打挂进程。
 		if poolUsage.CurrentIdx < 0 || poolUsage.CurrentIdx >= len(active) {
@@ -808,6 +847,7 @@ func PickAccountExcluding(exclude map[string]bool) *Account {
 	case "random":
 		acc = active[kit.RandIntn(len(active))]
 	default: // round_robin
+		sortAccountsByHealth(active)
 		if poolUsage.CurrentIdx < 0 || poolUsage.CurrentIdx >= len(active) {
 			poolUsage.CurrentIdx = 0
 		}
@@ -1018,7 +1058,16 @@ func MarkAccountCooldown(acc *Account, reason string, duration time.Duration) ti
 	SaveUsageLocked()
 	until := u.CooldownUntil
 	PoolMu.Unlock()
+	keypool.RecordFail("cline", acc.AccountID)
 	return until
+}
+
+// sortAccountsByHealth 健康分排序（2026-12-24 全平台统一）：最近失败的
+// 账号排后面，同分保持原序。round_robin 专用，fill/random 不动。
+func sortAccountsByHealth(active []*Account) {
+	sort.SliceStable(active, func(i, j int) bool {
+		return keypool.Score("cline", active[i].AccountID) < keypool.Score("cline", active[j].AccountID)
+	})
 }
 
 // BumpUsage 递增本地成功调用计数（含今日计数），自动处理跨日重置。
@@ -1040,6 +1089,7 @@ func BumpUsage(acc *Account) {
 	u.LastUsed = now
 	MarkDirtyLocked()
 	PoolMu.Unlock()
+	keypool.RecordSuccess("cline", acc.AccountID)
 }
 
 // ResetTodayUsage 仅重置本地今日调用计数，不影响累计调用次数。

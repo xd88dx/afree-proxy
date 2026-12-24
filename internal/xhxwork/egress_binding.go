@@ -1,8 +1,10 @@
 package xhxwork
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"afree-proxy/internal/exitpool"
@@ -105,4 +107,30 @@ func XhxworkProxyBindingsSnapshot() map[string]XhxworkProxyBinding {
 // ClearAllXhxworkProxyBindings 清空全部绑定(面板「清空代理」),返回清除条数。
 func ClearAllXhxworkProxyBindings() int {
 	return xhBindingStore.ClearAll()
+}
+
+// ReloadBindings 绑定段热重载（2026-12-24 主备同步）：同步脚本把新
+// xhx-config.json 原子写到本机后调用。绑定住 xhx-config.json 的 bindings 段，
+// BindingStore reloadPerOp=true 每次操作经 loadFn 重读——但 loadFn 读的是
+// xconfig 的 latch 内存缓存（internal/xconfig/xconfig.go loadLocked：
+// loaded 后直接返回缓存），外部直写文件不会自动生效，必须先
+// ReloadXConfig() 丢弃 latch，下一次操作才从文件重建。本函数先校验
+// 文件 JSON 与 bindings 段形态，损坏时返回 error 且不丢弃旧缓存
+// （旧绑定继续生效）；校验通过后重载并返回当前绑定条数。不落盘、
+// 不中断在途请求（已解析出口的请求不受影响，新请求走新绑定）。
+func ReloadBindings() (int, error) {
+	raw, err := os.ReadFile(XConfigPath())
+	if err != nil && !os.IsNotExist(err) {
+		return 0, fmt.Errorf("xhxwork reload bindings: read %s: %w", XConfigPath(), err)
+	}
+	if err == nil {
+		var probe struct {
+			Bindings map[string]exitpool.Binding `json:"bindings"`
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return 0, fmt.Errorf("xhxwork reload bindings: invalid xhx-config.json: %w", err)
+		}
+	}
+	ReloadXConfig()
+	return len(XhxworkProxyBindingsSnapshot()), nil
 }

@@ -18,7 +18,6 @@ import (
 	"net/textproto"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"afree-proxy/internal/blacklist"
@@ -260,6 +259,9 @@ func CallAPI(ctx context.Context, params map[string]any, stream bool, useProxies
 	var lastAcc *Account
 	tried := map[string]bool{}
 	for i := 0; i < clineFailoverAttempts; i++ {
+		if !kit.ConsumeAttempt(ctx) {
+			break
+		}
 		acc := PickAccountExcluding(tried)
 		if acc == nil {
 			if lastErr != nil {
@@ -604,19 +606,7 @@ func clineHeaderWatchdog(ctx context.Context) (context.Context, func() bool) {
 // 正常路径 stopWatch 只停表：wctx 必须存活到响应体读完（SSE 长流靠它）；
 // 父 ctx 结束时 Go 的 context 会一并回收子 context。
 func ClineHeaderWatchdogFor(ctx context.Context, d time.Duration) (context.Context, func() bool) {
-	if d <= 0 {
-		return ctx, func() bool { return false }
-	}
-	wctx, cancel := context.WithCancel(ctx)
-	var fired atomic.Bool
-	timer := time.AfterFunc(d, func() {
-		fired.Store(true)
-		cancel()
-	})
-	return wctx, func() bool {
-		timer.Stop()
-		return fired.Load()
-	}
+	return kit.HeaderWatchdog(ctx, d)
 }
 
 // streamMemo 是进程内流式备忘（2026-12-16 审计 P2-1）：CallAutoStream 当场

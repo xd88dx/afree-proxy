@@ -353,8 +353,9 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 			log.Printf("  [%s] client gone before attempt %d, abort", rid, n)
 			return
 		}
-		resp, usageFn, err := attempt(r.Context())
+		resp, usageFn, err, cancel := hedgedAttempt(r.Context(), plat, attempt)
 		if err != nil {
+			cancel()
 			log.Printf("  [%s] %s attempt %d/%d api error: %v", rid, plat, n, StreamMaxAttempts(), err)
 			// zen 的 429 透传给客户端退避；cline 等平台错误非 zenHTTPError，仍回 502；
 			// 上下文溢出签名统一改写 400 context_length_exceeded（见 context_overflow.go）
@@ -363,6 +364,7 @@ func handleStreamBufferedGeneric(w http.ResponseWriter, r *http.Request, plat st
 		}
 		lines, usage, complete, brk := bufferUpstreamSSE(resp.Body)
 		resp.Body.Close()
+		cancel()
 		if complete {
 			// 只把成功这次的上游消耗记账（中断的尝试不重复记账）。
 			// usage 为 nil 时也要调用：usageTokens 会退回入站请求估算兜底，

@@ -1,6 +1,7 @@
 package freepi
 
 import (
+	"afree-proxy/internal/keypool"
 	"context"
 	"errors"
 	"fmt"
@@ -319,6 +320,8 @@ func TestChatStickyFirstTurnDetachesOnLongCooling(t *testing.T) {
 
 // TestChatStickyDisabledKeepsRotation 开关关闭时完全保留原轮转语义。
 func TestChatStickyDisabledKeepsRotation(t *testing.T) {
+	keypool.RecordSuccess("freepi", "k1")
+	keypool.RecordSuccess("freepi", "k2")
 	savedCfg, savedUsage, savedPath := cfg, usage, UsagePath
 	savedProvider := getClientProvider()
 	t.Cleanup(func() { SetClientProvider(savedProvider) })

@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// 默认 60s；CLINE_HEADER_TIMEOUT=0 表示关闭。
+// 默认 20s（2026-12-24 降档）；CLINE_HEADER_TIMEOUT=0 表示关闭。
 func TestClineHeaderTimeout_Defaults(t *testing.T) {
 	t.Setenv("CLINE_HEADER_TIMEOUT", "")
-	if d := ClineHeaderTimeout(); d != 60*time.Second {
-		t.Fatalf("默认应为 60s，实际 %v", d)
+	if d := ClineHeaderTimeout(); d != 20*time.Second {
+		t.Fatalf("默认应为 20s，实际 %v", d)
 	}
 	t.Setenv("CLINE_HEADER_TIMEOUT", "0")
 	if d := ClineHeaderTimeout(); d != 0 {

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"afree-proxy/internal/keypool"
 	"afree-proxy/internal/kit"
 )
 
@@ -219,7 +220,8 @@ func pickKey(strategy string, boundRoutable func(key string) bool, exclude strin
 	case "random":
 		picked = candidates[randIntn(len(candidates))]
 	default:
-		// round_robin：轮转头的候选，游标推进到它之后
+		// round_robin：健康分排序后取头（全平台统一，见 keypool/health.go）
+		keypool.SortByHealth("freepi", candidates)
 		picked = candidates[0]
 		for i, k := range keys {
 			if k == picked {
@@ -286,6 +288,7 @@ func Cooldown(key string, d time.Duration) time.Duration {
 	}
 	usage.Cool[key] = time.Now().Add(d)
 	keyMu.Unlock()
+	keypool.RecordFail("freepi", key)
 	saveUsage() // 冷却落盘持久化：重启后冷却保留
 	return d
 }
@@ -305,6 +308,7 @@ func Uncool(key string) {
 		}
 	}
 	keyMu.Unlock()
+	keypool.RecordSuccess("freepi", key)
 	saveUsage() // 解除冷却同步落盘
 }
 

@@ -5,11 +5,13 @@ package zen
 import (
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/kit"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 )
@@ -336,6 +338,34 @@ func SetZenKeyBindings(m map[string]exitpool.Binding) {
 	ZenConfig = &next
 	zenConfigMu.Unlock()
 	SaveZenConfig()
+}
+
+// ReloadKeyBindings 绑定段热重载（2026-12-24 主备同步）：同步脚本把新
+// zen-config.json 原子写到备机后调用，只重读绑定段（KeyBindings +
+// EgressBindings），不重启、不中断在途请求、不清冷却/记账/游标、不回写
+// 落盘。只读解析，不走 LoadZenConfigFileLocked——那条路对损坏文件会改名
+// 隔离并回落默认，半截/损坏文件时绝不能动当前有效配置，直接返回 error。
+func ReloadKeyBindings() (int, error) {
+	raw, err := os.ReadFile(ZenConfigPath())
+	if err != nil {
+		return 0, fmt.Errorf("reload zen bindings: read: %w", err)
+	}
+	var f ZenConfigFileData
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return 0, fmt.Errorf("reload zen bindings: parse: %w", err)
+	}
+	zenConfigMu.Lock()
+	next := *ZenConfig
+	next.KeyBindings = f.KeyBindings
+	ZenConfig = &next
+	zenConfigMu.Unlock()
+	if f.EgressBindings != nil {
+		EgressMu.Lock()
+		EgressBindings = f.EgressBindings
+		EgressLoaded = true
+		EgressMu.Unlock()
+	}
+	return len(f.KeyBindings), nil
 }
 
 func SetZenConfig(c *ZenConfigData) {

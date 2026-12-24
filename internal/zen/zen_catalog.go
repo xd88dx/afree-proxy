@@ -493,7 +493,7 @@ func PruneZenModelsTo(desired map[string]bool) int {
 	return pruned
 }
 
-// ZenHeaderTimeout zen 上游响应头看门狗超时（ZEN_HEADER_TIMEOUT 覆盖，缺省 60s）。
+// ZenHeaderTimeout zen 上游响应头看门狗超时（ZEN_HEADER_TIMEOUT 覆盖，缺省 20s）。
 func ZenHeaderTimeout() time.Duration {
 	if n, ok := kit.EnvInt("ZEN_HEADER_TIMEOUT"); ok {
 		if n <= 0 {
@@ -501,7 +501,7 @@ func ZenHeaderTimeout() time.Duration {
 		}
 		return time.Duration(n) * time.Second
 	}
-	return 60 * time.Second
+	return 20 * time.Second
 }
 
 // ZenProxiesEnabled OpenCode 上游是否走共享代理池：配置缺省（nil）默认开启

@@ -567,7 +567,7 @@ type chatAttempt struct {
 // sendChat 发一次 chat 请求（闸门自愈的最小单元）。请求头对齐 free-pi CLI：
 // Bearer / x-session-id / x-client-version / x-turn-id（曝光对与 chat 共享
 // 同一组 id——闸门按 turn id 对账）。
-func sendChat(ctx context.Context, client *http.Client, endpoint string, bodyJSON []byte, key, sessionID, turnID string) chatAttempt {
+func sendChat(ctx context.Context, client *http.Client, endpoint string, bodyJSON []byte, key, sessionID, turnID string, stream bool) chatAttempt {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyJSON))
 	if err != nil {
 		return chatAttempt{err: fmt.Errorf("create request: %w", err)}
@@ -584,7 +584,17 @@ func sendChat(ctx context.Context, client *http.Client, endpoint string, bodyJSO
 	// 只靠头降概率不根治，见 promo.go 头注）。
 	req.Header.Set("x-ad-context", "none")
 	req.Header.Set("x-turn-id", turnID)
+	// 流式响应头看门狗（2026-12-24，同 other）：FREEPI_HEADER_TIMEOUT 可调/关。
+	stopWatch := func() bool { return false }
+	if stream {
+		var wctx context.Context
+		wctx, stopWatch = kit.HeaderWatchdog(ctx, kit.HeaderTimeoutEnv("FREEPI_HEADER_TIMEOUT", 20*time.Second))
+		req = req.WithContext(wctx)
+	}
 	resp, err := client.Do(req)
+	if stopWatch() && err != nil {
+		return chatAttempt{err: fmt.Errorf("response header watchdog fired (exit unresponsive): %w", err)}
+	}
 	if err != nil {
 		return chatAttempt{err: err}
 	}
@@ -627,7 +637,7 @@ func (h *heldBody) Close() error {
 	return err
 }
 
-func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key, proxyURL string) (*http.Response, error) {
+func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key, proxyURL string, stream bool) (*http.Response, error) {
 	client := httpClientFor(proxyURL)
 	attemptCtx, attemptCancel := context.WithCancel(ctx)
 	sessionID, turnID := uuid4(), uuid4()
@@ -641,7 +651,7 @@ func attemptWithGates(ctx context.Context, endpoint string, bodyJSON []byte, key
 	sessTry := 0
 	upgraded := false // 426 只校准重试一次，防死循环
 	for {
-		at := sendChat(attemptCtx, client, endpoint, bodyJSON, key, sessionID, turnID)
+		at := sendChat(attemptCtx, client, endpoint, bodyJSON, key, sessionID, turnID, stream)
 		if at.err != nil {
 			attemptCancel()
 			return nil, at.err
@@ -855,6 +865,9 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 	// continue 是不看 ctx 的忙循环——每轮一次真实上游请求加一次冷却写盘
 	// （2026-12-13 审计）。预算耗尽后自然落到各分支原有的「重试耗尽」返回。
 	for attempt := 0; ; attempt++ {
+		if !kit.ConsumeAttempt(ctx) {
+			return nil, rateLimited, kit.ErrAttemptBudgetExhausted
+		}
 		var key string
 		switch {
 		case stickyLocked:
@@ -907,7 +920,7 @@ func Chat(ctx context.Context, params map[string]any, modelID string, stream boo
 			proxyURL = url
 		}
 		observeAttempt(ctx, key, proxyURL)
-		resp, gerr := attemptWithGates(ctx, endpoint, bodyJSON, key, proxyURL)
+		resp, gerr := attemptWithGates(ctx, endpoint, bodyJSON, key, proxyURL, stream)
 		if gerr == nil {
 			resp.Header.Set("X-Afree-Used-Key", key)
 			if stickyOn && thread != "" {

@@ -667,3 +667,14 @@ func writeErr(rw http.ResponseWriter, code int, msg string) {
 		"error": map[string]string{"message": msg, "type": "api_error"},
 	})
 }
+
+// StickyEnabled 会话粘性当前是否真启用（读平台 config.json 的
+// session_sticky.enabled，缺文件按引擎缺省）。对冲闸用：有配置项但
+// 未启用时不算粘性。
+func StickyEnabled() bool {
+	cfg := xhbridge.ConfigDefault()
+	if loaded, err := xhbridge.ConfigLoad(ConfigPath()); err == nil {
+		cfg = loaded
+	}
+	return cfg.SessionSticky.Enabled
+}

@@ -91,6 +91,15 @@ h2{font-size:21px;margin-bottom:18px;font-weight:700;letter-spacing:.01em}
 .section-title .sec-ico{width:17px;height:17px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .section-title .sec-ico svg{width:15px;height:15px;stroke:var(--text2);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .section-body{padding:18px}
+.gw-grid{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.gw-cell{padding:2px 18px 14px 0}
+.gw-cell+.gw-cell{border-left:1px solid var(--border);padding-left:18px;padding-right:0}
+.gw-wide{border-top:1px solid var(--border);padding:14px 0 2px}
+.gw-row{display:flex;gap:10px;align-items:center}
+@media(max-width:900px){.gw-grid{grid-template-columns:1fr}.gw-cell{padding-right:0}.gw-cell+.gw-cell{border-left:none;border-top:1px solid var(--border);padding-left:0;padding-top:14px}}
+.gw-sub-title{font-weight:600;font-size:13.5px;display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.gw-sub-title .sec-ico{width:17px;height:17px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.gw-sub-title .sec-ico svg{width:15px;height:15px;stroke:var(--text2);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 
 /* ===== Tables ===== */
 .table-wrap{overflow-x:auto}
@@ -778,40 +787,50 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
 </div>
 
 <div class="section">
-  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 7h11a4 4 0 0 1 0 8H6"/><path d="M8 11l-4 4 4 4"/><path d="M20 17H9"/></svg></span> <span data-i18n="account_rotation_strategy">Account rotation strategy</span></div>
+  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h0a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h0a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v0a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg></span> <span data-i18n="gateway_policy">Gateway policy</span></div>
   <div class="section-body">
-    <div class="form-row">
-      <div class="field"><label data-i18n="which_credential_each_request_uses">Which credential each request uses</label>
-        <select id="ppAccountStrategy">
-          <option value="round_robin" data-i18n="round_robin_default_rotate_through_every_routable_credential_in_order">Round robin (default) — rotate through every routable credential in order</option>
-          <option value="fill" data-i18n="fill_always_the_first_routable_credential_no_rotation">Fill — always the first routable credential, no rotation</option>
-          <option value="random" data-i18n="random_pick_a_routable_credential_at_random">Random — pick a routable credential at random</option>
-        </select>
-      </div>
-    </div>
-    <div class="hint" data-i18n="strategy_scope_hint">Per-platform account selection strategy; WorkBuddy follows its own engine scheduling. POOL_STRATEGY env var takes precedence when set.</div>
-    <div class="hint" id="ppAccountStrategyHint" style="margin-top:4px"></div>
-    <div class="form-actions"><button class="btn btn-primary" onclick="saveAccountStrategy()" data-i18n="save">Save</button></div>
-  </div>
-</div>
-<div class="section">
-  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span> <span data-i18n="tool_rename">Tool rename</span></div>
-  <div class="section-body">
-    <div class="hint" style="margin-top:0" data-i18n="tool_rename_hint">Outbound requests rename client tools to prefix+hash; responses restore original names automatically.</div>
-    <div class="form-row" style="margin-top:10px">
-      <div class="field" style="flex:1;position:relative">
-        <label data-i18n="tool_rename_platforms">Platforms</label>
-        <div class="pr-tagbox tr-box" id="trPlatBox" onclick="toggleToolRenameMenu(event)">
-          <span id="trPlatChips" style="display:contents"></span>
-          <input class="pr-tagin" readonly placeholder="Click to pick platforms…" data-i18n-placeholder="tool_rename_pick_placeholder">
+    <div class="gw-grid">
+      <div class="gw-cell">
+        <div class="gw-sub-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 7h11a4 4 0 0 1 0 8H6"/><path d="M8 11l-4 4 4 4"/><path d="M20 17H9"/></svg></span> <span data-i18n="account_rotation_strategy">Account strategy</span></div>
+        <div class="gw-row">
+          <select id="ppAccountStrategy" style="flex:1;min-width:0">
+            <option value="round_robin" data-i18n="round_robin_default_rotate_through_every_routable_credential_in_order">Round robin (default) — rotate through every routable credential in order</option>
+            <option value="fill" data-i18n="fill_always_the_first_routable_credential_no_rotation">Fill — always the first routable credential, no rotation</option>
+            <option value="random" data-i18n="random_pick_a_routable_credential_at_random">Random — pick a routable credential at random</option>
+          </select>
+          <button class="btn btn-primary" onclick="saveAccountStrategy()" data-i18n="save">Save</button>
         </div>
-        <div id="trPlatMenu" class="pb-menu" style="display:none"></div>
+        <div class="hint" data-i18n="strategy_scope_hint">Per-platform account selection strategy; WorkBuddy follows its own engine scheduling. POOL_STRATEGY env var takes precedence when set.</div>
+        <div class="hint" id="ppAccountStrategyHint"></div>
       </div>
-      <div class="field" style="flex:1"><label data-i18n="tool_rename_prefix">Rename prefix</label>
-        <input id="trPrefix" placeholder="mygw">
+      <div class="gw-cell">
+        <div class="gw-sub-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M13 2L4.5 12.5H11L9.5 22 19 10h-6.5L13 2z"/></svg></span> <span data-i18n="hedge_requests">Hedge requests</span></div>
+        <div class="gw-row" style="justify-content:space-between">
+          <label class="pr-switch">
+            <input type="checkbox" id="ppHedgeEnabled">
+            <span data-i18n="hedge_requests_enable">Enable hedge requests</span>
+          </label>
+          <button class="btn btn-primary" onclick="saveHedgeEnabled()" data-i18n="save">Save</button>
+        </div>
+        <div class="hint" data-i18n="hedge_requests_hint">If the first attempt returns no response headers within 8 seconds, a second attempt is sent in parallel with another credential/exit and whichever answers first wins. Platforms with session stickiness enabled are skipped automatically. The extra quota is only spent on slow tail requests.</div>
       </div>
     </div>
-    <div class="form-actions"><button class="btn btn-primary" onclick="saveToolRename()" data-i18n="save">Save</button></div>
+    <div class="gw-cell gw-wide">
+      <div class="gw-sub-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span> <span data-i18n="tool_rename">Tool rename</span>
+        <span class="hint" style="margin:0;font-weight:normal" data-i18n="tool_rename_hint">Outbound requests rename client tools to prefix+hash; responses restore original names automatically.</span>
+      </div>
+      <div class="gw-row">
+        <div style="flex:2;position:relative;min-width:0">
+          <div class="pr-tagbox tr-box" id="trPlatBox" onclick="toggleToolRenameMenu(event)">
+            <span id="trPlatChips" style="display:contents"></span>
+            <input class="pr-tagin" readonly placeholder="Click to pick platforms…" data-i18n-placeholder="tool_rename_pick_placeholder">
+          </div>
+          <div id="trPlatMenu" class="pb-menu" style="display:none"></div>
+        </div>
+        <input id="trPrefix" placeholder="mygw" style="flex:1;min-width:0">
+        <button class="btn btn-primary" onclick="saveToolRename()" data-i18n="save">Save</button>
+      </div>
+    </div>
   </div>
 </div>
 <div class="section">

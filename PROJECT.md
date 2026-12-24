@@ -734,3 +734,111 @@ workbuddy server `TestGatewayReusesUpstreamConnection/direct` 单独
 同一空池实例逐界面截图对照（登录页 + 13 tab，1440×900）：10 张
 像素级一致，其余 4 张仅动态数据差异（统计起始时间/滚动条/加载
 时序），布局无偏差。
+
+## 20. 2026-12-24 工具调用归一化补漏（现网完整审计发现）
+
+现网完整审计（248 凭据 pin、51 模型流式/非流式 chat 与工具调用、多轮
+agent 场景）发现两个项目侧归一化缺口，本轮修复：
+
+- **zen gate 工具名泄漏**：模型偶尔调用指纹闸工具集里的工具（实测
+  flint 调 `shell`、big-pickle 调 `read`），客户端不认识。网关统一出口
+  新增 `gatecall.go`：gate 名有客户端语义等价物时改名映射
+  （read→read_file、shell→bash 等，大小写不敏感、用声明规范名），
+  无等价物时丢弃该调用（流式连同后续参数分片；非流式全丢弃时
+  finish_reason 改回 stop 并补正文说明），计数进日志。客户端已声明
+  的名字与非 gate 未知名原样透传。
+- **`<tool_call>{json}</tool_call>` 文本化未归一**：Qwen/Hermes 系模型
+  （实测 wbcn:hy4.1-flash-paid 非流式）把调用以该形态吐在正文，
+  既有 DSML/XML/textcall 三层均不认。新增 `jsoncall.go` 同构还原层
+  （流式增量 + 非流式聚合 + /v1/messages、/v1/responses 聚合点），
+  判定 conservative：块闭合、单 JSON 对象、name 在声明清单、
+  arguments 为对象或 JSON 对象字符串才还原，否则原文回吐。
+
+验证：新增 4 个单元测试（聚合还原、未知工具拒绝、流式跨片、gate
+映射）；GOALL build/vet 全绿；主仓 `go test ./...` 全过。
+
+## 21. 2026-12-24 延迟优化第一批（尾部延迟治理）
+
+主人定调：无请求总时限是为最大可用性（交活走人、不想报错停滞），
+不加硬顶；改治重试顺序与单次等待。实测 p50 约 2.4s、尾巴分钟级，
+慢在先撞死出口/坏 key 串行试错。
+
+- **健康分排序**（`internal/keypool/health.go`）：失败分指数衰减
+  （半衰期 5 分钟）、成功清零；zen/other 轮转候选按分升序稳定排序，
+  最近失败的排后面。只降级已知坏的，正常轮转与额度均摊不变；
+  fill/random 策略不排序。钩子：冷却即记失败，zen 200/other 解冷
+  即记成功。
+- **响应头看门狗降档**：cline/zen 流式默认 60s→20s（环境变量
+  CLINE_HEADER_TIMEOUT/ZEN_HEADER_TIMEOUT 可调回），死出口快速
+  跳过进换 key 链。
+- **连接复用加深**：kit 与 exitpool transport 空闲连接保留
+  90s→10 分钟、MaxIdleConnsPerHost 10→32。agent 多轮间隔常达
+  数分钟，此前每轮重做代理 CONNECT+uTLS 握手；client 本就按
+  代理缓存复用，本批只加深连接池。HTTP/1.1 为指纹要求不改。
+
+对冲请求（首尝试超时并行发第二尝试）为下一批，待本批上线实测
+尾部数据后再定参数。
+- 补漏（同批）：看门狗此前只有 cline/zen 有，other/freepi 流式只靠
+  transport 5 分钟兜底；共享实现上移 `kit.HeaderWatchdog`，两家流式
+  尝试补齐 20s 看门狗（OTHER_HEADER_TIMEOUT/FREEPI_HEADER_TIMEOUT
+  可调/关）。workbuddy/traework 为 vendor 配置项
+  （header_timeout_seconds，面板可调），不在本批改动范围。
+- 全平台统一收口（主人 2026-12-24 指正分平台打补丁）：健康分补齐
+  cline 账号池与 freepi key 池（五池全覆盖：cline/zen/other/freepi；
+  workbuddy/traework 为 vendor 引擎自带调度，不在此层）；看门狗共享
+  实现上移 kit，cline 原实现删除改调 kit；**对冲请求**接在网关
+  attempt 统一层（缓冲/真流式/跨端点三路共用 hedgedAttempt）：
+  首尝试 8s 未拿到响应头并行发第二尝试，谁先成功用谁、输家取消关体；
+  HEDGE_DELAY_MS 可调、0 关闭。额度双扣只发生在尾部慢请求。
+- 对冲粘性闸（主人 2026-12-24 定）：启用会话粘性的平台整体跳过对冲
+  （第二尝试换 key 会触发账号共享/并发执法，同 key 对冲亦否决）。
+  `platStickyEnabled` 统一判定：freepi 查 sessionSticky 配置（缺省
+  启用→跳过），cline/zen/other 无粘性→生效，vendor/未知平台保守跳过；
+  跨端点路径按模型前缀判定。
+- 对冲粘性闸修正（主人 2026-12-24 强调）：只看粘性是否真启用，不看
+  有无配置项。freepi 查 sessionSticky 实际值，traework/xhxwork 新增
+  StickyEnabled() 读引擎 session_sticky.enabled 实际值，未启用照常
+  对冲；未知平台无粘性证据按不粘处理。
+- 对冲全局开关（主人 2026-12-24 定）：网关设置页 Hedge requests 区
+  checkbox，存 afree-config.json hedgeEnabled（缺省启用），
+  /admin/api/config 读写，关则全部平台不发对冲第二尝试。
+
+## 22. 绑定段热重载（2026-12-24 主备同步事故根治）
+
+事故：iStore 主实例 failover 改绑写 zen-config.json，同步脚本指纹变化
+即停备机 instkn 容器整包覆盖重启，在途请求全断。改绑必须同步（同一
+凭据两地出口一致），缺陷在生效方式。
+
+根治（项目侧）：`POST /admin/api/bindings/reload`（admin 鉴权）全平台
+覆盖 cline/zen/other/freepi/workbuddy/traework/xhxwork/loomy，逐平台
+只读解析配置文件绑定段、校验后原子发布，不重启、不清运行态、不回写
+落盘；单平台文件损坏只报该平台错误、旧绑定继续生效，响应逐平台给
+条数/错误。同步脚本侧改法（绑定段变化走原子写+调本接口、结构性变更
+才重启、need_gcfg 初始化）见交付文档，脚本在主人内网、由主人部署。
+核实修正：misakano 三平台 BindingStore reloadPerOp 重读的是 xconfig
+内存 latch 而非文件，并非天然热生效，ReloadBindings 先校验再丢 latch。
+
+## 23. 单请求总尝试上限（2026-12-24 主人确认方案后执行）
+
+此前外层 STREAM_ATTEMPT（默认 2）与内层各平台换号重试（cline 3、
+other/freepi retries 默认 3 即 4 次尝试、zen 上限 64）相乘，最坏
+一个请求打 8 次以上上游，对冲再并行加倍。现 kit.WithAttemptBudget
+在网关三入口（chat/messages/responses）装请求级计数，
+MAX_TOTAL_ATTEMPTS 默认 3、0 关闭；cline/zen/other/freepi 重试循环
+与 misakano/workbuddy 缓冲重发每次打上游前 ConsumeAttempt 扣额度，
+耗尽返回最后错误/预算耗尽错误。pin 测试、探活、维护任务无预算
+ctx 不扣。代价：平台大面积故障时 3 次失败即报错，靠健康分排序
+保证前 3 次选最健康账号。
+
+## 24. 网关策略面板合并（2026-12-24 主人定）
+
+账号策略（原账号轮转策略）、对冲请求、工具改名合并为一个「网关
+策略」区域：账号策略与对冲请求左右并排两列，工具改名单独一行
+（平台/前缀/保存同行），说明文案各压一行，窄屏自动单列。
+
+## 25. 删除两个无用环境变量（2026-12-24 主人定）
+
+环境变量审计：无死变量。删 KILL_PORT_ON_START（freePort 强杀占
+端口进程，仅本机开发、生产误开危险，Docker 用不上）与
+ZEN_CAPTURE_DIR（zen 抓包落盘；CaptureZenRequest 全仓零调用方，
+本就是死代码）及全部相关代码/测试/README 行。ALLOW_BANNED 保留。

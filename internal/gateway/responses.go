@@ -723,6 +723,7 @@ func chatStreamToResponses(w http.ResponseWriter, upstream *http.Response, onUsa
 // ============ /v1/responses 入口 ============
 
 func handleResponses(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(kit.WithAttemptBudget(r.Context()))
 	// 终局冲刷（2026-12-12 审计 G3）：闭包捕获当前 w，任一分发返回前冲刷
 	// 还原出口扣留字节；此前仅 HandleChat 接线，responses/messages 零接线，
 	// 改名平台流式尾字节在假名中途分片时永久丢失。与 HandleChat 同口径。

@@ -61,24 +61,29 @@ func textcallRandHex(n int) string {
 
 type textCallGW struct {
 	http.ResponseWriter
-	filter     *textcall.Filter
-	names      []string
-	fakeToReal map[string]string // 假名→真名：识别正文里的假名并在转换时还原
-	model      string
-	mode       string // "sse" | "json" | "raw"；"" = 尚未嗅探
-	sseBuf     []byte
-	jsonBuf    []byte
-	jsonDone   bool
-	nextIdx    int // 下一个可用 tool_calls index（原生调用推进它，转换调用消费它）
-	finishObj  map[string]any
-	finishEvt  []byte
-	haveFin    bool
-	heldTail   [][]byte    // finish 之后、[DONE] 之前的事件（usage 等）
-	dsml       *dsmlRepair // DSML 标记还原器（DeepSeek 系工具调用文本）
-	dsmlCalls  []dsmlCall  // 本次流从 DSML 还原出的调用
-	xml        *xmlRepair  // XML 标记还原器（llama/nemotron 系工具调用文本）
-	xmlCalls   []xmlCall   // 本次流从 XML 标记还原出的调用
-	finished   bool        // finalize 已执行（[DONE] 路径与 Finish 出口共用防重）
+	filter       *textcall.Filter
+	names        []string
+	fakeToReal   map[string]string // 假名→真名：识别正文里的假名并在转换时还原
+	model        string
+	mode         string // "sse" | "json" | "raw"；"" = 尚未嗅探
+	sseBuf       []byte
+	jsonBuf      []byte
+	jsonDone     bool
+	nextIdx      int // 下一个可用 tool_calls index（原生调用推进它，转换调用消费它）
+	finishObj    map[string]any
+	finishEvt    []byte
+	haveFin      bool
+	heldTail     [][]byte        // finish 之后、[DONE] 之前的事件（usage 等）
+	dsml         *dsmlRepair     // DSML 标记还原器（DeepSeek 系工具调用文本）
+	dsmlCalls    []dsmlCall      // 本次流从 DSML 还原出的调用
+	xml          *xmlRepair      // XML 标记还原器（llama/nemotron 系工具调用文本）
+	xmlCalls     []xmlCall       // 本次流从 XML 标记还原出的调用
+	jcall        *jsonCallRepair // <tool_call>{json}</tool_call> 还原器（Qwen/Hermes 系）
+	jcallCalls   []jsonCall      // 本次流从 JSON 标记还原出的调用
+	gateDropped  map[int]bool    // 流式被丢弃的 gate 工具调用 index
+	gateRemapped int             // gate 工具名映射回客户端工具名的次数
+	gateDroppedN int             // gate 工具无客户端等价物被丢弃的次数
+	finished     bool            // finalize 已执行（[DONE] 路径与 Finish 出口共用防重）
 }
 
 // newTextCallGateway 包装引擎可见的 ResponseWriter。names 为请求声明的工具名
@@ -110,6 +115,7 @@ func newTextCallGateway(w http.ResponseWriter, names []string, model string, m *
 		filter:         textcall.New(matchNames, textcallMaxPerResponse()),
 		dsml:           newDSMLRepair(allowed, false), // 严格判定：工具名须在声明的 tools 里
 		xml:            newXMLRepair(allowed),         // 同上：XML 族只做严格判定
+		jcall:          newJSONCallRepair(allowed),    // 同上：JSON 标记族只做严格判定
 		names:          matchNames,
 		fakeToReal:     fakeToReal,
 		model:          model,
@@ -252,13 +258,55 @@ func (g *textCallGW) handleSSEEvent(evt []byte) {
 		return
 	}
 	if tcs, ok := delta["tool_calls"].([]any); ok {
-		// 原生工具调用：透传；推进 index 游标，转换调用接在其后避免冲突
+		// 原生工具调用：gate 工具名先映射/丢弃（见 gatecall.go），其余透传；
+		// 推进 index 游标，转换调用接在其后避免冲突
+		kept := tcs[:0]
+		changed := false
 		for _, e := range tcs {
-			if m, ok := e.(map[string]any); ok {
-				if idx, ok := m["index"].(float64); ok && int(idx) >= g.nextIdx {
-					g.nextIdx = int(idx) + 1
+			m, ok := e.(map[string]any)
+			if !ok {
+				kept = append(kept, e)
+				continue
+			}
+			idx := -1
+			if f, ok := m["index"].(float64); ok {
+				idx = int(f)
+				if idx >= g.nextIdx {
+					g.nextIdx = idx + 1
 				}
 			}
+			if idx >= 0 && g.gateDropped[idx] {
+				changed = true
+				continue // 已丢弃 gate 调用的后续参数分片
+			}
+			fn, _ := m["function"].(map[string]any)
+			name, _ := fn["name"].(string)
+			if name != "" {
+				if mapped, drop := g.mapGateToolName(name); drop {
+					if g.gateDropped == nil {
+						g.gateDropped = map[int]bool{}
+					}
+					if idx >= 0 {
+						g.gateDropped[idx] = true
+					}
+					g.gateDroppedN++
+					changed = true
+					continue
+				} else if mapped != name {
+					fn["name"] = mapped
+					g.gateRemapped++
+					changed = true
+				}
+			}
+			kept = append(kept, e)
+		}
+		if len(kept) == 0 {
+			return // 整块都是被丢弃的 gate 调用
+		}
+		if changed {
+			delta["tool_calls"] = kept
+			g.emitChunkObj(obj)
+			return
 		}
 		g.holdOrPass(evt)
 		return
@@ -281,6 +329,11 @@ func (g *textCallGW) handleSSEEvent(evt []byte) {
 	g.xmlCalls = append(g.xmlCalls, xmlCalls...)
 	if prose == "" {
 		return // 全部被还原/暂扣：该块不下发
+	}
+	prose, jCalls := g.jcall.feed(prose)
+	g.jcallCalls = append(g.jcallCalls, jCalls...)
+	if prose == "" {
+		return
 	}
 	released := g.filter.Feed(prose)
 	if released == "" {
@@ -467,9 +520,18 @@ func (g *textCallGW) finalize() {
 			}
 		}
 	}
-	// XML 收尾：未闭合/未判定的块原文回吐，继续喂 textcall 过滤器。
+	// XML 收尾：未闭合/未判定的块原文回吐，先过 JSON 标记还原层再喂 textcall。
 	if xtail := g.xml.flush(); xtail != "" {
-		if released := g.filter.Feed(xtail); released != "" {
+		prose, jCalls := g.jcall.feed(xtail)
+		g.jcallCalls = append(g.jcallCalls, jCalls...)
+		if prose != "" {
+			if released := g.filter.Feed(prose); released != "" {
+				g.emitContentChunk(released)
+			}
+		}
+	}
+	if jtail := g.jcall.flush(); jtail != "" {
+		if released := g.filter.Feed(jtail); released != "" {
 			g.emitContentChunk(released)
 		}
 	}
@@ -487,12 +549,16 @@ func (g *textCallGW) finalize() {
 		g.emitXMLToolCallChunk(idx, c)
 		idx++
 	}
+	for _, c := range g.jcallCalls {
+		g.emitXMLToolCallChunk(idx, xmlCall{Name: c.Name, Arguments: c.Arguments})
+		idx++
+	}
 	for i, c := range calls {
 		g.emitToolCallChunk(idx+i, c)
 	}
 	g.nextIdx = idx + len(calls)
 	if g.haveFin {
-		if len(calls) > 0 || len(g.dsmlCalls) > 0 || len(g.xmlCalls) > 0 {
+		if len(calls) > 0 || len(g.dsmlCalls) > 0 || len(g.xmlCalls) > 0 || len(g.jcallCalls) > 0 {
 			// 有转换出的调用：finish_reason 为 stop 时必须改写，否则客户端
 			// 不会执行工具（上游引擎逐层透传时常见 stop）
 			if chs, ok := g.finishObj["choices"].([]any); ok && len(chs) > 0 {
@@ -529,6 +595,18 @@ func (g *textCallGW) finalize() {
 	if r := g.xml; r != nil && r.rejectedBlocks() > 0 {
 		log.Printf("[xmlcall] WARN: %d 个 XML 块识别到但判定失败、原文透出（model=%s）", r.rejectedBlocks(), g.model)
 	}
+	if n := len(g.jcallCalls); n > 0 {
+		log.Printf("[jsoncall] 网关层还原 %d 个 <tool_call> JSON 工具调用为原生 tool_calls（model=%s）", n, g.model)
+	}
+	if r := g.jcall; r != nil && r.rejectedBlocks() > 0 {
+		log.Printf("[jsoncall] WARN: %d 个 <tool_call> 块识别到但判定失败、原文透出（model=%s）", r.rejectedBlocks(), g.model)
+	}
+	if g.gateRemapped > 0 {
+		log.Printf("[gatecall] %d 个 gate 工具调用已映射回客户端工具名（model=%s）", g.gateRemapped, g.model)
+	}
+	if g.gateDroppedN > 0 {
+		log.Printf("[gatecall] WARN: %d 个 gate 工具调用无客户端等价物已丢弃（model=%s）", g.gateDroppedN, g.model)
+	}
 	if n := g.filter.Calls(); n > 0 {
 		log.Printf("[textcall] 网关层转换 %d 个文本形式工具调用为原生 tool_calls（model=%s）", n, g.model)
 	}
@@ -551,6 +629,9 @@ func repairTextToolCallsAllowed(chat map[string]any, allowed map[string]bool, mo
 	}
 	if xr := xmlRepairAggregated(chat, allowed); xr.convertedCalls() > 0 {
 		log.Printf("[xmlcall] 网关层还原 %d 个 llama/nemotron XML 工具调用（聚合点，model=%s）", xr.convertedCalls(), model)
+	}
+	if jr := jsonCallRepairAggregated(chat, allowed); jr.convertedCalls() > 0 {
+		log.Printf("[jsoncall] 网关层还原 %d 个 <tool_call> JSON 工具调用（聚合点，model=%s）", jr.convertedCalls(), model)
 	}
 }
 
@@ -637,6 +718,11 @@ func (g *textCallGW) handleJSONWrite(p []byte) (int, error) {
 				}
 			}
 		}
+	}
+	// gate 工具调用映射/丢弃（zen 指纹闸工具集，见 gatecall.go）。
+	g.mapGateToolCallsChat(obj)
+	if g.gateRemapped > 0 || g.gateDroppedN > 0 {
+		log.Printf("[gatecall] 非流式 gate 工具调用映射 %d 个、丢弃 %d 个（model=%s）", g.gateRemapped, g.gateDroppedN, g.model)
 	}
 	// 转换出的调用可能带假名（DSML/XML/textcall 的允许清单同时收假名）：
 	// 出口统一还原真名，客户端只看到自己声明的工具名。

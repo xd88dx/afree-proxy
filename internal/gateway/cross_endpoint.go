@@ -45,7 +45,7 @@ func resolvePlatformChatCaller(model string) (platformChatCall, bool) {
 	if !ok {
 		return nil, false
 	}
-	return bufferedStreamCaller(caller), true
+	return bufferedStreamCaller(model, caller), true
 }
 
 // resolvePlatformChatCallerRaw 未包缓冲的平台调用器（trae 聚合产物可能缺
@@ -114,7 +114,7 @@ func rejectCaller(msg string, authError bool) platformChatCall {
 // 记账口径：只有最终成功这次以末帧 usage 调一次记账回调并置空外传——
 // 重试的中间尝试不重复记账，回放路径（chatStreamToResponses 等）拿到的
 // 回调为 nil，也不会逐帧重复记账。
-func bufferedStreamCaller(caller platformChatCall) platformChatCall {
+func bufferedStreamCaller(model string, caller platformChatCall) platformChatCall {
 	return func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
 		if !stream || !StreamBuffered() {
 			// 真流式模式（STREAM_ATTEMPT 为空）：直通上游响应，交给下游
@@ -126,12 +126,16 @@ func bufferedStreamCaller(caller platformChatCall) platformChatCall {
 		}
 		var lastBrk error
 		for n := 1; n <= StreamMaxAttempts(); n++ {
-			resp, usageFn, err := caller(ctx, params, true)
+			resp, usageFn, err, cancel := hedgedAttempt(ctx, platFromModel(model), func(actx context.Context) (*http.Response, func(map[string]any), error) {
+				return caller(actx, params, true)
+			})
 			if err != nil {
+				cancel()
 				return nil, nil, err
 			}
 			lines, usage, complete, brk := bufferUpstreamSSE(resp.Body)
 			resp.Body.Close()
+			cancel()
 			if complete {
 				// usage 为 nil 也要调：usageTokens 退回入站估算兜底，与 chat
 				// 缓冲路径（proxy.go）同口径，不把缺 usage 帧记成 0（2026-12-07
@@ -360,4 +364,12 @@ func finishAnthropicNonStreamFromChat(w http.ResponseWriter, chat map[string]any
 		anthropicResp["stop_reason"] = "tool_use"
 	}
 	writeJSON(w, http.StatusOK, anthropicResp)
+}
+
+// platFromModel 从带前缀模型名取平台标识（对冲粘性判定用）。
+func platFromModel(model string) string {
+	if i := strings.Index(model, ":"); i > 0 {
+		return model[:i]
+	}
+	return model
 }

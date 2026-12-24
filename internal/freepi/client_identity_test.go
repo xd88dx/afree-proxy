@@ -23,7 +23,7 @@ func TestSendChatClientIdentityHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	at := sendChat(context.Background(), srv.Client(), srv.URL, []byte(`{"model":"m"}`), "k", "sess-1", "turn-1")
+	at := sendChat(context.Background(), srv.Client(), srv.URL, []byte(`{"model":"m"}`), "k", "sess-1", "turn-1", false)
 	if at.resp == nil {
 		t.Fatalf("expected 200 response, got %+v", at)
 	}

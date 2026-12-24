@@ -296,7 +296,7 @@ func ClineForceStream() bool {
 }
 
 // ClineHeaderTimeout cline 上游“等响应头”看门狗时长（CLINE_HEADER_TIMEOUT 秒，
-// 默认 60，0 = 关闭）。黑洞出口（TCP 通、响应头被静默丢弃）下 client.Do 会一直
+// 默认 20，0 = 关闭；2026-12-24 延迟优化由 60 降档，正常流式首字数秒内到达，环境变量可调回）。黑洞出口（TCP 通、响应头被静默丢弃）下 client.Do 会一直
 // 挂到共用 transport 的 ResponseHeaderTimeout(5 分钟)，期间占着并发槽位且故障
 // 转移不触发；看门狗只掐“响应头到达之前”，头一到立即停止，不影响之后的流式
 // body（SSE 可长跑）。注意：该值成立的前提是 cline 上游恒为流式——若将来出现
@@ -308,16 +308,16 @@ func ClineHeaderTimeout() time.Duration {
 		}
 		return time.Duration(n) * time.Second
 	}
-	return 60 * time.Second
+	return 20 * time.Second
 }
 
 // ZenHeaderTimeout zen 上游「等响应头」看门狗时长（ZEN_HEADER_TIMEOUT 秒，
-// 默认 60，0 = 关闭）。与 CLINE_HEADER_TIMEOUT 同机制（复用
+// 默认 20，0 = 关闭；2026-12-24 同步降档）。与 CLINE_HEADER_TIMEOUT 同机制（复用
 // clineHeaderWatchdogFor），只包流式请求——zen 存在非流式转发，非流式的
 // 响应头要等整段生成完成，看门狗语义不成立，故恒不启用。黑洞出口（TCP 通、
 // 响应头被静默丢弃）会把流式请求悬到共用 transport 的
 // ResponseHeaderTimeout（5 分钟）甚至更久（2026-11-05 生产实证 632 秒），
-// 期间占着并发信号量且换 key 重试链不触发；看门狗把这类悬死在 60s 内转成
+// 期间占着并发信号量且换 key 重试链不触发；看门狗把这类悬死在 20s 内转成
 // 网络错误，交回既有的冷却出口/换 key 重试链。
 
 // StreamLogEnabled STREAM_LOG=true 时把 Anthropic 流式路径的原始 SSE 事件

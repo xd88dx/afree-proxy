@@ -1,18 +1,10 @@
 package app
 
 import (
-	"afree-proxy/internal/cline"
-	"afree-proxy/internal/exitpool"
-	"afree-proxy/internal/gateway"
-	"afree-proxy/internal/panel"
-	"afree-proxy/internal/reqlog"
-
-	"afree-proxy/internal/kit"
 	"context"
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,6 +12,13 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"afree-proxy/internal/cline"
+	"afree-proxy/internal/exitpool"
+	"afree-proxy/internal/gateway"
+	"afree-proxy/internal/kit"
+	"afree-proxy/internal/panel"
+	"afree-proxy/internal/reqlog"
 )
 
 // version 对外版本标识单一口径：health 与面板状态接口共用，禁止各处写死。
@@ -76,8 +75,6 @@ func StartProxy(host string, port int) error {
 		}
 	}
 	log.Printf("Loaded %d active accounts from pool", activeCount)
-
-	freePort(port)
 
 	startPoolFlusher()
 	// 配置指纹清单：外部监测只盯 config-manifest.json 一个文件（glob 收集
@@ -340,36 +337,6 @@ func liveActiveAccountCount() int {
 // JSON 双形态，与 collectStreamResponse 同判据但不做内容聚合——调用方只要
 // usage，如 Test 探测的记账口）。无 usage 返回 nil。
 // reqIDSeq 配合纳秒时间戳生成短请求 id，贯穿一次请求的全部日志（归因用）。
-// freePort 开发便利：Windows 上强杀占用端口的进程。仅当显式设置
-// KILL_PORT_ON_START=true 时启用 —— 默认关闭（生产环境无差别强杀未知进程
-// 是危险的，可能干掉合法持有端口的服务）。
-func freePort(port int) {
-	if v, ok := kit.EnvBool("KILL_PORT_ON_START"); !ok || !v {
-		return
-	}
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
-	if err != nil {
-		return // port is free
-	}
-	conn.Close()
-
-	// Try to kill the process using the port
-	cmd := kit.ExecCommand("powershell", "-Command",
-		fmt.Sprintf(`$p=Get-NetTCPConnection -LocalPort %d -ErrorAction SilentlyContinue; if($p){$p.OwningProcess | Sort-Object -Unique | ForEach-Object {Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue}}`, port))
-	_ = cmd.Run()
-	// 杀进程后确认端口确实释放，避免旧进程尚未退出时立刻竞争监听。
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err != nil {
-			return
-		}
-		conn.Close()
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 // cline429CooldownDuration 429 冷却时长分流：优先上游明确时长（Try again in /
 // Retry-After），都解析不出时按是否带配额耗尽信号取 18h / 20min。请求路径与
 // 面板 Test 共用——绝不能落到 markAccountCooldown 的 18h 兜底，那只有明确的

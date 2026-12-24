@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"afree-proxy/internal/blacklist"
+	"afree-proxy/internal/kit"
 
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
@@ -74,6 +75,9 @@ func serveInprocessChatBuffered(w http.ResponseWriter, r *http.Request, params m
 	model, _ := params["model"].(string)
 	attempts := StreamMaxAttempts()
 	for n := 1; n <= attempts; n++ {
+		if !kit.ConsumeAttempt(r.Context()) {
+			break
+		}
 		if r.Context().Err() != nil {
 			return
 		}

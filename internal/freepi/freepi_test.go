@@ -1,6 +1,7 @@
 package freepi
 
 import (
+	"afree-proxy/internal/keypool"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -243,6 +244,8 @@ func TestPickKeyCreditWeighted(t *testing.T) {
 // TestPickKeyWeightToggle 权重优化开关：关闭恢复全局策略轮转语义（游标推进
 // a→b→a 循环）；开启（nil/true 缺省）恢复额度加权随机（10000:1 高余额压制）。
 func TestPickKeyWeightToggle(t *testing.T) {
+	keypool.RecordSuccess("freepi", "a")
+	keypool.RecordSuccess("freepi", "b")
 	savedCfg, savedUsage := cfg, usage
 	t.Cleanup(func() { cfg, usage = savedCfg, savedUsage })
 	off := false

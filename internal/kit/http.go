@@ -41,9 +41,10 @@ var HTTPTransport = &http.Transport{
 	ExpectContinueTimeout: time.Second,
 	ForceAttemptHTTP2:     true,
 	MaxIdleConns:          100,
-	MaxIdleConnsPerHost:   10,
-	IdleConnTimeout:       90 * time.Second,
-	DisableCompression:    false,
+	MaxIdleConnsPerHost:   32,
+	// agent 多轮间隔常达数分钟，空闲连接保留 10 分钟免每轮重握手（2026-12-24）
+	IdleConnTimeout:    10 * time.Minute,
+	DisableCompression: false,
 }
 
 var HTTPClient = &http.Client{

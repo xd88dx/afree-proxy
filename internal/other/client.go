@@ -194,6 +194,9 @@ func Chat(ctx context.Context, p *Platform, params map[string]any, modelID strin
 	// 同源）：无预算的 continue 在 UNABLE_FORCE 下是不看 ctx 的忙循环，每轮一次
 	// 真实上游请求加一次冷却写盘（2026-12-13 审计）。
 	for attempt := 0; ; attempt++ {
+		if !kit.ConsumeAttempt(ctx) {
+			return nil, rateLimited, kit.ErrAttemptBudgetExhausted
+		}
 		var key string
 		if pin != "" {
 			key = pin
@@ -238,7 +241,19 @@ func Chat(ctx context.Context, p *Platform, params map[string]any, modelID strin
 		// 建立（首字节未回），差值=TCP+TLS+CONNECT 握手耗时。此前本平台没有
 		// 出口观测钩子，代理健康面板的在线率与握手延迟永远无样本。
 		hsStart := time.Now()
-		resp, err := httpClientFor(proxyURL).Do(req)
+		// 流式响应头看门狗（2026-12-24）：黑洞出口 20s 内转网络错误进换 key 链，
+		// 不等 transport 5 分钟兜底。OTHER_HEADER_TIMEOUT 可调/关。
+		doReq := req
+		stopWatch := func() bool { return false }
+		if stream {
+			var wctx context.Context
+			wctx, stopWatch = kit.HeaderWatchdog(attemptCtx, kit.HeaderTimeoutEnv("OTHER_HEADER_TIMEOUT", 20*time.Second))
+			doReq = req.WithContext(wctx)
+		}
+		resp, err := httpClientFor(proxyURL).Do(doReq)
+		if stopWatch() && err != nil {
+			err = fmt.Errorf("response header watchdog fired (exit unresponsive): %w", err)
+		}
 		observeProxy(proxyURL, err == nil, err, time.Since(hsStart).Milliseconds())
 		if err != nil {
 			attemptCancel()

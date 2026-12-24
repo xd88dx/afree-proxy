@@ -158,6 +158,8 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	// 独享平台（封禁平台下方）：仅 BACKUP_NODE=false 的独享实例接入
 	mux.HandleFunc("/admin/api/platforms/exclusive", panel.AdminCORS(auth(handlePlatformExclusive)))
 	mux.HandleFunc("/admin/api/platforms/exclusive/set", panel.AdminCORS(auth(handlePlatformExclusiveSet)))
+	// 绑定段热重载（主备同步：文件原子写后调此入口，不重启进程）
+	mux.HandleFunc("/admin/api/bindings/reload", panel.AdminCORS(auth(handleBindingsReload)))
 	mux.HandleFunc("/admin/api/config", panel.AdminCORS(auth(handleAdminConfig)))
 	mux.HandleFunc("/admin/api/config/update", panel.AdminCORS(auth(handleAdminUpdateConfig)))
 	mux.HandleFunc("/admin/api/combos", panel.AdminCORS(auth(handleCombosList)))
@@ -1484,6 +1486,7 @@ func handleAdminConfig(w http.ResponseWriter, r *http.Request) {
 		"adminLogEnabled":      poolAdminLogEnabled(),
 		"clineCatalogFeedOnly": globalClineCatalogFeedOnly(),
 		"toolRename":           toolRenamePayload(),
+		"hedgeEnabled":         gwconfig.GlobalHedgeEnabled(),
 	}})
 }
 
@@ -1500,7 +1503,7 @@ func toolRenamePayload() map[string]any {
 	}
 }
 
-// POST /admin/api/config  body: { strategy?, headers?, clineUseProxies?, adminLogEnabled?, clineCatalogFeedOnly? }
+// POST /admin/api/config/update  body: { strategy?, headers?, clineUseProxies?, adminLogEnabled?, clineCatalogFeedOnly?, hedgeEnabled? }
 func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
@@ -1519,6 +1522,7 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		ClineUseProxies      *bool             `json:"clineUseProxies"`
 		AdminLogEnabled      *bool             `json:"adminLogEnabled"`
 		ClineCatalogFeedOnly *bool             `json:"clineCatalogFeedOnly"`
+		HedgeEnabled         *bool             `json:"hedgeEnabled"`
 		ToolRename           *struct {
 			Prefix    string          `json:"prefix"`
 			Platforms map[string]bool `json:"platforms"`
@@ -1607,6 +1611,12 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	// /admin 访问日志开关：存 afree-config.json，未设置（nil）默认关闭。
 	if req.AdminLogEnabled != nil {
 		setGlobalAdminLogEnabled(*req.AdminLogEnabled)
+		changed = true
+	}
+
+	// 对冲请求全局开关：存 afree-config.json，未设置（nil）默认启用。
+	if req.HedgeEnabled != nil {
+		gwconfig.SetGlobalHedgeEnabled(*req.HedgeEnabled)
 		changed = true
 	}
 

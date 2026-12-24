@@ -22,6 +22,7 @@ import (
 )
 
 func handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(kit.WithAttemptBudget(r.Context()))
 	// 终局冲刷（G3，与 HandleChat/handleResponses 同步）：闭包捕获当前 w。
 	defer func() { FinishRestoreWriter(w) }()
 	body, err := reqlog.ReadBodyBounded(r.Body)

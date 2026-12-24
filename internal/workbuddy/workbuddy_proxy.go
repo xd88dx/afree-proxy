@@ -2,7 +2,9 @@ package workbuddy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -192,4 +194,46 @@ func ClearAllWorkbuddyProxyBindings() int {
 	WbProxyBindings = map[string]WorkbuddyProxyBinding{}
 	SaveWorkbuddyProxyBindingsLocked()
 	return n
+}
+
+// ReloadProxyBindings 绑定段热重载（2026-12-24 主备同步）：同步脚本把新
+// wkbd-config.json 原子写到本机后调用。绑定住 wkbd-config.json 的
+// bindings 段，但读路径是双 latch：WbProxyLoaded（本文件）+
+// WkbdCfgLoaded（wkbd_config.go），外部直写文件不会自动生效。本函数
+// 绕过双 latch 直接读文件校验，损坏返回 error 且旧绑定不变；校验通过
+// 后在 WbProxyMu 内整体替换 WbProxyBindings，并同步 WkbdCfg 缓存的
+// bindings 段（防后续 MutateWkbdConfig 把旧绑定写回覆盖同步文件）。
+// 不落盘、不中断在途请求。返回绑定条数；文件不存在 = 空绑定表。
+func ReloadProxyBindings() (int, error) {
+	raw, err := os.ReadFile(WkbdConfigPath())
+	if err != nil && !os.IsNotExist(err) {
+		return 0, fmt.Errorf("workbuddy reload bindings: read %s: %w", WkbdConfigPath(), err)
+	}
+	bindings := map[string]WorkbuddyProxyBinding{}
+	if err == nil {
+		var probe struct {
+			Bindings map[string]WorkbuddyProxyBinding `json:"bindings"`
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return 0, fmt.Errorf("workbuddy reload bindings: invalid wkbd-config.json: %w", err)
+		}
+		if probe.Bindings != nil {
+			bindings = probe.Bindings
+		}
+	}
+	WbProxyMu.Lock()
+	WbProxyBindings = bindings
+	WbProxyLoaded = true
+	WbProxyMu.Unlock()
+	// 锁序：WkbdCfgMu 与 WbProxyMu 不交叉持有（wkbd_config.go 头注）。
+	WkbdCfgMu.Lock()
+	if WkbdCfg != nil {
+		cp := make(map[string]WorkbuddyProxyBinding, len(bindings))
+		for uid, b := range bindings {
+			cp[uid] = b
+		}
+		WkbdCfg.Bindings = cp
+	}
+	WkbdCfgMu.Unlock()
+	return len(bindings), nil
 }
