@@ -55,6 +55,7 @@ PACKAGES = (
     "quotascan",   # 2026-12-05 上游新增：上游模型额度主动扫描（PR #323，panel/server 引用）
     "taskhist",    # 2026-12-05 上游新增：账号任务历史落盘（PR #326）
     "agentcfg",    # 2026-12-12 上游新增：面板「客户端接入」页配置生成（PR #372，panel/agentconfig.go 引用）
+    "cachestat",   # 2026-12-24 上游新增：按模型缓存有效期统计与会话粘性 TTL 智能设定（PR #430，panel/cachestats.go 引用）
 )
 
 ASSET_SUFFIXES = (".go", ".md", ".json", ".html", ".js", ".css", ".txt")

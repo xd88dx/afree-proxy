@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 22afd9d（2026-12-23 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.23-misakano+afree"
+// 与同步日期；基线 misakano/main 3575e8d（2026-12-24 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.24-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -54,6 +54,9 @@ type WorkbuddySubsystem struct {
 	Balance   *wbbridge.BalanceRecorder
 	TaskHist  *wbbridge.TaskhistStore
 	QuotaScan *wbbridge.QuotascanRecorder
+	// CacheStatsTuner 模型缓存时间统计调参器（上游 PR #430）：后台评估协程按
+	// EvalInterval 落盘 cache-stats.json，Stop 必须显式 Stop（与 Balance 同理由）。
+	CacheStatsTuner *wbbridge.CachestatTuner
 
 	// ModelLimits 模型限流映射 tracker（上游 PR #300）；ModelLimitsPath 是其
 	// 落盘策略文件（与 state.json 同目录）。备份导出/导入读它（model_limits.json
@@ -273,6 +276,23 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 参数快照由 DispatchWait 每次读取，SetDispatchGate 热改即时生效。
 	up.BeforeDispatch = p.DispatchWait
 	applyWorkbuddyUpstream(up, cfg)
+	// 3D 临时云凭证（上游 configureThreeDCredentials 同款）：手工表优先，自动签发兜底；
+	// 自动开关只在启动时装配，面板改 three_d_auto_token 需重启（热替换见 SaveWorkbuddyConfig）。
+	{
+		static3D := wbbridge.NewStaticThreeDCredentials(cfg.Features.ThreeDTempTokens)
+		if cfg.Features.ThreeDAutoToken {
+			up.ThreeDCredential = wbbridge.NewAutoThreeDCredentials(up.FetchClientTempKey, static3D)
+		} else {
+			up.ThreeDCredential = static3D
+		}
+		if static3D.Empty() && cfg.Features.ThreeDEnabled {
+			if cfg.Features.ThreeDAutoToken {
+				log.Printf("[3d] 已开启 features.three_d_enabled：临时凭证将用账号 access token 自动签发（features.three_d_auto_token=true）")
+			} else {
+				log.Printf("[3d] 已开启 features.three_d_enabled，但没有配置 features.three_d_temp_tokens 且自动签发已关闭；3D 请求会回 503 three_d_credential_missing")
+			}
+		}
+	}
 	// cn.chat_base 国内版 base 覆盖（上游 7c30d43）：空 = 回落内置默认
 	// copilot.tencent.com。海外出口被该域 TLS 复位时可改 www.workbuddy.cn。
 	// 仅在显式非空时覆盖：vendored chatBase() **没有空值回退**（只有 globalChatBase 有），
@@ -449,6 +469,19 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		WebSearchOff:          !cfg.Features.HostedWebSearchEnabled,
 		ToolOnlyOff:           !cfg.Features.ToolOnlyEnabled,
 		LoginBindOff:          !cfg.Features.LoginBindProxy,
+		ThreeDEnabled:         cfg.Features.ThreeDEnabled,
+		// SessionTuning 热配置（上游 PR #430 同步接线）：Tuner 每轮经 Settings 闭包读快照，
+		// 面板保存即生效；漏填 = 智能 TTL 与手动 per-model TTL 静默失效。
+		SessionTuning: wbbridge.LivecfgSessionTuning{
+			SmartTTL:               cfg.SessionSticky.SmartTTL,
+			GlobalTTL:              cfg.SessionTTL,
+			ModelTTL:               cfg.SessionModelTTL,
+			AutoInterval:           cfg.SessionAutoInterval,
+			EvalInterval:           cfg.SessionEvalInterval,
+			SampleWindow:           cfg.SessionSampleWindow,
+			MinSamples:             cfg.SessionSticky.MinSamples,
+			ChangeThresholdPercent: cfg.SessionSticky.ChangeThresholdPercent,
+		},
 	})
 	// 用量台账落 wkbd-state.json（2026-11-17 配置重组：afree 自有状态迁出
 	// vendor 子目录 workbuddy/usage.json 到 data 根，与 trae2api/tokens.json 同（README 曾误记 trae-state.json，2026-11-27 勘误）
@@ -486,6 +519,33 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		log.Printf("[reqlog] 请求指标已启用;JSONL 归档 %s (保留 %d 天, 上限 %d MiB)",
 			filepath.Join(dir, "request-logs"), cfg.Logging.RequestRetentionDays, cfg.Logging.RequestArchiveMaxMB)
 	}
+
+	// 模型缓存时间统计（上游 PR #430）：从请求事件推断每模型前缀缓存存活时长，
+	// 给出会话粘性 TTL 建议；smart_ttl 开启时自动应用。Settings 闭包读 live 快照
+	// （SessionTuning 已在启动/热更新两处快照装配），面板保存即热生效。
+	cacheStatsTuner := wbbridge.CachestatNew(wbbridge.CachestatConfig{
+		Path: filepath.Join(dir, "cache-stats.json"),
+		Settings: func() wbbridge.CachestatSettings {
+			st := live.Load().SessionTuning
+			return wbbridge.CachestatSettings{
+				SmartTTL:               st.SmartTTL,
+				GlobalTTL:              st.GlobalTTL,
+				ModelTTL:               st.ModelTTL,
+				AutoInterval:           st.AutoInterval,
+				EvalInterval:           st.EvalInterval,
+				SampleWindow:           st.SampleWindow,
+				MinSamples:             st.MinSamples,
+				ChangeThresholdPercent: st.ChangeThresholdPercent,
+			}
+		},
+	})
+	requestLog.SetObserver(cacheStatsTuner.Observe)
+	if sess != nil {
+		sess.SetTTLFor(cacheStatsTuner.TTLFor)
+	}
+	cacheStatsTuner.Start()
+	log.Printf("[cachestat] 模型缓存时间统计已启用: %s（智能设定会话粘性=%v）",
+		filepath.Join(dir, "cache-stats.json"), cfg.SessionSticky.SmartTTL)
 
 	redisMode := "noop"
 	if _, ok := store.(wbbridge.RedisNoop); !ok {
@@ -544,7 +604,11 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 标注不出现。tracker 的 Deps.Fallback 已接，此处补 overview 回显环。
 		ModelFallback: func() map[string]string { return live.Load().ModelFallback },
 		ProbeFile:     filepath.Join(dir, "output_probes.json"),
-		ConfigPath:    cfgPath,
+		// 错误汇总「确认」状态（服务端持久化，上游 main.go 同款落点）。
+		ErrorAckFile: filepath.Join(dir, "panel-error-acks.json"),
+		// 模型缓存时间统计快照（上游 PR #430）：未接线时端点恒 501。
+		CacheStats: func() any { return cacheStatsTuner.Snapshot() },
+		ConfigPath: cfgPath,
 		LoadConfig: func() (any, error) {
 			c, err := EnsureWorkbuddyConfig(cfgPath, authDir, stateFile)
 			if err != nil {
@@ -612,6 +676,8 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 		// 伪流式（上游 PR #359，server.pseudo_stream，默认关）：装配期读取，
 		// 改动需重启——面板不暴露开关（本仓无该配置面，键只走手写 JSON）。
 		PseudoStream: cfg.Server.PseudoStream,
+		// 3D 静态回退（Live 非 nil 时快照优先，同 Watermark 口径）：漏填则 Live 为 nil 的裸用路径恒关。
+		ThreeDEnabled: cfg.Features.ThreeDEnabled,
 		// 大请求体图片整形（上游 2.3.x shape.ts）：上游由 cmd/server 调
 		// ShapeOptionsFromEnv 装配，afree 无该入口（2026-12-12 审计：此前
 		// 恒零值 = 整形永不生效）。默认关（未设 WB2A_SHAPE_MAX_BYTES）。
@@ -650,24 +716,25 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	Host.AttachLogSink(pn.Logs())
 
 	sub := &WorkbuddySubsystem{
-		CfgPath:    cfgPath,
-		Dir:        dir,
-		Cfg:        cfg,
-		Pool:       p,
-		Upstream:   up,
-		Scheduler:  sch,
-		Panel:      pn,
-		Server:     h,
-		Usage:      rec,
-		RequestLog: requestLog,
-		Session:    sess,
-		Live:       live,
-		Store:      store,
-		Balance:    bal,
-		TaskHist:   taskHist,
-		QuotaScan:  quotaScan,
-		Cancel:     cancel,
-		Bg:         bg,
+		CfgPath:         cfgPath,
+		Dir:             dir,
+		Cfg:             cfg,
+		Pool:            p,
+		Upstream:        up,
+		Scheduler:       sch,
+		Panel:           pn,
+		Server:          h,
+		Usage:           rec,
+		RequestLog:      requestLog,
+		Session:         sess,
+		Live:            live,
+		Store:           store,
+		Balance:         bal,
+		TaskHist:        taskHist,
+		QuotaScan:       quotaScan,
+		CacheStatsTuner: cacheStatsTuner,
+		Cancel:          cancel,
+		Bg:              bg,
 		// 模型限流映射 tracker 与其落盘路径（备份段读）。
 		ModelLimits:     modelLimits,
 		ModelLimitsPath: modelLimitsPath(stateFile),
@@ -780,6 +847,9 @@ func (w *WorkbuddySubsystem) Stop() {
 	}
 	if w.Usage != nil {
 		w.Usage.Stop()
+	}
+	if w.CacheStatsTuner != nil {
+		w.CacheStatsTuner.Stop()
 	}
 	if w.RequestLog != nil {
 		w.RequestLog.Close()

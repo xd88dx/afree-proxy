@@ -113,10 +113,31 @@ func SaveWorkbuddyConfig(
 		WebSearchOff:          !newCfg.Features.HostedWebSearchEnabled,
 		ToolOnlyOff:           !newCfg.Features.ToolOnlyEnabled,
 		LoginBindOff:          !newCfg.Features.LoginBindProxy,
+		ThreeDEnabled:         newCfg.Features.ThreeDEnabled,
+		// SessionTuning 热配置（上游 PR #430 同步接线）：Tuner 每轮经 Settings 闭包读快照，
+		// 面板保存即生效；漏填 = 智能 TTL 与手动 per-model TTL 静默失效。
+		SessionTuning: wbbridge.LivecfgSessionTuning{
+			SmartTTL:               newCfg.SessionSticky.SmartTTL,
+			GlobalTTL:              newCfg.SessionTTL,
+			ModelTTL:               newCfg.SessionModelTTL,
+			AutoInterval:           newCfg.SessionAutoInterval,
+			EvalInterval:           newCfg.SessionEvalInterval,
+			SampleWindow:           newCfg.SessionSampleWindow,
+			MinSamples:             newCfg.SessionSticky.MinSamples,
+			ChangeThresholdPercent: newCfg.SessionSticky.ChangeThresholdPercent,
+		},
 	})
 	// 上游客户端热字段统一走 applyWorkbuddyUpstream（与启动装配同源单点，
 	// 2026-12-16 审计 N1）；思考策略日志单独留一行与启动同口径。
 	applyWorkbuddyUpstream(up, newCfg)
+	// 3D 临时凭证热生效（上游 saveConfig 同款）：面板保存后整体替换手工凭证表
+	// （内容不进日志）；自动签发开关 three_d_auto_token 只在启动装配，改了列重启清单。
+	if sc, ok := up.ThreeDCredential.(*wbbridge.StaticThreeDCredentials); ok {
+		sc.Replace(newCfg.Features.ThreeDTempTokens)
+	}
+	if au, ok := up.ThreeDCredential.(*wbbridge.AutoThreeDCredentials); ok {
+		au.ReplaceManual(newCfg.Features.ThreeDTempTokens)
+	}
 	if newCfg.Thinking.Enabled {
 		log.Printf("workbuddy: 思考档位策略已热更新（开=%v，默认档=%s，客户端优先=%v，作用域=%s）",
 			newCfg.Thinking.Enabled, newCfg.Thinking.DefaultEffort,
@@ -224,7 +245,7 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 			"metrics",
 			"logging.request_archive_enabled", "logging.request_retention_days", "logging.request_archive_max_mb",
 			"pool.quota_scan_enabled", "pool.quota_scan_models",
-			"server.pseudo_stream", "cn.billing_base", "cn.billing_fallback",
+			"server.pseudo_stream", "cn.billing_base", "cn.billing_fallback", "features.three_d_auto_token",
 		}
 	}
 	var out []string
@@ -265,6 +286,8 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 	// DATA RACE；与上游 restart 清单同口径，保存后提示重启。
 	changed("cn.billing_base", cur.CN.BillingBase, next.CN.BillingBase)
 	changed("cn.billing_fallback", cur.CN.BillingFallback, next.CN.BillingFallback)
+	// 3D 自动签发开关只在启动装配（configureThreeDCredentials），热替换只换手工表。
+	changed("features.three_d_auto_token", cur.Features.ThreeDAutoToken, next.Features.ThreeDAutoToken)
 	return out
 }
 

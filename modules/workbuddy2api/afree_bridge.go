@@ -16,6 +16,7 @@ package wbbridge
 import (
 	"github.com/misakano7545/workbuddy2api-panel/internal/auth"
 	"github.com/misakano7545/workbuddy2api-panel/internal/balance"
+	"github.com/misakano7545/workbuddy2api-panel/internal/cachestat"
 	"github.com/misakano7545/workbuddy2api-panel/internal/config"
 	"github.com/misakano7545/workbuddy2api-panel/internal/credithist"
 	"github.com/misakano7545/workbuddy2api-panel/internal/livecfg"
@@ -71,8 +72,17 @@ type (
 	RatelimitRateLimit     = ratelimit.RateLimit
 	RatelimitPolicy        = ratelimit.Policy
 	// livecfg 域
-	LivecfgHolder   = livecfg.Holder
-	LivecfgSnapshot = livecfg.Snapshot
+	LivecfgHolder        = livecfg.Holder
+	LivecfgSnapshot      = livecfg.Snapshot
+	LivecfgSessionTuning = livecfg.SessionTuning
+	// cachestat 域（上游 PR #430，2026-12-24 同步）：按模型缓存时间统计与会话粘性 TTL 智能设定。
+	CachestatTuner    = cachestat.Tuner
+	CachestatConfig   = cachestat.Config
+	CachestatSettings = cachestat.Settings
+	// upstream 混元 3D 临时云凭证（features.three_d_*，2026-12-24 三字段补齐后接线）：
+	// 手工表优先、自动签发兜底；宿主只经此门面构造/热替换，凭证内容不进日志。
+	StaticThreeDCredentials = upstream.StaticThreeDCredentials
+	AutoThreeDCredentials   = upstream.AutoThreeDCredentials
 	// balance / credithist 域（原版面板 /admin/workbuddy/ 的余额趋势与积分历史
 	// 视图；afree 自己的面板不展示，但原版入口必须完整可用）
 	BalanceRecorder = balance.Recorder
@@ -131,6 +141,13 @@ var (
 	UpSetModelCatalogPath = upstream.SetModelCatalogPath
 	// UpstreamSplitRealmPrefix 拆 realm 前缀（2026-12-09 统计层别名归并装配用）。
 	UpstreamSplitRealmPrefix = upstream.SplitRealmPrefix
+	// CachestatNew 模型缓存时间统计调参器（上游 PR #430）：宿主在会话路由器就绪后构造，
+	// 经 SetObserver/SetTTLFor 接线，Stop 时显式 Stop 落盘。
+	CachestatNew = cachestat.New
+	// NewStaticThreeDCredentials / NewAutoThreeDCredentials：3D 凭证来源构造器
+	// （同上游 cmd/server.configureThreeDCredentials 形态，自动开关只在启动装配）。
+	NewStaticThreeDCredentials = upstream.NewStaticThreeDCredentials
+	NewAutoThreeDCredentials   = upstream.NewAutoThreeDCredentials
 )
 
 // ---- 钩子注入口（vendor 侧 nil = 上游原样行为）----
