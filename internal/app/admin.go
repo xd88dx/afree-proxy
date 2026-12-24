@@ -268,18 +268,10 @@ func adminStaticHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// 配置了密码且未认证时只返回独立登录页，不暴露面板 HTML
 		if AdminAuthRequired() && !panel.VerifySessionToken(panel.SessionFromRequest(r)) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("X-Frame-Options", "DENY")
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(panel.AdminLoginPageHTML))
+			panel.ServeAdminLoginHTML(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(panel.AdminHTML))
+		panel.ServeAdminHTML(w, r)
 		return
 	}
 	http.NotFound(w, r)
@@ -1485,7 +1477,7 @@ func handleAdminConfig(w http.ResponseWriter, r *http.Request) {
 	panel.WriteAPI(w, http.StatusOK, panel.ApiResponse{Success: true, Data: map[string]any{
 		"address":              address,
 		"strategy":             globalStrategy(),
-		"version":              "go-1.1",
+		"version":              version,
 		"poolPath":             poolDataPath(),
 		"headers":              cfg.Headers,
 		"clineUseProxies":      poolClineUseProxies(),
@@ -1710,7 +1702,7 @@ func handleAdminStats(w http.ResponseWriter, r *http.Request) {
 			"cooldown": cooldown,
 			"expired":  expired,
 			"strategy": globalStrategy(),
-			"version":  "go-1.1",
+			"version":  version,
 		},
 	})
 }

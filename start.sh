@@ -2,6 +2,9 @@
 # AFree Proxy 一键启动脚本
 # 用法: ./start.sh [端口号]   (默认 3457)
 # 前台运行，Ctrl+C 停止；日志同时输出到终端和 data/start.log
+# 默认只绑 127.0.0.1（本机一键启动）：网关 fail-closed，绑非环回地址
+# 必须先设 API_KEY 与 ADMIN_PASSWORD，否则拒绝启动。局域网/公网暴露：
+#   HOST=0.0.0.0 API_KEY=... ADMIN_PASSWORD=... ./start.sh
 
 set -euo pipefail
 
@@ -33,8 +36,19 @@ if [ $# -gt 1 ]; then
   exit 1
 fi
 
-# ---- 端口占用检查（不关闭占用者）----
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+HOST="${HOST:-127.0.0.1}"
+case "$HOST" in
+  127.0.0.1|localhost|::1) ;;
+  *)
+    if [ -z "${API_KEY:-}" ] || { [ -z "${ADMIN_PASSWORD:-}" ] && [ "${REQUIRE_ADMIN_AUTH:-true}" != "false" ]; }; then
+      echo "错误: HOST=$HOST 为非环回地址，必须同时设置 API_KEY 与 ADMIN_PASSWORD（网关 fail-closed），或改回默认本机启动。" >&2
+      exit 1
+    fi
+    ;;
+esac
+
+# ---- 端口占用检查（不关闭占用者；无 lsof 时跳过，交给网关 bind 报错）----
+if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   echo "错误: 端口 $PORT 已被占用，占用进程如下（本脚本不会关闭它）："
   lsof -nP -iTCP:"$PORT" -sTCP:LISTEN
   echo "可换一个端口: ./start.sh $((PORT + 1))"
@@ -48,10 +62,10 @@ LOG_FILE="data/start.log"
 if command -v go >/dev/null 2>&1; then
   echo "==> 使用本机 Go 构建..."
   go build -o afree-proxy . || { echo "错误: go build 失败" >&2; exit 1; }
-  echo "==> 启动 afree-proxy (host 0.0.0.0, port $PORT)"
+  echo "==> 启动 afree-proxy (host $HOST, port $PORT)"
   echo "==> 管理后台: http://127.0.0.1:$PORT/admin/"
   echo "==> 停止方式: Ctrl+C；日志文件: $LOG_FILE"
-  exec ./afree-proxy -host 0.0.0.0 -port "$PORT" 2>&1 | tee "$LOG_FILE"
+  exec ./afree-proxy -host "$HOST" -port "$PORT" 2>&1 | tee "$LOG_FILE"
 else
   if ! command -v docker >/dev/null 2>&1; then
     echo "错误: 未找到 Go，也未找到 Docker，无法启动。" >&2
@@ -69,15 +83,18 @@ else
   echo "==> 启动容器 (host 端口 $PORT -> 容器 3457)"
   echo "==> 管理后台: http://127.0.0.1:$PORT/admin/"
   echo "==> 停止方式: Ctrl+C；日志文件: $LOG_FILE"
+  # 容器内恒绑 0.0.0.0（网关默认），宿主侧发布地址由 HOST 决定；
+  # API_KEY/ADMIN_PASSWORD 必须透传进容器，否则 fail-closed 拒绝启动。
   DOCKER_ARGS=(
     --rm -i --name afree-proxy-local
-    -p "$PORT:3457"
+    -p "$HOST:$PORT:3457"
     -v "$ROOT_DIR/data:/app/data"
+    -e API_KEY -e ADMIN_PASSWORD -e REQUIRE_ADMIN_AUTH
   )
   # override.md 存在才挂载，避免 Docker 把它创建成目录
   if [ -f override.md ]; then
     DOCKER_ARGS+=(-v "$ROOT_DIR/override.md:/app/override.md:ro")
   fi
   # 前台跟随容器，sig-proxy 默认转发信号，Ctrl+C 即停止容器，不留后台进程
-  exec docker run "${DOCKER_ARGS[@]}" afree-proxy-local -host 0.0.0.0 -port 3457 2>&1 | tee "$LOG_FILE"
+  exec docker run "${DOCKER_ARGS[@]}" afree-proxy-local -port 3457 2>&1 | tee "$LOG_FILE"
 fi

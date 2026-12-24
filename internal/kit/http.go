@@ -5,9 +5,12 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -20,11 +23,27 @@ import (
 
 var ExecCommand = exec.Command
 
+// SecretEqual 常量时间比较两个机密字符串。先做 SHA-256 摘要再比较：
+// subtle.ConstantTimeCompare 对长度不同的输入立即返回 0，时序会泄露
+// 机密长度；摘要等长，长度差异被吸收（与 vendor httpauth 同口径）。
+func SecretEqual(a, b string) bool {
+	da, db := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(da[:], db[:]) == 1
+}
+
 var HTTPTransport = &http.Transport{
-	MaxIdleConns:        100,
-	MaxIdleConnsPerHost: 10,
-	IdleConnTimeout:     90 * time.Second,
-	DisableCompression:  false,
+	// 拨号与 TLS 握手必须有界：直连路径（kit.HTTPClient）此前两者皆无，
+	// 对端吞 SYN/握手字节时 goroutine 可无限挂起（响应头阶段另有
+	// CLINE/ZEN header watchdog 与各调用方 ctx，不在此设
+	// ResponseHeaderTimeout，以免砍掉合法的长生成首字节等待）。
+	DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   15 * time.Second,
+	ExpectContinueTimeout: time.Second,
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          100,
+	MaxIdleConnsPerHost:   10,
+	IdleConnTimeout:       90 * time.Second,
+	DisableCompression:    false,
 }
 
 var HTTPClient = &http.Client{

@@ -284,6 +284,7 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`（
 
 ```
 ├── main.go                  入口、CLI flags、运行检测
+├── start.sh                 本机一键启动（默认只绑 127.0.0.1；HOST=0.0.0.0 暴露须设 API_KEY/ADMIN_PASSWORD）
 ├── internal/
 │   ├── app/                 装配根：StartProxy 组装、admin/panel handler、桥接别名（*_bridge.go）
 │   ├── gateway/             /v1 网关：三端点、分发登记表、流式模式总闸（真流式/缓冲守卫）、
@@ -306,6 +307,9 @@ CI：push 到 `main` / `zen-harvest` 先跑 `go build` + `go vet` + `go test`（
 │   ├── gwconfig/            afree 全局配置、env 解析、config-manifest
 │   ├── kit/                 跨模块纯工具（数据路径/env/合批落盘/zen ID 铸造/jsonwire/http 解码）
 │   ├── catalog/             模型目录统一刷新调度器（7 条线 5min + 启动首刷）
+│   ├── exclusive/           独享平台（BACKUP_NODE 备用实例隐藏平台判定）
+│   ├── quotasync/           跨实例额度快照同步（QUOTA_SYNC_TOKEN）
+│   ├── xconfig/             misakano 平台 afree 意志文件（trae/xhx/loomy-config）读写
 │   ├── keypool/             key 池平台统一管理端点（routing/proxy/delete 等五端点归一）
 │   ├── inprocpipe/          进程内 HTTP 管道（misakano 跨端点真流式）
 │   ├── textcall/            文本工具调用解析共享件

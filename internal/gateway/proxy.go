@@ -9,7 +9,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -3780,7 +3779,7 @@ func RequestAPIKeyHeader(r *http.Request) string {
 func APIKeyValid(r *http.Request) bool {
 	key := RequestAPIKeyHeader(r)
 	if envKey := APIKeyEnv(); envKey != "" {
-		return subtle.ConstantTimeCompare([]byte(key), []byte(envKey)) == 1
+		return kit.SecretEqual(key, envKey)
 	}
 	keys := poolKeysSnapshot()
 	if len(keys) == 0 {
@@ -3791,7 +3790,7 @@ func APIKeyValid(r *http.Request) bool {
 			// 空 key 条目视同未配置，绝不能匹配空 Authorization。
 			continue
 		}
-		if subtle.ConstantTimeCompare([]byte(key), []byte(k)) == 1 {
+		if kit.SecretEqual(key, k) {
 			return true
 		}
 	}
@@ -3821,7 +3820,7 @@ func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		// API_KEY 环境变量优先：设置后它是 /v1 唯一有效凭证（无状态部署模式）
 		if envKey := APIKeyEnv(); envKey != "" {
-			if subtle.ConstantTimeCompare([]byte(key), []byte(envKey)) != 1 {
+			if !kit.SecretEqual(key, envKey) {
 				writeAPIError(w, http.StatusUnauthorized, "invalid API key (server requires the API_KEY env value)", "auth_error")
 				return
 			}
@@ -3838,7 +3837,7 @@ func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		valid := false
 		for _, k := range keys {
-			if subtle.ConstantTimeCompare([]byte(key), []byte(k)) == 1 {
+			if kit.SecretEqual(key, k) {
 				valid = true
 				break
 			}
@@ -3855,6 +3854,11 @@ func APIKeyAuth(next http.HandlerFunc) http.HandlerFunc {
 // HandleModels /v1/models 输出（servedModelEntries + 兼容别名补齐）。
 func HandleModels(w http.ResponseWriter, r *http.Request) {
 	data := servedModelEntries()
+	if data == nil {
+		// OpenAI 兼容口径：空目录必须是 [] 而非 null，客户端普遍直接
+		// 迭代 data，null 会让其崩溃（新装未加任何凭据时必现）。
+		data = []map[string]any{}
+	}
 	// servedModelEntries 已把每条目收口为基础 7 字段（id/object/created/
 	// status/cost/context/output，见 normalizeModelEntry）。这里再补一对
 	// 兼容别名：context_length / max_output_tokens（业内聚合器惯例命名，

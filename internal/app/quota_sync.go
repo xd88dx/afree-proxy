@@ -10,7 +10,6 @@ package app
 // 请求。鉴权用独立 QUOTA_SYNC_TOKEN，不复用 ADMIN_PASSWORD 会话。
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -53,7 +52,7 @@ func quotaSyncAuthorized(r *http.Request, token string) bool {
 	if got == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
+	return kit.SecretEqual(got, token)
 }
 
 func handleQuotaSync(w http.ResponseWriter, r *http.Request) {

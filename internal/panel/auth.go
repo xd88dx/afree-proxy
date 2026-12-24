@@ -209,7 +209,7 @@ func HandleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		WriteAPI(w, http.StatusBadRequest, ApiResponse{Error: "invalid JSON"})
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(gwconfig.AdminPasswordEnv())) != 1 {
+	if !kit.SecretEqual(req.Password, gwconfig.AdminPasswordEnv()) {
 		WriteAPI(w, http.StatusUnauthorized, ApiResponse{Error: "wrong password"})
 		return
 	}

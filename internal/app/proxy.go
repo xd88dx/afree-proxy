@@ -22,6 +22,9 @@ import (
 	"time"
 )
 
+// version 对外版本标识单一口径：health 与面板状态接口共用，禁止各处写死。
+const version = "go-1.1"
+
 var proxyListenAddress = "0.0.0.0:3457"
 
 // proxyLogFile 由 initLogFile 持有，WorkBuddy 面板镜像日志时复用同一文件句柄，
@@ -130,14 +133,14 @@ func StartProxy(host string, port int) error {
 	mux.HandleFunc("/v1/health", corsHandler(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "go-1.1",
+			"version":        version,
 			"activeAccounts": liveActiveAccountCount(),
 		})
 	}))
 	mux.HandleFunc("/health", corsHandler(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "go-1.1",
+			"version":        version,
 			"activeAccounts": liveActiveAccountCount(),
 		})
 	}))
