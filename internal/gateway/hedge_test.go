@@ -5,16 +5,16 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestHedgedAttemptSecondWins(t *testing.T) {
 	t.Setenv("HEDGE_DELAY_MS", "50")
-	calls := 0
+	var calls atomic.Int64
 	attempt := func(ctx context.Context) (*http.Response, func(map[string]any), error) {
-		calls++
-		if calls == 1 {
+		if calls.Add(1) == 1 {
 			<-ctx.Done()
 			return nil, nil, ctx.Err()
 		}
