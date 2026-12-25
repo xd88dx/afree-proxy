@@ -574,10 +574,10 @@ func stepWorkbuddyOrderReplay(ic *importCtx) {
 
 func stepMisakano(ic *importCtx) {
 	cb := ic.cb
-	if cb.TraeworkConfig == nil && cb.XhxworkConfig == nil && cb.LoomyConfig == nil &&
-		len(cb.TraeworkAccounts) == 0 && len(cb.XhxworkAccounts) == 0 && len(cb.LoomyAccounts) == 0 &&
-		cb.TraeworkXConfig == nil && cb.XhxworkXConfig == nil && cb.LoomyXConfig == nil &&
-		(cb.State == nil || (cb.State.Traework == nil && cb.State.Xhxwork == nil && cb.State.Loomy == nil)) {
+	if cb.TraeworkConfig == nil && cb.XhxworkConfig == nil && cb.LoomyConfig == nil && cb.CodeartsConfig == nil &&
+		len(cb.TraeworkAccounts) == 0 && len(cb.XhxworkAccounts) == 0 && len(cb.LoomyAccounts) == 0 && len(cb.CodeartsAccounts) == 0 &&
+		cb.TraeworkXConfig == nil && cb.XhxworkXConfig == nil && cb.LoomyXConfig == nil && cb.CodeartsXConfig == nil &&
+		(cb.State == nil || (cb.State.Traework == nil && cb.State.Xhxwork == nil && cb.State.Loomy == nil && cb.State.Codearts == nil)) {
 		return
 	}
 	importMisakanoAccounts(cb, ic.imported, ic.includeStats)
