@@ -70,6 +70,16 @@ func MountMisakanoPanels(mux *http.ServeMux) {
 		}
 		s.ServeAuthCallback(w, r)
 	}))
+	// codearts 浏览器 OAuth 回调：授权页跳 127.0.0.1:<afree端口>/oauth/callback
+	// 精确根路径，同 xhxwork 模式单独暴露；会话 secret/ticket 一次性校验在 vendor。
+	mux.HandleFunc("/oauth/callback", hiddenPanelGate("codearts", func(w http.ResponseWriter, r *http.Request) {
+		s := codearts.Current()
+		if s == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.ServeOAuthCallback(w, r)
+	}))
 }
 
 // hiddenPanelGate 备用实例上独享平台的「原版面板 / OAuth 回调」闸（2026-12-09

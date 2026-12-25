@@ -472,7 +472,7 @@ async function batchTestMisakanoAccounts(p) {
     for (let i = 0; i < ids.length; i++) {
       if (btn) btn.innerHTML = '<span class="loading"></span>' + (i + 1) + '/' + ids.length;
       try {
-        const d = await mkPanelApi('POST', '/admin/' + p + '/api/accounts/' + encodeURIComponent(ids[i]) + '/balance');
+        const d = p === 'codearts' ? await mkPanelApi('GET', '/admin/codearts/admin/api/credits/balance') : await mkPanelApi('POST', '/admin/' + p + '/api/accounts/' + encodeURIComponent(ids[i]) + '/balance');
         const a = (d && (d.account || d)) || {};
         if (a.cooling || a.in_cooldown) cool++; else ok++;
       } catch (e) { err++; }
@@ -869,45 +869,71 @@ async function loomyImportJSON() {
 
 
 // codearts 添加账号：OAuth ticket 轮询 + callback 粘贴导入（vendor admin API）。
+// vendor 协议：start 返回 session_id+auth_url；浏览器授权后跳
+// http://127.0.0.1:<afree端口>/oauth/callback，浏览器与服务同机时回调直达
+// 服务自动完成；异机时该页打不开，把地址栏完整链接粘到 callback 页提交
+// （带 session_id），服务端回 next_url 继续授权，poll 检测完成。
 let codeartsPollTimer = null;
-function openCodeartsAdd() { _('codeartsAddDialog').showModal(); }
+let codeartsSessionID = '';
+function openCodeartsAdd() {
+  codeartsSessionID = '';
+  _('codeartsAuthUrl').value = '';
+  _('codeartsCallbackUrl').value = '';
+  _('codeartsAddStatus').textContent = '';
+  _('codeartsUrlRow').hidden = true;
+  _('codeartsAddStatus').textContent = T('ca_oauth_hint');
+  _('codeartsAddDialog').showModal();
+}
 function closeCodeartsAdd() {
   if (codeartsPollTimer) { clearInterval(codeartsPollTimer); codeartsPollTimer = null; }
-  _('codeartsAddDialog').close();
+  const d = _('codeartsAddDialog'); if (d && d.open) d.close();
 }
+function codeartsPoll() {
+  const st = _('codeartsAddStatus');
+  if (codeartsPollTimer) clearInterval(codeartsPollTimer);
+  codeartsPollTimer = setInterval(async () => {
+    try {
+      const p = await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/poll', { session_id: codeartsSessionID });
+      if (p.status === 'done') {
+        clearInterval(codeartsPollTimer); codeartsPollTimer = null;
+        mkAddOk('', (p.account && p.account.nickname) || '', 'codearts', closeCodeartsAdd);
+      } else if (p.status === 'error') {
+        clearInterval(codeartsPollTimer); codeartsPollTimer = null;
+        st.textContent = p.message || T('save_failed');
+      }
+    } catch (e) {
+      clearInterval(codeartsPollTimer); codeartsPollTimer = null;
+      st.textContent = e.message;
+    }
+  }, 2000);
+}
+function codeartsCopyUrl() { copyText(_('codeartsAuthUrl').value, T('Authorization link copied'), _('codeartsAuthUrl')); }
+function codeartsOpenUrl() { const v = _('codeartsAuthUrl').value; if (v) window.open(v, '_blank', 'noopener'); }
 async function codeartsStartLogin() {
   const st = _('codeartsAddStatus');
   try {
     const d = await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/start', {});
-    const url = d.auth_url || d.url || '';
+    codeartsSessionID = d.session_id || '';
+    const url = d.auth_url || '';
     _('codeartsAuthUrl').value = url;
-    if (url) window.open(url, '_blank', 'noopener');
+    _('codeartsUrlRow').hidden = !url;
     st.textContent = T('ca_waiting_login');
-    const ticket = d.ticket || d.state || '';
-    if (!ticket) return;
-    if (codeartsPollTimer) clearInterval(codeartsPollTimer);
-    codeartsPollTimer = setInterval(async () => {
-      try {
-        const p = await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/poll', { ticket });
-        if (p.done || p.ok && p.account) {
-          clearInterval(codeartsPollTimer); codeartsPollTimer = null;
-          mkAddOk('', '', 'codearts', closeCodeartsAdd);
-        }
-      } catch (e) {
-        if (e.status && e.status !== 202 && e.status !== 404) {
-          clearInterval(codeartsPollTimer); codeartsPollTimer = null;
-          st.textContent = e.message;
-        }
-      }
-    }, 2000);
+    if (codeartsSessionID) codeartsPoll();
   } catch (e) { st.textContent = e.message; }
 }
 async function codeartsImportCallback() {
   const raw = (_('codeartsCallbackUrl').value || '').trim();
   if (!raw) { toast(T('ca_need_callback'), 'error'); return; }
+  if (!codeartsSessionID) { toast(T('ca_need_start_first'), 'error'); return; }
   try {
-    await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/import-callback', { callback_url: raw, url: raw });
-    mkAddOk('', '', 'codearts', closeCodeartsAdd);
+    const d = await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/import-callback', { session_id: codeartsSessionID, callback_url: raw });
+    if (d.status === 'done') {
+      mkAddOk('', (d.account && d.account.nickname) || '', 'codearts', closeCodeartsAdd);
+    } else if (d.next_url) {
+      window.open(d.next_url, '_blank', 'noopener');
+      _('codeartsAddStatus').textContent = T('ca_waiting_login');
+      codeartsPoll();
+    }
   } catch (e) { toast(T('save_failed') + e.message, 'error'); }
 }
 

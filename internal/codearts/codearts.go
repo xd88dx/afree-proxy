@@ -333,6 +333,14 @@ func (s *Subsystem) ServeChat(w http.ResponseWriter, r *http.Request, body []byt
 	}
 	s.Srv.ServeChat(w, r, body)
 }
+// ServeOAuthCallback 根路径 /oauth/callback 直达 vendor（浏览器授权后跳
+// 127.0.0.1:<afree端口>/oauth/callback，与 xhxwork /auth/callback 同模式）。
+func (s *Subsystem) ServeOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	r2 := r.Clone(r.Context())
+	r2.RemoteAddr = "127.0.0.1:0"
+	s.Srv.AdminHandler().ServeHTTP(w, r2)
+}
+
 func (s *Subsystem) AdminHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// vendor 面板 APIKey 恒空且只认环回；宿主已做管理会话鉴权。
@@ -421,6 +429,9 @@ func Start() (*Subsystem, error) {
 		OAuthClient:       clientFor(""),
 		LoginConfig:       loginCfg,
 		OAuthCallbackHost: st.OAuthCallbackHost,
+		// 授权链接回调端口须是 afree 实际监听端口（vendor 缺省 7866 是其
+		// 独立部署端口，afree 内嵌时浏览器跳 127.0.0.1:7866 无人接）。
+		Listen: fmt.Sprintf(":%d", kit.ProxyPort()),
 		HistoryFile:       filepath.Join(dir, "data", "history.jsonl"),
 		HistoryLimit:      500,
 	})

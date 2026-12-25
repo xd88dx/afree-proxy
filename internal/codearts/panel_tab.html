@@ -30,7 +30,7 @@
     </details>
     <div style="display:flex;align-items:center;gap:8px;margin:10px 6px 4px">
       <div style="flex:1;display:flex;gap:8px;justify-content:flex-start">
-        <button class="btn btn-primary btn-sm" onclick="openCodeArtsAdd()" data-i18n="add_account">Add account</button>
+        <button class="btn btn-primary btn-sm" onclick="openCodeartsAdd()" data-i18n="add_account">Add account</button>
       </div>
       <div style="flex:1;display:flex;gap:8px;justify-content:center">
         <button class="btn btn-sm" onclick="misakanoRoutingAll('codearts', true)" data-i18n="enable_all">Enable all</button>
@@ -104,26 +104,20 @@
     <button class="btn btn-sm" onclick="closeCodeartsAdd()" data-i18n="close">Close</button>
   </div>
   <div class="wb-dialog-body">
-    <div class="mk-tabs">
-      <button type="button" class="mk-tab on" data-tab="oauth" onclick="mkSwitchTab('codeartsAddDialog','oauth')" data-i18n="ca_oauth_tab">Browser login</button>
-      <button type="button" class="mk-tab" data-tab="callback" onclick="mkSwitchTab('codeartsAddDialog','callback')" data-i18n="ca_callback_tab">Paste callback URL</button>
+    <div class="hint" id="codeartsAddStatus" data-i18n="ca_oauth_hint"></div>
+    <div class="wb-link-row" id="codeartsUrlRow" hidden>
+      <input type="text" id="codeartsAuthUrl" readonly placeholder="authorization URL">
+      <button class="btn btn-sm" onclick="codeartsCopyUrl()" data-i18n="copy">Copy</button>
+      <button class="btn btn-sm btn-primary" onclick="codeartsOpenUrl()" data-i18n="open">Open</button>
     </div>
-    <div class="mk-tabpanel" data-panel="oauth">
-      <div class="hint" data-i18n="ca_oauth_hint"></div>
-      <div class="wb-link-row" style="margin-top:10px">
-        <input type="text" id="codeartsAuthUrl" readonly placeholder="">
-        <button class="btn btn-sm" onclick="codeartsStartLogin()" data-i18n="ca_start_login">Start login</button>
+    <div class="form-row" style="margin-top:10px">
+      <div class="field"><label for="codeartsCallbackUrl" data-i18n="callback_url">Callback URL</label>
+        <input id="codeartsCallbackUrl" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:3457/oauth/callback?...">
       </div>
-      <div class="hint" id="codeartsAddStatus"></div>
     </div>
-    <div class="mk-tabpanel" data-panel="callback" hidden>
-      <div class="hint" data-i18n="ca_callback_hint"></div>
-      <div class="form-row" style="margin-top:10px">
-        <div class="field"><textarea id="codeartsCallbackUrl" rows="4" spellcheck="false" placeholder="https://.../oauth/callback?code=...&state=..."></textarea></div>
-      </div>
-      <div class="wb-dialog-actions">
-        <button class="btn btn-primary" id="codeartsImportBtn" onclick="codeartsImportCallback()" data-i18n="ca_import_callback">Import callback</button>
-      </div>
+    <div class="wb-dialog-actions">
+      <button class="btn" id="codeartsStartBtn" onclick="codeartsStartLogin()" data-i18n="get_authorization_link">Get authorization link</button>
+      <button class="btn btn-primary" id="codeartsImportBtn" onclick="codeartsImportCallback()" data-i18n="finish_login">Exchange and add</button>
     </div>
   </div>
 </dialog>
