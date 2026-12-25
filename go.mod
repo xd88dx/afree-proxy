@@ -25,8 +25,11 @@ require (
 	github.com/misakano7545/loomy2api-panel       v0.0.0-00010101000000-000000000000
 	github.com/misakano7545/workbuddy2api-panel   v0.0.0-00010101000000-000000000000
 	github.com/misakano7545/xiaohuanxiong2api-panel v0.0.0-00010101000000-000000000000
+	codearts2api                                  v0.0.0-00010101000000-000000000000
 	traework2api                                  v0.0.0-00010101000000-000000000000
 )
+
+replace codearts2api => ./modules/codearts2api
 
 replace github.com/misakano7545/loomy2api-panel => ./modules/loomy2api
 

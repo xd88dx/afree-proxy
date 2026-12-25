@@ -2,6 +2,7 @@ package panel
 
 import (
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
@@ -29,6 +30,7 @@ var AdminHTML = head1aHTML +
 	workbuddy.PanelNavItem +
 	loomy.PanelNavItem +
 	xhxwork.PanelNavItem +
+	codearts.PanelNavItem +
 	traework.PanelNavItem +
 	other.PanelNavItem +
 	head1bHTML +
@@ -38,6 +40,7 @@ var AdminHTML = head1aHTML +
 	workbuddy.PanelTabHTML +
 	loomy.PanelTabHTML +
 	xhxwork.PanelTabHTML +
+	codearts.PanelTabHTML +
 	traework.PanelTabHTML +
 	other.PanelTabHTML +
 	poolTabHTML +

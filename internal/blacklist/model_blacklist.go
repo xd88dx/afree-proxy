@@ -66,6 +66,7 @@ const (
 	PlatTraework = platform.KindTraework
 	PlatXhxwork  = platform.KindXhxwork
 	PlatLoomy    = platform.KindLoomy
+	PlatCodearts = platform.KindCodearts
 )
 
 var (

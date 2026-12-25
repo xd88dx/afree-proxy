@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gateway"
 	"afree-proxy/internal/loomy"
@@ -44,6 +45,7 @@ func registerStaticPlatformsInto(r *platform.Registry) {
 	r.Register(traeworkDescriptor())
 	r.Register(xhxworkDescriptor())
 	r.Register(loomyDescriptor())
+	r.Register(codeartsDescriptor())
 	r.Register(otherParentDescriptor())
 }
 
@@ -284,6 +286,27 @@ func loomyDescriptor() *platform.Descriptor {
 		SetUseProxiesFn: func(v *bool) { loomy.SetUseProxies(v) },
 		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
 			return gateway.MisakanoProbeModel(platform.KindLoomy, model)
+		},
+	}
+}
+
+func codeartsDescriptor() *platform.Descriptor {
+	return &platform.Descriptor{
+		KindKey:         platform.KindCodearts,
+		LabelTxt:        "CodeArts",
+		AdminPaths:      []string{"/admin/api/codearts"},
+		Prefixes:        platform.PrefixesOf(platform.KindCodearts),
+		RuleKinds:       []string{"codearts"},
+		ClearKey:        "codeartsAccounts",
+		ClearFn:         func() int { return clearMisakanoAccountsForDataDelete("codearts") },
+		ComboTarget:     true,
+		BanKeyValid:     true,
+		RoutableFn:      func() bool { return codearts.RoutableCount() > 0 },
+		EntriesFn:       func() []map[string]any { return gateway.CodeartsModelEntries() },
+		UseProxiesFn:    func() *bool { return codearts.UseProxies() },
+		SetUseProxiesFn: func(v *bool) { codearts.SetUseProxies(v) },
+		ProbeFn: func(_ context.Context, model string) (map[string]any, string) {
+			return gateway.MisakanoProbeModel(platform.KindCodearts, model)
 		},
 	}
 }

@@ -2,6 +2,7 @@ go 1.26.0
 
 use (
 	.
+	./modules/codearts2api
 	./modules/loomy2api
 	./modules/traework2api
 	./modules/workbuddy2api

@@ -97,6 +97,7 @@ var platformCodecs = []platformCodec{
 	{platform.KindTraework, misakanoSegment{}, encodeMisakanoSegment("traework"), decodeMisakanoSegment("traework")},
 	{platform.KindXhxwork, misakanoSegment{}, encodeMisakanoSegment("xhxwork"), decodeMisakanoSegment("xhxwork")},
 	{platform.KindLoomy, misakanoSegment{}, encodeMisakanoSegment("loomy"), decodeMisakanoSegment("loomy")},
+	{platform.KindCodearts, misakanoSegment{}, encodeMisakanoSegment("codearts"), decodeMisakanoSegment("codearts")},
 }
 
 // PlatformKinds 登记表里的平台 kind（供覆盖性测试与面板展示）。
@@ -429,6 +430,23 @@ func misakanoFieldsFor(cb *ConfigBackup, kind string) misakanoFields {
 					c.State = &StateBackup{}
 				}
 				c.State.Xhxwork = v
+			},
+		}
+	case platform.KindCodearts:
+		return misakanoFields{
+			config: &cb.CodeartsConfig, xconfig: &cb.CodeartsXConfig,
+			accounts: &cb.CodeartsAccounts, useProxy: &cb.CodeartsUseProxies,
+			state: func(c *ConfigBackup) *MisakanoStateBackup {
+				if c.State == nil {
+					return nil
+				}
+				return c.State.Codearts
+			},
+			setState: func(c *ConfigBackup, v *MisakanoStateBackup) {
+				if c.State == nil {
+					c.State = &StateBackup{}
+				}
+				c.State.Codearts = v
 			},
 		}
 	default: // loomy

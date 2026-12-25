@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/kit"
@@ -45,6 +46,9 @@ func initMisakanoPanels() {
 	if _, err := loomy.Start(); err != nil {
 		log.Printf("loomy start: %v", err)
 	}
+	if _, err := codearts.Start(); err != nil {
+		log.Printf("codearts start: %v", err)
+	}
 	applyPlatformEgress()
 	// 目录同步已并入 startPlatformCatalogRefreshers（catalog_refreshers.go）。
 }
@@ -54,6 +58,7 @@ func MountMisakanoPanels(mux *http.ServeMux) {
 	mux.Handle("/admin/traework/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("traework", traeworkAdminHandler()))))
 	mux.Handle("/admin/xhxwork/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("xhxwork", xhxworkAdminHandler()))))
 	mux.Handle("/admin/loomy/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("loomy", loomyAdminHandler()))))
+	mux.Handle("/admin/codearts/", panel.AdminCORS(panel.AdminAuthMiddleware(hiddenPanelGate("codearts", codeartsAdminHandler()))))
 	// xhxwork 浏览器 OAuth 回调：官方授权页只认 127.0.0.1:<port>/auth/callback
 	// 这个精确根路径；/admin/xhxwork/ 的前缀重写够不到 vendor 的根路由，必须
 	// 单独暴露（2026-12-02）。state 随机一次性，vendor 设计为无会话鉴权。
@@ -110,6 +115,17 @@ func loomyAdminHandler() http.HandlerFunc {
 		s := loomy.Current()
 		if s == nil {
 			http.Error(w, "loomy subsystem unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.AdminHandler().ServeHTTP(w, r)
+	}
+}
+
+func codeartsAdminHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := codearts.Current()
+		if s == nil {
+			http.Error(w, "CodeArts subsystem unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		s.AdminHandler().ServeHTTP(w, r)
@@ -181,6 +197,7 @@ var misakanoFamily = map[string]*misakanoPlatform{
 	"traework": misakanoTraeworkAdapter(),
 	"xhxwork":  misakanoXhxworkAdapter(),
 	"loomy":    misakanoLoomyAdapter(),
+	"codearts": misakanoCodeartsAdapter(),
 }
 
 // misakanoFillRow 行公共后处理：今日/累计 token + 最近使用 + per-账号绑定。
@@ -459,6 +476,84 @@ func misakanoLoomyAdapter() *misakanoPlatform {
 		savePatch: func(raw []byte) ([]string, error) {
 			return loomy.SaveConfigPatch(raw)
 		},
+	}
+}
+
+func misakanoCodeartsAdapter() *misakanoPlatform {
+	return &misakanoPlatform{
+		display: "CodeArts", idJSON: "uid", idMissing: "uid is required", idsMissing: "uid and enabled are required",
+		quickKeys: []string{"useProxies"}, hasMaxOnly: false,
+		sub:           func() bool { return codearts.Current() != nil },
+		routable:      codearts.RoutableCount,
+		setRouting:    codearts.SetRoutingEnabled,
+		setRoutingAll: codearts.SetRoutingAll,
+		setUseProxies: codearts.SetUseProxies,
+		displayOrder:  codearts.DisplayOrder,
+		setDisplayOdr: codearts.SetDisplayOrder,
+		listRows: func() ([]misakanoAccountRow, int) {
+			s := codearts.Current()
+			bindings := codearts.ProxyBindingsSnapshot()
+			usages := codearts.AccountUsage()
+			rows := make([]misakanoAccountRow, 0, 16)
+			for _, d := range s.Pool.List() {
+				uid, _ := d["uid"].(string)
+				nick := codearts.Nickname(uid)
+				if nick == "" {
+					nick, _ = d["nickname"].(string)
+				}
+				disabled, _ := d["disabled"].(bool)
+				cooling, _ := d["cooling"].(bool)
+				row := misakanoAccountRow{
+					ID: uid, Nickname: nick, Disabled: disabled, Cooling: cooling,
+					Routing: codearts.RoutingEnabled(uid), Detail: d,
+				}
+				if u, ok := d["until"].(string); ok {
+					row.CoolingUntil = u
+				}
+				if ck, ok := d["checkin"].(map[string]any); ok && ck != nil {
+					if okv, _ := ck["ok"].(bool); okv {
+						row.CheckinOK = true
+						row.CheckinDay = time.Now().Format("2006-01-02")
+					}
+				}
+				misakanoFillRow(&row, uid, bindings, usages)
+				rows = append(rows, row)
+			}
+			return rows, codearts.RoutableCount()
+		},
+		exists: func(id string) bool { return codearts.Current().Pool.Get(id) != nil },
+		setEnabled: func(id string, enabled bool) bool {
+			s := codearts.Current()
+			if enabled {
+				return s.Pool.Enable(id)
+			}
+			return s.Pool.DisableManual(id, "disabled from afree panel")
+		},
+		setNickname: codearts.SetNickname,
+		setProxy: func(id, main, backup string) error {
+			return codearts.SetProxyBinding(id, main, backup)
+		},
+		deleteAcct: func(id string) bool {
+			s := codearts.Current()
+			if s.Pool.Get(id) == nil {
+				return false
+			}
+			_ = codearts.SetProxyBinding(id, "", "")
+			if !s.Pool.Remove(id) {
+				return false
+			}
+			// 凭据文件 codearts-<uid>.json（vendor FileName 口径），约束在 auths 内。
+			_ = os.Remove(filepath.Join(codearts.DataDir(), "auths", "codearts-"+filepath.Base(id)+".json"))
+			return true
+		},
+		configData: func() map[string]any {
+			s := codearts.Current()
+			return map[string]any{
+				"config": codearts.ConfigData(), "routable": codearts.RoutableCount(),
+				"accounts": len(s.Pool.List()), "useProxies": codearts.UseProxies(),
+			}
+		},
+		savePatch: func(raw []byte) ([]string, error) { return codearts.SaveConfigPatch(raw) },
 	}
 }
 
@@ -832,6 +927,16 @@ var (
 	handleTraeworkReorder         = misakanoReorderHandler(misakanoFamily["traework"])
 	handleXhxworkReorder          = misakanoReorderHandler(misakanoFamily["xhxwork"])
 	handleLoomyReorder            = misakanoReorderHandler(misakanoFamily["loomy"])
+	handleCodeartsAccounts        = misakanoAccountsHandler(misakanoFamily["codearts"])
+	handleCodeartsRouting         = misakanoRoutingHandler(misakanoFamily["codearts"])
+	handleCodeartsAccountEnable   = misakanoEnableHandler(misakanoFamily["codearts"])
+	handleCodeartsAccountNickname = misakanoNicknameHandler(misakanoFamily["codearts"])
+	handleCodeartsProxy           = misakanoProxyHandler(misakanoFamily["codearts"])
+	handleCodeartsRoutingAll      = misakanoRoutingAllHandler(misakanoFamily["codearts"])
+	handleCodeartsDelete          = misakanoDeleteHandler(misakanoFamily["codearts"])
+	handleCodeartsConfig          = misakanoConfigHandler(misakanoFamily["codearts"])
+	handleCodeartsConfigUpdate    = misakanoConfigUpdateHandler(misakanoFamily["codearts"])
+	handleCodeartsReorder         = misakanoReorderHandler(misakanoFamily["codearts"])
 )
 
 // handleMisakanoModels 平台段模型目录：与 /v1/models 同口径（平台段 + 封禁/
@@ -866,6 +971,8 @@ func handleMisakanoModelsRefresh(kind string) http.HandlerFunc {
 			n, err = xhxwork.RefreshModels()
 		case "loomy":
 			n, err = loomy.RefreshModels()
+		case "codearts":
+			n = codearts.RefreshModels()
 		default:
 			writeAPI(w, http.StatusBadRequest, apiResponse{Error: "unknown platform: " + kind})
 			return

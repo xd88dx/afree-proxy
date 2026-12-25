@@ -41,7 +41,7 @@ type routeStat struct {
 }
 
 var (
-	routeStats    = map[string]*routeStat{"cline": {}, "zen": {}, "workbuddy": {}, "trae": {}, "other": {}, "freepi": {}, "traework": {}, "xhxwork": {}, "loomy": {}}
+	routeStats    = map[string]*routeStat{"cline": {}, "zen": {}, "workbuddy": {}, "trae": {}, "other": {}, "freepi": {}, "traework": {}, "xhxwork": {}, "loomy": {}, "codearts": {}}
 	reqStatsStart atomic.Int64
 )
 

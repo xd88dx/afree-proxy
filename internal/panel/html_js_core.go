@@ -408,7 +408,7 @@ function restoreTab() {
 function switchTab(name) {
   // 隐藏平台页签不允许经 URL hash / 直接调用打开（服务端 API 会 404，前端也不应
   // 展示隐藏平台或触发其加载请求）。
-  const tabPlatform = { accounts: 'cline', opencode: 'zen', workbuddy: 'workbuddy', other: 'other', freepi: 'freepi', traework: 'traework', xhxwork: 'xhxwork', loomy: 'loomy' };
+  const tabPlatform = { accounts: 'cline', opencode: 'zen', workbuddy: 'workbuddy', other: 'other', freepi: 'freepi', traework: 'traework', xhxwork: 'xhxwork', loomy: 'loomy', codearts: 'codearts' };
   if (tabPlatform[name] && platformKeyHidden(tabPlatform[name])) name = 'dashboard';
   document.querySelectorAll('.nav-item').forEach(e => {
     e.classList.toggle('active', e.dataset.tab === name);
@@ -417,7 +417,7 @@ function switchTab(name) {
   _('tab-' + name).style.display = 'block';
   if (name === 'dashboard') { loadStats(); loadAccounts(); }
   if (name === 'accounts') { loadAccounts(); loadModels(); }
-  if (name === 'traework' || name === 'xhxwork' || name === 'loomy') misakanoSwitchTab(name);
+  if (name === 'traework' || name === 'xhxwork' || name === 'loomy' || name === 'codearts') misakanoSwitchTab(name);
   if (name === 'settings') { loadKeys(); loadConfig(); loadPlatformBans(); loadExclusivePlatforms(); loadAccountStrategy(); loadHedgeEnabled(); loadToolRename(); }
   if (name === 'logs') loadLogs();
   if (name === 'proxypool') loadProxyPool();

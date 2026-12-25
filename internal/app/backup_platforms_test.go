@@ -57,6 +57,10 @@ func populatedBackup() *backup.ConfigBackup {
 		LoomyXConfig:          json.RawMessage(`{}`),
 		LoomyAccounts:         map[string]json.RawMessage{"l.json": json.RawMessage(`{"uid":"l"}`)},
 		LoomyUseProxies:       &on,
+		CodeartsConfig:        json.RawMessage(`{"d":4}`),
+		CodeartsXConfig:       json.RawMessage(`{}`),
+		CodeartsAccounts:      map[string]json.RawMessage{"codearts-u.json": json.RawMessage(`{"uid":"u"}`)},
+		CodeartsUseProxies:    &on,
 		State: &backup.StateBackup{
 			Cline:    &cline.PoolUsageData{Accounts: map[string]*cline.AccountUsage{}},
 			Zen:      &zen.ZenUsageFile{},
@@ -65,6 +69,7 @@ func populatedBackup() *backup.ConfigBackup {
 			Traework: &backup.MisakanoStateBackup{State: json.RawMessage(`{"accounts":{}}`), Usage: "{}\n"},
 			Xhxwork:  &backup.MisakanoStateBackup{State: json.RawMessage(`{"accounts":{}}`)},
 			Loomy:    &backup.MisakanoStateBackup{State: json.RawMessage(`{"accounts":{}}`)},
+			Codearts: &backup.MisakanoStateBackup{State: json.RawMessage(`{"accounts":{}}`)},
 		},
 	}
 }

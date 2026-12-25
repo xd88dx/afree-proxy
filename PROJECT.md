@@ -14,6 +14,7 @@
 | -------------- | ----------------------------------------------------------------------------------------------- | ------------------- |
 | Cline          | `internal/cline/`（账号池/认证/上游调用/模型目录）；`/v1` 通用转发在 `internal/gateway/`       | —                   |
 | OpenCode (zen) | `internal/zen/`（key 池/会话/端点学习/egress 钉定）；面板 `internal/app/admin_zen.go`；`internal/kit/http.go` 的 `DecodeResponse` | `oc*`、`ZEN_*`      |
+| CodeArts       | `modules/codearts2api/`（vendor 独立 module，**HITZY2002/codearts2api** 主线 + iJetLi/dsh-providers-hub 副线协议复刻，2026-12-25 立线）+ 根门面；域 `internal/codearts/`，桥接同上；面板 `internal/codearts/panel_*.html`（菜单在 TraeWork 上方） | `codearts*`；对外前缀 `cdart:`（2026-12-25 用户定） |
 | TraeWork       | `modules/traework2api/`（vendor 独立 module，**misakano7545/traework2api-panel**，2026-11-30 换基线）+ 根门面 `afree_bridge.go`；域 `internal/traework/`，桥接 `internal/app/misakano_panels.go`，面板 `internal/traework/panel_nav.html`+`panel_tab.html` | `traework*`；对外前缀 `twcn:`/`twgb:`（2026-11-30 用户定，区别于旧引擎 `tacn:`/`tagb:`） |
 | xhxwork        | `modules/xhx2api/`（vendor 独立 module，**misakano7545/xiaohuanxiong2api-panel**，workbuddy2api 严格派生）+ 根门面；域 `internal/xhxwork/`，桥接同上；面板 `internal/xhxwork/panel_*.html` | `xhxwork*`；对外前缀 `stxhx:`（引擎 realm 恒 cn） |
 | loomy          | `modules/loomy2api/`（vendor 独立 module，**misakano7545/loomy2api-panel**，零依赖）+ 根门面；域 `internal/loomy/`，桥接同上；面板 `internal/loomy/panel_*.html` | `loomy*`；对外前缀 `loomy:`（模型名原样透传上游，含 imodel/ provider 前缀） |
@@ -25,7 +26,7 @@
 
 管理面板前端 **P5 拆分**：共享骨架（head/CSS/导航骨架/共享 tab/JS）在 `internal/panel/html.go`（拼装）+ `html_head.go` + `html_js_*.go` 分段（2026-12-24 上帝文件拆分）；**平台导航项与 tab 片段在 `internal/<x>/panel_nav.html` / `panel_tab.html`**（各平台包 embed，panel 按拆分前顺序拼装，产物与拆分前字节一致——切分时机器验证）。`oc*` 属于 OpenCode 而不是 Cline。改平台 UI 片段去平台包，改共享 UI 去 panel/html_head.go 与 html_js_*.go。
 
-## 3. 上游同步：八条线（主线 merge/vendor/移植参考 + 副线吸纳）+ magpie 参考线，台账 `MERGE.md`
+## 3. 上游同步：九条线（主线 merge/vendor/移植参考 + 副线吸纳）+ magpie 参考线，台账 `MERGE.md`
 
 同步口径（2026-11-08 用户定，2026-11-21 增 freepi）：一个平台对应一条入口，**cline/opencode 共用 cline-proxy 主线**（按改动文件归属分节），opencode 另有 opencode2api 副线、trae 另有 Trae2api-cn 副线负责「看近期更新、吸纳有价值逻辑」：
 
@@ -37,6 +38,7 @@
 - **loomy（主线，2026-11-30 立线）**：`misakano7545/loomy2api-panel`（讯飞 Loomy 多账号网关，零第三方依赖，结构与 wb 族有差异）——vendor 克隆重建（同脚本，池钩子注入）。对外前缀 `loomy:`，模型名剥前缀后原样透传。
 - trae 旧副线（Trae2api-cn、helper 比对线）随 2026-11-30 平台换线一并退役（旧引擎已删除，比对对象不存在）。
 - **freepi（2026-11-21 立线）**：`pingmike2/freepi-magpie-plugin`（主线，freepi.ai 的 magpie/OpenCode provider 插件，单文件 index.mjs）——**Go 移植参考线**（非 vendor 非 merge）：`internal/freepi/` 按移植时点对齐插件协议逻辑，后续看上游增量、按本仓形态单点吸纳（CLIENT_VERSION 随参考插件推进——freepi.ai 服务端有最低版本闸）。台账在 `MERGE.md` FreePI 节。
+- **codearts（主线+副线，2026-12-25 立线）**：主线 `HITZY2002/codearts2api`（华为云 CodeArts Agent 代理，vendor 进 `modules/codearts2api/`，重放脚本 `scripts/vendor_codearts.py`）；副线 `iJetLi/dsh-providers-hub`（依托 dsh 宿主，不整树嵌入，协议逻辑逐项复刻进 vendor 的 afree 自有文件）。主线停更期间以副线实现为准（2026-12-25 用户定：副线有的主线都要有）。对外前缀 `cdart:`。
 - **magpie（2026-11-06 用户立项，全平台纯参考）**：`yetone/magpie`（订阅聚合网关，覆盖约 70 agent/全主流平台）——**纯参考不合并**，按需单点吸纳 + `MERGE.md` magpie 节记基线增量回溯；也是上游行为取证的旁证源（其 gateway 测试文件质量高，zen 免费层关停即靠它定案）。详见技能 §2.5。
 
 仓库根 `MERGE.md` 八线（Cline / TraeWork / WorkBuddy / OpenCode / FreePI / XhxWork / Loomy / magpie 参考）分节记录同步历史，另有 **副线评估** 一节（副线吸收/零吸纳结论）（副线吸收/零吸纳结论与 magpie 基线），格式 `### YYYY-MM-DD — <基线短哈希> → <目标短哈希>`，写明上游仓库与合并方式、基线与目标、吸收项（带原因）、丢弃项（带原因）、本地定制保留清单、验证结果。历史只追加不删改；未涉及的线写“本次未涉及上游同步”。详细流程在 `.agents/skills/sync-upstream/`，按需加载。
@@ -45,7 +47,7 @@
 
 ```bash
 # workspace 模式下 ./... 只匹配主 module 包——四个 vendor module 必须显式列出（漏了就是假绿）
-GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...'
+GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/... codearts2api/...'
 go build $GOALL && go vet $GOALL   # 必须全绿
 go test $GOALL -count=1            # 除下述既有失败外应全绿
 ```

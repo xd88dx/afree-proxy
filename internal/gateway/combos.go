@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/gwconfig"
 	"afree-proxy/internal/loomy"
@@ -148,6 +149,10 @@ func validateCombo(id, platform, target string) error {
 	case "loomy":
 		if !loomy.IsPlatformModel(target) {
 			return fmt.Errorf("target %q is not a known loomy model (cross-platform selection is not allowed)", target)
+		}
+	case "codearts":
+		if !codearts.IsPlatformModel(target) {
+			return fmt.Errorf("target %q is not a known CodeArts model (cross-platform selection is not allowed)", target)
 		}
 	}
 	return nil

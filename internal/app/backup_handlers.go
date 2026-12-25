@@ -104,6 +104,7 @@ func handleAdminConfigExport(w http.ResponseWriter, r *http.Request) {
 	cb.TraeworkUseProxies = gateway.PlatformUseProxies("traework")
 	cb.XhxworkUseProxies = gateway.PlatformUseProxies("xhxwork")
 	cb.LoomyUseProxies = gateway.PlatformUseProxies("loomy")
+	cb.CodeartsUseProxies = gateway.PlatformUseProxies("codearts")
 	// platforms 段（P4-1 v4）：平台数据的唯一序列化出口。从上面填好的
 	// 具名字段派生；具名字段本身已 json:"-"，不会重复写入文件。
 	// 派生失败按导出失败处理——宁可报错，也不静默少写一份。

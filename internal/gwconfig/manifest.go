@@ -97,7 +97,7 @@ func CollectConfigManifestEntries() []ConfigManifestEntry {
 	// 由上方 glob 自动纳管；state.json / usage.jsonl 是运行态不进清单
 	// （2026-11-01 命名铁律）。旧 TraeWork（trae2api/）随 2026-11-30 平台下线
 	// 移除，目录已不存在。
-	for _, sub := range []string{"traework", "xhxwork", "loomy"} {
+	for _, sub := range []string{"traework", "xhxwork", "loomy", "codearts"} {
 		add(filepath.Join(sub, "config.json"), filepath.Join(dir, sub, "config.json"))
 		if accEntries, err := os.ReadDir(filepath.Join(dir, sub, "auths")); err == nil {
 			for _, e := range accEntries {

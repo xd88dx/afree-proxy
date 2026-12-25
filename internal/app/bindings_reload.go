@@ -16,6 +16,7 @@ import (
 	"net/http"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
@@ -48,6 +49,7 @@ func handleBindingsReload(w http.ResponseWriter, r *http.Request) {
 		{"traework", traework.ReloadBindings},
 		{"xhxwork", xhxwork.ReloadBindings},
 		{"loomy", loomy.ReloadBindings},
+		{"codearts", codearts.ReloadBindings},
 	}
 	out := map[string]result{}
 	failed := 0

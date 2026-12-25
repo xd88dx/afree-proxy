@@ -13,6 +13,7 @@ package app
 import (
 	"strings"
 
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/loomy"
@@ -473,6 +474,7 @@ func RegisterFailoverAdapters() {
 	exitpool.RegisterFailoverBindings("traework", traeworkFailoverBindings{})
 	exitpool.RegisterFailoverBindings("xhxwork", xhxworkFailoverBindings{})
 	exitpool.RegisterFailoverBindings("loomy", loomyFailoverBindings{})
+	exitpool.RegisterFailoverBindings("codearts", codeartsFailoverBindings{})
 	exitpool.RegisterFailoverBindings("other", otherFailoverBindings{})
 	exitpool.RegisterOtherRuleKinds(func() []string {
 		var out []string
@@ -620,4 +622,22 @@ func (freepiFailoverBindings) RebindMain(ruleKind, from, to string) int {
 		freepi.Set(next)
 	}
 	return n
+}
+
+type codeartsFailoverBindings struct{}
+
+func (codeartsFailoverBindings) Pairs() []exitpool.Binding { return codearts.ProxyBindingPairs() }
+func (codeartsFailoverBindings) Entries() []exitpool.BindingEntry {
+	var out []exitpool.BindingEntry
+	for _, e := range codearts.ProxyBindingEntries() {
+		out = append(out, exitpool.BindingEntry{Key: e.Key, Main: e.Main, Backup: e.Backup, Realm: e.Realm, Kind: "codearts"})
+	}
+	return out
+}
+func (codeartsFailoverBindings) Rebind(from, to string) int { return codearts.Rebind(from, to, true) }
+func (codeartsFailoverBindings) RebindAll(from, to string) int {
+	return codearts.Rebind(from, to, false)
+}
+func (codeartsFailoverBindings) RebindMain(ruleKind, from, to string) int {
+	return codearts.RebindMain(ruleKind, from, to)
 }

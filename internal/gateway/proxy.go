@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/loomy"
@@ -42,6 +43,8 @@ func classifyReqRoute(r *http.Request, model string) (route, labelRoute string) 
 		route = "xhxwork"
 	case loomy.IsPlatformModel(model):
 		route = "loomy"
+	case codearts.IsPlatformModel(model):
+		route = "codearts"
 	case otherHit:
 		route = "other"
 		labelRoute = otherPlatform.Prefix

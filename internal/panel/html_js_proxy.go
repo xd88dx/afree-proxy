@@ -56,6 +56,10 @@ async function loadProxyPool() {
       _('ppLoomy').value = String((lmc.data && lmc.data.useProxies) !== false);
     } catch (e) { _('ppLoomy').value = 'true'; }
     try {
+      const cac = await api('GET', '/codearts/config');
+      _('ppCodearts').value = String((cac.data && cac.data.useProxies) !== false);
+    } catch (e) { _('ppCodearts').value = 'true'; }
+    try {
       const oc = await api('GET', '/other/config');
       _('ppOther').value = String(oc.data.useProxies !== false);
     } catch (e) { _('ppOther').value = 'true'; }
@@ -913,6 +917,7 @@ async function saveGlobalPolicy() {
     await api('POST', '/traework/config/update', { useProxies: _('ppTraework').value === 'true' });
     await api('POST', '/xhxwork/config/update', { useProxies: _('ppXhxwork').value === 'true' });
     await api('POST', '/loomy/config/update', { useProxies: _('ppLoomy').value === 'true' });
+    await api('POST', '/codearts/config/update', { useProxies: _('ppCodearts').value === 'true' });
     await api('POST', '/other/config/update', { useProxies: _('ppOther').value === 'true' });
     await api('POST', '/freepi/config/update', { useProxies: _('ppFreepi').value === 'true' });
     toast(T('saved'), 'success');

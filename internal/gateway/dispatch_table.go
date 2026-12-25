@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"strings"
 
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/other"
@@ -65,6 +66,11 @@ var prefixedChatHandlers = []prefixedChatHandler{
 		handle: handleLoomyChat,
 	},
 	{
+		kind:   platform.KindCodearts,
+		match:  codearts.IsPlatformModel,
+		handle: handleCodeartsChat,
+	},
+	{
 		kind: platform.KindOther,
 		match: func(m string) bool {
 			p, _, ok := other.ResolvePrefix(m)
@@ -85,6 +91,7 @@ var prefixedChatCallers = []prefixedChatCaller{
 	{platform.KindTraework, traeworkCaller},
 	{platform.KindXhxwork, xhxworkCaller},
 	{platform.KindLoomy, loomyCaller},
+	{platform.KindCodearts, codeartsCaller},
 	{platform.KindFreepi, freepiCaller},
 	{platform.KindOther, otherCaller},
 }

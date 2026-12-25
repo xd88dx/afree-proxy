@@ -29,7 +29,7 @@ description: 在 afree-proxy 中开发/修改代码时防弯路的硬规则清�
 
 9. **删代码给判据**（AGENTS §5）：引用面（grep 只剩定义处）、触发条件（真实数据/部署态下不可能成立）、反向确认（运行时仍在用且值非空的字段属活代码）。删后构建验证（`go vet` 对应模块），并把判据写进台账，避免后来者反复评估同一批代码。
 10. **审计先去重（R8）**：`docs/` 是本机文件、被 `.gitignore` 忽略（除 3 份 `git add -f` 入仓的历史例外），重复审计是用户有意交给不同模型测试的结果，**不要以“入库防重复”为目标**。新审计报告文件名用显式短哈希范围（如 `AUDIT-2026-12-12-af34559-beefa7f.md`），不得用 `HEAD`；修复声明必须带提交哈希 + 验证命令（finding 级台账），否则下轮必重复审计。模板与台账见 `docs/AUDIT-TEMPLATE.md`、`docs/AUDIT-LEDGER.md`（本机不入仓）。
-11. **验证口径**：`GOALL` 显式清单（`./...` 不穿透 `modules/`）：`GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...'`，须 `go build/vet/test $GOALL`；CI 另有主仓 `-shuffle=1`（seed 写 `-shuffle=<n>`，无 `-shuffle.seed` flag）+ 全 GOALL `-race`（vendor 不 shuffle，盲区有注释台账）。本机只跑 `go build ./...` 或 `-run` 定向测试，避免全量 `go test`（AGENTS 本机约束）；提交前必须 `build/vet/test` 全绿、无新增失败，不新增的既有失败要证明因果（是否 import 本次改动）。
+11. **验证口径**：`GOALL` 显式清单（`./...` 不穿透 `modules/`）：`GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/... codearts2api/...'`，须 `go build/vet/test $GOALL`；CI 另有主仓 `-shuffle=1`（seed 写 `-shuffle=<n>`，无 `-shuffle.seed` flag）+ 全 GOALL `-race`（vendor 不 shuffle，盲区有注释台账）。本机只跑 `go build ./...` 或 `-run` 定向测试，避免全量 `go test`（AGENTS 本机约束）；提交前必须 `build/vet/test` 全绿、无新增失败，不新增的既有失败要证明因果（是否 import 本次改动）。
 12. **换行以 `.gitattributes`+`.editorconfig` 为权威 LF**（例外 `.ps1/.cmd/.bat` CRLF、`entrypoint.sh` LF）；判据 `git ls-files --eol` 应全 `i/lf w/lf`，`w/mixed` 最危险。发现不一致先确认无并行未提交改动再 `git add --renormalize .` 复核是纯行尾变化。临时脚本放 `.tmp/`，不要散落项目根；单次工具参数尽量 ≤1000 字符，大改分多次小步串行。
 
 ## 与既有技能的分工

@@ -51,6 +51,7 @@ const (
 	KindTraework = "traework"
 	KindXhxwork  = "xhxwork"
 	KindLoomy    = "loomy"
+	KindCodearts = "codearts"
 )
 
 // renamePrefix 当前生效前缀（2026-12-11 审计）：Build 共享一份解析。

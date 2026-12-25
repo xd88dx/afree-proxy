@@ -41,6 +41,7 @@ const (
 	KindTraework = "traework"
 	KindXhxwork  = "xhxwork"
 	KindLoomy    = "loomy"
+	KindCodearts = "codearts"
 )
 
 // PlatformCooldownConst 平台级冷却时长（2026-10-30 用户定 10 分钟）：隧道后

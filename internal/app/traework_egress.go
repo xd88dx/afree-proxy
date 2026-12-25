@@ -27,6 +27,7 @@ import (
 	"afree-proxy/internal/exitpool"
 	"afree-proxy/internal/kit"
 
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/loomy"
 
 	"afree-proxy/internal/traework"
@@ -143,6 +144,7 @@ func applyPlatformEgress() {
 	applyTraeworkEgress()
 	applyXhxworkEgress()
 	applyLoomyEgress()
+	codearts.SetRecordProxy(exitpool.RecordProxyOutcome)
 	// 统一请求日志观测（2026-12-02）：vendored 选号后回调，回填账号/出口两列。
 	traework.EnableLogObserver()
 	xhxwork.EnableLogObserver()

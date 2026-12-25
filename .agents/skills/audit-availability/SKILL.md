@@ -106,7 +106,7 @@ git show <上游哈希>:internal/app/models.go | grep -n "muse\|seed\|prune"
 ## 4. 修复与验证
 
 发现项目缺陷就修（用户默认授权），修完：
-1. `GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/...' && go build $GOALL && go vet $GOALL && gofmt -w <改动文件>`（`./...` 不穿透四 vendor module，漏列 skill 旧口径已订正）；
+1. `GOALL='./... github.com/misakano7545/workbuddy2api-panel/... github.com/misakano7545/xiaohuanxiong2api-panel/... github.com/misakano7545/loomy2api-panel/... traework2api/... codearts2api/...' && go build $GOALL && go vet $GOALL && gofmt -w <改动文件>`（`./...` 不穿透四 vendor module，漏列 skill 旧口径已订正）；
 2. 补回归测试（模板见 `model_blacklist_test.go` 的 `TestClineModelNotFoundAutoBan`/`TestServedModelGate`/`TestClineAutoBanPaidUsage`——httptest 假 handler 穿中间件断言拉黑）；
 3. 全量 `go test $GOALL -count=1`（对照既有失败基线）+ `go test -race ./internal/app/`；
 4. 按 PROJECT.md §6 构建测试镜像部署本机容器，**端到端复测**：触发请求 → 日志确认 → `/v1/models` 摘除 → 正常模型无误伤；

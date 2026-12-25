@@ -525,6 +525,10 @@ const head1bHTML = `<div class="nav-group">Services</div>
         <div class="dash-name">XhxWork</div>
         <div class="dash-stats" id="dashXhxwork">-</div>
       </div>
+      <div class="dash-card" onclick="switchTab('codearts')">
+        <div class="dash-name">CodeArts</div>
+        <div class="dash-stats" id="dashCodearts">-</div>
+      </div>
       <div class="dash-card" onclick="switchTab('traework')">
         <div class="dash-name">TraeWork</div>
         <div class="dash-stats" id="dashTraework">-</div>
@@ -546,6 +550,7 @@ const head1bHTML = `<div class="nav-group">Services</div>
       <div class="stat-card" data-plat="workbuddy"><div class="stat-name">WorkBuddy</div><div class="stat-line" id="reqWb">-</div></div>
       <div class="stat-card" data-plat="loomy"><div class="stat-name">Loomy</div><div class="stat-line" id="reqLoomy">-</div></div>
       <div class="stat-card" data-plat="xhxwork"><div class="stat-name">XhxWork</div><div class="stat-line" id="reqXhxwork">-</div></div>
+      <div class="stat-card" data-plat="codearts"><div class="stat-name">CodeArts</div><div class="stat-line" id="reqCodearts">-</div></div>
       <div class="stat-card" data-plat="traework"><div class="stat-name">TraeWork</div><div class="stat-line" id="reqTraework">-</div></div>
       <div class="stat-card" data-plat="other"><div class="stat-name">Other</div><div class="stat-line" id="reqOther">-</div></div>
     </div>
@@ -686,6 +691,11 @@ const poolTabHTML = `<div id="tab-proxypool" class="tab-panel" style="display:no
         <label>XhxWork</label>
         <select id="ppXhxwork"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
         <div class="hint">XhxWork accounts without proxy bindings follow this switch.</div>
+      </div>
+      <div class="pp-card" data-plat="codearts">
+        <label>CodeArts</label>
+        <select id="ppCodearts"><option value="true">Proxy</option><option value="false">Direct connection</option></select>
+        <div class="hint">CodeArts accounts without proxy bindings follow this switch.</div>
       </div>
       <div class="pp-card" data-plat="traework">
         <label>TraeWork</label>
@@ -959,7 +969,7 @@ const combosTabHTML = `<div id="tab-combos" class="tab-panel" style="display:non
     <div class="form-row">
       <div class="field"><label>Alias ID</label><input type="text" id="comboId" placeholder="cline-glm-5.3"></div>
       <div class="field"><label>Platform</label>
-        <select id="comboPlatform" onchange="fillComboModels()"><option value="cline">Cline</option><option value="freepi">FreePI</option><option value="zen">OpenCode</option><option value="workbuddy">WorkBuddy</option><option value="loomy">Loomy</option><option value="xhxwork">XhxWork</option><option value="traework">TraeWork</option></select>
+        <select id="comboPlatform" onchange="fillComboModels()"><option value="cline">Cline</option><option value="freepi">FreePI</option><option value="zen">OpenCode</option><option value="workbuddy">WorkBuddy</option><option value="loomy">Loomy</option><option value="xhxwork">XhxWork</option><option value="codearts">CodeArts</option><option value="traework">TraeWork</option></select>
       </div>
       <div class="field" style="flex:2"><label>Target model</label><select id="comboTarget"></select></div>
       <div class="field" style="flex:0 0 auto;display:flex;align-items:flex-end"><label style="display:flex;gap:6px;align-items:center;white-space:nowrap;margin:0;padding-bottom: 8px;"><input type="checkbox" id="comboUseProxies"> Use proxy pool</label></div>

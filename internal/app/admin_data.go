@@ -10,6 +10,7 @@ import (
 	"afree-proxy/internal/reqlog"
 
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/platform"
 	"afree-proxy/internal/traework"
@@ -276,6 +277,10 @@ func clearMisakanoAccountsForDataDelete(platform string) int {
 		dir = loomy.DataDir()
 		xcfgPath = loomy.XConfigPath()
 		statePath, usagePath = loomyStatePath(), loomyUsagePath()
+	case "codearts":
+		dir = codearts.DataDir()
+		xcfgPath = codearts.XConfigPath()
+		statePath, usagePath = codeartsStatePath(), codeartsUsagePath()
 	default:
 		return 0
 	}
@@ -291,6 +296,9 @@ func clearMisakanoAccountsForDataDelete(platform string) int {
 	case "loomy":
 		loomy.Stop()
 		defer func() { _, _ = loomy.Start(); applyPlatformEgress() }()
+	case "codearts":
+		codearts.Stop()
+		defer func() { _, _ = codearts.Start(); applyPlatformEgress() }()
 	}
 	authsDir := filepath.Join(dir, "auths")
 	entries, _ := os.ReadDir(authsDir)
@@ -339,6 +347,11 @@ func clearMisakanoAccountsForDataDelete(platform string) int {
 	case "xhxwork":
 		xhxwork.ResetRoutingForDataDelete()
 		if s := xhxwork.Current(); s != nil && s.Pool != nil {
+			s.Pool.SyncToDir(nil)
+		}
+	case "codearts":
+		codearts.ResetRoutingForDataDelete()
+		if s := codearts.Current(); s != nil && s.Pool != nil {
 			s.Pool.SyncToDir(nil)
 		}
 	case "loomy":

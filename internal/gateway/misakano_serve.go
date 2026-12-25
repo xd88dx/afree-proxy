@@ -18,6 +18,7 @@ import (
 	"afree-proxy/internal/blacklist"
 	"afree-proxy/internal/kit"
 
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/loomy"
 	"afree-proxy/internal/traework"
 	"afree-proxy/internal/xhxwork"
@@ -32,6 +33,8 @@ var (
 	xhxworkInprocessBase  = xhxwork.InprocessBase
 	loomyInprocessHTTP    = loomy.InprocessHTTP
 	loomyInprocessBase    = loomy.InprocessBase
+	codeartsInprocessHTTP = codearts.InprocessHTTP
+	codeartsInprocessBase = codearts.InprocessBase
 )
 
 func bytesReader(b []byte) io.Reader { return io.NopCloser(strings.NewReader(string(b))) }
@@ -133,6 +136,57 @@ func handleLoomyChat(w http.ResponseWriter, r *http.Request, params map[string]a
 	}
 	serveInprocessChat(w, r, params, sc, loomy.RoutableCount(),
 		"loomy subsystem unavailable", "No routable loomy accounts. Enable one on the loomy page.")
+}
+
+func handleCodeartsChat(w http.ResponseWriter, r *http.Request, params map[string]any) {
+	sub := codearts.Current()
+	var sc inprocessChatter
+	if sub != nil {
+		sc = sub
+	}
+	serveInprocessChat(w, r, params, sc, codearts.RoutableCount(),
+		"CodeArts subsystem unavailable", "No routable CodeArts accounts. Enable one on the CodeArts page.")
+}
+
+func codeartsCaller(model string) (platformChatCall, bool) {
+	if !codearts.IsPlatformModel(model) {
+		return nil, false
+	}
+	if codearts.Current() == nil {
+		return rejectCaller("CodeArts subsystem unavailable", false), true
+	}
+	if codearts.RoutableCount() == 0 {
+		return rejectCaller("No routable CodeArts accounts. Add accounts on the CodeArts page.", true), true
+	}
+	return misakanoStreamCaller(model, func(ctx context.Context, params map[string]any, stream bool) (*http.Response, func(map[string]any), error) {
+		params["stream"] = stream
+		if bare, ok := codearts.StripModel(model); ok {
+			params["model"] = bare
+		}
+		return callInprocess(ctx, codeartsInprocessHTTP, codeartsInprocessBase, params)
+	}), true
+}
+
+// CodeartsModelEntries 对外目录段（cdart: 前缀，benefit/倍率/图片能力透传）。
+func CodeartsModelEntries() []map[string]any {
+	var out []map[string]any
+	for _, m := range codearts.ModelEntries() {
+		id, _ := m["id"].(string)
+		if id == "" {
+			continue
+		}
+		e := map[string]any{"id": codearts.PrefixedModel(id), "object": "model", "created": time.Now().UnixMilli(), "status": "active"}
+		for _, k := range []string{"context_length", "max_output_tokens", "description", "rate", "supports_images", "efforts", "benefit", "benefit_only"} {
+			if v, ok := m[k]; ok {
+				e[k] = v
+			}
+		}
+		if c := misakanoEntryCost(m); c != nil {
+			e["cost"] = c
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 func rejectPlatformChat(w http.ResponseWriter, msg string) {
@@ -368,6 +422,8 @@ func MisakanoProbeModel(platform, model string) (map[string]any, string) {
 		pc, ok = xhxworkCaller(model)
 	case blacklist.PlatLoomy:
 		pc, ok = loomyCaller(model)
+	case "codearts":
+		pc, ok = codeartsCaller(model)
 	}
 	if !ok || pc == nil {
 		return map[string]any{"ok": false, "model": model, "error": "unknown platform: " + platform}, "error"

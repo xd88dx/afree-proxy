@@ -2412,3 +2412,14 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 实时性：保存列表立即生效（catalog/credits 每轮判定）；运行期新隐藏的 workbuddy/traework/xhxwork/loomy 子系统由 `exclusive.SetChangedHook` → `Stop()` 立即停后台。重新启用需重启进程（面板文案已注明）。
 - 备份：导出/导入新增 `exclusivePlatforms` 段。
 - 测试：`internal/exclusive`（判定/持久化/校验）、`internal/app`（入口 404 不进 handler、管理 API 闸、GET/POST 往返）；`go test ./...` 全绿。
+
+
+## CodeArts
+
+### 2026-12-25 — 立线：主线 4047d1ff7 + 副线 4dc6ecc16
+
+- 主线 `HITZY2002/codearts2api`（MIT，Go）vendor 进 `modules/codearts2api/`（module `codearts2api`，根门面 `afree_bridge.go`，重放脚本 `scripts/vendor_codearts.py`，LIVE_PRESERVE 登记 afree 自有文件）。基线 `4047d1ff7`（2026-12-08 最后推送）。
+- 副线 `iJetLi/dsh-providers-hub`（MIT，TypeScript，依托 dsh 宿主）基线 `4dc6ecc16`：不整树嵌入，CodeArts 协议逻辑逐项对照复刻进 Go 侧（主人定：主线停顿，代码主要参考副线，副线有的主线都要有）。吸收项：官方 IDE UA 与 WAF 拒发分类、TM 业务码精确分类（数字边界）、enable_thinking/effort 档位/max_tokens 默认 32000 钳制 65536/user_prompt、benefit 双向自愈与领取 60s 去重+确认门禁、refresh_token JWT 身份显示名、上下文窗口静态表+具名兜底 524288 与 kimi-k3 窗口源不进目录、图片能力覆盖表与 analyzeImage 两段式识图、model_desc 零宽过滤与倍率/图片能力透传、积分耗尽/benefit 日额度换号、代理拒发与签名瞬态重试分类。丢弃项：dsh 宿主形态（subagent 接线、aggregate 排序、无痕窗口接线）不照搬，原则落到 afree 形态。
+- 本地定制保留：per-账号出口绑定（client 工厂注入、fail-closed）、反代开关选号过滤、新增身份默认禁用、ONLY_ROUTER/独享隐藏停维护调度、benefit_auto_claim 默认开可关（触发吸收副线克制门禁）。
+- 宿主装配：域包 `internal/codearts/`、Descriptor/Dispatch/Combo/目录段/reqlog 桶、绑定热重载、备份段、failover 改绑、catalog refresher、前端七板块（菜单在 TraeWork 上方，前缀 `cdart:`）。
+- 验证：GOALL（含 codearts2api/...）build/vet/test 全绿；race（app/gateway/codearts/vendor）全过；i18n/endpoint/facade 审计 0 缺口；本地起服务实测 admin 200、codearts accounts/config/models API 正常、中文面板截图核对菜单位置与配置区。未测：真实账号登录、真实 chat、真实 benefit 领取/签到/积分（凭据相关，待主人联调）。

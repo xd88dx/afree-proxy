@@ -119,6 +119,7 @@ type StateBackup struct {
 	Traework *MisakanoStateBackup `json:"-"`
 	Xhxwork  *MisakanoStateBackup `json:"-"`
 	Loomy    *MisakanoStateBackup `json:"-"`
+	Codearts *MisakanoStateBackup `json:"-"`
 	// ProxyHealth 出口池健康统计。属代理域而非平台凭据，仍留在 state 段。
 	ProxyHealth *exitpool.HealthFile `json:"proxyHealth,omitempty"`
 }
@@ -169,10 +170,14 @@ type ConfigBackup struct {
 	LoomyConfig      json.RawMessage            `json:"-"`
 	LoomyXConfig     json.RawMessage            `json:"-"`
 	LoomyAccounts    map[string]json.RawMessage `json:"-"`
+	CodeartsConfig   json.RawMessage            `json:"-"`
+	CodeartsXConfig  json.RawMessage            `json:"-"`
+	CodeartsAccounts map[string]json.RawMessage `json:"-"`
 	// TraeworkUseProxies / XhxworkUseProxies / LoomyUseProxies 走池开关。
 	TraeworkUseProxies *bool `json:"-"`
 	XhxworkUseProxies  *bool `json:"-"`
 	LoomyUseProxies    *bool `json:"-"`
+	CodeartsUseProxies *bool `json:"-"`
 	// ModelBlacklist 模型封禁表（afree-config.json 的 modelBlacklist 段）。2026-10-19 补：
 	// 导出导入一直漏了封禁数据，跨机迁移后 /v1/models 把已确认不可调用的
 	// 模型重新暴露给客户端，每次选中都吃一轮无谓失败。

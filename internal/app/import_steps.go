@@ -78,7 +78,7 @@ var importSteps = []importStep{
 	{"tool-rename", nil, stepToolRename},
 	{"workbuddy-backup", []string{"workbuddy"}, stepWorkbuddyBackup},
 	{"workbuddy-order-replay", []string{"workbuddy"}, stepWorkbuddyOrderReplay},
-	{"misakano", []string{"traework", "xhxwork", "loomy"}, stepMisakano},
+	{"misakano", []string{"traework", "xhxwork", "loomy", "codearts"}, stepMisakano},
 }
 
 // runImportSteps 按表执行导入。步骤 kinds 命中的平台若在本实例被隐藏
@@ -420,6 +420,7 @@ func stepPlatformUseProxies(ic *importCtx) {
 		{"traework", cb.TraeworkUseProxies},
 		{"xhxwork", cb.XhxworkUseProxies},
 		{"loomy", cb.LoomyUseProxies},
+		{"codearts", cb.CodeartsUseProxies},
 	} {
 		if exclusive.IsHidden(kv.key) {
 			continue

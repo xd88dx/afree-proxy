@@ -74,11 +74,12 @@ const MK_PLATFORMS = {
   traework: { tbody: 'traeworkAccountsBody', api: '/traework', idField: 'uid', summary: 'traeworkSummary', models: 'traeworkModelsBody', fold: 'credFoldTraework', proxy: true, showRate: true },
   xhxwork:  { tbody: 'xhxworkAccountsBody',  api: '/xhxwork', idField: 'uid', summary: 'xhxworkSummary',  models: 'xhxworkModelsBody',  fold: 'credFoldXhxwork', proxy: true, showRate: true },
   loomy:    { tbody: 'loomyAccountsBody',     api: '/loomy',   idField: 'name', summary: 'loomySummary',    models: 'loomyModelsBody',    fold: 'credFoldLoomy', proxy: true, showRate: false },
+  codearts: { tbody: 'codeartsAccountsBody',  api: '/codearts', idField: 'uid', summary: 'codeartsSummary', models: 'codeartsModelsBody', fold: 'credFoldCodearts', proxy: true, showRate: true },
 };
-const mkSnapshot = { traework: {}, xhxwork: {}, loomy: {} };
+const mkSnapshot = { traework: {}, xhxwork: {}, loomy: {}, codearts: {} };
 // mkRoutable 最近一次账号列表返回的可路由数（模型空态文案据此区分"没有反代账号"
 // 与"目录为空"——2026-12-02）。
-const mkRoutable = { traework: 0, xhxwork: 0, loomy: 0 };
+const mkRoutable = { traework: 0, xhxwork: 0, loomy: 0, codearts: 0 };
 
 function mkAccountsUrl(p) { return MK_PLATFORMS[p].api + '/accounts'; }
 
@@ -502,6 +503,7 @@ async function misakanoBatch(p, action, btn) {
     traework: { checkin: 'checkin', balance: 'balance', keepalive: 'keepalive' },
     xhxwork: { checkin: 'checkin', balance: 'balance', keepalive: 'keepalive' },
     loomy: { checkin: 'checkin_all', balance: 'balance_all', onboarding: 'onboarding_all' },
+    codearts: { checkin: 'checkin', balance: 'credits', keepalive: 'keepalive' },
   };
   const ep = (eps[p] || {})[action];
   if (!ep) return;
@@ -509,7 +511,7 @@ async function misakanoBatch(p, action, btn) {
   const original = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="loading"></span>' + label; }
   try {
-    const d = await mkPanelApi('POST', '/admin/' + p + '/api/' + ep);
+    const d = await mkPanelApi('POST', p === 'codearts' ? '/admin/codearts/admin/api/' + ep : '/admin/' + p + '/api/' + ep);
     const rows = (d && (d.results || d.checkin)) || [];
     let ok = 0, fail = 0;
     rows.forEach(r => {
@@ -530,7 +532,7 @@ async function misakanoBatch(p, action, btn) {
 // ---- 配置表单（data-tw-path / data-xhx-path / data-lm-path 暂存绑定）----
 
 function mkConfigPaths(p) {
-  return { traework: 'data-tw-path', xhxwork: 'data-xhx-path', loomy: 'data-lm-path' }[p];
+  return { traework: 'data-tw-path', xhxwork: 'data-xhx-path', loomy: 'data-lm-path', codearts: 'data-ca-path' }[p];
 }
 
 async function loadMisakanoConfig(p) {
@@ -865,12 +867,57 @@ async function loomyImportJSON() {
   if (ok) { closeLoomyAdd(); loadMisakanoAccounts('loomy'); }
 }
 
+
+// codearts 添加账号：OAuth ticket 轮询 + callback 粘贴导入（vendor admin API）。
+let codeartsPollTimer = null;
+function openCodeartsAdd() { _('codeartsAddDialog').showModal(); }
+function closeCodeartsAdd() {
+  if (codeartsPollTimer) { clearInterval(codeartsPollTimer); codeartsPollTimer = null; }
+  _('codeartsAddDialog').close();
+}
+async function codeartsStartLogin() {
+  const st = _('codeartsAddStatus');
+  try {
+    const d = await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/start', {});
+    const url = d.auth_url || d.url || '';
+    _('codeartsAuthUrl').value = url;
+    if (url) window.open(url, '_blank', 'noopener');
+    st.textContent = T('ca_waiting_login');
+    const ticket = d.ticket || d.state || '';
+    if (!ticket) return;
+    if (codeartsPollTimer) clearInterval(codeartsPollTimer);
+    codeartsPollTimer = setInterval(async () => {
+      try {
+        const p = await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/poll', { ticket });
+        if (p.done || p.ok && p.account) {
+          clearInterval(codeartsPollTimer); codeartsPollTimer = null;
+          mkAddOk('', '', 'codearts', closeCodeartsAdd);
+        }
+      } catch (e) {
+        if (e.status && e.status !== 202 && e.status !== 404) {
+          clearInterval(codeartsPollTimer); codeartsPollTimer = null;
+          st.textContent = e.message;
+        }
+      }
+    }, 2000);
+  } catch (e) { st.textContent = e.message; }
+}
+async function codeartsImportCallback() {
+  const raw = (_('codeartsCallbackUrl').value || '').trim();
+  if (!raw) { toast(T('ca_need_callback'), 'error'); return; }
+  try {
+    await mkPanelApi('POST', '/admin/codearts/admin/api/oauth/import-callback', { callback_url: raw, url: raw });
+    mkAddOk('', '', 'codearts', closeCodeartsAdd);
+  } catch (e) { toast(T('save_failed') + e.message, 'error'); }
+}
+
 // ---- 平台入口接线（switchTab / 仪表盘 / loadStats 消费）----
 
 function misakanoSwitchTab(name) {
   if (name === 'traework') { loadMisakanoAccounts('traework'); loadMisakanoConfig('traework'); }
   if (name === 'xhxwork') { loadMisakanoAccounts('xhxwork'); loadMisakanoConfig('xhxwork'); }
   if (name === 'loomy') { loadMisakanoAccounts('loomy'); loadMisakanoConfig('loomy'); }
+  if (name === 'codearts') { loadMisakanoAccounts('codearts'); loadMisakanoConfig('codearts'); }
 }
 
 // eg-input 的 data-egid：misakano 平台 id 是字符串（uid/账号名），egComboHTML

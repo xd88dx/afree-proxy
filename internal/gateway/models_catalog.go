@@ -248,7 +248,7 @@ func servedModelEntries() []map[string]any {
 	segs := []seg{
 		{platform.KindCline}, {platform.KindFreepi}, {platform.KindZen},
 		{platform.KindTraework}, {platform.KindWorkBuddy}, {platform.KindXhxwork},
-		{platform.KindLoomy}, {platform.KindOther},
+		{platform.KindLoomy}, {platform.KindCodearts}, {platform.KindOther},
 	}
 	var data []map[string]any
 	for _, sg := range segs {

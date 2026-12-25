@@ -81,7 +81,8 @@ function impKeepRowsFor(parsed) {
     freepi: has(seg('freepi').config && seg('freepi').config.keys),
     traework: objHas(seg('traework').accounts),
     xhxwork: objHas(seg('xhxwork').accounts),
-    loomy: objHas(seg('loomy').accounts)
+    loomy: objHas(seg('loomy').accounts),
+    codearts: objHas(seg('codearts').accounts)
   };
   PLATFORM_SPECS.forEach(s => {
     if (s.key === 'other') {

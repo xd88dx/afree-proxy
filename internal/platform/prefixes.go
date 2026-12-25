@@ -43,6 +43,7 @@ var PrefixTable = []PrefixOwner{
 	{"stxhx:", KindXhxwork},
 	// Loomy。
 	{"loomy:", KindLoomy},
+	{"cdart:", KindCodearts},
 	// Cline：cline: 现行；cline-free/ 旧形态（改造前也归 Cline，结果一致）。
 	{"cline:", KindCline},
 	{"cline-free/", KindCline},

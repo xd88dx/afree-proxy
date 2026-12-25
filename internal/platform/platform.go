@@ -28,6 +28,7 @@ const (
 	KindTraework = "traework"
 	KindXhxwork  = "xhxwork"
 	KindLoomy    = "loomy"
+	KindCodearts = "codearts"
 )
 
 // Platform 平台能力点接口。各平台包提供实现，装配根注册。

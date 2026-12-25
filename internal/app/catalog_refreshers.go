@@ -17,6 +17,7 @@ import (
 
 	"afree-proxy/internal/catalog"
 	"afree-proxy/internal/cline"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/freepi"
 	"afree-proxy/internal/loomy"
@@ -137,6 +138,20 @@ func platformCatalogRefreshers() []*catalog.Refresher {
 				// 平台内部日志、看不到 catalog 层失败）。
 				_, err := xhxwork.RefreshModels()
 				return err
+			}),
+		}),
+		catalog.New(catalog.Options{
+			Name:     "codearts",
+			Interval: catalogRefreshInterval,
+			Initial:  1,
+			Refresh: hiddenGuard("codearts", func() error {
+				if codearts.RoutableCount() == 0 {
+					return nil
+				}
+				if n := codearts.RefreshModels(); n == 0 {
+					return fmt.Errorf("codearts: 目录刷新返回 0 条（上游失败或空目录）")
+				}
+				return nil
 			}),
 		}),
 		catalog.New(catalog.Options{

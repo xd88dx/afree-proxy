@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"afree-proxy/internal/backup"
+	"afree-proxy/internal/codearts"
 	"afree-proxy/internal/exclusive"
 	"afree-proxy/internal/kit"
 	"afree-proxy/internal/loomy"
@@ -51,6 +52,11 @@ func resetMisakanoRoutingForImport(kind string, accounts map[string]json.RawMess
 		xhxwork.DisableAllRoutingForImport(ids)
 	case "loomy":
 		loomy.DisableAllRoutingForImport(ids)
+	case "codearts":
+		for i, id := range ids {
+			ids[i] = strings.TrimPrefix(id, "codearts-")
+		}
+		codearts.DisableAllRoutingForImport(ids)
 	}
 }
 
@@ -92,14 +98,17 @@ func misakanoAuthsSnapshot(dataDir, platform string) map[string]json.RawMessage 
 func traeworkXConfigPath() string { return traework.XConfigPath() }
 func xhxworkXConfigPath() string  { return xhxwork.XConfigPath() }
 func loomyXConfigPath() string    { return loomy.XConfigPath() }
+func codeartsXConfigPath() string { return codearts.XConfigPath() }
 
 func traeworkStatePath() string { return filepath.Join(traework.DataDir(), "data", "state.json") }
 func xhxworkStatePath() string  { return filepath.Join(xhxwork.DataDir(), "data", "state.json") }
 func loomyStatePath() string    { return filepath.Join(loomy.DataDir(), "state.json") }
+func codeartsStatePath() string { return filepath.Join(codearts.DataDir(), "data", "state.json") }
 
 func traeworkUsagePath() string { return filepath.Join(traework.DataDir(), "usage.jsonl") }
 func xhxworkUsagePath() string  { return filepath.Join(xhxwork.DataDir(), "usage.jsonl") }
 func loomyUsagePath() string    { return filepath.Join(loomy.DataDir(), "usage.jsonl") }
+func codeartsUsagePath() string { return filepath.Join(codearts.DataDir(), "data", "history.jsonl") }
 
 // misakanoStateSnapshot 引擎运行态：state.json（账号事实）+ usage.jsonl（统计）。
 func misakanoStateSnapshot(statePath, usagePath string) *backup.MisakanoStateBackup {
@@ -129,14 +138,18 @@ func exportMisakano(cb *backup.ConfigBackup) {
 	cb.LoomyConfig = misakanoConfigSnapshot(filepath.Join(loomy.DataDir(), "config.json"))
 	cb.LoomyXConfig = misakanoConfigSnapshot(loomyXConfigPath())
 	cb.LoomyAccounts = misakanoAuthsSnapshot(loomy.DataDir(), "loomy")
+	cb.CodeartsConfig = misakanoConfigSnapshot(filepath.Join(codearts.DataDir(), "config.json"))
+	cb.CodeartsXConfig = misakanoConfigSnapshot(codeartsXConfigPath())
+	cb.CodeartsAccounts = misakanoAuthsSnapshot(codearts.DataDir(), "codearts")
 	tw := misakanoStateSnapshot(traeworkStatePath(), traeworkUsagePath())
 	xh := misakanoStateSnapshot(xhxworkStatePath(), xhxworkUsagePath())
 	lm := misakanoStateSnapshot(loomyStatePath(), loomyUsagePath())
-	if tw != nil || xh != nil || lm != nil {
+	ca := misakanoStateSnapshot(codeartsStatePath(), codeartsUsagePath())
+	if tw != nil || xh != nil || lm != nil || ca != nil {
 		if cb.State == nil {
 			cb.State = &backup.StateBackup{}
 		}
-		cb.State.Traework, cb.State.Xhxwork, cb.State.Loomy = tw, xh, lm
+		cb.State.Traework, cb.State.Xhxwork, cb.State.Loomy, cb.State.Codearts = tw, xh, lm, ca
 	}
 }
 
@@ -161,11 +174,13 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 		{cb.TraeworkConfig, cb.TraeworkXConfig, cb.TraeworkAccounts, nil, traework.DataDir(), traeworkXConfigPath(), traeworkStatePath(), traeworkUsagePath(), "traework", traework.ReloadXConfig},
 		{cb.XhxworkConfig, cb.XhxworkXConfig, cb.XhxworkAccounts, nil, xhxwork.DataDir(), xhxworkXConfigPath(), xhxworkStatePath(), xhxworkUsagePath(), "xhxwork", xhxwork.ReloadXConfig},
 		{cb.LoomyConfig, cb.LoomyXConfig, cb.LoomyAccounts, nil, loomy.DataDir(), loomyXConfigPath(), loomyStatePath(), loomyUsagePath(), "loomy", loomy.ReloadXConfig},
+		{cb.CodeartsConfig, cb.CodeartsXConfig, cb.CodeartsAccounts, nil, codearts.DataDir(), codeartsXConfigPath(), codeartsStatePath(), codeartsUsagePath(), "codearts", codearts.ReloadXConfig},
 	}
 	if cb.State != nil {
 		plats[0].state = cb.State.Traework
 		plats[1].state = cb.State.Xhxwork
 		plats[2].state = cb.State.Loomy
+		plats[3].state = cb.State.Codearts
 	}
 	// 独享过滤（P1-2）：隐藏平台整台不导入、不停启（见 import_steps.go
 	// runImportSteps 注释）。misakano 三平台共用一步，按台在此剔除。
@@ -193,6 +208,8 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 			xhxwork.Stop()
 		case "loomy":
 			loomy.Stop()
+		case "codearts":
+			codearts.Stop()
 		}
 	}
 	defer func() {
@@ -209,6 +226,10 @@ func importMisakanoAccounts(cb *backup.ConfigBackup, imported map[string]int, in
 			case "loomy":
 				if _, err := loomy.Start(); err != nil {
 					log.Printf("  config import: loomy restart failed: %v", err)
+				}
+			case "codearts":
+				if _, err := codearts.Start(); err != nil {
+					log.Printf("  config import: codearts restart failed: %v", err)
 				}
 			}
 		}

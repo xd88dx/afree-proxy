@@ -1,0 +1,129 @@
+<div id="tab-codearts" class="tab-panel" style="display:none">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">
+  <div>
+    <h2 style="margin-bottom:4px">CodeArts</h2>
+    <div class="hint" id="codeartsSummary" style="margin:0">Loading...</div>
+  </div>
+  <a class="btn btn-sm" href="/admin/codearts/" target="_blank" rel="noopener" data-i18n="original_panel">Original panel</a>
+</div>
+
+<div class="section">
+  <div class="section-body" style="padding:6px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 6px 10px">
+      <span class="wb-toolbar">
+        <button class="btn btn-sm" onclick="refreshMisakanoAccounts('codearts', this)" title="Refresh all account balances and pool status" data-i18n-title="Refresh all account balances and pool status" data-i18n="refresh_all">Refresh all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('codearts','checkin', this)" data-i18n="check_in_all">Check in all</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('codearts','balance', this)" data-i18n="refresh_credits">Refresh credits</button>
+        <button class="btn btn-sm" onclick="misakanoBatch('codearts','keepalive', this)" data-i18n="refresh_login">Refresh login</button>
+      </span>
+    </div>
+    <details class="cred-fold" id="credFoldCodeArts" open>
+      <summary><span data-i18n="credential_list">Credential list</span></summary>
+    <div class="table-wrap">
+      <table class="cred-grid">
+        <thead></thead>
+        <tbody id="codeartsAccountsBody">
+          <tr><td colspan="10" class="empty">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+    </details>
+    <div style="display:flex;align-items:center;gap:8px;margin:10px 6px 4px">
+      <div style="flex:1;display:flex;gap:8px;justify-content:flex-start">
+        <button class="btn btn-primary btn-sm" onclick="openCodeArtsAdd()" data-i18n="add_account">Add account</button>
+      </div>
+      <div style="flex:1;display:flex;gap:8px;justify-content:center">
+        <button class="btn btn-sm" onclick="misakanoRoutingAll('codearts', true)" data-i18n="enable_all">Enable all</button>
+        <button class="btn btn-sm" onclick="misakanoRoutingAll('codearts', false)" data-i18n="disable_all">Disable all</button>
+        <button class="btn btn-sm" onclick="refreshProxyHealthCache().then(() => stageProxiesByOrder('codearts'))" title="Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)" data-i18n-title="Bind main proxy by row order: 1st credential to Direct, then the proxy pool in order, skipping manually disabled proxies (staged - click Save to apply; enable/disable and backup untouched)">Bind proxies in order</button>
+        <button class="btn btn-sm" onclick="stageClearMisakanoBindings('codearts')" title="Stage only — click Save to apply. Clears bindings and disables every row." data-i18n-title="Stage only — click Save to apply. Clears bindings and disables every row." data-i18n="clear_bindings">Clear bindings</button>
+        <button class="btn btn-sm" id="codeartsTestAllBtn" onclick="batchTestMisakanoAccounts('codearts')" title="Run the Test probe on every row." data-i18n-title="Run the Test probe on every row." data-i18n="test_all">Test all</button>
+      </div>
+      <div style="flex:1;display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn btn-sm btn-warn" id="codeartsResetBtn" onclick="resetMisakanoEdits('codearts')" title="Discard staged changes and reload the last saved state" data-i18n-title="Discard staged changes and reload the last saved state" data-i18n="discard">Discard</button>
+        <button class="btn btn-primary btn-sm" id="codeartsSaveBtn" onclick="saveMisakanoEdits('codearts')" data-i18n="save">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 7v10"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+    <span data-i18n="codearts_configuration">CodeArts configuration</span>
+    <span style="flex:1"></span>
+    <span class="auto-pill" id="codeartsConfigNote" data-i18n="managed_by_the_admin_session">Managed by the admin session</span>
+  </div>
+  <div class="section-body">
+    <div class="wb-config-grid">
+      <div class="wb-config-group">
+        <h3 data-i18n="ca_group_routing">Routing and queue</h3>
+        <div class="wb-field"><label for="caDefaultModel" data-i18n="ca_default_model">Default model</label><input id="caDefaultModel" data-ca-path="default_model" placeholder="glm-5.2"></div>
+        <div class="wb-field"><label for="caMaxRotate" data-i18n="ca_max_rotate">Max account rotations</label><input id="caMaxRotate" data-ca-path="max_rotate" data-mk-type="number" min="0" placeholder="0 = default"></div>
+        <div class="wb-field"><label for="caQueueRetry" data-i18n="ca_queue_retry">Queue retry interval (s)</label><input id="caQueueRetry" data-ca-path="queue_retry_seconds" data-mk-type="number" min="1" placeholder="10"></div>
+        <div class="wb-field"><label for="caQueueAttempts" data-i18n="ca_queue_attempts">Queue max attempts</label><input id="caQueueAttempts" data-ca-path="queue_max_attempts" data-mk-type="number" min="0" placeholder="0 = default"></div>
+        <div class="wb-field"><label for="caMaxConcurrent" data-i18n="ca_max_concurrent">Max concurrent / account</label><input id="caMaxConcurrent" data-ca-path="max_concurrent" data-mk-type="number" min="0" placeholder="1"></div>
+      </div>
+      <div class="wb-config-group">
+        <h3 data-i18n="ca_group_benefits">Benefits and check-in</h3>
+        <div class="wb-switch"><input type="checkbox" id="caBenefitClaim" data-ca-path="benefit_auto_claim" checked><label for="caBenefitClaim" data-i18n="ca_benefit_auto_claim">Auto-claim limited-time benefit models</label></div>
+        <div class="wb-switch"><input type="checkbox" id="caCreditsClaim" data-ca-path="credits_auto_claim" checked><label for="caCreditsClaim" data-i18n="ca_credits_auto_claim">Auto daily check-in</label></div>
+        <div class="wb-switch"><input type="checkbox" id="caWatch" data-ca-path="watch_enabled" checked><label for="caWatch" data-i18n="ca_watch_enabled">Maintenance scheduler</label></div>
+        <div class="wb-field"><label for="caPoll" data-i18n="ca_poll_minutes">Poll interval (min)</label><input id="caPoll" data-ca-path="poll_minutes" data-mk-type="number" min="1" placeholder="30"></div>
+        <div class="wb-field"><label for="caRefreshSkew" data-i18n="ca_refresh_skew">Token refresh skew (min)</label><input id="caRefreshSkew" data-ca-path="refresh_skew_minutes" data-mk-type="number" min="1" placeholder="30"></div>
+        <div class="wb-field"><label for="caKeepalive" data-i18n="ca_keepalive_minutes">Keepalive interval (min)</label><input id="caKeepalive" data-ca-path="keepalive_minutes" data-mk-type="number" min="1" placeholder="15"></div>
+      </div>
+      <div class="wb-config-group">
+        <h3 data-i18n="ca_group_login">Login and upstream</h3>
+        <div class="wb-field"><label for="caTimeout" data-i18n="ca_timeout">Upstream timeout (s)</label><input id="caTimeout" data-ca-path="upstream_timeout_seconds" data-mk-type="number" min="1" placeholder="120"></div>
+        <div class="wb-field"><label for="caClientID" data-i18n="ca_login_client_id">Login client ID</label><input id="caClientID" data-ca-path="login_client_id" placeholder=""></div>
+        <div class="wb-field"><label for="caCallbackHost" data-i18n="ca_oauth_callback_host">OAuth callback host</label><input id="caCallbackHost" data-ca-path="oauth_callback_host" placeholder="https://example.com/codearts"></div>
+      </div>
+    </div>
+    <div class="form-actions" style="justify-content:flex-end">
+      <button type="button" class="btn" onclick="loadMisakanoConfig('codearts')" data-i18n="discard_changes">Discard changes</button>
+      <button type="button" class="btn btn-primary" id="caSaveConfig" onclick="saveMisakanoConfig('codearts')" data-i18n="save_configuration">Save configuration</button>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></span> <span data-i18n="model_catalog">Model catalog</span> <span class="probe-pill" data-models-info style="font-weight:normal"></span></div>
+  <div class="section-body">
+        <div class="flex" style="margin-bottom:10px;gap:10px">
+      <button class="btn btn-sm btn-primary" onclick="refreshMisakanoModels('codearts', this)" data-i18n="refresh_models">Refresh models</button>
+      <span class="hint" style="margin:0" data-i18n="Automatically synced from the official model source upstream (every 5 minutes)">Automatically synced from the official model source upstream (every 5 minutes)</span>
+    </div>
+<div id="codeartsModelsBody">Loading...</div>
+  </div>
+</div>
+</div>
+
+<dialog id="codeartsAddDialog">
+  <div class="wb-dialog-head">
+    <span data-i18n="add_codearts_account">Add CodeArts account</span>
+    <button class="btn btn-sm" onclick="closeCodeartsAdd()" data-i18n="close">Close</button>
+  </div>
+  <div class="wb-dialog-body">
+    <div class="mk-tabs">
+      <button type="button" class="mk-tab on" data-tab="oauth" onclick="mkSwitchTab('codeartsAddDialog','oauth')" data-i18n="ca_oauth_tab">Browser login</button>
+      <button type="button" class="mk-tab" data-tab="callback" onclick="mkSwitchTab('codeartsAddDialog','callback')" data-i18n="ca_callback_tab">Paste callback URL</button>
+    </div>
+    <div class="mk-tabpanel" data-panel="oauth">
+      <div class="hint" data-i18n="ca_oauth_hint"></div>
+      <div class="wb-link-row" style="margin-top:10px">
+        <input type="text" id="codeartsAuthUrl" readonly placeholder="">
+        <button class="btn btn-sm" onclick="codeartsStartLogin()" data-i18n="ca_start_login">Start login</button>
+      </div>
+      <div class="hint" id="codeartsAddStatus"></div>
+    </div>
+    <div class="mk-tabpanel" data-panel="callback" hidden>
+      <div class="hint" data-i18n="ca_callback_hint"></div>
+      <div class="form-row" style="margin-top:10px">
+        <div class="field"><textarea id="codeartsCallbackUrl" rows="4" spellcheck="false" placeholder="https://.../oauth/callback?code=...&state=..."></textarea></div>
+      </div>
+      <div class="wb-dialog-actions">
+        <button class="btn btn-primary" id="codeartsImportBtn" onclick="codeartsImportCallback()" data-i18n="ca_import_callback">Import callback</button>
+      </div>
+    </div>
+  </div>
+</dialog>

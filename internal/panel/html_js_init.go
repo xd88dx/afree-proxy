@@ -116,7 +116,7 @@ enableRowDragReorder('freepiKeysBody', ids => api('POST', '/freepi/keys/reorder'
 enableRowDragReorder('wbAccountsBody', ids => api('POST', '/workbuddy/reorder', { uids: ids }), loadWorkbuddyAccounts);
 // misakano 三平台拖拽排序（2026-12-12 补齐）：行已带 draggable/data-drag-id，此前
 // 未注册 enableRowDragReorder 且无重排端点——拖了不落库、reload 按 UID 序回滚。
-for (const mkP of ['traework', 'xhxwork', 'loomy']) {
+for (const mkP of ['traework', 'xhxwork', 'loomy', 'codearts']) {
   enableRowDragReorder(MK_PLATFORMS[mkP].tbody,
     ids => api('POST', MK_PLATFORMS[mkP].api + '/accounts/reorder', { order: ids }),
     () => loadMisakanoAccounts(mkP));

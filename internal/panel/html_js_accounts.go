@@ -109,6 +109,13 @@ async function loadStats() {
     setDash('dashLoomy', 'accounts', lma.length, (lmd.data && lmd.data.routable) || 0, lma.filter(a => a.cooling).length);
   } catch (e) { /* ignore */ }
   try {
+    if (!visible('codearts')) throw new Error('hidden');
+    const cad = await api('GET', '/codearts/accounts');
+    if (stale()) return;
+    const caa = (cad.data && cad.data.accounts) || [];
+    setDash('dashCodearts', 'accounts', caa.length, (cad.data && cad.data.routable) || 0, caa.filter(a => a.cooling).length);
+  } catch (e) { /* ignore */ }
+  try {
     const d = await api('GET', '/request-stats');
     if (stale()) return;
     const rs = (d.data && d.data.routes) || {};
@@ -117,6 +124,7 @@ async function loadStats() {
     setReq('reqTraework', rs.traework);
     setReq('reqXhxwork', rs.xhxwork);
     setReq('reqLoomy', rs.loomy);
+    setReq('reqCodearts', rs.codearts);
     setReq('reqWb', rs.workbuddy);
     setReq('reqOther', rs.other);
     setReq('reqFreepi', rs.freepi);
@@ -606,6 +614,7 @@ const PLATFORM_SPECS = [
   { key: 'wb',       kind: 'wb',        label: 'WorkBuddy', keep: 'wb',        ban: 'workbuddy', tbody: '#wbAccountsBody',          tab: 'workbuddy' },
   { key: 'loomy',    kind: 'loomy',     label: 'Loomy',     keep: 'loomy',     ban: 'loomy',     tbody: '#loomyAccountsBody',       tab: 'loomy' },
   { key: 'xhxwork',  kind: 'xhxwork',   label: 'XhxWork',   keep: 'xhxwork',   ban: 'xhxwork',   tbody: '#xhxworkAccountsBody',     tab: 'xhxwork' },
+  { key: 'codearts', kind: 'codearts',  label: 'CodeArts',  keep: 'codearts',  ban: 'codearts',  tbody: '#codeartsAccountsBody',    tab: 'codearts' },
   { key: 'traework', kind: 'traework',  label: 'TraeWork',  keep: 'traework',  ban: 'traework',  tbody: '#traeworkAccountsBody',    tab: 'traework' },
   { key: 'other',    kind: 'other',     label: 'Other',     keep: 'other',     ban: null,        tbody: '#otherKeysBody',           tab: 'other' }
 ];
@@ -670,7 +679,7 @@ function proxyRateTier(rate) {
 // 代理绑定与"启用"勾选的改动只落在 DOM（行高亮 + 保存按钮描边），点击各
 // 平台的"保存"按钮才逐行 diff 快照后提交后端，再刷新表格。清空代理/一键
 // 启用/一键禁用同样只是暂存，保存后才生效。
-const EDIT_SAVE_BTN = { acc: 'accSaveBtn', key: 'ocKeysSaveBtn', wb: 'wbSaveBtn', other: 'otherKeysSaveBtn', freepi: 'freepiKeysSaveBtn', traework: 'traeworkSaveBtn', xhxwork: 'xhxworkSaveBtn', loomy: 'loomySaveBtn' };
+const EDIT_SAVE_BTN = { acc: 'accSaveBtn', key: 'ocKeysSaveBtn', wb: 'wbSaveBtn', other: 'otherKeysSaveBtn', freepi: 'freepiKeysSaveBtn', traework: 'traeworkSaveBtn', xhxwork: 'xhxworkSaveBtn', loomy: 'loomySaveBtn', codearts: 'codeartsSaveBtn' };
 function markRowDirty(row, kind) {
   if (row) row.classList.add('tr-dirty');
   const btn = _(EDIT_SAVE_BTN[kind] || 'accSaveBtn');
@@ -777,10 +786,10 @@ const REORDER_KINDS = PLATFORM_SPECS.map(s => s.key); // 逐平台处理序（�
 const REORDER_PLATFORMS = PLATFORM_SPECS.map(s => ({ key: s.key, label: s.label }));
 const REORDER_LOADERS = { acc: loadAccounts, key: loadOcConfig, wb: ensureWorkbuddyConsole,
                           other: loadOtherConfig, freepi: loadFreepiConfig,
-                          traework: () => loadMisakanoAccounts('traework'), xhxwork: () => loadMisakanoAccounts('xhxwork'), loomy: () => loadMisakanoAccounts('loomy') };
+                          traework: () => loadMisakanoAccounts('traework'), xhxwork: () => loadMisakanoAccounts('xhxwork'), loomy: () => loadMisakanoAccounts('loomy'), codearts: () => loadMisakanoAccounts('codearts') };
 const REORDER_SAVERS = { acc: saveAccountEdits, key: saveKeyEdits, wb: saveWorkbuddyEdits,
                          other: saveOtherKeyEdits, freepi: saveFreepiKeyEdits,
-                         traework: () => saveMisakanoEdits('traework'), xhxwork: () => saveMisakanoEdits('xhxwork'), loomy: () => saveMisakanoEdits('loomy') };
+                         traework: () => saveMisakanoEdits('traework'), xhxwork: () => saveMisakanoEdits('xhxwork'), loomy: () => saveMisakanoEdits('loomy'), codearts: () => saveMisakanoEdits('codearts') };
 // 打开重排确认弹窗：平台行固定 6 项（与菜单同序），默认全部勾选
 function openReorderDlg() {
   // 健康快照只在代理池页加载时刷新：重排可能从别的页触发，先拉最新状态，
@@ -1073,6 +1082,7 @@ async function testAllCredentialPlatforms() {
       safe(loadMisakanoAccounts('traework')),
       safe(loadMisakanoAccounts('xhxwork')),
       safe(loadMisakanoAccounts('loomy')),
+      safe(loadMisakanoAccounts('codearts')),
       safe(loadOtherConfig()),
       safe(loadFreepiConfig()),
     ]);
@@ -1083,6 +1093,7 @@ async function testAllCredentialPlatforms() {
       { key: 'traework', label: 'TraeWork', fn: () => batchTestMisakanoAccounts('traework') },
       { key: 'xhxwork', label: 'xhxwork', fn: () => batchTestMisakanoAccounts('xhxwork') },
       { key: 'loomy', label: 'loomy', fn: () => batchTestMisakanoAccounts('loomy') },
+      { key: 'codearts', label: 'CodeArts', fn: () => batchTestMisakanoAccounts('codearts') },
     ].filter(st => !platformKeyHidden(st.key));
     // 备用实例：独享（隐藏）子平台不参与全量测试——否则这里的批量探测会
     // 直接打上游，违背「隐藏平台零上游调用」。
