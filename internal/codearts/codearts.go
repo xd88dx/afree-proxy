@@ -283,12 +283,27 @@ func clientFor(uid string) *cabridge.UpClient {
 		timeout = 120 * time.Second
 	}
 	rt, ok := bindingStore.EgressRT(uid)
-	if !ok || rt == nil {
+	if !ok {
 		rt = failClosedRT{}
+	} else if rt == nil {
+		// 未绑定回落平台级动态出口（走池开关/池空直连/DISABLE_DIRECT
+		// fail-closed，与 traework egressRoundTripper 同口径）；此前误把
+		// nil 当 fail-closed，池空时登录换票恒报 no egress。
+		rt = dynamicRT{}
 	}
 	return cabridge.NewClientWithTransports(
 		&http.Client{Timeout: timeout, Transport: rt},
 		&http.Client{Transport: rt}, timeout)
+}
+
+type dynamicRT struct{}
+
+func (dynamicRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	url, ok := GlobalExit()
+	if !ok {
+		return nil, fmt.Errorf("codearts: no egress available (proxy isolation fail-closed)")
+	}
+	return exitpool.ClientForProfile(url, exitpool.ProfileChrome).Transport.RoundTrip(req)
 }
 
 type failClosedRT struct{}
