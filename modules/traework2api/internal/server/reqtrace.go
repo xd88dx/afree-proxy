@@ -31,6 +31,8 @@ type reqTrace struct {
 	UA       string
 	Model    string
 	Account  string
+	// Transport 本次请求实际使用的传输（M2）："t1"/"t2"；空 = 未设置（旧测试/未走 attempt）。
+	Transport string
 
 	// 以下由 addUsage 累加：多账号重试时 token 相加，积分按单价估算（与用量台账同一套
 	// pricing，见 internal/usage）。上游没报的维度保持零值 —— 零值在 Event 上被 omitempty
@@ -46,6 +48,10 @@ type reqTrace struct {
 	// 声明了工具而一次都没调用的「正常收尾」在客户端看来就是工具停摆，两个数一起才判得出。
 	ToolsDeclared int
 	ToolCalls     int
+
+	// saltEpoch 本请求最近一次 T2 attempt 所用的会话盐 epoch（M4 缺口①）：
+	// 4011 回调用它做 CAS 轮换，避免「读后写」把并发请求刚恢复的盐踩废（复审 P0）。
+	SaltEpoch uint32
 }
 
 // addUsage 把一次出站尝试的用量吸收进本请求的追踪游标。
@@ -191,9 +197,13 @@ func logChatRow(tr *reqTrace, status int, outcome string, dur time.Duration, wit
 	if withSource {
 		src = fmt.Sprintf(" | src=%s ua=%q", tr.ClientIP, tr.UA)
 	}
-	log.Printf("| #%03d | %s | %s | %s | %d | tok=%s | credit=%s | dur=%s | rid=%s | out=%s%s",
+	trTag := ""
+	if tr.Transport != "" {
+		trTag = " | tr=" + tr.Transport
+	}
+	log.Printf("| #%03d | %s | %s | %s | %d | tok=%s | credit=%s | dur=%s | rid=%s | out=%s%s%s",
 		chatSeq.Add(1), tr.Start.Format("15:04:05"), tr.Model, tr.Account, status,
-		tok, credit, dur.Round(time.Millisecond), tr.ID, outcome, src)
+		tok, credit, dur.Round(time.Millisecond), tr.ID, outcome, src, trTag)
 }
 
 // ServeHTTP 在有记录器时给对话路径套追踪，其余路径原样透传。
@@ -239,6 +249,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Path:             r.URL.Path,
 		Account:          tr.Account,
 		Model:            tr.Model,
+		Transport:        tr.Transport,
 		Status:           status,
 		OK:               ok,
 		Outcome:          outcome,

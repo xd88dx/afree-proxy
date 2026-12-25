@@ -13,6 +13,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-25 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测，与 2026-12-24 基线一致），零新增；Cline 与 OpenCode 两线本次均无动作（实际同步为 WorkBuddy/TraeWork，见对应节）。
+
+
 ### 2026-12-24 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测，与 2026-12-23 基线一致），零新增；Cline 与 OpenCode 两线本次均无动作（实际同步为 WorkBuddy，见对应节）。
@@ -101,6 +106,19 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-25 — 55ddc70 → 8c4f438（6 提交；agent-v3 T2 传输内化 + 池级 4011 短熔断 + T2 主力化；vendor 整树重建 + 宿主装配补齐）
+
+- 上游 misakano7545/traework2api-panel：55ddc70 → 8c4f438（6 提交，31 文件 +6404/-175）。vendor_misakano_panels.py 整树重建 traework2api 单树（300 文件，3 改写、4 活树保留）。
+- 吸收项：
+  - agent-v3（T2）传输内化（9f8e988 M1 + 1da51e7 M2 + 0338438 M4 + 1d5c0ea 社区缺口 + 8c4f438 interrupt 日志）：internal/upstream 新增 agent_v3*.go/decoder.go（统一 EventDecoder、create_agent_task 通道、图片上传、4011 换盐重试/封顶冷却、残留任务 interrupt），server 新增 pool_circuit.go/conv_scope.go；transport_priority 四态（缺省 t2_first，T2 主、T1 兜底）、t2_models/t2_exclude_models 名单、t2_normalize_device_headers 缺省开，旧键 t2_fallback_enabled/models 作兼容别名。
+  - 池级 4011 短熔断（9887623）：60s 窗内 >=4 个不同账号撞 4011 → 该模型入口 503 + Retry-After，阶梯 10m→20m→40m→60m 单飞半开；pool.pool_circuit_enabled 缺省开、threshold/window 可配。模型软冷却按 (账号, 传输, 模型) 隔离（ModelCoolKey，T2 独立键）。
+- vendor 脚本锚点跟版（scripts/vendor_misakano_panels.py）：canTakeLocked/pickCandidatesLocked 新增 transport 形参（三处锚点）、config pool 段尾新增熔断三键（倍率筛选锚点改挂 PoolCircuitWindow）；billing/afree_egress_test.go 补登记 LIVE_PRESERVE（此前重建会静默删除该 afree 自有测试，本轮实测抓出并恢复）。
+- afree 装配（本轮主工作量，上游 cmd/server 同款翻译）：桥接层补 PoolCircuitBreaker/CircuitConfig 别名与构造器导出；宿主启动构造熔断器注入 ServerCfg.PoolCircuit，ServerCfg 与 ApplyRuntime 双点补齐 ForceTransport/T2Fallback*/TransportPriority/T2Models/T2ExcludeModels/T2NormalizeDeviceHeaders，applyUpstream 补 SetT2NormalizeDeviceHeaders。不接线则新键全是死配置且 effectiveTransportPriority 落 t1_only、T2 永不启用。pool_circuit_* 与上游同口径启动时构造（改参重启生效；上游 config 注释称热生效但其 main/RestartFields 均未实现，本仓如实记录不谎报）。
+- 丢弃项：无。
+- 验证：GOALL build/vet 全绿；go test $GOALL -count=1 全绿（89 包 ok）；traework2api 全树单跑 session 包 TestIdleTTLDoesNotStealActiveSession 一次时序 flaky，单独复跑 3 次全过；-race ./internal/app/ 等随轮复跑。
+- 遗留：T2 真机联调未做（agent-v3 通道需真实账号验证 t2_first 缺省行为，升级后建议先观察一轮请求日志的传输分布；不适应可设 transport_priority=t1_first 热退回）。
+
 
 ### 2026-12-24 — 上游核对（55ddc70 零新增，零动作）
 
@@ -482,6 +500,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-25 — 上游核对（0a13c1a 无新提交，零动作）
+
+- misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a（ls-remote 实测），无新提交；vendor 树未动。
+
+
 ### 2026-12-24 — 上游核对（0a13c1a 无新提交，零动作）
 
 - misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a（ls-remote 实测），无新提交；vendor 树未动。
@@ -594,6 +617,21 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-25 — 3575e8d → a3bf457（5 提交；CN 5.13.2/GL 5.13.4 跟版头集 + WARP 代理节点 + 目录探测多号顺延 + chat body 客户端形态字段；vendor 三方合并 1 文件冲突手工并集，go.mod 补 wireguard 依赖，目录预热双点接线）
+
+- 上游 misakano7545/workbuddy2api-panel：3575e8d → a3bf457（5 提交，66 文件 +2261/-537）。源树为临时克隆（--source 显式指定，默认源路径仍不存在）；sync_workbuddy.py 三方合并（干净 108 / 冲突 1 / 上游新增 11），基线 seal 至 a3bf457。
+- 吸收项：
+  - 跟版头集（b700a89 + a3bf457）：CN 5.13.2 / GL 5.13.4 真机头集（X-Auth-Method/X-Userinfo/X-Agent-Core/X-Feature-Module、8 段 baggage、RPC 全链路 X-Device-Token）、chat UA 两段驼峰统一、夹具换 2026-12-25 双版本真机抓包；出站 chat body 补 cache_retention/reasoning_summary/extra_vars（payload_extras.go 新增）。
+  - WARP 代理节点（11b661c）：proxypool 支持 warp:// 节点（进程内 wireguard-go 隧道，warp.go 新增），面板新增 POST /panel/api/proxies/warp 注册入口随树进仓（原版面板挂 /admin/workbuddy/，入口可用）；go.mod/go.sum 按上游原文同步（新增 golang.zx2c4.com/wireguard + gvisor 等间接依赖，go 指令仍钉 1.26.0）。
+  - 目录探测多号顺延（b5ca65c）：pool.RealmAuths + upstream.FetchModelsFirstOK/FetchGlobalModelInfosAny，首号 401/失效顺延下一号（CatalogProbeAccounts=3）；messages[].content null/缺失/[] 归一为空串。
+  - autobot 相关仓清单更新（d6e6631，AutoBot.yml/README，不进 vendor，无代码面）。
+- 冲突解决（1 处手工并集）：upstream/proxy.go import 段——上游删 net/url/sync/time、本仓 WARN 限频仍用三者，并集保留。
+- afree 装配：桥接层补 CatalogProbeAccounts 常量导出；宿主 WarmModelRates 双域改 RealmAuths + FetchModelsFirstOK/FetchGlobalModelInfosAny（与上游 main 同款，不改则预热仍吊死首号）；WorkbuddyVersion → 2026.12.25-misakano+afree（基线注记同步 a3bf457）。config 仅版本注释变化，无新键；config.example.json 上游未改，样例快照不动。
+- 本地定制保留清单不变：config 三节死配置删除、handler.go/logging.go/continue.go 整文件 PRESERVE 与目录限龄回放并集、session LookupForModel 只查不建、ERROR 帧 truncated 单列、upstream/proxy.go WARN 限频。
+- 验证：GOALL build/vet 全绿；go test $GOALL -count=1 全绿（89 包 ok，含 proxypool/upstream/panel/server 新增 warp/payload_extras/多号顺延用例）；-race ./internal/app/ 等随轮复跑；冲突标记清零；基线 seal 至 a3bf457。
+- 遗留：WARP 节点真机联调未做（注册走 Cloudflare 匿名设备接口，面板添加前建议先在测试环境验证出口）；源工作树仍不存在，下次同步继续临时克隆 + --source。
+
 
 ### 2026-12-24 — 22afd9d → 3575e8d（13 提交；按模型缓存有效期智能 TTL #430 + 代理池出口地区分组 #428 + 错误汇总时间窗口 #431 + 积分汇总排除禁用号 #429 + 缓存重算归因；vendor 三方合并 85 文件，4 文件冲突手工并集，新包 cachestat 登记PACKAGES，双点快照/凭证双路接线）
 
@@ -1299,6 +1337,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-25 — 上游核对（609d437 无新提交，零动作）
+
+- misakano7545/loomy2api-panel HEAD 仍 609d437（ls-remote 实测），无新提交；vendor 树未动。
+
+
 ### 2026-12-24 — 上游核对（609d437 无新提交，零动作）
 
 - misakano7545/loomy2api-panel HEAD 仍 609d437（ls-remote 实测），无新提交；vendor 树未动。
@@ -1416,6 +1459,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-25 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测），零新增；副线 jasonxu114514/opencode2api HEAD 仍 2e938ef0（ls-remote 实测，2026-12-07 基线），零新增。本次无动作（实际同步为 WorkBuddy/TraeWork，见对应节）。
+
 
 ### 2026-12-24 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
 
@@ -1710,6 +1758,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-25 — 上游核对（b2c0d169 零新增，零动作）
+
+- pingmike2/freepi-magpie-plugin HEAD 仍 b2c0d169（ls-remote 实测，与 2026-12-24 基线一致），零新增；本仓 CLIENT_VERSION 维持 0.6.35 不变。
+
+
 ### 2026-12-24 — 上游核对（b2c0d169 零新增，零动作）
 
 - pingmike2/freepi-magpie-plugin HEAD 仍 b2c0d169（ls-remote 实测，与 2026-12-23 基线一致），零新增；本仓 CLIENT_VERSION 维持 0.6.35 不变。
@@ -1879,6 +1932,17 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-25 — 副线复核（opencode2api 零新增；magpie 451 提交零吸纳，基线推进至 6e5827f1）
+
+- opencode2api（jasonxu114514/opencode2api）：HEAD 仍 2e938ef0（2026-12-07 基线，ls-remote 实测），零新增（详见 OpenCode 节）。
+- magpie（yetone/magpie，纯参考）：基线 89bd2c41（2026-12-24）→ 6e5827f1（2026-12-25，compare ahead_by=451，451 条全量取回）。逐条标题扫读 + 平台关键词（workbuddy/codebuddy/cline/zen/opencode/trae/freepi/loomy/xiaohuanxiong/deepseek）全消息命中 62 条，细读平台相邻项后零吸纳：
+  - 26497672b（WorkBuddy queue.waiting.title 429 不罚号不轮转）：本仓 vendor 线已同语义落地（6020 渠道级排队不换号、不冷却、终态 429 + Retry-After，queue_rotate_test/queuebusy_test 覆盖），magpie 侧是其路由组形态，零吸纳。
+  - 89643fe76（OpenCode Zen 远程调用方 folder/system 块）+ 3e6f2b0e3（OpenCode Go 与 Zen 并存时免费模型去重）：前者是 magpie 为桌面 agent 伪造 OpenCode 环境块的自有面，本仓 zen 走指纹闸 + 工具集替换、无 folder 块消费面；后者是 magpie provider 目录去重面，本仓 zen 目录单一事实源且 Go 付费层恒拒，零吸纳。
+  - abe568ceb/01670e23c/8ed5d73f3/141cae373（WorkBuddy mover 插件 0.2.87→0.2.90、usage 定时读减负）：magpie 给桌面端写登录文件的 mover 版本闸面，本仓 WB 为独立 vendor 网关、不写桌面端登录文件（同既有 mover 口径），与 vendor 基线 a3bf457 无交集。
+  - 其余命中均为 magpie GUI/site/routing/masking/skydive/artifact 自有面或子串误命中，与本仓平台无关。
+- 基线推进：magpie 记到 6e5827f1（2026-12-25 提交）；FreePI 本节不计（见 FreePI 节，零新增）。
+
 
 ### 2026-12-24 — 副线复核（opencode2api 零新增；magpie 469 提交零吸纳，基线推进至 89bd2c41）
 
@@ -2138,6 +2202,9 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 基线推进到 `2026-11-08` 最新 slr/commit HEAD（API 返回最新时间为 `2026-11-08`）。下回增量从该时间之后排查。
 
 ## magpie（全平台参考线，2026-11-06 立项）
+
+### 2026-12-25 — 89bd2c41 → 6e5827f1（451 提交，零吸纳；评估明细见「副线」节同日条目）
+
 
 ### 2026-12-24 — 5c8fe913 → 89bd2c41（469 提交，零吸纳；评估明细见「副线」节同日条目）
 

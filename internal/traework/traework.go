@@ -596,23 +596,43 @@ func Start() (*Subsystem, error) {
 		}
 	}
 
+	// 池级 4011 短熔断 + agent-v3（T2）传输装配（2026-12-25 上游同步，上游
+	// cmd/server 同款）：不接线则 pool_circuit_*/transport_priority 等新键全是
+	// 死配置、T2 永不启用。熔断器启动时构造（上游同口径，改参重启生效）。
+	var poolCircuit *twbridge.PoolCircuitBreaker
+	if cfg.Pool.PoolCircuitEnabled == nil || *cfg.Pool.PoolCircuitEnabled {
+		cc := twbridge.CircuitConfig{
+			Enabled:   true,
+			Threshold: cfg.Pool.PoolCircuitThreshold,
+			Window:    cfg.PoolCircuitWindowDur,
+		}
+		poolCircuit = twbridge.ServerNewPoolCircuitBreaker(&cc)
+	}
 	srv := twbridge.ServerNewHandler(twbridge.ServerCfg{
-		Pool:                  p,
-		Upstream:              up,
-		APIKey:                "",
-		DefaultModel:          cfg.DefaultModel,
-		PromptMode:            cfg.Prompt.Mode,
-		PromptText:            cfg.PromptText,
-		MaxFunction:           cfg.Upstream.MaxFunction,
-		Session:               sess,
-		Usage:                 usageRec,
-		RequestLog:            rlog,
-		RequestClientInfo:     cfg.Logging.RequestClientInfo,
-		Billing:               bill,
-		BillingMaxConcurrency: cfg.Billing.MaxConcurrency,
-		CreditsEnabled:        cfg.Billing.Enabled && cfg.Billing.CreditsEnabled,
-		CreditWaitStream:      time.Duration(cfg.Billing.CreditsWaitStreamMS) * time.Millisecond,
-		CreditWaitBody:        time.Duration(cfg.Billing.CreditsWaitBodyMS) * time.Millisecond,
+		Pool:                     p,
+		PoolCircuit:              poolCircuit,
+		Upstream:                 up,
+		APIKey:                   "",
+		DefaultModel:             cfg.DefaultModel,
+		PromptMode:               cfg.Prompt.Mode,
+		PromptText:               cfg.PromptText,
+		MaxFunction:              cfg.Upstream.MaxFunction,
+		Session:                  sess,
+		Usage:                    usageRec,
+		RequestLog:               rlog,
+		RequestClientInfo:        cfg.Logging.RequestClientInfo,
+		Billing:                  bill,
+		BillingMaxConcurrency:    cfg.Billing.MaxConcurrency,
+		CreditsEnabled:           cfg.Billing.Enabled && cfg.Billing.CreditsEnabled,
+		CreditWaitStream:         time.Duration(cfg.Billing.CreditsWaitStreamMS) * time.Millisecond,
+		CreditWaitBody:           time.Duration(cfg.Billing.CreditsWaitBodyMS) * time.Millisecond,
+		ForceTransport:           cfg.ForceTransport,
+		T2FallbackEnabled:        cfg.T2FallbackEnabled == nil || *cfg.T2FallbackEnabled,
+		T2FallbackModels:         cfg.T2FallbackModels,
+		TransportPriority:        cfg.TransportPriority,
+		T2Models:                 cfg.T2Models,
+		T2ExcludeModels:          cfg.T2ExcludeModels,
+		T2NormalizeDeviceHeaders: cfg.T2NormalizeDeviceHeaders == nil || *cfg.T2NormalizeDeviceHeaders,
 	})
 
 	sch := twbridge.SchedNew(twbridge.SchedCfg{
@@ -756,6 +776,8 @@ func applyUpstream(up *twbridge.UpClient, c *twbridge.TWConfig) {
 	// 这里只热改速率；afree 替换了 HTTP/StreamHTTP/BalanceCli，故实际取令牌
 	// 由 internal/app/traework_egress.go 外包一层 egresslimit.Transport 完成。
 	up.SetEgressRate(c.Pool.EgressRPM, c.Pool.EgressBurst)
+	// T2 设备头归一化（2026-12-25 agent-v3 同步）：缺省 true，显式 false 才关。
+	up.SetT2NormalizeDeviceHeaders(c.T2NormalizeDeviceHeaders == nil || *c.T2NormalizeDeviceHeaders)
 }
 
 // SaveConfigPatch 管理API（/admin/api/traework/config/update）保存引擎配置
@@ -786,10 +808,17 @@ func saveConfig(raw []byte) ([]string, error) {
 	applyLimits(sub.Pool, next)
 	applyUpstream(sub.Up, next)
 	sub.Srv.ApplyRuntime(twbridge.TWRuntime{
-		DefaultModel: next.DefaultModel,
-		PromptMode:   next.Prompt.Mode,
-		PromptText:   next.PromptText,
-		MaxFunction:  next.Upstream.MaxFunction,
+		DefaultModel:             next.DefaultModel,
+		PromptMode:               next.Prompt.Mode,
+		PromptText:               next.PromptText,
+		MaxFunction:              next.Upstream.MaxFunction,
+		ForceTransport:           next.ForceTransport,
+		T2FallbackEnabled:        next.T2FallbackEnabled == nil || *next.T2FallbackEnabled,
+		T2FallbackModels:         next.T2FallbackModels,
+		TransportPriority:        next.TransportPriority,
+		T2Models:                 next.T2Models,
+		T2ExcludeModels:          next.T2ExcludeModels,
+		T2NormalizeDeviceHeaders: next.T2NormalizeDeviceHeaders == nil || *next.T2NormalizeDeviceHeaders,
 	})
 	return twbridge.ConfigRestart(bound, next), nil
 }

@@ -44,12 +44,16 @@ type (
 	SchedCfg      = scheduler.Config
 	Handler       = server.Handler
 	ServerCfg     = server.Config
-	UpClient      = upstream.Client
-	ReqlogCfg     = reqlog.Config
-	ReqlogRec     = reqlog.Recorder
-	TWRuntime     = server.Runtime
-	TWLimit       = pool.Limits
-	TWBalance     = pool.Balance
+	// PoolCircuitBreaker / CircuitConfig 池级 4011 短熔断（2026-12-25 agent-v3 同步）：
+	// 宿主按上游 cmd/server 同款在启动时构造并注入 ServerCfg.PoolCircuit。
+	PoolCircuitBreaker = server.PoolCircuitBreaker
+	CircuitConfig      = server.CircuitConfig
+	UpClient           = upstream.Client
+	ReqlogCfg          = reqlog.Config
+	ReqlogRec          = reqlog.Recorder
+	TWRuntime          = server.Runtime
+	TWLimit            = pool.Limits
+	TWBalance          = pool.Balance
 	// BillingClient 计费账单回查客户端（2026-12-11 审计）：按 enabled 构造
 	// 并注入聚合限流，此前 afree 从不装配——billing.enabled 是静默假开关。
 	BillingClient = billing.Client
@@ -75,21 +79,22 @@ var (
 // ---- 函数（var 别名保持签名逐字节精确）----
 
 var (
-	AuthLoadDir      = auth.LoadDir
-	ConfigDefault    = config.Default
-	ConfigLoad       = config.Load
-	ConfigParseBody  = config.ParseBody
-	ConfigSaveFile   = config.SaveFile
-	PanelNew         = panel.New
-	PanelNewRing     = panel.NewRing
-	PoolNew          = pool.New
-	ReqlogNew        = reqlog.New
-	BillingNew       = billing.New
-	SessionNew       = session.New
-	UsageNew         = usage.New
-	SchedNew         = scheduler.New
-	ServerNewHandler = server.NewHandler
-	UpstreamNew      = upstream.New
+	AuthLoadDir                 = auth.LoadDir
+	ConfigDefault               = config.Default
+	ConfigLoad                  = config.Load
+	ConfigParseBody             = config.ParseBody
+	ConfigSaveFile              = config.SaveFile
+	PanelNew                    = panel.New
+	PanelNewRing                = panel.NewRing
+	PoolNew                     = pool.New
+	ReqlogNew                   = reqlog.New
+	BillingNew                  = billing.New
+	SessionNew                  = session.New
+	UsageNew                    = usage.New
+	SchedNew                    = scheduler.New
+	ServerNewHandler            = server.NewHandler
+	ServerNewPoolCircuitBreaker = server.NewPoolCircuitBreaker
+	UpstreamNew                 = upstream.New
 	// UpNewAfreeWireTransport 构造 afree 动态出口使用的 vendor wire transport
 	// （保留 h2/头名大小写/头序/utls 指纹；2026-12-20 审计续修）。
 	UpNewAfreeWireTransport = upstream.NewAfreeWireTransport

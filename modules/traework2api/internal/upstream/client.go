@@ -226,6 +226,10 @@ func bodyBusinessCode(body string) int {
 	return 0
 }
 
+// BusinessCodeOf 从上游错误信封里取业务码（code / Code，数字或数字字符串）；0 = 没有或认不出。
+// 给调用方按业务码分派池策略用（如 T2 的 4011 走封顶 15 分钟的软冷却）。
+func BusinessCodeOf(body string) int64 { return int64(bodyBusinessCode(body)) }
+
 // inputTooLargeMarkers 调用方侧「输入过大」的文案（上游几种写法都认）。
 // 故意不含宽泛的 "exceeded"/"rate"：那两块也出现在 4008 的额度文案里（"your requests
 // have exceeded the quota"），归错就变成给一个限流号免罚。
@@ -276,6 +280,10 @@ type Client struct {
 	// ponytail: 写锁要等一个在途 Do 落地；保存配置是人工低频动作，够用。
 	timeoutMu sync.RWMutex
 
+	// t2NormalizeDeviceHeaders 控制 T2 请求是否把设备头归一化为 15 位 device / 64 hex machine。
+	// 只在 T2 请求生效，T1 不受影响；热切换，缺省 false（灰度高开）。
+	t2NormalizeDeviceHeaders atomic.Bool
+
 	AgentHost string // https://trae-api-cn.mchost.guru
 	// AgentHostIntl 国际版（realm=intl）的 agent host；空则用内置默认。
 	AgentHostIntl string // https://a0ai-api-sg.byteintlapi.com
@@ -312,6 +320,11 @@ type Client struct {
 	// 为什么放在 Client 而不是 pool：pool 只管选号（AcquireLease），不知道
 	// 这一条请求最终走哪条出口、发几次；只有真正发 HTTP 的地方才数得准。
 	EgressLimiter *egresslimit.Limiter
+
+	// imgMu 保护 imgCache：agent-v3 图片上传的 image_id 缓存（键 uid:sha256(data)），
+	// 同一张图在重试/后续轮次不重传（trae2api-hub 同款）。
+	imgMu    sync.Mutex
+	imgCache map[string]string
 }
 
 // SetEgressRate 热改聚合出站速率。rpm <= 0 = 关闭（默认）。
@@ -716,6 +729,15 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 func (c *Client) ChatStreamQuick(a *auth.Auth, body []byte, header time.Duration) (rc io.ReadCloser, status int, respBody []byte, err error) {
 	if header <= 0 {
 		header = c.HeaderTimeoutFor(modelFromChatBody(body))
+	}
+	return c.chatStream(a, body, header)
+}
+
+// ChatStreamWithHeaderTimeout 同 ChatStream，但首字节（响应头）超时用调用方给定值：
+// HALF_OPEN 单飞探测收紧首包超时（8~10s）用；header<=0 退回按模型默认。
+func (c *Client) ChatStreamWithHeaderTimeout(a *auth.Auth, body []byte, header time.Duration) (rc io.ReadCloser, status int, respBody []byte, err error) {
+	if header <= 0 {
+		return c.ChatStream(a, body)
 	}
 	return c.chatStream(a, body, header)
 }
@@ -2171,6 +2193,13 @@ func (c *Client) CreditPackages(a *auth.Auth) ([]CreditPackage, int64, int64, er
 // SetTimeouts 更新超时三元组：短 RPC 总时长 / 聊天首字节 / 聊天流内空闲。
 // 流式整流仍不设总超时（长推理不该被截断），"上游既不吐数据也不断连"交给空闲看门狗。
 // 持写锁：请求路径持读锁跨过 Do，两边互斥后才不会改到正在用的 http.Client。
+// SetT2NormalizeDeviceHeaders 热切换 T2 设备头归一化（缺口②灰度开关）。
+func (c *Client) SetT2NormalizeDeviceHeaders(on bool) {
+	if c != nil {
+		c.t2NormalizeDeviceHeaders.Store(on)
+	}
+}
+
 func (c *Client) SetTimeouts(short, header, idle time.Duration) {
 	if c == nil || c.HTTP == nil {
 		return

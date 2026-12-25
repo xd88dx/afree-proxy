@@ -84,6 +84,7 @@ LIVE_PRESERVE = {
         # afree 自有文件：出口 wire 桥接与 billing 传输注入（2026-12-20 审计续修）。
         "upstream/afree_wire.go",
         "billing/afree_egress.go",
+        "billing/afree_egress_test.go",
     ),
 }
 
@@ -1854,15 +1855,16 @@ POOL_SYNC_REWRITE = """		} else {
 			}
 		}"""
 
-# 2026-12-08 上游 pool 重构（选号管线/粘性/容量闸）后新增的三条旁路：
+# 2026-12-08 上游 pool 重构（选号管线/粘性/容量闸）后新增的三条旁路
+# （2026-12-25 agent-v3 同步：canTakeLocked/pickCandidatesLocked 新增 transport 形参，锚点跟版）：
 # 粘性命中、显式取号、手工占号都不经过 pickCandidatesLocked，必须同样受
 # 反代开关约束，否则「关掉反代的号仍被粘性/手工路径选中」。
-POOL_CANTAKE_ANCHOR = """func (p *Pool) canTakeLocked(e *entry, realm, model string, now time.Time) bool {
+POOL_CANTAKE_ANCHOR = """func (p *Pool) canTakeLocked(e *entry, realm, model, transport string, now time.Time) bool {
 	if realm != "" && e.a.Realm() != realm {
 		return false
 	}"""
 
-POOL_CANTAKE_REWRITE = """func (p *Pool) canTakeLocked(e *entry, realm, model string, now time.Time) bool {
+POOL_CANTAKE_REWRITE = """func (p *Pool) canTakeLocked(e *entry, realm, model, transport string, now time.Time) bool {
 	if realm != "" && e.a.Realm() != realm {
 		return false
 	}
@@ -1916,7 +1918,7 @@ POOL_ACQHEALTHYMODEL_REWRITE = POOL_ACQHEALTHYMODEL_ANCHOR + """
 # 单测与部分调用方仍走 Pick()，只改 AcquireLease 会让 UNABLE_FORCE 在那条路径失效。
 TRAE_UNABLE_PICK_ANCHOR = (
     "\tnow := p.now()\n"
-    "\tcands, _ := p.pickCandidatesLocked(tried, realm, model, now, true)\n"
+    "\tcands, _ := p.pickCandidatesLocked(tried, realm, model, transport, now, true)\n"
     "\tif len(cands) == 0 {\n"
     "\t\treturn nil\n"
     "\t}"
@@ -1924,7 +1926,7 @@ TRAE_UNABLE_PICK_ANCHOR = (
 
 TRAE_UNABLE_PICK_REWRITE = (
     "\tnow := p.now()\n"
-    "\tcands, _ := p.pickCandidatesLocked(tried, realm, model, now, true)\n"
+    "\tcands, _ := p.pickCandidatesLocked(tried, realm, model, transport, now, true)\n"
     "\tif len(cands) == 0 {\n"
     "\t\t// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。\n"
     "\t\tif UnableForce != nil && UnableForce() {\n"
@@ -2294,13 +2296,14 @@ def apply_xhx_rate_rewrites(pkg: Path) -> None:
         text = text.replace(XHX_RATE_POOL_APPLY_ANCHOR, XHX_RATE_POOL_APPLY_REWRITE, 1)
         pool.write_text(text, encoding="utf-8", newline=chr(10))
 
+# 2026-12-25 agent-v3 同步：pool 段尾新增池级 4011 熔断三键，锚点改挂段尾键。
 TRAE_RATE_STRUCT_ANCHOR = (
-    '\t\tAsyncStateSave bool `json:"async_state_save"`\n'
+    '\t\tPoolCircuitWindow string `json:"pool_circuit_window,omitempty"`\n'
     '\t} `json:"pool"`'
 )
 
 TRAE_RATE_STRUCT_REWRITE = (
-    '\t\tAsyncStateSave bool `json:"async_state_save"`\n'
+    '\t\tPoolCircuitWindow string `json:"pool_circuit_window,omitempty"`\n'
     '\t\t// ModelRateFilterCN / ModelRateFilterGlobal 模型倍率筛选阈值（2026-12-01\n'
     '\t\t// afree 集成新增，wb 同款分域）：0 = 只列免费；倍率高于阈值的模型从\n'
     '\t\t// /v1/models 与面板模型页隐藏，倍率缺失（nil）一律隐藏（宁缺毋滥）。\n'
@@ -2775,7 +2778,7 @@ def _insert_unable_force(pkg, kind):
         # 2026-12-08 上游改用 AcquireLease：对话路径的取号点在 tryAcquireLocked
         # 的空候选分支，不再是 pickLocked。
         old = (
-            "\tcands, blocked := p.pickCandidatesLocked(req.Tried, req.Realm, req.Model, now, true)\n"
+            "\tcands, blocked := p.pickCandidatesLocked(req.Tried, req.Realm, req.Model, req.Transport, now, true)\n"
             "\tif len(cands) == 0 {\n"
             "\t\tres := AcquireResult{StickyDropped: dropped}\n"
             "\t\tif blocked && p.newGatesOnLocked() {\n"
@@ -2815,7 +2818,7 @@ def _insert_unable_force(pkg, kind):
         if text.count(old) != 1:
             raise RuntimeError("traework pool.go fallback anchor != 1")
         new = (
-            "\tcands, blocked := p.pickCandidatesLocked(req.Tried, req.Realm, req.Model, now, true)\n"
+            "\tcands, blocked := p.pickCandidatesLocked(req.Tried, req.Realm, req.Model, req.Transport, now, true)\n"
             "\tif len(cands) == 0 {\n"
             "\t\t// UNABLE_FORCE=true：全冷却兜底，取最早到期的冷却账号顶班。禁用/暂停\n"
             "\t\t// 账号绝不参与，realm/反代开关/在途上限照旧生效（2026-12-05 全平台统一）。\n"
