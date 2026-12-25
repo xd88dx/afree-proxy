@@ -798,19 +798,17 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
             <option value="fill" data-i18n="fill_always_the_first_routable_credential_no_rotation">Fill — always the first routable credential, no rotation</option>
             <option value="random" data-i18n="random_pick_a_routable_credential_at_random">Random — pick a routable credential at random</option>
           </select>
-          <button class="btn btn-primary" onclick="saveAccountStrategy()" data-i18n="save">Save</button>
         </div>
         <div class="hint" data-i18n="strategy_scope_hint">Per-platform account selection strategy; WorkBuddy follows its own engine scheduling. POOL_STRATEGY env var takes precedence when set.</div>
         <div class="hint" id="ppAccountStrategyHint"></div>
       </div>
       <div class="gw-cell">
         <div class="gw-sub-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M13 2L4.5 12.5H11L9.5 22 19 10h-6.5L13 2z"/></svg></span> <span data-i18n="hedge_requests">Hedge requests</span></div>
-        <div class="gw-row" style="justify-content:space-between">
+        <div class="gw-row">
           <label class="pr-switch">
             <input type="checkbox" id="ppHedgeEnabled">
             <span data-i18n="hedge_requests_enable">Enable hedge requests</span>
           </label>
-          <button class="btn btn-primary" onclick="saveHedgeEnabled()" data-i18n="save">Save</button>
         </div>
         <div class="hint" data-i18n="hedge_requests_hint">If the first attempt returns no response headers within 8 seconds, a second attempt is sent in parallel with another credential/exit and whichever answers first wins. Platforms with session stickiness enabled are skipped automatically. The extra quota is only spent on slow tail requests.</div>
       </div>
@@ -828,8 +826,10 @@ const settingsTabHTML = `<div id="tab-settings" class="tab-panel" style="display
           <div id="trPlatMenu" class="pb-menu" style="display:none"></div>
         </div>
         <input id="trPrefix" placeholder="mygw" style="flex:1;min-width:0">
-        <button class="btn btn-primary" onclick="saveToolRename()" data-i18n="save">Save</button>
       </div>
+    </div>
+    <div style="margin-top:12px">
+      <button class="btn btn-primary" id="gatewayPolicySaveBtn" onclick="saveGatewayPolicy()" data-i18n="save">Save</button>
     </div>
   </div>
 </div>

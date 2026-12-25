@@ -1503,7 +1503,7 @@ func toolRenamePayload() map[string]any {
 	}
 }
 
-// POST /admin/api/config/update  body: { strategy?, headers?, clineUseProxies?, adminLogEnabled?, clineCatalogFeedOnly?, hedgeEnabled? }
+// POST /admin/api/config/update  body: { strategy?, headers?, clineUseProxies?, adminLogEnabled?, clineCatalogFeedOnly?, hedgeEnabled?, toolRename? }
 func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		panel.WriteAPI(w, http.StatusMethodNotAllowed, panel.ApiResponse{Error: "method not allowed"})
@@ -1545,6 +1545,12 @@ func handleAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		pendingToolRename = &tr
 	}
 	if req.Strategy != "" {
+		// 与 /opencode/config/update 同口径：env 锁定策略时整次拒绝，
+		// 不能让网关策略统一保存把面板值写进去却不生效。
+		if poolStrategyEnvLocked() {
+			panel.WriteAPI(w, http.StatusBadRequest, panel.ApiResponse{Error: "POOL_STRATEGY is set and takes precedence; unset the env var to control the rotation strategy from the panel"})
+			return
+		}
 		switch req.Strategy {
 		case "round_robin", "fill", "random":
 		default:

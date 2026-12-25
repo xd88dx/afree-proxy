@@ -943,20 +943,6 @@ async function loadAccountStrategy() {
   } catch (e) { /* 面板首屏容错:读不到就保持默认选项 */ }
 }
 
-// saveAccountStrategy 保存账号选号策略(与后端 handleZenConfigUpdate 的 strategy 同键)。
-// env POOL_STRATEGY 设置时后端拒绝、控件已置只读,这里只在可写时提交。
-async function saveAccountStrategy() {
-  const sel = _('ppAccountStrategy');
-  if (!sel || sel.disabled) return;
-  try {
-    await api('POST', '/opencode/config/update', { strategy: sel.value });
-    toast(T('saved'), 'success');
-    loadAccountStrategy();
-  } catch (e) {
-    toast(T('save_failed') + e.message, 'error');
-    loadProxyPool();
-  }
-}
 // loadHedgeEnabled 回显对冲请求全局开关(网关设置页)。缺省启用。
 async function loadHedgeEnabled() {
   const cb = _('ppHedgeEnabled');
@@ -967,19 +953,6 @@ async function loadHedgeEnabled() {
   } catch (e) { /* 面板首屏容错:读不到就保持默认勾选 */ }
 }
 
-// saveHedgeEnabled 保存对冲请求全局开关（POST /admin/api/config/update）。
-async function saveHedgeEnabled() {
-  const cb = _('ppHedgeEnabled');
-  if (!cb) return;
-  try {
-    await api('POST', '/config/update', { hedgeEnabled: cb.checked });
-    toast(T('saved'), 'success');
-    loadHedgeEnabled();
-  } catch (e) {
-    toast(T('save_failed') + e.message, 'error');
-    loadHedgeEnabled();
-  }
-}
 // ---- 工具改名（封禁平台同款点选下拉）----
 // trStaged 暂存勾选集。
 let trStaged = new Set();
@@ -1024,21 +997,33 @@ async function loadToolRename() {
   } catch (e) { /* 面板首屏容错:读不到就保持默认 */ }
 }
 
-// saveToolRename 保存工具改名全局配置（POST /admin/api/config/update）。
-// 前缀非法时后端 400，api() 会把 error 透传到 toast。
-async function saveToolRename() {
+// saveGatewayPolicy 统一保存网关策略区三项：账号策略、对冲请求、工具改名
+// 同属一块配置，只保留区域底部左侧一个保存按钮，一次请求下发。后端先校验
+// 全部字段再落盘，任一项非法整次拒绝；失败时保留页面暂存值供修正，不回读
+// 覆盖。env POOL_STRATEGY 锁定账号策略时不带 strategy，其余两项照常保存。
+async function saveGatewayPolicy() {
+  const btn = _('gatewayPolicySaveBtn');
+  if (!btn || btn.disabled) return;
   const platforms = {};
   PLATFORM_SPEC_KEYS.forEach(o => { platforms[o.key] = trStaged.has(o.key); });
-  const body = { toolRename: {
-    prefix: (_('trPrefix').value || '').trim(),
-    platforms,
-  } };
+  const body = {
+    hedgeEnabled: _('ppHedgeEnabled').checked,
+    toolRename: {
+      prefix: (_('trPrefix').value || '').trim(),
+      platforms,
+    },
+  };
+  const sel = _('ppAccountStrategy');
+  if (sel && !sel.disabled) body.strategy = sel.value;
+  btn.disabled = true;
   try {
     await api('POST', '/config/update', body);
     toast(T('saved'), 'success');
-    loadToolRename();
+    await Promise.all([loadAccountStrategy(), loadHedgeEnabled(), loadToolRename()]);
   } catch (e) {
     toast(T('save_failed') + e.message, 'error');
+  } finally {
+    btn.disabled = false;
   }
 }
 async function saveIsolationOptions() {
