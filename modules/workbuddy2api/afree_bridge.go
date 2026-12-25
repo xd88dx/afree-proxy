@@ -102,9 +102,13 @@ type (
 	Handler      = server.Handler
 	ServerConfig = server.Config
 	// upstream 域
-	UpClient     = upstream.Client
+	UpClient = upstream.Client
+
 	EffortPolicy = upstream.EffortPolicy
 )
+
+// CatalogProbeAccounts 模型目录探测最多尝试账号数（上游 2026-12-25 首号失败顺延）。
+const CatalogProbeAccounts = upstream.CatalogProbeAccounts
 
 // ---- 函数（var 别名保持签名逐字节精确）----
 

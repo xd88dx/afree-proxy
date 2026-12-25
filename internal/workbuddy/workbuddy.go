@@ -26,8 +26,8 @@ import (
 )
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
-// 与同步日期；基线 misakano/main 3575e8d（2026-12-24 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.24-misakano+afree"
+// 与同步日期；基线 misakano/main a3bf457（2026-12-25 同步，脚本 seal）。
+const WorkbuddyVersion = "2026.12.25-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -1019,27 +1019,23 @@ func WarmModelRates(ctx context.Context, up *wbbridge.UpClient, p *wbbridge.Pool
 	if ctx.Err() != nil {
 		return
 	}
-	// CN：有可用 CN 账号才拉（与面板 models 同口径，避免无谓上游调用）。
-	if uids := p.AvailableUIDsForRealm("cn"); len(uids) > 0 {
-		if a := p.AuthByUID(uids[0]); a != nil {
-			if _, err := up.FetchModels(a); err != nil {
-				log.Printf("WARN: [upstream] warm model rates (cn): %v", err)
-			} else {
-				log.Printf("[upstream] warm model rates: cn ok")
-			}
+	// CN：有可用 CN 账号才拉（与面板 models 同口径，避免无谓上游调用；首号失败顺延）。
+	if accts := p.RealmAuths("cn", wbbridge.CatalogProbeAccounts); len(accts) > 0 {
+		if _, _, err := up.FetchModelsFirstOK(accts); err != nil {
+			log.Printf("WARN: [upstream] warm model rates (cn): %v", err)
+		} else {
+			log.Printf("[upstream] warm model rates: cn ok")
 		}
 	}
 	// global：独立目录端点，倍率按 "global" 域键存储。
 	if up.GlobalEnabled && ctx.Err() == nil {
-		if uids := p.AvailableUIDsForRealm("global"); len(uids) > 0 {
-			if a := p.AuthByUID(uids[0]); a != nil {
-				// FetchGlobalModelInfos 无错误返回（内部负缓存自行节流），
-				// 仅按结果条数判断是否拿到目录。
-				if infos := up.FetchGlobalModelInfos(a); len(infos) == 0 {
-					log.Printf("WARN: [upstream] warm model rates (global): empty model list")
-				} else {
-					log.Printf("[upstream] warm model rates: global ok (%d models)", len(infos))
-				}
+		if accts := p.RealmAuths("global", wbbridge.CatalogProbeAccounts); len(accts) > 0 {
+			// FetchGlobalModelInfosAny 无错误返回（内部负缓存自行节流），
+			// 仅按结果条数判断是否拿到目录。
+			if infos, _ := up.FetchGlobalModelInfosAny(accts); len(infos) == 0 {
+				log.Printf("WARN: [upstream] warm model rates (global): empty model list")
+			} else {
+				log.Printf("[upstream] warm model rates: global ok (%d models)", len(infos))
 			}
 		}
 	}
