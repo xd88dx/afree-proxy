@@ -376,7 +376,7 @@ func normalizeModelEntry(m map[string]any, nowMs int64) map[string]any {
 	if status == "" {
 		status = "active"
 	}
-	out := map[string]any{
+	return map[string]any{
 		"id":      id,
 		"object":  obj,
 		"created": created,
@@ -385,12 +385,6 @@ func normalizeModelEntry(m map[string]any, nowMs int64) map[string]any {
 		"context": entryPositiveNumber(m, "context", "context_length", "context_window"),
 		"output":  entryPositiveNumber(m, "output", "max_output_tokens", "max_tokens"),
 	}
-	// 图像模型标注生图端点（2026-12-27 loomy）：有标注才透出，
-	// 对话模型不带此字段，7 字段口径不变。
-	if ep, ok := m["endpoint"].(string); ok && ep != "" {
-		out["endpoint"] = ep
-	}
-	return out
 }
 
 // entryInt64 / entryString / entryPositiveNumber：归一化的容错取值助手。

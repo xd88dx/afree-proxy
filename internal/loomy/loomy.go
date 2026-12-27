@@ -516,39 +516,6 @@ func (s *Subsystem) ServeChat(rw http.ResponseWriter, r *http.Request, body []by
 	s.Srv.Routes().ServeHTTP(rw, req)
 }
 
-// ServeImages 进程内转发：body 已读，loomy: 前缀剥掉后进引擎
-// /v1/images/generations（2026-12-27 宿主生图端点，参考 magpie 逻辑：
-// 图像模型列进目录并可经宿主端点调用，不再只在厂商面板内可达）。
-// 引擎自身做选号/冷却/用量记账。
-func (s *Subsystem) ServeImages(rw http.ResponseWriter, r *http.Request, body []byte) {
-	if s == nil || s.Srv == nil {
-		writeErr(rw, http.StatusServiceUnavailable, "loomy subsystem unavailable")
-		return
-	}
-	var obj map[string]any
-	_ = json.Unmarshal(body, &obj)
-	model, _ := obj["model"].(string)
-	bare, ok := StripModel(model)
-	if !ok {
-		writeErr(rw, http.StatusBadRequest, "model must carry the loomy: prefix")
-		return
-	}
-	obj["model"] = bare
-	body, err := json.Marshal(obj)
-	if err != nil {
-		writeErr(rw, http.StatusInternalServerError, "marshal: "+err.Error())
-		return
-	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
-		inprocessBase+"/v1/images/generations", io.NopCloser(strings.NewReader(string(body))))
-	if err != nil {
-		writeErr(rw, http.StatusInternalServerError, "request: "+err.Error())
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	s.Srv.Routes().ServeHTTP(rw, req)
-}
-
 // inprocess 管道 client：请求直接进引擎 Routes mux（无网络环回）。
 // InprocessHTTP / InprocessBase 网关跨端点路径复用的进程内管道。
 var (
@@ -689,11 +656,13 @@ func ModelEntries() []map[string]any {
 		if s.Pool != nil && s.Pool.ModelDead(m.ID) {
 			continue
 		}
-		// 图像生成模型（上游 type=image）进目录并标注 endpoint
-		// （2026-12-27，参考 magpie 逻辑）：宿主已暴露
-		// /v1/images/generations 并按 loomy: 前缀分发到引擎生图端点，
-		// 列出来调得通；chat 请求打到图像模型仍由引擎如实 400 并提示
-		// 改调生图端点。此前宿主无生图路由时这类模型被整段过滤。
+		// 图像生成模型（上游 type=image）不进对话目录：afree 主 mux 不暴露
+		// /v1/images/*，引擎对这类模型的 chat 请求也直接 400——列出来就永远
+		// 调不通（"列出来的必须调得通"）。厂商原版面板自带生图端点并标注
+		// endpoint，不受本过滤影响。
+		if m.IsImage() {
+			continue
+		}
 		// 倍率筛选（2026-12-01 afree 集成，与 vendored listModels 同判定）：
 		// 高于阈值的模型同样不出 afree /v1/models 目录；无 "(xN)" 标注 =
 		// 倍率 0 = 免费语义，恒放行。Cfg 与引擎共享指针，面板热改即时生效。
@@ -730,9 +699,6 @@ func ModelEntries() []map[string]any {
 		}
 		if m.IsFree {
 			e["free"] = true
-		}
-		if m.IsImage() {
-			e["endpoint"] = "/v1/images/generations"
 		}
 		out = append(out, e)
 	}

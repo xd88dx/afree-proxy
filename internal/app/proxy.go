@@ -190,11 +190,6 @@ func StartProxy(host string, port int) error {
 	mux.HandleFunc("/v1/responses", gateway.APIKeyAuth(responsesScan))
 	mux.HandleFunc("/responses", gateway.APIKeyAuth(responsesScan))
 
-	// 图像生成（2026-12-27）：loomy 图像模型经宿主端点调用，
-	// 目录条目带 endpoint 标注；其余平台如实 400。
-	mux.HandleFunc("/v1/images/generations", gateway.APIKeyAuth(gateway.HandleImages))
-	mux.HandleFunc("/images/generations", gateway.APIKeyAuth(gateway.HandleImages))
-
 	addr := fmt.Sprintf("%s:%d", host, port)
 	proxyListenAddress = addr
 	server := &http.Server{
