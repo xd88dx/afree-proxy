@@ -13,6 +13,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## Cline
 
+### 2026-12-26 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
+
+- foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测，与 2026-12-25 基线一致），零新增；Cline 与 OpenCode 两线本次均无动作（实际同步为 WorkBuddy/TraeWork，见对应节）。
+
 ### 2026-12-25 — 上游核对（ecee2d04 零新增；本次未涉及上游同步）
 
 - foxy1402/cline-proxy HEAD 仍 ecee2d04（ls-remote 实测，与 2026-12-24 基线一致），零新增；Cline 与 OpenCode 两线本次均无动作（实际同步为 WorkBuddy/TraeWork，见对应节）。
@@ -106,6 +110,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：build/vet/test（三 module）+ race 全绿；本机容器实测：/v1/models 41 条零旧前缀零无冒号、7 字段齐全、两审计问题 ID 呈现 `cline:nemotron-3.5-super-vl`/`cline:nvidia/nemotron-3.5-lightning-free`；`cline:nemotron-3.5-super-vl` 真实请求 200（上游解析到 private/nvidia-nemotron-3.5-super-vl-120b-a12b）；旧前缀/裸名/双前缀请求 404。
 
 ## TraeWork
+
+### 2026-12-26 — 8c4f438 → 33ff808（4 提交；billing 精确积分 M3 并发口径复审收尾 + credits 配置键接入面板；vendor 整树重建）
+
+- 上游 misakano7545/traework2api-panel，vendor 克隆重建（scripts/vendor_misakano_panels.py traework2api，源树为本机克隆 33ff808）。吸收：PR #40 四提交——turn_credits M3 并发窗口口径收紧（F1 并发窗口 + 复审小项）、credits_wait_* 负数校验报错（0=默认 400/2500）、billing 段 RestartFields 聚合键注释对齐、面板新增「精确积分回传（billing）」配置区（billing_enabled/credits_enabled/credits_wait_stream_ms/credits_wait_body_ms 四控件 + CFG_MAP/BOOL_FIELDS/CFG_RESTART/RESTART_LABEL 接线）、config.example 补三键。宿主装配此前已接线（internal/traework CreditsEnabled 双开关 + CreditWaitStream/Body，启动期读取、改完重启，与面板提示一致），本轮无宿主改动。
+- vendor 脚本锚点跟版：badge 计数 CFG_MAP 52→56（+4 billing 冷字段，17 冷/39 热），afree 摘 egress_proxies 后 55（17 冷/38 热）；apply_traework_egress_proxies_note 的 badge 锚点改 (总数,热数) 双计数兼容（52/56 都认），旧 TRAE_EGRESS_BADGE_* 常量删除。
+- 本地定制保留：egress_proxies 不生效注记与摘行、池钩子/出口注入等全部经脚本重放（300 文件，3 rewritten，5 live-preserved）。
+- 验证：GOALL build/vet 全绿；go test $GOALL -count=1 第二轮 94 包全过（首轮 traework upstream TestSetTLSFingerprint 顺序渗漏 flaky：tls_test.go:152 恢复 chrome_133 而非默认 aha，本轮未碰该文件，单包与 a7c2a4c 基线对照均过）；-race internal/app+workbuddy+traework+wb upstream/server+trae billing/panel 过；三审计 0 缺口（端点 180 路由）。T2 真机联调仍未做（同 2026-12-25）。
 
 ### 2026-12-25 — 55ddc70 → 8c4f438（6 提交；agent-v3 T2 传输内化 + 池级 4011 短熔断 + T2 主力化；vendor 整树重建 + 宿主装配补齐）
 
@@ -500,6 +511,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## xhxwork
 
+### 2026-12-26 — 上游核对（0a13c1a 无新提交，零动作）
+
+- misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a（ls-remote 实测），零新增，本次未涉及上游同步。
+
 ### 2026-12-25 — 上游核对（0a13c1a 无新提交，零动作）
 
 - misakano7545/xiaohuanxiong2api-panel HEAD 仍 0a13c1a（ls-remote 实测），无新提交；vendor 树未动。
@@ -617,6 +632,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-26 — a3bf457 → 4ea2c16（9 提交；X-Device-Token 设备令牌全量 + 流尾工具参数校验/网关 401 合并/异常 finish_reason/导入保留备注；vendor 三方合并 0 冲突，宿主装配补齐）
+
+- 上游 misakano7545/workbuddy2api-panel，sync_workbuddy.py 三方合并（79 文件干净、0 冲突、新增 11 文件），基线 seal 4ea2c16，WorkbuddyVersion 2026.12.26-misakano+afree。吸收：① X-Device-Token 社区方案全量（f3da05d/364e667/06bc73e/4ea2c16）——内存推送 API（panel /panel/api/device_token 全局+按号 PUT/DELETE/GET 状态/refresh，删号清推送）、解析优先级 按号推送 > device_token_file（文件或按号目录 <dir>/<uid>.txt，缺号不回退）> 全局推送（含内置供给器）> 账号凭证 > 静态 device_token、intl 开关 device_token_intl 默认关（只发 CN 防多号关联）、令牌上限 4KB + 仅可见 ASCII 校验、登录 auth/token 带 X-Device-Token 并入盘、内置可选供给器 device_token_sdk_dir/device_token_node（默认关，本机官方 turing-sdk 拉起生成、4 分钟刷新，SDK/Node/Wine 不随仓分发须自备）；② server 修复三项：流尾校验工具调用参数完整性（半截 JSON 记 interrupted 单列，bcf702a）、同一账号并发网关 401 合并求证只计一次（2ab3239）、非流式/伪流式聚合认异常 finish_reason 不再一律 success（534f126）；③ panel 修复两项：覆盖导入保留本地备注（c350b92）、归档记逻辑状态且事件结果按 outcome 判成功（52d33ab，SSE 已提交 200 后失败不再算成功）。
+- 宿主装配补齐（applyWorkbuddyUpstream 启动+热更新单点）：字段直赋改 SetDeviceTokenConfig(token/file/intl) + ConfigureDeviceTokenFeeder(sdk_dir/node) + InvalidateDeviceTokenCaches（与上游 saveConfig 同口径）；RunDeviceTokenFeeder 循环随 subsystem ctx 启动（sdk_dir 未配时 tick 空转、热改下一 tick 生效；ONLY_ROUTER 照常、独享隐藏平台不启动），bg join。config.example.json 快照补 device_token_intl/sdk_dir/node 三键。上游面板无新键 UI 控件（仅 API + 配置文件/env WB2A_DEVICE_TOKEN_*），本仓同口径，不造死开关；scripts/device-token 供给脚本与 cmd/login 改动不在 vendor 面，未吸纳（供给走内置供给器或推送 API）。
+- 本地定制保留：三方合并全保留（PRESERVE 整文件 + 手工改动），0 冲突。
+- 验证：GOALL build/vet 全绿；go test $GOALL -count=1 第二轮 94 包全过（首轮 1 flaky 见 TraeWork 节同日条目，与本线无关）；-race internal/app+workbuddy+traework+wb upstream/server+trae billing/panel 过；三审计 0 缺口（端点 180 路由，含新 device_token 面板路由）。未测：真实设备令牌推送/供给器拉起 SDK/WARP 真机联调（同 2026-12-25，待真机）。
 
 ### 2026-12-25 — 3575e8d → a3bf457（5 提交；CN 5.13.2/GL 5.13.4 跟版头集 + WARP 代理节点 + 目录探测多号顺延 + chat body 客户端形态字段；vendor 三方合并 1 文件冲突手工并集，go.mod 补 wireguard 依赖，目录预热双点接线）
 
@@ -1337,6 +1359,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## loomy
 
+### 2026-12-26 — 上游核对（609d437 无新提交，零动作）
+
+- misakano7545/loomy2api-panel HEAD 仍 609d437（ls-remote 实测），零新增，本次未涉及上游同步。
+
 ### 2026-12-25 — 上游核对（609d437 无新提交，零动作）
 
 - misakano7545/loomy2api-panel HEAD 仍 609d437（ls-remote 实测），无新提交；vendor 树未动。
@@ -1459,6 +1485,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
   loomy:imodel/spark-x 的 /v1/messages 跨端点）均 200、统计桶正常。
 
 ## OpenCode
+
+### 2026-12-26 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
+
+- 主线 foxy1402/cline-proxy HEAD 仍 ecee2d04，副线 jasonxu114514/opencode2api HEAD 仍 2e938ef0（均 ls-remote 实测），零新增，本次未涉及上游同步。
 
 ### 2026-12-25 — 上游核对（cline-proxy ecee2d04 零新增；副线 opencode2api 零新增）
 
@@ -1758,6 +1788,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## FreePI
 
+### 2026-12-26 — 上游核对（b2c0d169 零新增，零动作）
+
+- pingmike2/freepi-magpie-plugin HEAD 仍 b2c0d169（ls-remote 实测），零新增，CLIENT_VERSION 不推进，本次未涉及上游同步。
+
 ### 2026-12-25 — 上游核对（b2c0d169 零新增，零动作）
 
 - pingmike2/freepi-magpie-plugin HEAD 仍 b2c0d169（ls-remote 实测，与 2026-12-24 基线一致），零新增；本仓 CLIENT_VERSION 维持 0.6.35 不变。
@@ -1932,6 +1966,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - **同日再调（用户定）**：凭据列表下方新增 FreePI 配置区——「权重优化」开关 + 自动权重优化间隔（分钟，=后台 /me 保鲜周期，热改下一周期生效，<=0 回落 30）。关闭=网关全局账号轮转策略**原路径原地生效**（加权分支前置 early-return，round_robin 游标仅为关闭路径服务，不为全局策略额外编码——用户明确要求）；开启=额度加权随机（缺省开启）。
 
 ## 副线（opencode2api / Trae2api-cn 吸收评估）+ magpie 参考线
+
+### 2026-12-26 — 副线复核（opencode2api 零新增；magpie 262 提交零吸纳，基线推进至 4aa7852b）
+
+- opencode2api（jasonxu114514/opencode2api）：HEAD 仍 2e938ef0（ls-remote 实测），零新增（详见 OpenCode 节）。
+- magpie（yetone/magpie，纯参考）：基线 6e5827f1（2026-12-25）→ 4aa7852b（2026-12-26，compare ahead_by=262，本地克隆 git log 262 条全量取回）。逐条标题扫读 + 平台关键词全消息命中 22 条（多为 frozen 等子串误命中），平台相邻仅 2 条，零吸纳：ba1603f2c（Windows 上 OpenCode 桌面数据库被替换后重读）是 magpie 桌面会话读取面，本仓 OpenCode 走 zen 网关转发、无桌面数据库消费面；9b494598f（插件回复断流记 error 不当完成）与本仓「半截流不当成功」判据同向且各域包已闭环，无新消费点。其余为 magpie gui/routing/mcp/sync/site 自有面。
+- 基线推进：magpie 记到 4aa7852b（2026-12-26 提交）；FreePI 本节不计（见 FreePI 节，零新增）。
 
 ### 2026-12-25 — 副线复核（opencode2api 零新增；magpie 451 提交零吸纳，基线推进至 6e5827f1）
 
@@ -2203,6 +2243,8 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## magpie（全平台参考线，2026-11-06 立项）
 
+### 2026-12-26 — 6e5827f1 → 4aa7852b（262 提交，零吸纳；评估明细见「副线」节同日条目）
+
 ### 2026-12-25 — 89bd2c41 → 6e5827f1（451 提交，零吸纳；评估明细见「副线」节同日条目）
 
 
@@ -2415,6 +2457,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 
 ## CodeArts
+
+### 2026-12-26 — 主线 4047d1ff7 → 62e8b30（1 提交纯文档，零代码吸纳）；副线 4dc6ecc16 → 64decde（77 提交，零吸纳）
+
+- 主线 HITZY2002/codearts2api：仅 62e8b30 一提交，README 区分 server 默认/example 设置/部署模式，internal/ 与 config.example.json 零变化，vendor 树无代码可吸纳。不跑 vendor_codearts.py 重建（其锚点补丁不完整、re-vendor 前须人工核对本节，见立线条目；无代码变化时重建只会丢手工改动）。基线推进至 62e8b30。
+- 副线 iJetLi/dsh-providers-hub：77 提交（trae/buddy/doubao/qwenwork/autoclaw 等其他渠道与 dsh 宿主面），CodeArts 相关仅 src/codearts-vision.ts 增 analyzeImage 识图工具全局开关的宿主注册/注销机制（ce8710b/66c6bc8，dsh tool registry 面），非 CodeArts 协议逻辑，本仓无对应消费面，零吸纳。基线推进至 64decde。
 
 ### 2026-12-25 — 立线：主线 4047d1ff7 + 副线 4dc6ecc16
 
