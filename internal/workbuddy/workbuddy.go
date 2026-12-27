@@ -27,7 +27,7 @@ import (
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
 // 与同步日期；基线 misakano/main a3bf457（2026-12-25 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.25-misakano+afree"
+const WorkbuddyVersion = "2026.12.26-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -174,8 +174,13 @@ func applyWorkbuddyUpstream(up *wbbridge.UpClient, cfg *wbbridge.WBConfig) {
 	up.ClientVersion = cfg.Upstream.ClientVersion
 	up.CliVersion = cfg.Upstream.CliVersion
 	up.ClientName = cfg.Upstream.ClientName
-	up.DeviceToken = cfg.Upstream.DeviceToken
-	up.DeviceTokenFile = cfg.Upstream.DeviceTokenFile
+	// 设备令牌（上游 364e667..4ea2c16）：静态/文件或按号目录/intl 开关走
+	// SetDeviceTokenConfig 热生效，内置 SDK 供给器配置走 ConfigureDeviceTokenFeeder
+	// （默认关，sdk_dir 非空才拉起子进程，循环在 StartWorkBuddy 后台段启动）；
+	// 保存时清文件热读缓存与推送快照，与上游 saveConfig 同口径。
+	up.SetDeviceTokenConfig(cfg.Upstream.DeviceToken, cfg.Upstream.DeviceTokenFile, cfg.Upstream.DeviceTokenIntl)
+	up.ConfigureDeviceTokenFeeder(cfg.Upstream.DeviceTokenSDKDir, cfg.Upstream.DeviceTokenNode)
+	up.InvalidateDeviceTokenCaches()
 	up.PassthroughIP = cfg.Upstream.PassthroughIP
 	up.GlobalEnabled = cfg.Global.Enabled
 	up.ChatBaseGlobal = cfg.Global.ChatBase
@@ -712,6 +717,11 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	if !hidden {
 		bg.Add(1)
 		go func() { defer bg.Done(); WarmModelRates(ctx, up, p) }()
+		// 内置设备令牌供给器循环（上游 4ea2c16）：sdk_dir 未配置时 tick 为空转，
+		// 热改配置后下一 tick 即生效；ONLY_ROUTER 仍服务请求故照常启动，
+		// 独享隐藏平台零上游调用不启动。随 ctx 取消、bg join。
+		bg.Add(1)
+		go func() { defer bg.Done(); up.RunDeviceTokenFeeder(ctx) }()
 	}
 	Host.AttachLogSink(pn.Logs())
 

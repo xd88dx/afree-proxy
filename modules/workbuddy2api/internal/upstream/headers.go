@@ -357,22 +357,6 @@ func (c *Client) checkinUA(a *auth.Auth) string {
 	return head + "WorkBuddy/" + ver + suffix
 }
 
-// resolveDeviceToken 解析本次请求的 X-Device-Token 取值。
-// 优先级：auth.Auth.DeviceToken（每号）> Client.DeviceToken（config 全局）> 文件兜底。
-// 三者皆空/读失败则返回空串（调用方不注入该头，优雅降级）。
-func (c *Client) resolveDeviceToken(a *auth.Auth) string {
-	if a != nil && a.DeviceToken != "" {
-		return a.DeviceToken
-	}
-	if c != nil && c.DeviceToken != "" {
-		return c.DeviceToken
-	}
-	if c != nil && c.DeviceTokenFile != "" {
-		return readDeviceTokenFile(c.DeviceTokenFile)
-	}
-	return ""
-}
-
 // injectDeviceToken 在 req 注入 X-Device-Token 头（仅当取到非空 token）。
 func (c *Client) injectDeviceToken(req *http.Request, a *auth.Auth) {
 	if tok := c.resolveDeviceToken(a); tok != "" {
