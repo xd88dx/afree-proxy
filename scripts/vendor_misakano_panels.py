@@ -1319,14 +1319,6 @@ TRAE_EGRESS_PROXIES_JS_ANCHOR = "  egress_proxies: ['egress', 'proxies'],\n"
 TRAE_EGRESS_PROXIES_JS_REWRITE = "  // egress_proxies: afree stripEgressProxies 保存时置空（见 T1 裁决），字段映射保留防上游 JS 报错。\n"
 
 
-TRAE_EGRESS_BADGE_ANCHOR = "	if len(cfgMap) != 52 {\n"
-TRAE_EGRESS_BADGE_REWRITE = "	// 51 = 52 - egress_proxies（2026-12-16 审计 T1：afree 运行时不接线，\n	// CFG_MAP 摘该行、控件保留、保存清洗置空；见 apply_traework_egress_proxies_note）。\n	// 恢复接线时同步改回 52（连带下方 52-cold 与注释中的 13 冷/39 热口径）。\n	if len(cfgMap) != 51 {\n"
-TRAE_EGRESS_BADGE_MSG_ANCHOR = 't.Fatalf("CFG_MAP 应有 52 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))'
-TRAE_EGRESS_BADGE_MSG_REWRITE = 't.Fatalf("CFG_MAP 应有 51 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))'
-TRAE_EGRESS_BADGE_COLD_ANCHOR = "	if 52-cold != 39 {\n"
-TRAE_EGRESS_BADGE_COLD_REWRITE = "	if 51-cold != 38 {\n"
-TRAE_EGRESS_BADGE_COLDMSG_ANCHOR = 't.Errorf("立即生效字段应为 39 个，实际 %d", 52-cold)'
-TRAE_EGRESS_BADGE_COLDMSG_REWRITE = 't.Errorf("立即生效字段应为 38 个，实际 %d", 51-cold)'
 
 
 def apply_traework_egress_proxies_note(pkg: Path) -> None:
@@ -1360,25 +1352,35 @@ def apply_traework_egress_proxies_note(pkg: Path) -> None:
                 raise RuntimeError("traework egress proxies js anchor not unique")
             text = text.replace(TRAE_EGRESS_PROXIES_JS_ANCHOR, TRAE_EGRESS_PROXIES_JS_REWRITE, 1)
             js.write_text(text, encoding="utf-8", newline=chr(10))
-    # badge 计数面同步（52→51）：CFG_MAP 摘 egress_proxies 行的连带断言，
+    # badge 计数面同步（总数-1）：CFG_MAP 摘 egress_proxies 行的连带断言，
     # 独立 guard 幂等，与上方三面同批。egress_proxies 是热字段（不在
-    # RestartFields），故冷数 13 不变、热数 39→38。
+    # RestartFields），故冷数不变、热数-1。上游总数随字段增删漂移
+    # （52 于 2026-12-16、56 于 2026-12-26 billing 四字段入面板），
+    # 锚点按 (总数, 热数) 双计数兼容，命中哪组改哪组。
     badge = pkg / "panel" / "config_effect_badge_test.go"
     if badge.is_file():
         btext = badge.read_text(encoding="utf-8")
-        if "CFG_MAP 应有 51 个字段" not in btext:
-            if btext.count(TRAE_EGRESS_BADGE_ANCHOR) != 1:
+        if "afree 运行时不接线，CFG_MAP 摘该行" not in btext:
+            for total, hot in ((52, 39), (56, 39)):
+                anchors = (
+                    f"\tif len(cfgMap) != {total} {{\n",
+                    f't.Fatalf("CFG_MAP 应有 {total} 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))',
+                    f"\tif {total}-cold != {hot} {{\n",
+                    f't.Errorf("立即生效字段应为 {hot} 个，实际 %d", {total}-cold)',
+                )
+                if all(btext.count(a) == 1 for a in anchors):
+                    break
+            else:
                 raise RuntimeError("traework egress badge anchor not unique")
-            if btext.count(TRAE_EGRESS_BADGE_MSG_ANCHOR) != 1:
-                raise RuntimeError("traework egress badge msg anchor not unique")
-            if btext.count(TRAE_EGRESS_BADGE_COLD_ANCHOR) != 1:
-                raise RuntimeError("traework egress badge cold anchor not unique")
-            if btext.count(TRAE_EGRESS_BADGE_COLDMSG_ANCHOR) != 1:
-                raise RuntimeError("traework egress badge coldmsg anchor not unique")
-            btext = btext.replace(TRAE_EGRESS_BADGE_ANCHOR, TRAE_EGRESS_BADGE_REWRITE, 1)
-            btext = btext.replace(TRAE_EGRESS_BADGE_MSG_ANCHOR, TRAE_EGRESS_BADGE_MSG_REWRITE, 1)
-            btext = btext.replace(TRAE_EGRESS_BADGE_COLD_ANCHOR, TRAE_EGRESS_BADGE_COLD_REWRITE, 1)
-            btext = btext.replace(TRAE_EGRESS_BADGE_COLDMSG_ANCHOR, TRAE_EGRESS_BADGE_COLDMSG_REWRITE, 1)
+            btext = btext.replace(anchors[0],
+                f"\t// {total - 1} = {total} - egress_proxies（2026-12-16 审计 T1：afree 运行时不接线，CFG_MAP 摘该行、\n"
+                f"\t// 控件保留、保存清洗置空；见 apply_traework_egress_proxies_note）。\n"
+                f"\tif len(cfgMap) != {total - 1} {{\n", 1)
+            btext = btext.replace(anchors[1],
+                f't.Fatalf("CFG_MAP 应有 {total - 1} 个字段，实际 %d（表单/映射改动后请同步本测试）", len(cfgMap))', 1)
+            btext = btext.replace(anchors[2], f"\tif {total - 1}-cold != {hot - 1} {{\n", 1)
+            btext = btext.replace(anchors[3],
+                f't.Errorf("立即生效字段应为 {hot - 1} 个，实际 %d", {total - 1}-cold)', 1)
             badge.write_text(btext, encoding="utf-8", newline=chr(10))
 
 

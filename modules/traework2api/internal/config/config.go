@@ -803,6 +803,14 @@ func (c *Config) normalize() error {
 	if c.Pool.AccountRPM < 0 {
 		return fmt.Errorf("pool.account_rpm must be >= 0 (0 = disabled)")
 	}
+	// 精确积分回传（2026-12-19）：等待上限 0 = 用默认（400 / 2500），负数同样不是「不限」，
+	// 必须报错而不是静默当默认。billing.* 启动期读取，改完需重启。
+	if c.Billing.CreditsWaitStreamMS < 0 {
+		return fmt.Errorf("billing.credits_wait_stream_ms must be >= 0 (0 = default 400)")
+	}
+	if c.Billing.CreditsWaitBodyMS < 0 {
+		return fmt.Errorf("billing.credits_wait_body_ms must be >= 0 (0 = default 2500)")
+	}
 	if strings.TrimSpace(c.Pool.QueueWait) != "" {
 		d, err := time.ParseDuration(c.Pool.QueueWait)
 		if err != nil {
@@ -1231,8 +1239,8 @@ func RestartFields(bound, next *Config) []string {
 	if next.Upstream.HostDiscoveryHours != bound.Upstream.HostDiscoveryHours {
 		out = append(out, "upstream.host_discovery_hours")
 	}
-	// Billing 回查在启动装配时建 Client 并注入限流（ApplyRuntime 不收它），
-	// 改开关/超时/并发须重启才生效——如实上报，不谎报已生效。
+	// billing 段启动期读取（billing.Client 与 credits 开关都在建 handler 时接线），
+	// 改任何 billing.* 字段都要重启才生效。
 	if next.Billing != bound.Billing {
 		out = append(out, "billing")
 	}
