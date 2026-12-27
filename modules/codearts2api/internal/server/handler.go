@@ -876,6 +876,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	var lastErr error
 	var modelAccessErr error
+	var cannedErr error // 过滤话术拒绝（换号耗尽后如实回 content_filter）
 	// pending 是已经通过 queue 换号原子预占并发槽位的账号：下一轮直接复用它，
 	// 不再调用 AcquireLockWait 二次占槽。
 	var pending *pool.Account
@@ -1110,6 +1111,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				markUnusable(acct.UID, model, modelAccessDeniedReason)
 			}
 			releaseSlot() // 释放槽位再换号
+			if upstream.IsContextOverflowError(serr) {
+				// 上下文超长是请求形状问题（InferHub.ModelArts.81001.400）：
+				// 换账号结果相同、不罚号，直接回 context_length_exceeded
+				// 让客户端压缩上下文（参考 magpie 网关侧逻辑，2026-12-27）。
+				writeOpenAIError(w, http.StatusBadRequest, "context_length_exceeded",
+					"Context length exceeded: compress or truncate the conversation and retry. Upstream: "+truncateMsg(serr.Error(), 200))
+				return
+			}
 			if upstream.IsRequestParamError(serr) {
 				// Client request-param problem: rotating accounts yields the same 400,
 				// and cooling accounts takes down the whole pool for minutes.
@@ -1168,7 +1177,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				usage = func(comp *upstream.RawCompletion) map[string]any { return usageEstimate(msgs, comp) }
 			}
 			tw.EnableStreamTTFT()
-			werr := upstream.StreamCaptureWithUsage(w, rc, model, func(comp *upstream.RawCompletion) {
+			// 过滤话术扣留：正文仍是话术前缀时不下发，整句命中丢弃换号
+			// （参考 magpie 网关侧逻辑，2026-12-27；见 afree_magpie_logic.go）。
+			hold := newCannedHoldWriter(w)
+			werr := upstream.StreamCaptureWithUsage(hold, rc, model, func(comp *upstream.RawCompletion) {
 				if comp != nil {
 					tw.MarkFirstAt(comp.FirstTokenAt)
 				}
@@ -1181,7 +1193,18 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				h.cfg.Pool.PingKeepalive(acct.Name)
 			}, usage)
 			rc.Close()
+			if werr == nil && hold.verdict() {
+				// 整句话术：什么都没下发，不记成功、不罚号，换下一个账号；
+				// 全部拒绝时由循环外 cannedErr 终局回 content_filter。
+				log.Printf("upstream canned refusal account=%s model=%s, rotating", acct.Name, model)
+				cannedErr = errors.New("upstream content filter refusal: " + upstream.CannedRefusalLine)
+				lastErr = cannedErr
+				stickyAcct = ""
+				releaseSlot()
+				continue
+			}
 			if werr != nil {
+				hold.verdict() // 出错路径也要回放已扣留的帧，不能吞流
 				log.Printf("chat stream account=%s error: %v", acct.Name, werr)
 				switch {
 				case isClientDisconnect(r.Context(), werr):
@@ -1197,7 +1220,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				case upstreamUnavailableReason(werr) == modelAccessDeniedReason:
 					callErr = streamFailureMessage
 					markUnusable(acct.UID, model, modelAccessDeniedReason)
-				case !upstream.IsRequestParamError(werr):
+				case !upstream.IsRequestParamError(werr) && !upstream.IsContextOverflowError(werr):
 					callErr = streamFailureMessage
 					h.cfg.Pool.NoteError(acct.Name, h.cfg.ErrThreshold, h.cfg.ErrCooldown)
 				default:
@@ -1212,6 +1235,17 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if upstream.IsCannedRefusal(comp.Content, comp.Finish) {
+			// 过滤话术不是成功回答：不记成功、不罚号，换下一个账号；
+			// 全部拒绝时由循环外 cannedErr 终局回 content_filter
+			// （参考 magpie 网关侧逻辑，2026-12-27）。
+			log.Printf("upstream canned refusal account=%s model=%s, rotating", acct.Name, model)
+			cannedErr = errors.New("upstream content filter refusal: " + upstream.CannedRefusalLine)
+			lastErr = cannedErr
+			stickyAcct = ""
+			releaseSlot()
+			continue
+		}
 		tw.MarkFirstAt(comp.FirstTokenAt)
 		markUsable(acct.UID, model)
 		releaseSlot()
@@ -1245,6 +1279,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if lastErr == nil && modelAccessErr != nil {
 		writeOpenAIError(w, http.StatusNotFound, "model_not_available",
 			"model "+model+" is not available: "+truncateMsg(modelAccessErr.Error(), 200))
+		return
+	}
+	if cannedErr != nil && lastErr == cannedErr {
+		// 全部候选账号都被词表过滤：如实回拒绝，不谎报账号不可用，
+		// 客户端可据此换模型/平台。
+		writeOpenAIError(w, http.StatusBadRequest, "content_filter", cannedErr.Error())
 		return
 	}
 	msg := "all accounts unavailable (disabled/cooldown)"
@@ -1467,7 +1507,7 @@ func (h *Handler) handleUpstreamError(acct *pool.Account, model string, err erro
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	if upstream.IsRequestParamError(err) {
+	if upstream.IsRequestParamError(err) || upstream.IsContextOverflowError(err) {
 		return false
 	}
 	// 平台级错误可能以 HTTP 错误（ApiError）或 SSE 内嵌错误（UpstreamError）

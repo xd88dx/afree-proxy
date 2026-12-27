@@ -492,8 +492,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 调用方参数错（4xx，与账号无关，同 4001/4011 那一类）：如实回上游状态码，
 			// 不再换号——换号只会把每个号都罚一次降权，最后还谎报成「号都不可用」。
 			var ue *upstream.Error
+			if errors.As(err, &ue) && ue.Kind == upstream.ErrPolicyRefusal {
+				// 内容安全拒绝：同池换号结果相同，不罚号，以 content_filter
+				// 如实回客户端换模型/平台（参考 magpie 逻辑，2026-12-27）。
+				writeOpenAIError(w, http.StatusBadRequest, "content_filter", ue.Msg)
+				return
+			}
 			if errors.As(err, &ue) && (ue.Kind == upstream.ErrClient || ue.Kind == upstream.ErrNone || ue.Kind == upstream.ErrGateway) {
 				writeOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)
+				return
+			}
+			var se *upstream.StreamError
+			if errors.As(err, &se) && se.Kind() == upstream.ErrPolicyRefusal {
+				writeOpenAIError(w, http.StatusBadRequest, "content_filter", se.Error())
 				return
 			}
 			lastErr = err
@@ -512,6 +523,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var se *upstream.StreamError
+		if errors.As(lastErr, &se) && se.Kind() == upstream.ErrPolicyRefusal {
+			writeOpenAIError(w, http.StatusBadRequest, "content_filter", se.Error())
+			return
+		}
 		if errors.As(lastErr, &se) && se.Kind() == upstream.ErrNone {
 			writeOpenAIError(w, http.StatusTooManyRequests, "upstream_rejected", se.Error())
 			return
@@ -738,6 +753,9 @@ func (h *Handler) noteFailure(uid string, kind upstream.ErrKind) {
 		// no-op
 	case upstream.ErrReasoningLoop:
 		// 思考链复读是模型侧问题，换号也未必更好；不罚号，客户端自己决定要不要重试。
+		// no-op
+	case upstream.ErrPolicyRefusal:
+		// 内容安全拒绝与账号无关：罚号只会把好号推向降权。
 		// no-op
 	default:
 		h.cfg.Pool.NoteDegrade(uid)

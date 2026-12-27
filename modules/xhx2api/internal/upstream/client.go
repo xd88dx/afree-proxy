@@ -77,6 +77,7 @@ const (
 	ErrBusy                         // 上游排队 → 换号不罚号
 	ErrReasoningLoop                // 思考链复读（模型侧问题）→ 中断且不罚号
 	ErrGateway                      // 502/504 网关超时 → 不罚号、不换号
+	ErrPolicyRefusal                // 内容安全拒绝（100041）→ 不罚号、不换号、回 content_filter
 )
 
 // String 供日志与面板展示。
@@ -100,6 +101,8 @@ func (k ErrKind) String() string {
 		return "reasoning_loop"
 	case ErrGateway:
 		return "gateway"
+	case ErrPolicyRefusal:
+		return "policy_refusal"
 	default:
 		return "none"
 	}
@@ -198,6 +201,11 @@ func sessionDeadSignal(lower string) bool {
 // 各写一份必然漂移，同一报文会在 HTTP 与 SSE 两条路径上被判成不同类别。
 func Classify(status int, body string) ErrKind {
 	lower := strings.ToLower(body)
+	// 内容安全拒绝先判：400 形态否则落 ErrClient 与参数错混同，
+	// 客户端无从区分「改参数」与「换模型/平台」（2026-12-27）。
+	if policyRefusalSignal(lower) {
+		return ErrPolicyRefusal
+	}
 	switch {
 	// 认证类**先判**：403 可能只是权限问题，落到下面的额度文案会白白封号。
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:

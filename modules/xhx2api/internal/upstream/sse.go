@@ -125,6 +125,9 @@ func parseSSELine(data string) sseEvent {
 		if class == ErrSoftRate {
 			status = http.StatusTooManyRequests
 		}
+		if class == ErrPolicyRefusal {
+			status = http.StatusBadRequest
+		}
 		if msg := text(chunk, "message", "msg"); msg != "" {
 			return sseEvent{Kind: sseError, Status: status, Class: class, Raw: truncate(trimmed, 500),
 				Message: msg, RetryAfterSecs: retryAfterOf(trimmed), ServiceUnavailable: queueUnavailable(trimmed)}
@@ -144,8 +147,12 @@ func statusOfError(chunk, errObj map[string]any) int {
 			}
 		}
 	}
-	if classifyErrorText(text(errObj, "message", "type")) == ErrSoftRate {
+	raw, _ := json.Marshal(errObj)
+	switch classifyErrorText(string(raw)) {
+	case ErrSoftRate:
 		return http.StatusTooManyRequests
+	case ErrPolicyRefusal:
+		return http.StatusBadRequest
 	}
 	return 502
 }
@@ -158,13 +165,16 @@ func statusOfError(chunk, errObj map[string]any) int {
 // 所以改判词（sessionDeadSignal / quotaSignal）都收窄到「确实在说这件事」。
 func classifyErrorText(raw string) ErrKind {
 	lower := strings.ToLower(raw)
+	if policyRefusalSignal(lower) {
+		return ErrPolicyRefusal
+	}
 	if queueUnavailable(raw) {
 		return ErrBusy
 	}
 	if quotaSignal(lower) {
 		return ErrPlanLimit
 	}
-	if strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many") || strings.Contains(raw, "429") {
+	if softRateSignal(lower) || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many") || strings.Contains(raw, "429") {
 		return ErrSoftRate
 	}
 	if sessionDeadSignal(lower) || strings.Contains(raw, "401") {
@@ -184,6 +194,8 @@ func messageOf(kind ErrKind) string {
 		return "请求过于频繁，请稍后重试"
 	case ErrSessionDead:
 		return "登录态已失效，请重新登录"
+	case ErrPolicyRefusal:
+		return "上游内容安全拒绝（content_filter）：请调整内容或换模型/平台"
 	case ErrBusy:
 		return "上游模型排队中（模型暂不可服务）：这不是登录态或额度问题"
 	case ErrServer:

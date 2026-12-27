@@ -18,6 +18,9 @@ func TestIsContextOverflow(t *testing.T) {
 		`413 request entity too large`,
 		// 中文上游
 		`输入长度超过模型的上下文上限`,
+		// CodeArts InferHub 超长两形态（magpie 取证原文）
+		`CodeArts: Bad request,Prompt length exceeds: the prompt length 1614992 must less than the maximum input length 1044480 (InferHub.ModelArts.81001.400)`,
+		`CodeArts: input token limit is 1048576 (InferHub.ModelArts.81001.400)`,
 	}
 	for _, msg := range hit {
 		if !isContextOverflow(msg) {

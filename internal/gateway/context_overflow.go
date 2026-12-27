@@ -53,6 +53,15 @@ var contextOverflowPatterns = []*regexp.Regexp{
 	// agent 客户端无法识别该压缩上下文。
 	regexp.MustCompile(`(?i)context[_ ]too[_ ]long`),
 	regexp.MustCompile(`(?i)(conversation|session) is too long`),
+	// CodeArts（华为云 InferHub，参考 magpie 网关侧取证 2026-12-27 集成）：
+	// "Prompt length exceeds: the prompt length N must less than the maximum
+	// input length M (InferHub.ModelArts.81001.400)" 与 "input token limit
+	// is N" 两形态。此前不命中任何签名，超长请求被包成 502 且在 vendor 池
+	// 里罚号换号——超长是请求形状问题，换账号结果相同。
+	regexp.MustCompile(`(?i)prompt length exceeds`),
+	regexp.MustCompile(`(?i)maximum input length`),
+	regexp.MustCompile(`(?i)input token limit is`),
+	regexp.MustCompile(`(?i)inferhub\.modelarts\.81001`),
 }
 
 // isContextOverflow 上游错误文本是否命中上下文溢出签名。

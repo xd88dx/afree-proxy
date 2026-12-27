@@ -23,6 +23,14 @@ LIVE_PRESERVE = [
     "internal/upstream/afree_secondary_test.go",
     "internal/pool/afree_hooks.go",
     "internal/server/afree_hooks.go",
+    # magpie 逻辑集成（2026-12-27）：超长判定/过滤话术/流式扣留。
+    # handler.go 的接线锚点（IsContextOverflowError 终局、cannedErr
+    # 换号/终局、hold writer）不在 PATCHES 内，re-vendor 须人工核对
+    # MERGE.md CodeArts 节后重放。
+    "internal/upstream/afree_magpie_logic.go",
+    "internal/upstream/afree_magpie_logic_test.go",
+    "internal/server/afree_magpie_logic.go",
+    "internal/server/afree_magpie_logic_test.go",
 ]
 
 # (文件, 旧锚点, 新文本) —— 与 2026-12-25 接入时的活树改动一一对应。

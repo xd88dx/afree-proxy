@@ -78,6 +78,11 @@ EXTRA_ROOT_PRESERVE = ("afree_bridge.go",)
 #     流程（整树拷贝上游正式版：login.go 仅注释不同、ops.go 上游正式版、
 #     login_identity_test.go 上游版多 LegalSoloDeviceID 断言）。
 LIVE_PRESERVE = {
+    # xhx magpie 逻辑信号（2026-12-27）：afree 自有文件，整文件保留。
+    "xhx2api": (
+        "upstream/afree_magpie_logic.go",
+        "upstream/afree_magpie_logic_test.go",
+    ),
     "traework2api": (
         "egresslimit/egress.go",
         "egresslimit/egress_test.go",
@@ -1496,6 +1501,33 @@ def apply_traework_probe_timeout(pkg: Path) -> None:
     ptext = ptext.replace(TRAE_PROBE_IMPORT_ANCHOR, TRAE_PROBE_IMPORT_REWRITE, 1)
     ppath.write_text(ptext, encoding="utf-8", newline=chr(10))
 
+def apply_xhx_magpie_logic(pkg: Path) -> None:
+    """xhx magpie 逻辑集成接线（2026-12-27）：100041 内容拒绝独立分类、
+    200113/user_model_rate_limited 流内软限流。信号函数在
+    upstream/afree_magpie_logic.go（LIVE_PRESERVE 整文件保留），
+    这里只重放旧文件的接线锚点；锚点漂移即报错，不静默跳过。"""
+    pairs = [
+        ('upstream/client.go', '\tErrGateway                      // 502/504 网关超时 → 不罚号、不换号\n)\n', '\tErrGateway                      // 502/504 网关超时 → 不罚号、不换号\n\tErrPolicyRefusal                // 内容安全拒绝（100041）→ 不罚号、不换号、回 content_filter\n)\n'),
+        ('upstream/client.go', '\tcase ErrGateway:\n\t\treturn "gateway"\n', '\tcase ErrGateway:\n\t\treturn "gateway"\n\tcase ErrPolicyRefusal:\n\t\treturn "policy_refusal"\n'),
+        ('upstream/client.go', 'func Classify(status int, body string) ErrKind {\n\tlower := strings.ToLower(body)\n\tswitch {\n', 'func Classify(status int, body string) ErrKind {\n\tlower := strings.ToLower(body)\n\t// 内容安全拒绝先判：400 形态否则落 ErrClient 与参数错混同，\n\t// 客户端无从区分「改参数」与「换模型/平台」（2026-12-27）。\n\tif policyRefusalSignal(lower) {\n\t\treturn ErrPolicyRefusal\n\t}\n\tswitch {\n'),
+        ('upstream/sse.go', '\t\tif class == ErrSoftRate {\n\t\t\tstatus = http.StatusTooManyRequests\n\t\t}\n', '\t\tif class == ErrSoftRate {\n\t\t\tstatus = http.StatusTooManyRequests\n\t\t}\n\t\tif class == ErrPolicyRefusal {\n\t\t\tstatus = http.StatusBadRequest\n\t\t}\n'),
+        ('upstream/sse.go', '\tif classifyErrorText(text(errObj, "message", "type")) == ErrSoftRate {\n\t\treturn http.StatusTooManyRequests\n\t}\n\treturn 502\n', '\traw, _ := json.Marshal(errObj)\n\tswitch classifyErrorText(string(raw)) {\n\tcase ErrSoftRate:\n\t\treturn http.StatusTooManyRequests\n\tcase ErrPolicyRefusal:\n\t\treturn http.StatusBadRequest\n\t}\n\treturn 502\n'),
+        ('upstream/sse.go', 'func classifyErrorText(raw string) ErrKind {\n\tlower := strings.ToLower(raw)\n\tif queueUnavailable(raw) {\n', 'func classifyErrorText(raw string) ErrKind {\n\tlower := strings.ToLower(raw)\n\tif policyRefusalSignal(lower) {\n\t\treturn ErrPolicyRefusal\n\t}\n\tif queueUnavailable(raw) {\n'),
+        ('upstream/sse.go', '\tif strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many") || strings.Contains(raw, "429") {\n', '\tif softRateSignal(lower) || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many") || strings.Contains(raw, "429") {\n'),
+        ('upstream/sse.go', '\tcase ErrBusy:\n\t\treturn "上游模型排队中（模型暂不可服务）：这不是登录态或额度问题"\n', '\tcase ErrPolicyRefusal:\n\t\treturn "上游内容安全拒绝（content_filter）：请调整内容或换模型/平台"\n\tcase ErrBusy:\n\t\treturn "上游模型排队中（模型暂不可服务）：这不是登录态或额度问题"\n'),
+        ('server/handler.go', '\t\t\tvar ue *upstream.Error\n\t\t\tif errors.As(err, &ue) && (ue.Kind == upstream.ErrClient || ue.Kind == upstream.ErrNone || ue.Kind == upstream.ErrGateway) {\n\t\t\t\twriteOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)\n\t\t\t\treturn\n\t\t\t}\n\t\t\tlastErr = err\n', '\t\t\tvar ue *upstream.Error\n\t\t\tif errors.As(err, &ue) && ue.Kind == upstream.ErrPolicyRefusal {\n\t\t\t\t// 内容安全拒绝：同池换号结果相同，不罚号，以 content_filter\n\t\t\t\t// 如实回客户端换模型/平台（参考 magpie 逻辑，2026-12-27）。\n\t\t\t\twriteOpenAIError(w, http.StatusBadRequest, "content_filter", ue.Msg)\n\t\t\t\treturn\n\t\t\t}\n\t\t\tif errors.As(err, &ue) && (ue.Kind == upstream.ErrClient || ue.Kind == upstream.ErrNone || ue.Kind == upstream.ErrGateway) {\n\t\t\t\twriteOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)\n\t\t\t\treturn\n\t\t\t}\n\t\t\tvar se *upstream.StreamError\n\t\t\tif errors.As(err, &se) && se.Kind() == upstream.ErrPolicyRefusal {\n\t\t\t\twriteOpenAIError(w, http.StatusBadRequest, "content_filter", se.Error())\n\t\t\t\treturn\n\t\t\t}\n\t\t\tlastErr = err\n'),
+        ('server/handler.go', '\t\tvar se *upstream.StreamError\n\t\tif errors.As(lastErr, &se) && se.Kind() == upstream.ErrNone {\n', '\t\tvar se *upstream.StreamError\n\t\tif errors.As(lastErr, &se) && se.Kind() == upstream.ErrPolicyRefusal {\n\t\t\twriteOpenAIError(w, http.StatusBadRequest, "content_filter", se.Error())\n\t\t\treturn\n\t\t}\n\t\tif errors.As(lastErr, &se) && se.Kind() == upstream.ErrNone {\n'),
+        ('server/handler.go', '\tcase upstream.ErrReasoningLoop:\n\t\t// 思考链复读是模型侧问题，换号也未必更好；不罚号，客户端自己决定要不要重试。\n\t\t// no-op\n\tdefault:\n', '\tcase upstream.ErrReasoningLoop:\n\t\t// 思考链复读是模型侧问题，换号也未必更好；不罚号，客户端自己决定要不要重试。\n\t\t// no-op\n\tcase upstream.ErrPolicyRefusal:\n\t\t// 内容安全拒绝与账号无关：罚号只会把好号推向降权。\n\t\t// no-op\n\tdefault:\n'),
+    ]
+    for rel, old, new in pairs:
+        p = pkg / rel
+        text = p.read_text(encoding="utf-8")
+        if new in text:
+            continue
+        if text.count(old) != 1:
+            raise RuntimeError(f"xhx magpie anchor count != 1 in {rel}: {old[:60]!r}")
+        p.write_text(text.replace(old, new, 1), encoding="utf-8", newline=chr(10))
+
 def apply_xhx_observe(pkg: Path) -> None:
     """xhx 选号观测注入（缩进由 _inject_observe 正则适配）。"""
     _inject_observe(pkg, "xhx", OBSERVE_XHX_FILE, OBSERVE_XHX_CONTENT)
@@ -2502,6 +2534,7 @@ def _vendor_into_module(
             apply_xhx_only_router(pkg)
             apply_misakano_unable_force_tests(pkg, "xhx")
             apply_xhx_observe(pkg)
+            apply_xhx_magpie_logic(pkg)
             apply_checkin_state(
                 pkg,
                 '\tCoolUntil     time.Time `json:"checkin_until,omitempty"`\n'

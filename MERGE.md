@@ -2243,6 +2243,19 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## magpie（全平台参考线，2026-11-06 立项）
 
+### 2026-12-27 — 四平台逻辑集成（loomy/xhx/trae/codearts，主人定：参考逻辑语义、不盲目合并代码）
+
+以 magpie 基线 4aa7852b 核心里的四平台网关侧取证为参考，逐条对照 afree 现状，只补真缺口、按 afree 结构落地：
+
+- **CodeArts 超长归因**（InferHub.ModelArts.81001.400 两形态）：此前 vendor 落 default 罚号+换号、宿主溢出签名不命中包 502。现 vendor 判请求形状终局回 `context_length_exceeded` 不罚号不换号（upstream/afree_magpie_logic.go），宿主 context_overflow 签名同步补齐。
+- **CodeArts 过滤话术**（200 + content_filter + 固定整句）：此前记成功。现整句命中判拒绝、换号、全部拒绝终局回 `content_filter`；流式用扣留 writer（正文仍是话术前缀才缓冲，分叉即放行，TTFT 不受影响），非流式聚合后判定。话术以开头但有更多内容的是模型原话、放行。
+- **xhx 内容拒绝**（100041 + Inappropriate input/output 双命中）：新增 ErrPolicyRefusal 独立分类，HTTP/流内两路同判，不罚号、不换号、终局回 `content_filter`。此前 HTTP 混 ErrClient、流内落 ErrNone 误报 429。
+- **xhx 短时限流流内形态**（200113/短时间内使用量较高/user_model_rate_limited）：补 softRateSignal，流内与 HTTP 429 同判软冷却。此前流内无 "429" 字样时落 ErrNone 不记账。
+- **loomy 生图宿主端点**：宿主新增 `POST /v1/images/generations` 按 loomy: 前缀分发引擎生图端点，图像模型进 /v1/models 并带 endpoint 标注（normalize 透出）。此前宿主无生图路由、图像模型被目录过滤，只在厂商面板内可达。
+- **核对已有、不动**：CodeArts 排队换号/等待（queue-status 信号与现有 TPM/并发判定同义）、trae 9074 换指纹与 1005 plan 冷却（比 magpie 当日终局更深）、trae 搜索模型标记（afree 目录无消费面，不做死字段）、loomy 每日积分午夜重置与用量数值（vendor 直读积分，非 magpie 插件的 display-only 形态）、xhx 每日积分节奏（现有 plan/soft 冷却覆盖）。
+- vendor 登记：codearts 新文件进 vendor_codearts.py LIVE_PRESERVE（handler 接线锚点 re-vendor 人工核对本节）；xhx 信号文件进 vendor_misakano_panels.py LIVE_PRESERVE、接线锚点 apply_xhx_magpie_logic（11 对，锚点漂移报错）。
+- 验证：GOALL build/vet 全绿、test 94 包全过（首跑 codearts 流式工具调用测试因扣留 writer 拖住 reasoning 首帧失败，修为 reasoning/tool_calls 出现即放行后复跑全过）；race 相关六包（gateway/loomy/codearts server+upstream/xhx upstream+server）全过；i18n/endpoint（182 路由）/facade 三审计 0 缺口。未测：四平台真实账号触发上述形态的真机联调（话术/拒绝/超长/生图均待主人实机验收）。
+
 ### 2026-12-26 — 6e5827f1 → 4aa7852b（262 提交，零吸纳；评估明细见「副线」节同日条目）
 
 ### 2026-12-25 — 89bd2c41 → 6e5827f1（451 提交，零吸纳；评估明细见「副线」节同日条目）
