@@ -633,6 +633,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## WorkBuddy
 
+### 2026-12-28 — 4ea2c16 → b4ef84d（21 提交；到期积分两层选号 + 实验性 Linux 客户端身份 + 设备令牌上限可配 + 刷新轮换宽限/写回序 + global 规则快查表重算；vendor 三方合并 3 冲突手工并集，宿主装配补齐）
+
+- 上游 misakano7545/workbuddy2api-panel，sync_workbuddy.py 三方合并（干净 82 / 冲突 3 / 上游新增 10），基线 seal b4ef84d，WorkbuddyVersion 2026.12.28-misakano+afree。吸收：① 到期积分两层选号（6613e34 #435 + 8ace50c #450）：第一层硬路由按窗口到期总额 S 与日均紧急度排序锁定到 S=0，新增 pool.expiring_first_min_total（默认 100 准入）/expiring_first_bypass_sticky（默认 false，旧会话保粘性），expiring_first_days 默认 1→7（仅 expiring_today_first 开启时生效，该开关默认仍关；面板到期提醒「N 天内合计」同源）；第二层 prefer_expiring 改按日均需耗剩余额度与到期时间取 max 1.5~20 倍加权；积分构成拿到上游包分布后回写到期桶，扣减/展示跳过精确过期桶。② 实验性出站客户端平台 upstream.client_platform（6557831，默认空=Windows 5.13.x 不变；linux=官方 Linux 5.11.8/CLI 2.176.0 身份、仅 CN 号、不发设备令牌带 SDK 平台报错原文，面板有控件）。③ 设备令牌长度上限改可配 device_token_max_len 默认 64KiB（de46f14/5caf181 #441，真机令牌 22-30KB 旧 4KB 误拒；推送 body 上限动态跟随）。④ 刷新凭据轮换宽限（7ffbbff/6d8a615 #454：先写回共享账号再唤醒等待方、已轮换 RT 不再重复消费、强制求证未轮换不吃缓存成功）。⑤ 换凭证后重算模型规则快查表（b310969 #452：global 号重启不再沿用 cn 白名单）。⑥ tokensPerSecond 生成窗口可信度守卫（06bb658）、usage DeepSeek 官方价折算卡 + /status today_used（47a8413/c323a03/88dbd22）、面板排版/模型页浮层修复（7f66520/c19e3f8）。b4ef84d 纯文档（Linux 安装包地址）不进 vendor。
+- 冲突解决（3 处手工并集）：pool/pool.go 构造字面量并集（本仓 scheduling + 上游 expiringFirstDays=7/minTotal=100/locks）；pool/state.go 上游 liveExpiryBuckets 与本仓 statusAccountEnabledPtr 双保留；server/handler.go 上游 bypass=false 新会话不预分配（HasBindingForModel 门控）与本仓有序策略只查不建（LookupForModel）并集，解析模型名取上游 stickyModel（global 前缀口径）。
+- 宿主装配补齐：pool.SetExpiringFirstPolicy 启动+热更新双点；up.SetDeviceTokenMaxLen 随 applyWorkbuddyUpstream 启动+热更新（与上游 saveConfig 同口径）；up.ClientPlatform 只在启动装配期写（请求路径无锁读），面板改动列 RestartRequiredWorkbuddyFields（upstream.client_platform，含 cur==nil 保守全报）；config.example.json 快照补 client_platform/device_token_max_len/expiring_first_min_total/expiring_first_bypass_sticky 并 expiring_first_days 改 7。
+- 验证：GOALL build/vet 全绿；go test $GOALL -count=1 94 包全过；-race internal/workbuddy + wb pool/server/upstream/panel 全过，internal/app 一条 cline 用例（TestHandleClineStreamBufferedClientGoneNoRetry）-race 下失败，干净 HEAD（cb24319）同命令同失败，属既有问题、非本轮引入（非 race 全量该包过）；三审计 0 缺口（端点 180 路由）。未测：Linux 身份真机出站、到期两层选号真实账号池、设备令牌真机推送（延续待真机）。
+
 ### 2026-12-26 — a3bf457 → 4ea2c16（9 提交；X-Device-Token 设备令牌全量 + 流尾工具参数校验/网关 401 合并/异常 finish_reason/导入保留备注；vendor 三方合并 0 冲突，宿主装配补齐）
 
 - 上游 misakano7545/workbuddy2api-panel，sync_workbuddy.py 三方合并（79 文件干净、0 冲突、新增 11 文件），基线 seal 4ea2c16，WorkbuddyVersion 2026.12.26-misakano+afree。吸收：① X-Device-Token 社区方案全量（f3da05d/364e667/06bc73e/4ea2c16）——内存推送 API（panel /panel/api/device_token 全局+按号 PUT/DELETE/GET 状态/refresh，删号清推送）、解析优先级 按号推送 > device_token_file（文件或按号目录 <dir>/<uid>.txt，缺号不回退）> 全局推送（含内置供给器）> 账号凭证 > 静态 device_token、intl 开关 device_token_intl 默认关（只发 CN 防多号关联）、令牌上限 4KB + 仅可见 ASCII 校验、登录 auth/token 带 X-Device-Token 并入盘、内置可选供给器 device_token_sdk_dir/device_token_node（默认关，本机官方 turing-sdk 拉起生成、4 分钟刷新，SDK/Node/Wine 不随仓分发须自备）；② server 修复三项：流尾校验工具调用参数完整性（半截 JSON 记 interrupted 单列，bcf702a）、同一账号并发网关 401 合并求证只计一次（2ab3239）、非流式/伪流式聚合认异常 finish_reason 不再一律 success（534f126）；③ panel 修复两项：覆盖导入保留本地备注（c350b92）、归档记逻辑状态且事件结果按 outcome 判成功（52d33ab，SSE 已提交 200 后失败不再算成功）。
@@ -2243,6 +2250,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## magpie（全平台参考线，2026-11-06 立项）
 
+### 2026-12-28 — 4aa7852b → 7311c39（191 提交，零吸纳）
+
+- 区间 191 提交全量标题扫读 + 平台关键词（workbuddy/trae/codearts/loomy/xhx/cline/opencode/zen/freepi）命中细读：仅一条 WorkBuddy 积分 GUI 测试，其余为 magpie 自有网关性能/健壮性（大 tool_calls/Anthropic blocks 单次解码、SSE 单事件上限与 JSON 单次读取、token 计数钳制、tool schema $ref 上界、panic 不退出进程）、GUI/usage/site/update 面。无 afree 各平台协议逻辑增量，零吸纳。基线推进至 7311c39。
+
 ### 2026-12-27 — 四平台逻辑集成（loomy/xhx/trae/codearts，主人定：参考逻辑语义、不盲目合并代码）
 
 以 magpie 基线 4aa7852b 核心里的四平台网关侧取证为参考，逐条对照 afree 现状，只补真缺口、按 afree 结构落地：
@@ -2470,6 +2481,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 
 ## CodeArts
+
+### 2026-12-28 — 副线 64decde → 75c33e8（65 提交，零吸纳）；主线未移动（62e8b30）
+
+- 副线 iJetLi/dsh-providers-hub：65 提交全为 qwenwork（任务中心只读/今日进度）、doubao、modelscope、trae、buddy/lobsterai 序列化器与 dsh 宿主面，src/codearts-*.ts 与 CodeArts 测试零改动，无 CodeArts 协议逻辑增量。通用项逐条对照：纯 reasoning 半截消息不发 content:'' 与字符串 content 保正文（7673488f/2488d94a）落在 dsh 的 buddy/trae/openai-compat 序列化器，本仓对应面为 WB vendor（已有 11151 空内容 fail-fast 不罚号）与 trae vendor，非 CodeArts 缺口；trae create_agent_task 补 X-Helios/X-Medusa（23687763）本仓 traework vendor wire.go 已有两头；modelscope 空 tools 省略（27d3bb16）本仓无该平台。零吸纳，基线推进至 75c33e8。
 
 ### 2026-12-26 — 主线 4047d1ff7 → 62e8b30（1 提交纯文档，零代码吸纳）；副线 4dc6ecc16 → 64decde（77 提交，零吸纳）
 

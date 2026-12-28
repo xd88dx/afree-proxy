@@ -159,6 +159,7 @@ func SaveWorkbuddyConfig(
 	p.SetWeights(newCfg.Pool.IdleWeightPerHour, newCfg.Pool.IdleWeightMax)
 	p.SetPreferExpiring(newCfg.Pool.PreferExpiring, newCfg.ExpiringSoonDur)
 	p.SetExpiringFirst(newCfg.Pool.ExpiringTodayFirst, newCfg.Pool.ExpiringFirstDays)
+	p.SetExpiringFirstPolicy(newCfg.Pool.ExpiringFirstMinTotal, newCfg.Pool.ExpiringFirstBypassSticky)
 	_ = p.SetScheduling(newCfg.Pool.Strategy, newCfg.Pool.AccountOrder)
 	// misakano 线新增热键：保留积分（normalize 保证非 nil 且 >=0）、账号优先级/
 	// 占比（issue #62）、保底倍率上限、补领清扫间隔。
@@ -245,7 +246,7 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 			"metrics",
 			"logging.request_archive_enabled", "logging.request_retention_days", "logging.request_archive_max_mb",
 			"pool.quota_scan_enabled", "pool.quota_scan_models",
-			"server.pseudo_stream", "cn.billing_base", "cn.billing_fallback", "features.three_d_auto_token",
+			"server.pseudo_stream", "cn.billing_base", "cn.billing_fallback", "features.three_d_auto_token", "upstream.client_platform",
 		}
 	}
 	var out []string
@@ -288,6 +289,8 @@ func RestartRequiredWorkbuddyFields(cur, next *wbbridge.WBConfig) []string {
 	changed("cn.billing_fallback", cur.CN.BillingFallback, next.CN.BillingFallback)
 	// 3D 自动签发开关只在启动装配（configureThreeDCredentials），热替换只换手工表。
 	changed("features.three_d_auto_token", cur.Features.ThreeDAutoToken, next.Features.ThreeDAutoToken)
+	// client_platform 只在启动装配期写入（请求路径无锁读），改动需重启。
+	changed("upstream.client_platform", cur.Upstream.ClientPlatform, next.Upstream.ClientPlatform)
 	return out
 }
 

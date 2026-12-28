@@ -27,7 +27,7 @@ import (
 
 // 版本口径：misakano 线不跟语义化版本（CI 用日期版本注入），此处记录上游来源
 // 与同步日期；基线 misakano/main a3bf457（2026-12-25 同步，脚本 seal）。
-const WorkbuddyVersion = "2026.12.26-misakano+afree"
+const WorkbuddyVersion = "2026.12.28-misakano+afree"
 
 // WorkbuddySubsystem 把源项目的账号池/熔断/调度/面板/兼容接口作为独立子系统
 // 挂在现有 afree-proxy 上。账号凭证与状态落在 data/workbuddy/ 下，不与 Cline
@@ -179,6 +179,7 @@ func applyWorkbuddyUpstream(up *wbbridge.UpClient, cfg *wbbridge.WBConfig) {
 	// （默认关，sdk_dir 非空才拉起子进程，循环在 StartWorkBuddy 后台段启动）；
 	// 保存时清文件热读缓存与推送快照，与上游 saveConfig 同口径。
 	up.SetDeviceTokenConfig(cfg.Upstream.DeviceToken, cfg.Upstream.DeviceTokenFile, cfg.Upstream.DeviceTokenIntl)
+	up.SetDeviceTokenMaxLen(cfg.Upstream.DeviceTokenMaxLen)
 	up.ConfigureDeviceTokenFeeder(cfg.Upstream.DeviceTokenSDKDir, cfg.Upstream.DeviceTokenNode)
 	up.InvalidateDeviceTokenCaches()
 	up.PassthroughIP = cfg.Upstream.PassthroughIP
@@ -250,6 +251,7 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	p.SetWeights(cfg.Pool.IdleWeightPerHour, cfg.Pool.IdleWeightMax)
 	p.SetPreferExpiring(cfg.Pool.PreferExpiring, cfg.ExpiringSoonDur)
 	p.SetExpiringFirst(cfg.Pool.ExpiringTodayFirst, cfg.Pool.ExpiringFirstDays)
+	p.SetExpiringFirstPolicy(cfg.Pool.ExpiringFirstMinTotal, cfg.Pool.ExpiringFirstBypassSticky)
 	_ = p.SetScheduling(cfg.Pool.Strategy, cfg.Pool.AccountOrder)
 	// misakano 线新增：保留积分（normalize 保证非 nil 且 >=0）、账号优先级/占比
 	//（issue #62）、保底倍率上限——与 SaveWorkbuddyConfig 热应用同键。
@@ -281,6 +283,10 @@ func StartWorkBuddy() (*WorkbuddySubsystem, error) {
 	// 参数快照由 DispatchWait 每次读取，SetDispatchGate 热改即时生效。
 	up.BeforeDispatch = p.DispatchWait
 	applyWorkbuddyUpstream(up, cfg)
+	// client_platform（上游 6557831 实验性 Linux 身份，仅 CN）：请求路径无锁读
+	// up.ClientPlatform，只在启动装配期写一次，面板改动列重启清单（与上游
+	// restartRequiredFields 同口径），不进 applyWorkbuddyUpstream 热路径。
+	up.ClientPlatform = cfg.Upstream.ClientPlatform
 	// 3D 临时云凭证（上游 configureThreeDCredentials 同款）：手工表优先，自动签发兜底；
 	// 自动开关只在启动时装配，面板改 three_d_auto_token 需重启（热替换见 SaveWorkbuddyConfig）。
 	{
