@@ -365,21 +365,13 @@ def apply_panel_iframe_rewrites(pkg: Path) -> None:
         ),
         # 2026-12-09：app.js 的出站基址在挂载时被改写成相对 `api/`（见
         # copy 段），上游该测试仍断言绝对 `/panel/api/`——只改这一处期望值，
-        # 测试逻辑（窗口改值后按 days=1 取数、刷新按钮再取数）保持上游原样。
         # 2026-12-29 上游 bca97c3（#458）：非回环+空/占位 api_key 拒绝加载。
         # afree 嵌入模式 listen/api_key 恒空（/admin 会话鉴权），照搬会拒绝启动；
         # listen 为空放行、非空非回环仍拒。基线树无此函数（0 处）。
         "config/config.go": (
             (
-                "func insecureKeyError(listen, apiKey string) error {
-	if apiKey",
-                "func insecureKeyError(listen, apiKey string) error {
-	// afree 嵌入模式：listen 为空 = 不独立监听（面板挂 afree /admin 会话鉴权，
-	// api_key 恒空），无暴露面；非空非回环监听仍按上游拒绝（#458）。
-	if listen == "" {
-		return nil
-	}
-	if apiKey",
+                'func insecureKeyError(listen, apiKey string) error {\n\tif apiKey',
+                'func insecureKeyError(listen, apiKey string) error {\n\t// afree 嵌入模式：listen 为空 = 不独立监听（面板挂 afree /admin 会话鉴权，\n\t// api_key 恒空），无暴露面；非空非回环监听仍按上游拒绝（#458）。\n\tif listen == "" {\n\t\treturn nil\n\t}\n\tif apiKey',
                 (0, 1),
             ),
         ),
