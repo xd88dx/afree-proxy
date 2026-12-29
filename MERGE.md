@@ -111,6 +111,11 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-29 — 33ff808 → 22e274c（2 提交；agent-v3 available_tool_list 准入修复 + U002 拒绝不罚号；vendor 整树重建）
+
+- 上游 misakano7545/traework2api-panel，vendor_misakano_panels.py 整树重建 traework2api 单树（300 文件，3 rewritten，5 live-preserved），活树 diff 恰为上游 8 文件。吸收：Trae CN 2026-12-26 起要求 create_agent_task 的 available_tool_list 至少 10 项，空数组直接 403 {code:4011, access_rejected [U002]}（issue #44）——补 16 个唯一占位槽（真实工具声明仍走 mcp_tool_list/mcp_tool_name）；U002 准入拒绝是协议形态问题非账号限流，soloSpecificKind 单列 ErrNone 不进软冷却，pool_circuit 4011 计数改认 Kind==ErrSoftRate（流内与 HTTP 级同口径），防一次协议问题放大成全池 503。宿主无新配置键、无装配改动。
+- 验证（InstaBox）：GOALL build/vet 全绿；go test  两轮 91/92 包 ok，失败均为时序 flaky 且与本轮改动无引用关系（wb scheduler 429 退避单跑 3 次过、整包复跑过；trae pool/upstream keepalive、session IdleTTL 单跑/复跑过，干净 HEAD 对照同类时序）；-race internal/workbuddy+traework+wb config 全过，trae upstream/server race 首跑 keepalive 时序挂、复跑全过；三审计 0 缺口（端点 180 路由）；gofmt 干净。未测：Trae 真机 agent-v3 准入（需真实账号）、导出 confirm 真机点击。
+
 ### 2026-12-26 — 8c4f438 → 33ff808（4 提交；billing 精确积分 M3 并发口径复审收尾 + credits 配置键接入面板；vendor 整树重建）
 
 - 上游 misakano7545/traework2api-panel，vendor 克隆重建（scripts/vendor_misakano_panels.py traework2api，源树为本机克隆 33ff808）。吸收：PR #40 四提交——turn_credits M3 并发窗口口径收紧（F1 并发窗口 + 复审小项）、credits_wait_* 负数校验报错（0=默认 400/2500）、billing 段 RestartFields 聚合键注释对齐、面板新增「精确积分回传（billing）」配置区（billing_enabled/credits_enabled/credits_wait_stream_ms/credits_wait_body_ms 四控件 + CFG_MAP/BOOL_FIELDS/CFG_RESTART/RESTART_LABEL 接线）、config.example 补三键。宿主装配此前已接线（internal/traework CreditsEnabled 双开关 + CreditWaitStream/Body，启动期读取、改完重启，与面板提示一致），本轮无宿主改动。
@@ -632,6 +637,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-29 — b4ef84d → bca97c3（1 提交；非回环+空/占位 api_key 拒绝加载 #458 + 导出确认；vendor 三方合并 0 冲突，嵌入模式适配）
+
+- 上游 misakano7545/workbuddy2api-panel，sync_workbuddy.py 三方合并（干净 70 / 冲突 0），基线 seal bca97c3，WorkbuddyVersion 2026.12.29-misakano+afree。吸收：insecureKeyError 进 config.Load（env 覆盖后）——非回环监听叠加空/test_key 占位 api_key 直接拒绝加载（旧版仅启动 WARN），面板导出账号前 confirm 防手滑。丢弃：cmd/server/main.go 保存时校验（afree 保存走宿主 SaveWorkbuddyConfig，不经上游 main）、docker-compose/README（独立部署面不进 vendor）。
+- 嵌入模式适配（审计发现照搬误伤）：afree 固定 cfg.APIKey="" 且 Listen=""（面板挂 /admin 会话鉴权、不独立监听），EnsureWorkbuddyConfig 经 ConfigLoad 读盘，照搬校验对 listen="" 判非回环会拒绝启动。活改 insecureKeyError：listen 为空放行，非空非回环仍拒；同登记 scripts/vendor_workbuddy.py 重放锚点（基线树 0 处/新树 1 处）。
+- 验证（InstaBox）：GOALL build/vet 全绿；go test  两轮 91/92 包 ok，失败均为时序 flaky 且与本轮改动无引用关系（wb scheduler 429 退避单跑 3 次过、整包复跑过；trae pool/upstream keepalive、session IdleTTL 单跑/复跑过，干净 HEAD 对照同类时序）；-race internal/workbuddy+traework+wb config 全过，trae upstream/server race 首跑 keepalive 时序挂、复跑全过；三审计 0 缺口（端点 180 路由）；gofmt 干净。未测：Trae 真机 agent-v3 准入（需真实账号）、导出 confirm 真机点击。
 
 ### 2026-12-28 — 4ea2c16 → b4ef84d（21 提交；到期积分两层选号 + 实验性 Linux 客户端身份 + 设备令牌上限可配 + 刷新轮换宽限/写回序 + global 规则快查表重算；vendor 三方合并 3 冲突手工并集，宿主装配补齐）
 
@@ -2249,6 +2260,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 基线推进到 `2026-11-08` 最新 slr/commit HEAD（API 返回最新时间为 `2026-11-08`）。下回增量从该时间之后排查。
 
 ## magpie（全平台参考线，2026-11-06 立项）
+
+### 2026-12-29 — 7311c39 → a2b26f5（64 提交，零吸纳）
+
+- 区间 64 提交标题扫读 + 平台对照：全为 magpie 自有网关性能/内存上界（图片解码与下载限额、整回复 256MB 上限、深层 JSON/工具调用单次读取、MCP/Library 权限面）、GUI 窗口位置与测试修正。afree 上游响应已有 readBodyBounded/cappedSSEReader 上限，图片模型默认过滤不接生图面；无 afree 各平台协议逻辑增量，零吸纳。基线推进至 a2b26f5。
 
 ### 2026-12-28 — 4aa7852b → 7311c39（191 提交，零吸纳）
 
