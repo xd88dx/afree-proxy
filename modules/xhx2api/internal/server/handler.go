@@ -757,6 +757,10 @@ func (h *Handler) noteFailure(uid string, kind upstream.ErrKind) {
 	case upstream.ErrPolicyRefusal:
 		// 内容安全拒绝与账号无关：罚号只会把好号推向降权。
 		// no-op
+	case upstream.ErrAccountBlocked:
+		// 账号级异常调用限制（200109）：整号硬冷却并换号，不记 session
+		// 失效（重登解决不了风控），不写逐模型冷却。
+		h.cfg.Pool.CooldownAccountBlocked(uid)
 	default:
 		h.cfg.Pool.NoteDegrade(uid)
 	}

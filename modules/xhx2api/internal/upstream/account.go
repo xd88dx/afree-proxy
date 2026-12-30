@@ -1,7 +1,7 @@
 // account.go 账号侧口径：额度/积分、每日签到、凭证准备（含授权码换票）。
 //
 // 小浣熊只有一套账号体系：GET {points_base}/balance 给积分（available_points
-// 及各来源分类），每日发放由服务端 00:00 自动入账（bills 流水可查），
+// 及各来源分类），每日积分由 setting_info 触发结算（bills 流水可查），
 // GET {points_base}/bills 给逐笔发放/到期流水。
 package upstream
 
@@ -85,6 +85,7 @@ func (c *Client) FetchPlan(a *auth.Auth) (map[string]any, error) { return c.Fetc
 
 // UserEntUsageDetail 查一次积分余额并归一成 EntUsage。
 func (c *Client) UserEntUsageDetail(a *auth.Auth) (EntUsage, error) {
+	ensureIamConfirm(c, a) // IAM 令牌先确认业务会话（200901 防线）
 	data, err := c.FetchQuota(a)
 	if err != nil {
 		return EntUsage{}, err
@@ -259,9 +260,9 @@ func (c *Client) CreditPackages(a *auth.Auth) ([]CreditPackage, int64, int64, er
 	return packs, usage.Remain, usage.Expire, err
 }
 
-// 每日积分按服务端 00:00（东八区）自动发放、午夜自动清零：bills 流水里
-// 有当天的 daily_grant 即为「今日已到账」。不存在可触发的签到开关，面板的
-// 「签到」只是登录领取检查 + 以流水为准的状态确认。
+// 每日积分按东八区日界、由 setting_info 触发结算（2026-12-30 dsh 副线
+// 取证，见 afree_dsh_logic.go）：bills 流水里有当天的 daily_grant 即为
+// 「今日已到账」，面板「签到」= 触发结算 + 登录领取 + 流水复核。
 var shanghaiTZ = func() *time.Location {
 	if loc, err := time.LoadLocation("Asia/Shanghai"); err == nil {
 		return loc
@@ -271,9 +272,9 @@ var shanghaiTZ = func() *time.Location {
 
 // UserCreatedAt 取账号注册时间（东八区语义由调用方解释）。
 //
-// 只用来区分「上游今天还没发每日积分」和「签到了但没落账」：小浣熊的每日积分发放是
-// 服务端 00:00 的定时任务，当天新注册的号要等次日首批，此前 bills 里根本没有
-// daily_grant——那不是签到失败，是还没到发放时点。
+// 只用来区分「新号首批未开通」和「签到了但没落账」：claim 已触发
+// setting_info 结算后 bills 里仍无 daily_grant 的当天新号，多半是首批
+// 未开通——那不是签到失败，不该记冷却。
 func (c *Client) UserCreatedAt(a *auth.Auth) (time.Time, bool) {
 	if a == nil || a.JWT() == "" {
 		return time.Time{}, false
@@ -370,8 +371,8 @@ func (c *Client) CheckinStatus(a *auth.Auth) (checkedIn bool, credits int64, ena
 //
 // 后一半是给「上游压根没给这个号开每日积分」用的：实测 2026-10-21，号 7692045
 // 注册 4 天、bills 里只有 reward_grant（注册礼包/桌面端登录奖励），daily_points 恒为 0，
-// 与它的 code_identity 为空一致。这种号 claim 再多轮也不会有 daily_grant，
-// 报「签到复核未通过」是谎报失败。
+// 与它的 code_identity 为空一致。2026-12-30 起 claim 会先触发 setting_info
+// 结算，触发后流水仍无 daily_grant 的号才判未开通，报复核失败是谎报。
 func (c *Client) DailyGrant(a *auth.Auth) (today, ever bool, err error) {
 	resp, err := c.doJSON(http.MethodGet,
 		c.pointsBase()+PointsBillsPath+"?"+PointsBillsQuery, nil, c.authHeader(a))
@@ -398,21 +399,33 @@ func (c *Client) DailyGrant(a *auth.Auth) (today, ever bool, err error) {
 	return today, ever, nil
 }
 
-// CheckinClaim 走登录领取接口（上游幂等：今日已发放则 granted=false）。
-// 只有 granted=true 才记本地台账——发放本体是服务端 00:00 做的，这里只是兜住
-// 登录弹窗式的手动领取路径。
+// CheckinClaim 签到领取：先触发每日积分结算（setting_info 按天幂等，
+// dsh 副线取证见 afree_dsh_logic.go），再走桌面端登录领取接口
+// （上游幂等：已领则 granted=false）。任一证据表明今日积分已到账
+// （弹窗积分 >0 或 granted=true）才记本地台账；最终成功与否由
+// scheduler 的流水/余额复核定论，这里只在两条腿都失败时报错。
 func (c *Client) CheckinClaim(a *auth.Auth) error {
+	dailyPoints, dailyErr := triggerDailyGrant(c, a)
 	resp, err := c.doJSON(http.MethodPost, c.desktopBase()+PointsGrantPath, map[string]any{}, c.authHeader(a))
-	if err != nil {
-		return err
+	var granted bool
+	if err == nil {
+		var data map[string]any
+		data, err = payloadOf(resp, "登录领取积分")
+		if err == nil {
+			granted, _ = data["granted"].(bool)
+		}
 	}
-	data, err := payloadOf(resp, "登录领取积分")
-	if err != nil {
-		return err
-	}
-	if granted, _ := data["granted"].(bool); granted {
+	if granted || dailyPoints > 0 {
 		a.MarkCheckedIn()
 	}
+	if err != nil && dailyPoints == 0 {
+		// 桌面腿失败且每日结算无到账证据：如实报错，调度器记冷却下轮再试。
+		if dailyErr != nil {
+			return dailyErr
+		}
+		return err
+	}
+	// 桌面腿成功但触发失败时不报错：复核（流水/余额）会判定今日是否真到账。
 	return nil
 }
 

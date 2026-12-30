@@ -102,6 +102,10 @@ func newTestPanel(t *testing.T) (*Panel, *upstream.Client, *pool.Pool) {
 			}
 		case "/refresh":
 			_, _ = io.WriteString(w, `{"code":0,"data":{"access_token":"fresh","refresh_token":"fresh-r","user_id":"u-1"}}`)
+		case "/api/iam/v1/auth/mp/qrcode":
+			_, _ = io.WriteString(w, `{"code":"OK","data":{"qrcode_code":"qr-panel-1","scan_path":"/login/mp","expires_in":300,"poll_interval":2}}`)
+		case "/api/iam/v1/auth/mp/qrcode/login":
+			_, _ = io.WriteString(w, `{"code":"OK","data":{"status":"pending"}}`)
 		case "/login_with_authorization_code":
 			_, _ = io.WriteString(w, `{"code":0,"data":{"access_token":"code-access","user_id":"u-9",
 				"refresh_token":"code-refresh","office_org_name":"测试企业"}}`)
@@ -283,8 +287,9 @@ func TestLoopbackLoginFlow(t *testing.T) {
 	}
 }
 
-// 微信扫码登录：不需要任何回调地址（二维码里编的是公开网页，服务端轮询取票），
-// 所以面板放在服务器/局域网也行——这是替代 127.0.0.1 环回回调的首选路径。
+// 微信扫码登录（IAM 票据形态，2026-12-30）：向 IAM 申请 qrcode_code，
+// 二维码编 scan_path+票据，面板轮询 IAM 取票；不需要回调地址，
+// 面板放在服务器/局域网也行。
 func TestQrLoginStart(t *testing.T) {
 	pn, _, _ := newTestPanel(t)
 	code, body := call(t, pn, http.MethodPost, "/panel/api/login/qr/start", `{}`)
@@ -292,11 +297,12 @@ func TestQrLoginStart(t *testing.T) {
 		t.Fatalf("qr/start status = %d body = %v", code, body)
 	}
 	qrCode := fmt.Sprint(body["code"])
-	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(qrCode) {
-		t.Fatalf("扫码头应为 32 位小写 hex，得到 %q", qrCode)
+	if qrCode != "qr-panel-1" {
+		t.Fatalf("扫码票据应为 IAM 签发值，得到 %q", qrCode)
 	}
 	content := fmt.Sprint(body["content"])
-	if !strings.Contains(content, "/login/mp?") || !strings.Contains(content, "code="+qrCode) {
+	if !strings.Contains(content, "/login/mp?") || !strings.Contains(content, "code="+qrCode) ||
+		!strings.Contains(content, "source=platform") {
 		t.Errorf("二维码内容不对: %s", content)
 	}
 	// 未扫码时 poll 必须说「没完成」，并带上阶段文案。

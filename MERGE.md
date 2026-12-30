@@ -2536,3 +2536,16 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 本地定制保留：per-账号出口绑定（client 工厂注入、fail-closed）、反代开关选号过滤、新增身份默认禁用、ONLY_ROUTER/独享隐藏停维护调度、benefit_auto_claim 默认开可关（触发吸收副线克制门禁）。
 - 宿主装配：域包 `internal/codearts/`、Descriptor/Dispatch/Combo/目录段/reqlog 桶、绑定热重载、备份段、failover 改绑、catalog refresher、前端七板块（菜单在 TraeWork 上方，前缀 `cdart:`）。
 - 验证：GOALL（含 codearts2api/...）build/vet/test 全绿；race（app/gateway/codearts/vendor）全过；i18n/endpoint/facade 审计 0 缺口；本地起服务实测 admin 200、codearts accounts/config/models API 正常、中文面板截图核对菜单位置与配置区。未测：真实账号登录、真实 chat、真实 benefit 领取/签到/积分（凭据相关，待主人联调）。
+
+## dsh 副线（CodeArts / Trae / Loomy / Raccoon）
+
+### 2026-12-30 — 副线扩围（基线 1ba0f5e 不变）+ Raccoon 三项 / Trae 一项吸纳
+
+- 扩围：主人批准 `iJetLi/dsh-providers-hub` 从 CodeArts 单家副线扩大为 CodeArts / Trae（traework）/ Loomy / Raccoon（xhxwork）四家副线（同一基线、同一条定时比对线，只扩 diff 审计范围至 `src/{codearts,trae,loomy,raccoon}-*` 及相关共享文件）。依据：该仓 12 月渠道文件提交量 trae 39 / loomy 13 / raccoon 8 / codearts 3，原口径只看 codearts 文件漏掉大头。PROJECT.md 上游同步节、基线脚本标签与同步任务体已同步更新。
+- Raccoon 登录链修复（真缺口）：旧扫码形态已死——承载页 `/login/mp` 浏览器直开 404、旧轮询端点 `login_with_qrcode_code` 对任意自造 code 恒回 pending（巴黎时间 2026-12-30 实测复核：404 / IAM 签发 OK / 旧端点 pending）。按 dsh 2026-11-14/15 取证改 IAM 票据形态：`POST /api/iam/v1/auth/mp/qrcode` 签发、`scan_path`+`source=platform` 拼二维码、`POST …/qrcode/login` 轮询，401 `AUTH_QRCODE_INVALID` / 410 `AUTH_QRCODE_EXPIRED` 为终态重签，5xx 仍降级 pending。IAM 令牌（JWT iss 以 /iam 结尾）调业务 API 前先 `POST {auth}/iam/confirm`（按 token 去重、失败不阻断），接线在 GetUserInfo / ChatStream / 余额查询三处。qrlogin.go 整文件登记 LIVE_PRESERVE（上游版是已失效旧形态，re-vendor 不得覆盖）。
+- Raccoon 每日积分触发器（真缺口）：dsh 2026-11-15/16 三账号跨日复验推翻本仓「服务端 00:00 自动发、无客户端开关」旧认知——触发器是 `GET /api/web/office/v3/setting_info` 按天幂等。CheckinClaim 改为先触发结算（弹窗积分计入台账）再领桌面登录奖励，两腿都失败才报错，最终仍由 scheduler 流水/余额复核定论；「流水从无 daily_grant 判未开通」改为触发后仍无才判。相关误导注释（client.go/account.go/scheduler.go）一并修正。
+- Raccoon 200109 账号级封禁（真缺口）：dsh 2026-12-24 真机取证「检测到异常调用行为，当前账号已被临时限制使用 [200109]」为整号风控。此前不认此码，HTTP 形态误记 session 失效累计禁用、流内落 ErrNone 不换号。新增 ErrAccountBlocked：Classify/classifyErrorText 先于 401/403 与内容拒绝判定（结构化码或双强措辞共现，否定句不认），handler 换号 + 账号级硬冷却（plan_credit 同档 12h），不记 session 失效、不写逐模型冷却。
+- Trae 上下文闸门估算（真缺口）：同日首版 U002 规模门按文本字节 ≥500KB 判，中文长会话（12 万字约 36 万字节）漏判。按 dsh 口径改保守 token 估算（CJK/宽字符 1 token/字、其余 4 字符/token、每消息 +2、tools 声明计入，阈值 110k），且 U001/U002/无 U 码 access_rejected 一律按规模判定（U 码不能区分准入与超窗，dsh #329 二分实测）；小 prompt 准入拒绝仍走原路径不误报超长。
+- Loomy 零吸纳（证据未定）：dsh #249 称 `/models` 按账号下发、目录外模型被静默改写，本仓现口径是任一账号拉一份全局目录且代码注释称全局目录，两边结论冲突；无真实账号逐号比对前不改选号。已有防线：strict 目录外模型 404 拦截 + 响应 model 不符日志告警（`[model] ⚠️ 上游回落`）。微信扫码登录本仓没有（只有短信），是否补待主人使用习惯确认。Trae 1024 抽奖活动季节性窗口已过，不常驻吸纳。
+- vendor 登记：xhx 新增 afree_dsh_logic.go（upstream+pool）与 qrlogin.go/test 整文件 LIVE_PRESERVE；旧文件接线锚点由 vendor_misakano_panels.py `apply_xhx_dsh_logic` 重放（magpie 之后调用），已实测当前树幂等、干净 HEAD 树 fresh replay 与活树逐字节一致。
+- 验证（InstaBox）：GOALL build/vet 全绿；`go test $GOALL -count=1` 93 包 ok，1 包失败为 workbuddy updater 自更新集成用例（干净 HEAD 同环境同挂、与本轮改动无关）；相关包 -race（xhx upstream/server/scheduler/panel、trae server、internal/xhxwork、internal/traework）全过；三审计 0 缺口（端点 180 路由）；gofmt 干净。未测真机：IAM 扫码全链路扫码确认、setting_info 真实账号触发到账、200109 真机触发、Trae 中文长会话 U001/U002 真机触发、Loomy 账号级目录逐号比对。

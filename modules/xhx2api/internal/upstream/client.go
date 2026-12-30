@@ -31,10 +31,11 @@ const (
 	BalancePath     = "/balance"
 	UserInfoPath    = "/user_info"
 	EntitlementPath = "/entitlement_info"
-	// 每日 300 分是服务端 00:00 自动发放、午夜自动清零（bills 流水实锤），
-	// 不存在「调 setting_info 触发发放」这种客户端侧开关——旧 DailyGrantPath
-	// 是对抓包的误读。登录领取动作是 desktop 域的 grant（幂等，领过了回
-	// granted:false），流水查询是 points 域的 bills。
+	// 每日 300 分的触发器是办公端 GET /api/web/office/v3/setting_info
+	// （按天幂等，dsh 副线 2026-11-15/16 三账号跨日复验；此前「服务端
+	// 00:00 自动发、无客户端开关」的认知已被推翻，见 afree_dsh_logic.go）。
+	// 登录领取动作是 desktop 域的 grant（幂等，领过了回 granted:false），
+	// 流水查询是 points 域的 bills。
 	DesktopBase     = Origin + "/api/web/desktop/v1"
 	PointsGrantPath = "/login/points/grant"
 	// 手机端首登奖励是**另一条端点、另一笔额度**：桌面端早已领过的号，手机端照样能
@@ -67,17 +68,18 @@ const (
 type ErrKind int
 
 const (
-	ErrNone          ErrKind = iota // 与账号无关（模型/参数/业务码）
-	ErrPlanLimit                    // 额度不足 → 计划硬冷却
-	ErrSoftRate                     // 限流 → 软冷却
-	ErrSessionDead                  // 登录态失效 → 连续达阈值才禁用
-	ErrNotFound                     // 404 → 短冷却
-	ErrServer                       // 5xx → 熔断计数
-	ErrClient                       // 其余 4xx → 降权（本仓按「不罚号」处理）
-	ErrBusy                         // 上游排队 → 换号不罚号
-	ErrReasoningLoop                // 思考链复读（模型侧问题）→ 中断且不罚号
-	ErrGateway                      // 502/504 网关超时 → 不罚号、不换号
-	ErrPolicyRefusal                // 内容安全拒绝（100041）→ 不罚号、不换号、回 content_filter
+	ErrNone           ErrKind = iota // 与账号无关（模型/参数/业务码）
+	ErrPlanLimit                     // 额度不足 → 计划硬冷却
+	ErrSoftRate                      // 限流 → 软冷却
+	ErrSessionDead                   // 登录态失效 → 连续达阈值才禁用
+	ErrNotFound                      // 404 → 短冷却
+	ErrServer                        // 5xx → 熔断计数
+	ErrClient                        // 其余 4xx → 降权（本仓按「不罚号」处理）
+	ErrBusy                          // 上游排队 → 换号不罚号
+	ErrReasoningLoop                 // 思考链复读（模型侧问题）→ 中断且不罚号
+	ErrGateway                       // 502/504 网关超时 → 不罚号、不换号
+	ErrPolicyRefusal                 // 内容安全拒绝（100041）→ 不罚号、不换号、回 content_filter
+	ErrAccountBlocked                // 账号级异常调用限制（200109）→ 换号+账号级硬冷却
 )
 
 // String 供日志与面板展示。
@@ -103,6 +105,8 @@ func (k ErrKind) String() string {
 		return "gateway"
 	case ErrPolicyRefusal:
 		return "policy_refusal"
+	case ErrAccountBlocked:
+		return "account_blocked"
 	default:
 		return "none"
 	}
@@ -201,6 +205,11 @@ func sessionDeadSignal(lower string) bool {
 // 各写一份必然漂移，同一报文会在 HTTP 与 SSE 两条路径上被判成不同类别。
 func Classify(status int, body string) ErrKind {
 	lower := strings.ToLower(body)
+	// 账号级异常调用限制先判（200109，dsh 副线 2026-12-30）：报文常带
+	// 401/403，先判状态码会误记登录失效累计禁用整号。
+	if accountPolicyBlockSignal(lower) {
+		return ErrAccountBlocked
+	}
 	// 内容安全拒绝先判：400 形态否则落 ErrClient 与参数错混同，
 	// 客户端无从区分「改参数」与「换模型/平台」（2026-12-27）。
 	if policyRefusalSignal(lower) {
@@ -672,6 +681,7 @@ func (c *Client) refreshOnce(a *auth.Auth) (token, refresh string, exp int64, ui
 // GetUserInfo 用上游 GET {auth_base}/user_info 补齐 uid/昵称（抓包实测存在，
 // 200 返回 {data:{id,name,...}}）；接口不可用时退回 JWT claims，保证不比以前差。
 func (c *Client) GetUserInfo(a *auth.Auth) (uid, nickname, enterpriseID string, err error) {
+	ensureIamConfirm(c, a) // IAM 令牌先确认业务会话（200901 防线）
 	if token := a.JWT(); token != "" {
 		if resp, uerr := c.doJSONFor(a, http.MethodGet, c.authBase()+UserInfoPath, nil,
 			map[string]string{"Accept": "application/json", "Authorization": "Bearer " + token}); uerr == nil {
@@ -712,6 +722,7 @@ func (c *Client) GetUserInfo(a *auth.Auth) (uid, nickname, enterpriseID string, 
 var errNoUsableEgress = errors.New("xhx upstream: no usable egress proxy for account (fail-closed)")
 
 func (c *Client) ChatStream(a *auth.Auth, body []byte, turnTitle string) (io.ReadCloser, int, []byte, error) {
+	ensureIamConfirm(c, a) // IAM 令牌先确认业务会话（200901 防线）
 	url := c.llmBase() + ChatPath
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {

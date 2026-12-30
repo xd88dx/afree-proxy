@@ -43,3 +43,44 @@ func TestTraeU002ContextOverflow(t *testing.T) {
 		t.Error("text parts must count toward prompt size")
 	}
 }
+
+// dsh 副线扩围审计（2026-12-30）：U001/U002/无 U 码都可能是规模门，
+// 判定改 CJK 加权 token 估算——中文长会话字节数够不到旧 500KB 阈值
+// 也必须判超长，小 prompt 的准入拒绝仍不误报。
+func TestTraeContextOverflowCJK(t *testing.T) {
+	cjk := func(n int) []byte {
+		body, _ := json.Marshal(map[string]any{
+			"messages": []map[string]any{
+				{"role": "user", "content": strings.Repeat("中", n)},
+			},
+		})
+		return body
+	}
+	for _, msg := range []string{
+		"access_rejected [U001]",
+		"access_rejected [U002]",
+		"access_rejected",
+	} {
+		if !traeU002IsContextOverflow(msg, cjk(120_000)) {
+			t.Errorf("12 万中文字 %s 应判超长", msg)
+		}
+		if traeU002IsContextOverflow(msg, cjk(1000)) {
+			t.Errorf("小 prompt %s 是准入拒绝，不应判超长", msg)
+		}
+	}
+	if traeU002IsContextOverflow("access_rejected [U002]", cjk(100_000)) {
+		t.Error("10 万中文字估算约 100k token，未过 110k 阈值不应判超长")
+	}
+	// tools 声明计入估算。
+	withTools, _ := json.Marshal(map[string]any{
+		"messages": []map[string]any{{"role": "user", "content": "hi"}},
+		"tools": []map[string]any{
+			{"type": "function", "function": map[string]any{
+				"name": "f", "description": strings.Repeat("x", 500_000),
+			}},
+		},
+	})
+	if !traeU002IsContextOverflow("access_rejected [U002]", withTools) {
+		t.Error("tools 声明应计入 prompt 规模估算")
+	}
+}

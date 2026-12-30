@@ -128,6 +128,9 @@ func parseSSELine(data string) sseEvent {
 		if class == ErrPolicyRefusal {
 			status = http.StatusBadRequest
 		}
+		if class == ErrAccountBlocked {
+			status = http.StatusForbidden
+		}
 		if msg := text(chunk, "message", "msg"); msg != "" {
 			return sseEvent{Kind: sseError, Status: status, Class: class, Raw: truncate(trimmed, 500),
 				Message: msg, RetryAfterSecs: retryAfterOf(trimmed), ServiceUnavailable: queueUnavailable(trimmed)}
@@ -153,6 +156,8 @@ func statusOfError(chunk, errObj map[string]any) int {
 		return http.StatusTooManyRequests
 	case ErrPolicyRefusal:
 		return http.StatusBadRequest
+	case ErrAccountBlocked:
+		return http.StatusForbidden
 	}
 	return 502
 }
@@ -165,6 +170,9 @@ func statusOfError(chunk, errObj map[string]any) int {
 // 所以改判词（sessionDeadSignal / quotaSignal）都收窄到「确实在说这件事」。
 func classifyErrorText(raw string) ErrKind {
 	lower := strings.ToLower(raw)
+	if accountPolicyBlockSignal(lower) {
+		return ErrAccountBlocked
+	}
 	if policyRefusalSignal(lower) {
 		return ErrPolicyRefusal
 	}
@@ -196,6 +204,8 @@ func messageOf(kind ErrKind) string {
 		return "登录态已失效，请重新登录"
 	case ErrPolicyRefusal:
 		return "上游内容安全拒绝（content_filter）：请调整内容或换模型/平台"
+	case ErrAccountBlocked:
+		return "账号已被上游临时限制使用（异常调用行为 200109），已换号并冷却该账号"
 	case ErrBusy:
 		return "上游模型排队中（模型暂不可服务）：这不是登录态或额度问题"
 	case ErrServer:

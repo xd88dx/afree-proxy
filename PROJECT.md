@@ -39,6 +39,7 @@
 - trae 旧副线（Trae2api-cn、helper 比对线）随 2026-11-30 平台换线一并退役（旧引擎已删除，比对对象不存在）。
 - **freepi（2026-11-21 立线）**：`pingmike2/freepi-magpie-plugin`（主线，freepi.ai 的 magpie/OpenCode provider 插件，单文件 index.mjs）——**Go 移植参考线**（非 vendor 非 merge）：`internal/freepi/` 按移植时点对齐插件协议逻辑，后续看上游增量、按本仓形态单点吸纳（CLIENT_VERSION 随参考插件推进——freepi.ai 服务端有最低版本闸）。台账在 `MERGE.md` FreePI 节。
 - **codearts（主线+副线，2026-12-25 立线）**：主线 `HITZY2002/codearts2api`（华为云 CodeArts Agent 代理，vendor 进 `modules/codearts2api/`，重放脚本 `scripts/vendor_codearts.py`）；副线 `iJetLi/dsh-providers-hub`（依托 dsh 宿主，不整树嵌入，协议逻辑逐项复刻进 vendor 的 afree 自有文件）。主线停更期间以副线实现为准（2026-12-25 用户定：副线有的主线都要有）。对外前缀 `cdart:`。
+- **dsh 副线扩围（2026-12-30 用户批准）**：同一条 `iJetLi/dsh-providers-hub` 基线同时作为 CodeArts / Trae（traework）/ Loomy / Raccoon（xhxwork）四家的副线参考；该线移动时 diff 审计范围覆盖 `src/codearts-*`、`src/trae-*`、`src/loomy-*`、`src/raccoon-*` 及相关共享文件，按逻辑语义对照吸纳真缺口，不照搬代码、不改既有默认。台账见 `MERGE.md`「dsh 副线」节。
 - **magpie（2026-11-06 用户立项，全平台纯参考）**：`yetone/magpie`（订阅聚合网关，覆盖约 70 agent/全主流平台）——**纯参考不合并**，按需单点吸纳 + `MERGE.md` magpie 节记基线增量回溯；也是上游行为取证的旁证源（其 gateway 测试文件质量高，zen 免费层关停即靠它定案）。详见技能 §2.5。
 
 仓库根 `MERGE.md` 八线（Cline / TraeWork / WorkBuddy / OpenCode / FreePI / XhxWork / Loomy / magpie 参考）分节记录同步历史，另有 **副线评估** 一节（副线吸收/零吸纳结论）（副线吸收/零吸纳结论与 magpie 基线），格式 `### YYYY-MM-DD — <基线短哈希> → <目标短哈希>`，写明上游仓库与合并方式、基线与目标、吸收项（带原因）、丢弃项（带原因）、本地定制保留清单、验证结果。历史只追加不删改；未涉及的线写“本次未涉及上游同步”。详细流程在 `.agents/skills/sync-upstream/`，按需加载。

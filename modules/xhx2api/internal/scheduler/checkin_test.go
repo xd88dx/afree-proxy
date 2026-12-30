@@ -138,8 +138,8 @@ func TestCheckinSkipsAccountWithoutDailyGrant(t *testing.T) {
 	}
 }
 
-// TestCheckinPendingForNewAccount 当天新注册的号：上游 00:00 那批每日积分还没发，
-// bills 里没有 daily_grant。此时 claim 会拿到「登录奖励」，但复核必然是 false——
+// TestCheckinPendingForNewAccount 当天新注册的号：claim 已触发 setting_info
+// 结算仍无 daily_grant（新号首批未开通），复核为 false——
 // 这不能记成签到失败（否则每分钟重试、还给它记签到冷却）。
 func TestCheckinPendingForNewAccount(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +156,9 @@ func TestCheckinPendingForNewAccount(t *testing.T) {
 			_, _ = io.WriteString(w, `{"code":0,"data":{"id":"u-9","name":"新号","created_at":"`+today+`+08:00"}}`)
 		case "/api/web/desktop/v1/login/points/grant":
 			_, _ = io.WriteString(w, `{"code":0,"data":{"granted":true,"popup":null}}`)
+		case "/api/web/office/v3/setting_info":
+			// 触发结算但无弹窗：新号今日未开通每日积分。
+			_, _ = io.WriteString(w, `{"code":0,"data":{"point_grant_popups":[]}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -180,7 +183,7 @@ func TestCheckinPendingForNewAccount(t *testing.T) {
 	if res.Status != "pending" {
 		t.Fatalf("状态 = %q，期望 pending（reason=%q）", res.Status, res.Reason)
 	}
-	if res.Reason == "" || !strings.Contains(res.Reason, "次日 00:00") {
+	if res.Reason == "" || !strings.Contains(res.Reason, "触发结算") {
 		t.Errorf("pending 原因没说清：%q", res.Reason)
 	}
 	if p.CheckinCooling("u-9") {

@@ -184,9 +184,10 @@ func (p *Panel) loginCode(w http.ResponseWriter, r *http.Request) {
 
 // loginQrStart 开一次微信扫码登录：返回会话 id、二维码内容、二维码 PNG 地址。
 //
-// 比环回回调强的地方：二维码里编的是**公开网页**（{origin}/login/mp?code=…），
-// 微信扫完服务端把结果挂到我们自造的 code 上，面板轮询取票。所以面板放在服务器/
-// 局域网、甚至用户用手机扫码都能完成，不再受「官方页只认 127.0.0.1」的限制。
+// IAM 票据形态（2026-12-30 修复）：向 IAM 申请 qrcode_code 后渲染
+// {origin}/login/mp?code=<票据>&source=platform，微信扫码走小程序确认，
+// 面板轮询 IAM 取票。旧形态（自造 code + 旧轮询端点）已失效：承载页
+// 404、旧端点恒回 pending。面板放在服务器/局域网也能完成扫码登录。
 func (p *Panel) loginQrStart(w http.ResponseWriter, r *http.Request) {
 	machine := newMachineID()
 	qr, err := upstream.NewQrLogin(p.cfg.Upstream, machine)

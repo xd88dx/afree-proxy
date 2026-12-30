@@ -517,8 +517,8 @@ func (s *Scheduler) CheckinUID(uid string) (CheckinResult, error) {
 	// （实测 auth.json 不再落 refresh），签到/查询本身用 access_token 就够。
 	// 预刷新逻辑自己会跳过未到期票；真到期又无票时，RefreshTokenIfNeeded 报错、
 	// 后面 status 调用如实暴露「请重新登录」，不在这里提前拦。
-	// 每日发放是服务端 00:00 自动入账（bills 流水实锤），CheckinStatus 以流水里
-	// 当天有无 daily_grant 为准；enable=false 只在「上游把该账号额度关了」时出现。
+	// 每日积分由 claim 里的 setting_info 触发结算（2026-12-30 dsh 副线
+	// 取证），CheckinStatus 以流水里当天有无 daily_grant 为准。
 	// 签到前把 access token 换新的：9 点签到离上一次保活（凌晨 3 点）有段距离，拿一张
 	// 已过期的票只会白跑一轮（照 wild-work：2h 内到期就先刷）。刷失败不在这里报错——真有
 	// 问题会让下面的 status 调用如实暴露，那条错误信息比「刷新失败」更贴题。
@@ -587,18 +587,18 @@ func (s *Scheduler) CheckinUID(uid string) (CheckinResult, error) {
 				checkinErr = fmt.Errorf("签到复核失败：%w", verr)
 				log.Printf("checkin verify %s: %v", uid, verr)
 			} else if !verified {
-				// 当天新注册的号：每日积分发放是上游 00:00 的定时任务，今天这批根本还没发，
-				// bills 里不会有 daily_grant。这不是签到失败（claim 该拿的登录奖励已拿到），
+				// 当天新注册的号：claim 已触发 setting_info 结算仍无 daily_grant，
+				// 多半是新号首批未开通。这不是签到失败（登录奖励已拿到），
 				// 报 failed 还会给它记一次 5 分钟签到冷却、把面板刷成一脸错。
 				if created, ok := s.cfg.Upstream.UserCreatedAt(a); ok && sameDayShanghai(created, time.Now()) {
 					res.Status = "pending"
 					res.Reason = "上游今日尚未发放每日积分（" + created.In(shanghaiTZ).Format("2006-01-02 15:04") +
-						" 注册的新号，首批在次日 00:00 发放）"
-					log.Printf("checkin %s: pending（%s 注册的新号，等次日 00:00 首批每日积分）",
+						" 注册的新号，触发结算后今日仍未到账）"
+					log.Printf("checkin %s: pending（%s 注册的新号，触发结算后今日仍未到账）",
 						uid, created.In(shanghaiTZ).Format("2006-01-02 15:04"))
 				} else if _, ever, derr := s.cfg.Upstream.DailyGrant(a); derr == nil && !ever {
-					// 上游从没给这个号发过每日积分（流水里一条 daily_grant 都没有）：
-					// 再怎么 claim 也不会有，报 failed 只会每轮刷一条假失败 + 记冷却。
+					// 触发结算后流水里仍一条 daily_grant 都没有：上游未给这个号
+					// 开通每日积分，报 failed 只会每轮刷一条假失败 + 记冷却。
 					res.Status = "skipped"
 					res.Reason = "上游未给该账号开通每日积分（积分流水无 daily_grant，daily_points=0），无需签到"
 					log.Printf("checkin %s: skipped（流水里从来没有 daily_grant，上游未开通每日积分）", uid)
