@@ -1595,6 +1595,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					}
 					log.Printf("WARN: 上游请求级错误 rid=%s model=%s status=%d err=%s body=%s",
 						tid, shownModel, ue.Status, ue.Msg, bodyShape(hopBody))
+					if writeTraeU002ContextOverflow(w, ue.Msg, hopBody) {
+						return
+					}
 					writeOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)
 					return
 				}
@@ -1642,6 +1645,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 			log.Printf("WARN: 上游请求级错误 rid=%s model=%s err=%s body=%s",
 				tid, shownModel, se.Error(), bodyShape(body))
+			if writeTraeU002ContextOverflow(w, se.Error(), body) {
+				return
+			}
 			writeOpenAIError(w, http.StatusTooManyRequests, "upstream_rejected", se.Error())
 			return
 		}

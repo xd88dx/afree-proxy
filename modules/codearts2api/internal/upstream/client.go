@@ -756,7 +756,8 @@ func classifySSEError(code, message string) *ApiError {
 		strings.Contains(low, "authentication"):
 		status = http.StatusUnauthorized
 	case containsHTTPCode(low, "429") || strings.Contains(low, "tm.00001041") ||
-		strings.Contains(low, "tpm") || strings.Contains(low, "并发会话"):
+		strings.Contains(low, "tpm") || strings.Contains(low, "并发会话") ||
+		isRateExceededMessage(low):
 		status = http.StatusTooManyRequests
 	case isModelIDError(combined) || strings.Contains(low, "002002009") || strings.Contains(low, "not registered") ||
 		strings.Contains(low, "4004.200") || strings.Contains(low, "benefit not found"):

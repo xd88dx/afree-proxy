@@ -64,3 +64,15 @@ func CannedPrefixPossible(content string) bool {
 	t := strings.TrimSpace(content)
 	return t == "" || strings.HasPrefix(CannedRefusalLine, t)
 }
+
+// isRateExceededMessage 文案是否在说「速率被超」（magpie 2026-12-30 取证，
+// DevEco/CodeArts 会话开太快回 "New session request rate exceeded. Please
+// retry later"，type 叫 UserSessionLimitExceeded）。这是瞬时限流：按 429
+// 软冷却换号即可；此前 classifySSEError 不认这组词，内嵌形态落 502 按
+// 上游故障罚号。只认 rate 与 exceeded 的明确搭配，不认裸 exceeded
+// （额度耗尽也是 exceeded，那是另一档）。
+func isRateExceededMessage(low string) bool {
+	return strings.Contains(low, "rate exceeded") ||
+		strings.Contains(low, "rate has been exceeded") ||
+		strings.Contains(low, "exceeded your request rate")
+}

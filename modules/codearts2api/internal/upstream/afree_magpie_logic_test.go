@@ -41,3 +41,17 @@ func TestIsCannedRefusal(t *testing.T) {
 		t.Error("prefix possible判定错误")
 	}
 }
+
+// magpie 2026-12-30 取证：DevEco 会话开太快的 rate exceeded 必须判 429
+// 软限流（内嵌 SSE 形态此前落 502 按上游故障罚号）；裸 exceeded 的额度
+// 文案不许误判。
+func TestClassifySSEErrorRateExceeded(t *testing.T) {
+	hit := classifySSEError("UserSessionLimitExceeded",
+		"New session request rate exceeded. Please retry later")
+	if hit.Status != 429 {
+		t.Errorf("rate exceeded status=%d want 429", hit.Status)
+	}
+	if isRateExceededMessage("benefit quota exceeded for today") {
+		t.Error("bare exceeded must not be rate")
+	}
+}

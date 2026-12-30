@@ -726,18 +726,9 @@ def _main_unstaged(source_root=None, target_root=None, preserve_from=None, prese
             return 1
         client_path.write_text(client_text, encoding="utf-8", newline="\n")
 
-    try:
-        apply_panel_iframe_rewrites(pkg)
-        apply_egress_rewrites(pkg)
-    except RuntimeError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    for relative, content in preserved.items():
-        target_file = pkg / relative
-        target_file.parent.mkdir(parents=True, exist_ok=True)
-        target_file.write_bytes(content)
-
+    # config 拷贝必须在改写之前：apply_panel_iframe_rewrites 含 config/config.go
+    # 嵌入适配锚点（listen 为空放行），文件不存在时改写直接 FileNotFound
+    # （2026-12-30 同步实测，上一轮加锚点时拷贝块还在改写之后）。
     # cmd/server/config.go is a standalone config loader in package main; it is
     # vendored as a library package because panel needs the exact same schema
     # and validation rules as the upstream project. Its self-contained test
@@ -771,6 +762,18 @@ def _main_unstaged(source_root=None, target_root=None, preserve_from=None, prese
         (target_config_dir / "config_test.go").write_text(text, encoding="utf-8", newline="\n")
         copied += 1
         rewritten += 1
+
+    try:
+        apply_panel_iframe_rewrites(pkg)
+        apply_egress_rewrites(pkg)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    for relative, content in preserved.items():
+        target_file = pkg / relative
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_bytes(content)
 
     # module 根层的 afree 自有文件（门面/样例快照）从活树 module 根原样保留
     pkg.parent.mkdir(parents=True, exist_ok=True)

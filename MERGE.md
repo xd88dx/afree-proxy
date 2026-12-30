@@ -111,6 +111,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## TraeWork
 
+### 2026-12-30 — U002 规模门映射 context_length_exceeded（副线 dsh-providers-hub 取证吸纳；trae 主线未移动 22e274c）
+
+- 证据：iJetLi/dsh-providers-hub ebabb11 单变量实测——[U002] 两道闸门：① available_tool_list <10 项（afree 2026-12-29 已补 16 槽位）；② 槽位满足时 prompt 文本超约 515KB/约 128k token 也回同一 U002（端点 messages 实际上限约 128k，非声明 1M）。此前 afree 把 U002 一律 ErrNone 终局回 429 upstream_rejected，agent 客户端不知道该压缩上下文。
+- 吸纳：server/afree_u002_context.go（afree 自有文件，LIVE_PRESERVE 登记）按 messages 文本字节（content 字符串 + text 块 + tool_calls 参数，图片不计）≥500,000 判规模门，handler 两处请求级错误出口改回 400 context_length_exceeded + 压缩提示；小 prompt U002 仍走原准入拒绝路径，不罚号口径不变。接线锚点 apply_traework_u002_context 登记 vendor_misakano_panels.py 并实测幂等。
+- 验证（InstaBox）：GOALL build/vet 全绿；go test $GOALL 92 包 ok，2 包失败均为既有时序（wb scheduler 余额 429 退避单跑/干净 HEAD 同挂、整包复跑过；trae upstream keepalive 干净 HEAD 同挂）；相关包 -race app/workbuddy/traework/wb upstream+panel/trae server/codearts 两包过，wb scheduler race 首跑 time.Local 测试竞态+余额用例时序（干净 HEAD 对照同类）；三审计 0 缺口（端点 180 路由）；gofmt 干净。未测：Trae 真机超长 prompt 触发 U002（需真实账号）。
+
 ### 2026-12-29 — 33ff808 → 22e274c（2 提交；agent-v3 available_tool_list 准入修复 + U002 拒绝不罚号；vendor 整树重建）
 
 - 上游 misakano7545/traework2api-panel，vendor_misakano_panels.py 整树重建 traework2api 单树（300 文件，3 rewritten，5 live-preserved），活树 diff 恰为上游 8 文件。吸收：Trae CN 2026-12-26 起要求 create_agent_task 的 available_tool_list 至少 10 项，空数组直接 403 {code:4011, access_rejected [U002]}（issue #44）——补 16 个唯一占位槽（真实工具声明仍走 mcp_tool_list/mcp_tool_name）；U002 准入拒绝是协议形态问题非账号限流，soloSpecificKind 单列 ErrNone 不进软冷却，pool_circuit 4011 计数改认 Kind==ErrSoftRate（流内与 HTTP 级同口径），防一次协议问题放大成全池 503。宿主无新配置键、无装配改动。
@@ -637,6 +643,13 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 - 验证：同 TraeWork 批（构建全绿、审计零缺口、真实请求 stxhx:raccoon-8c4485 200）。
 
 ## WorkBuddy
+
+### 2026-12-30 — bca97c3 → a972061（17 提交；14024 模型池限额冷却 + 签到 429 补签 + 归档缺片容错 + Linux 登录身份 + 设备令牌供给器加固 + x/net 安全升级；vendor 三方合并 1 冲突手工并集）
+
+- 上游 misakano7545/workbuddy2api-panel，sync_workbuddy.py 三方合并（干净 76 / 冲突 1 / 上游新增 5），基线 seal a972061，WorkbuddyVersion 2026.12.30-misakano+afree。吸收：14024 UsageLimitExceededModelPool 归按模型软限流只冷却（账号,模型）（Classify 不分状态码 + modelRateLimitCodes 补 14024，search/agentTool 改用完整原文分类防漏业务码）；签到失败 checkinRetryable 含 429 软限流排补签（准点齐发突发 429 不再漏签断连登）；reqlog 归档分片被 prune 删掉时跳过不整页 500；client_platform=linux 时登录链路（授权页 version + 设备码 UA + poll）统一 Linux 包版本段 5.11.8/CLI 2.176.0，auth/state 补 CN 设备头；积分构成查询跳过已禁用账号；设备令牌供给器国内版区域标记校验、宿主消息泵（macOS CFRunLoop/Win32）、令牌文件 harvest、钥匙串写入关闭、macOS Inspector 取令牌脚本；golang.org/x/net 0.52→0.64（GO-2026-6860 高危）+ x/sys/x/crypto 跟版，go.mod/go.sum 同步（go 指令仍钉 1.26.0；主仓与 traework module 的 x/net 声明较低，workspace MVS 取 0.64）。
+- 冲突并集：scheduler runCheckin 补签判定 = 上游 checkinRetryable + afree 本地 errCheckinActivityClosed 终局排除，两边语义都保留。丢弃：下游 API 密钥与配额鉴权（cd30835，上游自己已 revert，净 diff 无此功能）；scripts/device-token 文档/脚本不进 vendor 树（供给器本体已随树）。
+- 脚本修复：vendor_workbuddy.py 的 config 拷贝块移到改写之前——上一轮加的 config/config.go 嵌入适配锚点在改写阶段读文件、拷贝却在改写之后，report/重建直接 FileNotFound（本轮实测），此前 CI 只查脚本语法没查出。
+- 验证（InstaBox）：GOALL build/vet 全绿；go test $GOALL 92 包 ok，2 包失败均为既有时序（wb scheduler 余额 429 退避单跑/干净 HEAD 同挂、整包复跑过；trae upstream keepalive 干净 HEAD 同挂）；相关包 -race app/workbuddy/traework/wb upstream+panel/trae server/codearts 两包过，wb scheduler race 首跑 time.Local 测试竞态+余额用例时序（干净 HEAD 对照同类）；三审计 0 缺口（端点 180 路由）；gofmt 干净。未测：14024 真机限额、Linux 身份真机登录、设备令牌真机推送（延续）。
 
 ### 2026-12-29 — b4ef84d → bca97c3（1 提交；非回环+空/占位 api_key 拒绝加载 #458 + 导出确认；vendor 三方合并 0 冲突，嵌入模式适配）
 
@@ -2261,6 +2274,10 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## magpie（全平台参考线，2026-11-06 立项）
 
+### 2026-12-30 — a2b26f5 → c5a2a56（147 提交，吸纳 1 处）
+
+- 区间 147 提交标题扫读 + 平台关键词细读：Trae 企业窗口用量命名、WorkBuddy 视频计价/插件版本为 magpie usage/GUI 面；其余为自有网关（Antigravity/ChatGPT/Claude/Codex 插件、图片视频字段透传——本仓默认过滤生图模型不接、内存上界、MCP 工具名上界、GUI/site）。吸纳 1 处：09a4072c5「429 文案说 rate exceeded 就是限流」落到 CodeArts classifySSEError（见 CodeArts 节）。基线推进至 c5a2a56（克隆时比汇报的 069adb4 又进数提交，一并审计）。
+
 ### 2026-12-29 — 7311c39 → a2b26f5（64 提交，零吸纳）
 
 - 区间 64 提交标题扫读 + 平台对照：全为 magpie 自有网关性能/内存上界（图片解码与下载限额、整回复 256MB 上限、深层 JSON/工具调用单次读取、MCP/Library 权限面）、GUI 窗口位置与测试修正。afree 上游响应已有 readBodyBounded/cappedSSEReader 上限，图片模型默认过滤不接生图面；无 afree 各平台协议逻辑增量，零吸纳。基线推进至 a2b26f5。
@@ -2496,6 +2513,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 
 ## CodeArts
+
+### 2026-12-30 — 副线 75c33e8 → 1ba0f5e（33 提交，CodeArts 文件零改动；通用项吸纳 1 处经 magpie 取证）；主线未移动（62e8b30）
+
+- 副线 iJetLi/dsh-providers-hub：src/codearts-* 与 CodeArts 测试零改动。33 提交为 TeleAgent 新渠道（新平台，未经用户下令不立线）、jet-hub-auto 窗口预过滤/超窗改道（dsh 聚合器内部路由，本仓有自己的选号/对冲）、Token 账本渠道名/虚拟渠道去重（dsh 宿主 UI）、marvis 身份句（本仓无该平台）、buddy 套餐行文案、trae U002 两道闸门（闸门①本仓已补槽位，闸门②规模门已吸纳，见 TraeWork 节）、SSE 工具配对逐调用保留 + 流式工具首帧 id/name 不重发（dsh 自身 Anthropic→OpenAI 转换形态；本仓 CodeArts 上游本就是 OpenAI 形状透传、网关 Anthropic 转换无同形整批清空/首帧重发代码，零吸纳）。
+- 通用项吸纳（magpie 09a4072c5 取证）：DevEco/CodeArts 会话开太快回 "New session request rate exceeded"（type=UserSessionLimitExceeded），classifySSEError 此前不认 rate exceeded 搭配、内嵌形态落 502 按上游故障罚号；新增 isRateExceededMessage（afree_magpie_logic.go）判 429 软限流，裸 exceeded 额度文案不误判；接线锚点登记 vendor_codearts.py PATCHES 并实测存在。
+- 验证（InstaBox）：GOALL build/vet 全绿；go test $GOALL 92 包 ok，2 包失败均为既有时序（wb scheduler 余额 429 退避单跑/干净 HEAD 同挂、整包复跑过；trae upstream keepalive 干净 HEAD 同挂）；相关包 -race app/workbuddy/traework/wb upstream+panel/trae server/codearts 两包过，wb scheduler race 首跑 time.Local 测试竞态+余额用例时序（干净 HEAD 对照同类）；三审计 0 缺口（端点 180 路由）；gofmt 干净。未测：CodeArts 真机 rate exceeded 触发。
 
 ### 2026-12-28 — 副线 64decde → 75c33e8（65 提交，零吸纳）；主线未移动（62e8b30）
 

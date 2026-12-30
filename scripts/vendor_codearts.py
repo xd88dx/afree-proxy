@@ -43,6 +43,11 @@ PATCHES = [
      "Client:            clientFor(uid, cfg.UpstreamTimeout),"),
     ("internal/pool/pool.go", "healthy := !a.disabled && now.After(a.coolUntil)",
      "healthy := !a.disabled && now.After(a.coolUntil) && routingOK(a.UID)"),
+    # magpie 逻辑集成（2026-12-30）：rate exceeded 文案判 429 软限流，
+    # 判定函数在 LIVE_PRESERVE 的 afree_magpie_logic.go，这里只重放接线。
+    ("internal/upstream/client.go",
+     '\tcase containsHTTPCode(low, "429") || strings.Contains(low, "tm.00001041") ||\n\t\tstrings.Contains(low, "tpm") || strings.Contains(low, "并发会话"):',
+     '\tcase containsHTTPCode(low, "429") || strings.Contains(low, "tm.00001041") ||\n\t\tstrings.Contains(low, "tpm") || strings.Contains(low, "并发会话") ||\n\t\tisRateExceededMessage(low):'),
 ]
 
 

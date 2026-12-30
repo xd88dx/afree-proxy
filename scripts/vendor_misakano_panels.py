@@ -90,6 +90,10 @@ LIVE_PRESERVE = {
         "upstream/afree_wire.go",
         "billing/afree_egress.go",
         "billing/afree_egress_test.go",
+        # U002 规模门映射（2026-12-30）：afree 自有文件，整文件保留；
+        # handler 接线锚点由 apply_traework_u002_context 重放。
+        "server/afree_u002_context.go",
+        "server/afree_u002_context_test.go",
     ),
 }
 
@@ -1501,6 +1505,28 @@ def apply_traework_probe_timeout(pkg: Path) -> None:
     ptext = ptext.replace(TRAE_PROBE_IMPORT_ANCHOR, TRAE_PROBE_IMPORT_REWRITE, 1)
     ppath.write_text(ptext, encoding="utf-8", newline=chr(10))
 
+
+def apply_traework_u002_context(pkg: Path) -> None:
+    """U002 规模门接线（2026-12-30）：判定/出口在 LIVE_PRESERVE 的
+    server/afree_u002_context.go，这里只重放 handler 两处出口锚点；
+    锚点漂移即报错，不静默跳过。"""
+    pairs = [
+        ('server/handler.go',
+         '\t\t\t\t\tlog.Printf("WARN: 上游请求级错误 rid=%s model=%s status=%d err=%s body=%s",\n\t\t\t\t\t\ttid, shownModel, ue.Status, ue.Msg, bodyShape(hopBody))\n\t\t\t\t\twriteOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)',
+         '\t\t\t\t\tlog.Printf("WARN: 上游请求级错误 rid=%s model=%s status=%d err=%s body=%s",\n\t\t\t\t\t\ttid, shownModel, ue.Status, ue.Msg, bodyShape(hopBody))\n\t\t\t\t\tif writeTraeU002ContextOverflow(w, ue.Msg, hopBody) {\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t\twriteOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)'),
+        ('server/handler.go',
+         '\t\t\tlog.Printf("WARN: 上游请求级错误 rid=%s model=%s err=%s body=%s",\n\t\t\t\ttid, shownModel, se.Error(), bodyShape(body))\n\t\t\twriteOpenAIError(w, http.StatusTooManyRequests, "upstream_rejected", se.Error())',
+         '\t\t\tlog.Printf("WARN: 上游请求级错误 rid=%s model=%s err=%s body=%s",\n\t\t\t\ttid, shownModel, se.Error(), bodyShape(body))\n\t\t\tif writeTraeU002ContextOverflow(w, se.Error(), body) {\n\t\t\t\treturn\n\t\t\t}\n\t\t\twriteOpenAIError(w, http.StatusTooManyRequests, "upstream_rejected", se.Error())'),
+    ]
+    for rel, old, new in pairs:
+        p = pkg / rel
+        text = p.read_text(encoding="utf-8")
+        if new in text:
+            continue
+        if text.count(old) != 1:
+            raise RuntimeError(f"trae u002 anchor count != 1 in {rel}: {old[:60]!r}")
+        p.write_text(text.replace(old, new, 1), encoding="utf-8", newline=chr(10))
+
 def apply_xhx_magpie_logic(pkg: Path) -> None:
     """xhx magpie 逻辑集成接线（2026-12-27）：100041 内容拒绝独立分类、
     200113/user_model_rate_limited 流内软限流。信号函数在
@@ -2634,6 +2660,8 @@ def _vendor_into_module(
         apply_traework_tls_default(pkg)
         # 登录探针自带时限（2026-12-14 F4，上游未修；2026-12-16 登记重放）。
         apply_traework_probe_timeout(pkg)
+        # U002 规模门映射 context_length_exceeded（2026-12-30）。
+        apply_traework_u002_context(pkg)
         # 出口代理池面板注记（2026-12-16 T1/D1：afree 运行时不接线，文案如实标注）。
         apply_traework_egress_proxies_note(pkg)
         # 出口重复项整表拒绝（2026-12-16 T2，与 config 校验同口径）。
