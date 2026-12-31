@@ -631,7 +631,7 @@ let ppBulkQuery = '';
 let zoneRealmsStaged = new Set();
 // 合法声明键前缀（与后端 zone.go/AdminZen 校验同口径）；其余键（含旧子键
 // wb:cn 等）加载时直接丢弃，不做兼容映射。
-const zoneRealmKnownKeys = ['acc', 'key', 'freepi', 'loomy', 'xhxwork', 'wb', 'traework'];
+const zoneRealmKnownKeys = ['acc', 'key', 'freepi', 'loomy', 'xhxwork', 'codearts', 'wb', 'traework'];
 // 声明集过滤非法键、去重（空串丢弃，保序）。
 function normalizeZoneRealms(keys) {
   const out = [];

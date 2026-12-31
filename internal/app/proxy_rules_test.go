@@ -64,6 +64,7 @@ func TestPruneProxyExclusions(t *testing.T) {
 // 平台粒度（面板上 Other 只是归类行，配置落在子平台上）。
 func TestProxyRuleKinds(t *testing.T) {
 	for _, k := range []string{"acc", "trae", "key", "wb", "other", "freepi",
+		"traework", "xhxwork", "loomy", "codearts",
 		"other:op_94abfc02", "other:op_6b9355d1"} {
 		if !proxyRuleKindValid(k) {
 			t.Fatalf("kind %q rejected", k)

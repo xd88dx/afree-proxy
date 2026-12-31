@@ -83,8 +83,8 @@ func TestDeclaredRealmPlatformSplit(t *testing.T) {
 
 // TestNormalizeZoneRealms 声明集去重、丢空串、保序。
 func TestNormalizeZoneRealms(t *testing.T) {
-	got := NormalizeZoneRealms([]string{"wb", "traework", "traework", "loomy", "loomy", "", "other:demo"})
-	want := []string{"wb", "traework", "loomy", "other:demo"}
+	got := NormalizeZoneRealms([]string{"wb", "traework", "traework", "loomy", "loomy", "codearts", "", "other:demo"})
+	want := []string{"wb", "traework", "loomy", "codearts", "other:demo"}
 	if len(got) != len(want) {
 		t.Fatalf("NormalizeZoneRealms = %v, want %v", got, want)
 	}

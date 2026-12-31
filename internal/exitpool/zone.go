@@ -78,7 +78,7 @@ var zoneSplitPlatforms = map[string]bool{
 // ZoneRealmKeyValid 声明键是否合法：平台键（含 cn/gb 两侧平台）或 other:<slug>。
 func ZoneRealmKeyValid(k string) bool {
 	switch k {
-	case "acc", "key", "wb", "traework", "freepi", "loomy", "xhxwork":
+	case "acc", "key", "wb", "traework", "freepi", "loomy", "xhxwork", "codearts":
 		return true
 	}
 	return OtherRuleKindRe.MatchString(k)
