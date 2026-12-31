@@ -368,11 +368,19 @@ def apply_panel_iframe_rewrites(pkg: Path) -> None:
         # 2026-12-29 上游 bca97c3（#458）：非回环+空/占位 api_key 拒绝加载。
         # afree 嵌入模式 listen/api_key 恒空（/admin 会话鉴权），照搬会拒绝启动；
         # listen 为空放行、非空非回环仍拒。基线树无此函数（0 处）。
+        # 2026-12-31 补：normalize 裸端口补冒号不得碰空 listen——空串补成 ":"
+        # 后校验判非回环拒绝加载，生产子系统装配失败面板全 404（回归测试
+        # TestLoadEmbeddedEmptyListen 随 vendor 树走）。
         "config/config.go": (
             (
                 'func insecureKeyError(listen, apiKey string) error {\n\tif apiKey',
                 'func insecureKeyError(listen, apiKey string) error {\n\t// afree 嵌入模式：listen 为空 = 不独立监听（面板挂 afree /admin 会话鉴权，\n\t// api_key 恒空），无暴露面；非空非回环监听仍按上游拒绝（#458）。\n\tif listen == "" {\n\t\treturn nil\n\t}\n\tif apiKey',
                 (0, 1),
+            ),
+            (
+                '\tif !strings.HasPrefix(c.Listen, ":") && !strings.Contains(c.Listen, ":") {\n\t\tc.Listen = ":" + c.Listen\n\t}',
+                '\t// afree 嵌入模式 listen 为空 = 不独立监听，必须保持为空：补成 ":" 后\n\t// insecureKeyError 会把空串误判为非回环监听拒绝加载（2026-12-31 事故）。\n\tif c.Listen != "" && !strings.HasPrefix(c.Listen, ":") && !strings.Contains(c.Listen, ":") {\n\t\tc.Listen = ":" + c.Listen\n\t}',
+                1,
             ),
         ),
         "panel/frontend_test.go": (

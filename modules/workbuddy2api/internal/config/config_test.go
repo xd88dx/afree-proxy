@@ -132,6 +132,23 @@ func TestLoadFile(t *testing.T) {
 	}
 }
 
+// TestLoadEmbeddedEmptyListen afree 嵌入模式落盘形态：listen/api_key 恒空
+// （面板挂 afree /admin 会话鉴权、不独立监听）。完整 Load 必须成功且 listen
+// 保持为空——normalize 不得把空串补成 ":"，否则 #458 校验会把它判成非回环
+// 监听拒绝加载，子系统装配失败、面板接口全 404（2026-12-31 生产事故）。
+func TestLoadEmbeddedEmptyListen(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "c.json")
+	os.WriteFile(fp, []byte(`{"listen":"","api_key":""}`), 0o600)
+	c, err := Load(fp)
+	if err != nil {
+		t.Fatalf("embedded empty listen must load: %v", err)
+	}
+	if c.Listen != "" {
+		t.Errorf("listen=%q want empty (embedded, no standalone listener)", c.Listen)
+	}
+}
+
 func TestEnvOverride(t *testing.T) {
 	t.Setenv("WB2A_LISTEN", ":7777")
 	t.Setenv("WB2A_API_KEY", "envkey")

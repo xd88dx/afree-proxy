@@ -644,6 +644,12 @@ WorkBuddy 一栏的基线同时登记在 `scripts/workbuddy-vendor-baseline.json
 
 ## WorkBuddy
 
+### 2026-12-31 — 嵌入模式空 listen 被 normalize 补成 ":" 触发 #458 拒绝加载（生产事故修复；上游未移动 a972061）
+
+- 事故：生产拉取含 #458 校验的镜像重启后 WorkBuddy 子系统装配失败，面板配置/账号接口全 404、账号显示 0（账号数据未丢）。根因：afree 落盘形态 listen=""，config.Load 先 normalize 把无冒号的空串补成 ":"，insecureKeyError 见到的已非空串，判非回环监听 + 空 api_key 拒绝加载；2026-12-29 嵌入适配只放行了空字符串、且只测校验函数，未测文件形态完整 Load。
+- 修复：normalize 裸端口补冒号加 c.Listen != "" 守卫，空 listen 保持为空；scripts/vendor_workbuddy.py 同登记重放锚点；新增回归测试 TestLoadEmbeddedEmptyListen（{"listen":"","api_key":""} 完整 Load 成功且 listen 保持空），先红后绿。同类扫查：traework/xhxwork 的 normalize 空 listen 回落默认端口且无 #458 校验，不受影响。
+- 验证：见提交说明（InstaBox GOALL build/vet、go test、相关包 -race、三审计）。
+
 ### 2026-12-30 — bca97c3 → a972061（17 提交；14024 模型池限额冷却 + 签到 429 补签 + 归档缺片容错 + Linux 登录身份 + 设备令牌供给器加固 + x/net 安全升级；vendor 三方合并 1 冲突手工并集）
 
 - 上游 misakano7545/workbuddy2api-panel，sync_workbuddy.py 三方合并（干净 76 / 冲突 1 / 上游新增 5），基线 seal a972061，WorkbuddyVersion 2026.12.30-misakano+afree。吸收：14024 UsageLimitExceededModelPool 归按模型软限流只冷却（账号,模型）（Classify 不分状态码 + modelRateLimitCodes 补 14024，search/agentTool 改用完整原文分类防漏业务码）；签到失败 checkinRetryable 含 429 软限流排补签（准点齐发突发 429 不再漏签断连登）；reqlog 归档分片被 prune 删掉时跳过不整页 500；client_platform=linux 时登录链路（授权页 version + 设备码 UA + poll）统一 Linux 包版本段 5.11.8/CLI 2.176.0，auth/state 补 CN 设备头；积分构成查询跳过已禁用账号；设备令牌供给器国内版区域标记校验、宿主消息泵（macOS CFRunLoop/Win32）、令牌文件 harvest、钥匙串写入关闭、macOS Inspector 取令牌脚本；golang.org/x/net 0.52→0.64（GO-2026-6860 高危）+ x/sys/x/crypto 跟版，go.mod/go.sum 同步（go 指令仍钉 1.26.0；主仓与 traework module 的 x/net 声明较低，workspace MVS 取 0.64）。

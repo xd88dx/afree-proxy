@@ -2199,7 +2199,9 @@ func (c *Config) normalize() error {
 		}
 		c.Upstream.ModelIdleTimeoutSeconds = clean
 	}
-	if !strings.HasPrefix(c.Listen, ":") && !strings.Contains(c.Listen, ":") {
+	// afree 嵌入模式 listen 为空 = 不独立监听，必须保持为空：补成 ":" 后
+	// insecureKeyError 会把空串误判为非回环监听拒绝加载（2026-12-31 事故）。
+	if c.Listen != "" && !strings.HasPrefix(c.Listen, ":") && !strings.Contains(c.Listen, ":") {
 		c.Listen = ":" + c.Listen
 	}
 	// 空数组与 null 反序列化后覆盖掉 Default() 的排程值（键缺席才保留），在此补齐。
